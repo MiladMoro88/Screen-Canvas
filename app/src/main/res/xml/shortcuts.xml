@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="launch_overlay"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_launch_overlay"
+        android:shortcutShortLabel="@string/launch_overlay"
+        android:shortcutLongLabel="@string/launch_overlay">
+        <intent
+            android:action="com.example.ACTION_LAUNCH_OVERLAY_SHORTCUT"
+            android:targetPackage="com.aistudio.screencanvas.kmpqzx"
+            android:targetClass="com.example.overlay.QuickTileLaunchActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_free_canvas"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_free_canvas"
+        android:shortcutShortLabel="@string/free_canvas_button"
+        android:shortcutLongLabel="@string/free_canvas_button">
+        <intent
+            android:action="com.example.ACTION_OPEN_FREE_CANVAS_SHORTCUT"
+            android:targetPackage="com.aistudio.screencanvas.kmpqzx"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+</shortcuts>

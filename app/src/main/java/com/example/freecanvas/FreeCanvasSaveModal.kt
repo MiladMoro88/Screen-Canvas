@@ -1,0 +1,1493 @@
+package com.example.freecanvas
+
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.ui.components.BackdropCaptureState
+import com.example.ui.components.POPUP_BLUR_ACTIVE_ALPHA
+import com.example.ui.components.PopupDragHandleBar
+import com.example.ui.components.SingleLineAutoSizeText
+import com.example.ui.components.captureBackdrop
+import com.example.ui.components.liveBackdropBlur
+import com.example.ui.components.rememberBackdropCaptureState
+import com.example.ui.components.rememberSwipeDownDismissState
+import com.example.ui.components.rememberSwipeDownNestedScrollConnection
+import com.example.ui.components.rememberTactileMotion
+import com.example.ui.components.swipeDownDismissHandle
+import com.example.ui.components.tactileScale
+import com.example.ui.components.verticalScrollEdgeFade
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.launch
+
+private val SaveModalDecelerateEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+private val SaveModalAccelerateEasing = CubicBezierEasing(0.32f, 0f, 0.58f, 1f)
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun FreeCanvasSaveModal(
+  visible: Boolean,
+  visibleState: MutableTransitionState<Boolean>,
+  uiState: FreeCanvasUiState,
+  disableBlur: Boolean,
+  canvasBackdrop: BackdropCaptureState?,
+  onDismiss: () -> Unit,
+  onSaveToSlot: (slotIndex: Int, customName: String?) -> Unit,
+  onLoadSlot: (slotIndex: Int) -> Unit,
+  onExportSlotAsImage: (slotIndex: Int) -> Unit,
+  onExportSlotAsFile: (slotIndex: Int) -> Unit,
+  onImportCanvasClick: () -> Unit,
+  onDeleteSlot: (slotIndex: Int) -> Unit,
+  onRenameSlot: (slotIndex: Int, newName: String) -> Unit,
+) {
+  val haptics = LocalHapticFeedback.current
+  val coroutineScope = rememberCoroutineScope()
+
+  var pendingOverwriteSlotIndex by remember { mutableStateOf<Int?>(null) }
+  var lastOverwriteSlotIndex by remember { mutableIntStateOf(0) }
+  var actionMenuSlotIndex by remember { mutableStateOf<Int?>(null) }
+  var lastActionMenuSlotIndex by remember { mutableIntStateOf(0) }
+  var exportFormatSlotIndex by remember { mutableStateOf<Int?>(null) }
+  var lastExportFormatSlotIndex by remember { mutableIntStateOf(0) }
+  var pendingDeleteSlotIndex by remember { mutableStateOf<Int?>(null) }
+  var lastDeleteSlotIndex by remember { mutableIntStateOf(0) }
+  var renamingSlotIndex by remember { mutableStateOf<Int?>(null) }
+  var lastRenamingSlotIndex by remember { mutableIntStateOf(0) }
+  var prevVisible by remember { mutableStateOf(false) }
+
+  if (visible && !prevVisible) {
+    pendingOverwriteSlotIndex = null
+    actionMenuSlotIndex = null
+    exportFormatSlotIndex = null
+    pendingDeleteSlotIndex = null
+    renamingSlotIndex = null
+  }
+  prevVisible = visible
+
+  val overwriteVisibleState = remember { MutableTransitionState(false) }
+  overwriteVisibleState.targetState = visible && pendingOverwriteSlotIndex != null
+  val slotActionsVisibleState = remember { MutableTransitionState(false) }
+  slotActionsVisibleState.targetState = visible && actionMenuSlotIndex != null
+  val exportFormatVisibleState = remember { MutableTransitionState(false) }
+  exportFormatVisibleState.targetState = visible && exportFormatSlotIndex != null
+  val deleteConfirmVisibleState = remember { MutableTransitionState(false) }
+  deleteConfirmVisibleState.targetState = visible && pendingDeleteSlotIndex != null
+  val renameVisibleState = remember { MutableTransitionState(false) }
+  renameVisibleState.targetState = visible && renamingSlotIndex != null
+
+  val overwriteShowing =
+    overwriteVisibleState.currentState || overwriteVisibleState.targetState
+  val actionsShowing =
+    slotActionsVisibleState.currentState || slotActionsVisibleState.targetState
+  val exportFormatShowing =
+    exportFormatVisibleState.currentState || exportFormatVisibleState.targetState
+  val deleteConfirmShowing =
+    deleteConfirmVisibleState.currentState || deleteConfirmVisibleState.targetState
+  val renameShowing = renameVisibleState.currentState || renameVisibleState.targetState
+  val nestedModalShowing =
+    overwriteShowing ||
+      actionsShowing ||
+      exportFormatShowing ||
+      deleteConfirmShowing ||
+      renameShowing
+
+  val modalShowing = visibleState.currentState || visibleState.targetState
+  val modalTransitioning = visibleState.currentState != visibleState.targetState
+  val nestedTransitioning =
+    (overwriteVisibleState.currentState != overwriteVisibleState.targetState) ||
+      (slotActionsVisibleState.currentState != slotActionsVisibleState.targetState) ||
+      (exportFormatVisibleState.currentState != exportFormatVisibleState.targetState) ||
+      (deleteConfirmVisibleState.currentState != deleteConfirmVisibleState.targetState) ||
+      (renameVisibleState.currentState != renameVisibleState.targetState)
+
+  val blurEnabled = !disableBlur && canvasBackdrop != null
+  val saveNestedBackdrop = if (!disableBlur) rememberBackdropCaptureState() else null
+
+  val mainBackProgress = remember { Animatable(0f) }
+  val overwriteBackProgress = remember { Animatable(0f) }
+  val actionsBackProgress = remember { Animatable(0f) }
+  val exportFormatBackProgress = remember { Animatable(0f) }
+  val deleteBackProgress = remember { Animatable(0f) }
+  val renameBackProgress = remember { Animatable(0f) }
+
+  val listScrollState = rememberScrollState()
+  val swipeState =
+    rememberSwipeDownDismissState(
+      resetKey = visible,
+      onDismiss = onDismiss,
+    )
+  val nestedScrollConnection = rememberSwipeDownNestedScrollConnection(swipeState)
+
+  LaunchedEffect(visible) {
+    if (visible) {
+      mainBackProgress.snapTo(0f)
+      overwriteBackProgress.snapTo(0f)
+      actionsBackProgress.snapTo(0f)
+      exportFormatBackProgress.snapTo(0f)
+      deleteBackProgress.snapTo(0f)
+      renameBackProgress.snapTo(0f)
+    }
+  }
+  LaunchedEffect(modalShowing) {
+    if (!modalShowing) {
+      mainBackProgress.snapTo(0f)
+    }
+  }
+  LaunchedEffect(overwriteShowing) {
+    if (!overwriteShowing) {
+      overwriteBackProgress.snapTo(0f)
+    }
+  }
+  LaunchedEffect(actionsShowing) {
+    if (!actionsShowing) {
+      actionsBackProgress.snapTo(0f)
+    }
+  }
+  LaunchedEffect(exportFormatShowing) {
+    if (!exportFormatShowing) {
+      exportFormatBackProgress.snapTo(0f)
+    }
+  }
+  LaunchedEffect(deleteConfirmShowing) {
+    if (!deleteConfirmShowing) {
+      deleteBackProgress.snapTo(0f)
+    }
+  }
+  LaunchedEffect(renameShowing) {
+    if (!renameShowing) {
+      renameBackProgress.snapTo(0f)
+    }
+  }
+
+  val anyPredictiveRunning =
+    mainBackProgress.isRunning ||
+      overwriteBackProgress.isRunning ||
+      actionsBackProgress.isRunning ||
+      exportFormatBackProgress.isRunning ||
+      deleteBackProgress.isRunning ||
+      renameBackProgress.isRunning
+  val swipeAnimating = swipeState.isDragging || swipeState.offsetPx > 0.5f
+
+  LaunchedEffect(
+    blurEnabled,
+    modalShowing,
+    modalTransitioning,
+    nestedTransitioning,
+    anyPredictiveRunning,
+    swipeAnimating,
+    listScrollState.isScrollInProgress,
+    nestedModalShowing,
+  ) {
+    if (
+      !disableBlur &&
+        modalShowing &&
+        (modalTransitioning ||
+          nestedTransitioning ||
+          anyPredictiveRunning ||
+          swipeAnimating ||
+          listScrollState.isScrollInProgress)
+    ) {
+      while (true) {
+        withFrameNanos {
+          if (modalTransitioning || mainBackProgress.isRunning || swipeAnimating) {
+            canvasBackdrop?.invalidateConsumers()
+          }
+          if (nestedModalShowing) {
+            saveNestedBackdrop?.invalidate()
+          }
+        }
+      }
+    }
+  }
+
+  if (LocalOnBackPressedDispatcherOwner.current != null) {
+    PredictiveBackHandler(
+      enabled =
+        visible &&
+          pendingOverwriteSlotIndex == null &&
+          actionMenuSlotIndex == null &&
+          exportFormatSlotIndex == null &&
+          pendingDeleteSlotIndex == null &&
+          renamingSlotIndex == null
+    ) { progress ->
+      try {
+        progress.collect { backEvent ->
+          mainBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+          if (blurEnabled) {
+            canvasBackdrop.invalidateConsumers()
+          }
+        }
+        coroutineScope.launch {
+          mainBackProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 115, easing = SaveModalAccelerateEasing),
+          )
+        }
+        onDismiss()
+      } catch (e: CancellationException) {
+        coroutineScope.launch {
+          mainBackProgress.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 160, easing = SaveModalDecelerateEasing),
+          )
+        }
+        throw e
+      }
+    }
+
+    PredictiveBackHandler(enabled = visible && pendingOverwriteSlotIndex != null) { progress ->
+      try {
+        progress.collect { backEvent ->
+          overwriteBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+          if (!disableBlur) {
+            saveNestedBackdrop?.invalidate()
+          }
+        }
+        coroutineScope.launch {
+          overwriteBackProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 110, easing = SaveModalAccelerateEasing),
+          )
+        }
+        pendingOverwriteSlotIndex = null
+      } catch (e: CancellationException) {
+        coroutineScope.launch {
+          overwriteBackProgress.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 150, easing = SaveModalDecelerateEasing),
+          )
+        }
+        throw e
+      }
+    }
+
+    PredictiveBackHandler(enabled = visible && actionMenuSlotIndex != null) { progress ->
+      try {
+        progress.collect { backEvent ->
+          actionsBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+          if (!disableBlur) {
+            saveNestedBackdrop?.invalidate()
+          }
+        }
+        coroutineScope.launch {
+          actionsBackProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 110, easing = SaveModalAccelerateEasing),
+          )
+        }
+        actionMenuSlotIndex = null
+      } catch (e: CancellationException) {
+        coroutineScope.launch {
+          actionsBackProgress.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 150, easing = SaveModalDecelerateEasing),
+          )
+        }
+        throw e
+      }
+    }
+
+    PredictiveBackHandler(enabled = visible && exportFormatSlotIndex != null) { progress ->
+      try {
+        progress.collect { backEvent ->
+          exportFormatBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+          if (!disableBlur) {
+            saveNestedBackdrop?.invalidate()
+          }
+        }
+        coroutineScope.launch {
+          exportFormatBackProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 110, easing = SaveModalAccelerateEasing),
+          )
+        }
+        exportFormatSlotIndex = null
+      } catch (e: CancellationException) {
+        coroutineScope.launch {
+          exportFormatBackProgress.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 150, easing = SaveModalDecelerateEasing),
+          )
+        }
+        throw e
+      }
+    }
+
+    PredictiveBackHandler(enabled = visible && pendingDeleteSlotIndex != null) { progress ->
+      try {
+        progress.collect { backEvent ->
+          deleteBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+          if (!disableBlur) {
+            saveNestedBackdrop?.invalidate()
+          }
+        }
+        coroutineScope.launch {
+          deleteBackProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 110, easing = SaveModalAccelerateEasing),
+          )
+        }
+        pendingDeleteSlotIndex = null
+      } catch (e: CancellationException) {
+        coroutineScope.launch {
+          deleteBackProgress.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 150, easing = SaveModalDecelerateEasing),
+          )
+        }
+        throw e
+      }
+    }
+
+    PredictiveBackHandler(enabled = visible && renamingSlotIndex != null) { progress ->
+      try {
+        progress.collect { backEvent ->
+          renameBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+          if (!disableBlur) {
+            saveNestedBackdrop?.invalidate()
+          }
+        }
+        coroutineScope.launch {
+          renameBackProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 110, easing = SaveModalAccelerateEasing),
+          )
+        }
+        renamingSlotIndex = null
+      } catch (e: CancellationException) {
+        coroutineScope.launch {
+          renameBackProgress.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 150, easing = SaveModalDecelerateEasing),
+          )
+        }
+        throw e
+      }
+    }
+  }
+
+  Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+      modifier =
+        Modifier.fillMaxSize()
+          .captureBackdrop(
+            state = saveNestedBackdrop,
+            active = !disableBlur && modalShowing && nestedModalShowing,
+          )
+    ) {
+      AnimatedVisibility(
+        visibleState = visibleState,
+        enter = fadeIn(tween(160, easing = LinearOutSlowInEasing)),
+        exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
+      ) {
+        val swipeFrac =
+          (swipeState.offsetPx / (swipeState.dismissThresholdPx * 2f)).coerceIn(0f, 1f)
+        val combinedBack = maxOf(mainBackProgress.value.coerceIn(0f, 1f), swipeFrac)
+        val scrimAlpha = (0.42f * (1f - 0.72f * combinedBack)).coerceIn(0f, 0.42f)
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .background(Color.Black.copy(alpha = scrimAlpha))
+              .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+              )
+        )
+      }
+
+      AnimatedVisibility(
+        visibleState = visibleState,
+        enter =
+          slideInVertically(
+            initialOffsetY = { it },
+            animationSpec =
+              spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = 380f,
+                visibilityThreshold = IntOffset.VisibilityThreshold,
+              ),
+          ),
+        exit =
+          slideOutVertically(
+            targetOffsetY = { it },
+            animationSpec = tween(200, easing = SaveModalAccelerateEasing),
+          ),
+        modifier = Modifier.fillMaxSize(),
+      ) {
+        val popupShape = RoundedCornerShape(30.dp)
+        val popupTint =
+          MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+            alpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 1f
+          )
+
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .statusBarsPadding()
+              .navigationBarsPadding()
+              .padding(horizontal = 12.dp, vertical = 18.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Surface(
+            shape = popupShape,
+            color = Color.Transparent,
+            border =
+              BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+            tonalElevation = if (blurEnabled) 0.dp else 8.dp,
+            shadowElevation = if (blurEnabled) 0.dp else 12.dp,
+            modifier =
+              Modifier.widthIn(max = 680.dp)
+                .fillMaxWidth()
+                .fillMaxHeight(0.86f)
+                .graphicsLayer {
+                  val p = mainBackProgress.value.coerceIn(0f, 1f)
+                  val dy = swipeState.offsetPx
+                  val totalY = (if (p > 0f) p * size.height * 0.45f else 0f) + dy
+                  if (totalY > 0.01f) {
+                    translationY = totalY
+                  }
+                  if (dy > 0.01f) {
+                    val fadeT = (dy / (swipeState.dismissThresholdPx * 2.5f)).coerceIn(0f, 1f)
+                    alpha = (1f - 0.16f * fadeT).coerceIn(0.6f, 1f)
+                  }
+                }
+                .pointerInput(Unit) { detectTapGestures {} }
+                .testTag("free_canvas_save_popup"),
+          ) {
+            Column(
+              modifier =
+                Modifier.fillMaxSize()
+                  .liveBackdropBlur(
+                    backdrop = canvasBackdrop,
+                    enabled = blurEnabled,
+                    shape = popupShape,
+                  )
+                  .background(popupTint)
+                  .padding(horizontal = 18.dp, vertical = 14.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Column(
+                modifier = Modifier.fillMaxWidth().swipeDownDismissHandle(swipeState),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                PopupDragHandleBar(verticalPadding = 2.dp)
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f),
+                  ) {
+                    Surface(
+                      shape = RoundedCornerShape(14.dp),
+                      color = MaterialTheme.colorScheme.primaryContainer,
+                      contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                      modifier = Modifier.size(40.dp),
+                    ) {
+                      Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                          painter = painterResource(id = R.drawable.ic_save_load_page),
+                          contentDescription = null,
+                          modifier = Modifier.size(22.dp),
+                        )
+                      }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                      Text(
+                        text = stringResource(R.string.free_canvas_save_modal_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                      )
+                      Text(
+                        text = stringResource(R.string.free_canvas_save_modal_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    }
+                  }
+                  val closeInteraction = remember { MutableInteractionSource() }
+                  val closeTactile = rememberTactileMotion(closeInteraction, pressedScale = 0.88f)
+                  IconButton(
+                    onClick = {
+                      closeTactile.triggerClickBounce()
+                      onDismiss()
+                    },
+                    interactionSource = closeInteraction,
+                    modifier =
+                      Modifier.size(48.dp)
+                        .tactileScale(closeTactile)
+                        .testTag("free_canvas_save_close_button"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.Close,
+                      contentDescription = stringResource(R.string.action_cancel),
+                      tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                }
+              }
+
+              HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                thickness = 1.dp,
+              )
+
+              val slotCount = uiState.saveSlots.size + 1
+              Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                Box(
+                  modifier =
+                    Modifier.fillMaxSize()
+                      .verticalScrollEdgeFade(
+                        scrollState = listScrollState,
+                        topFadeHeight = 18.dp,
+                        bottomFadeHeight = 36.dp,
+                      )
+                      .nestedScroll(nestedScrollConnection)
+                ) {
+                  Column(
+                    modifier =
+                      Modifier.fillMaxSize()
+                        .verticalScroll(listScrollState)
+                        .padding(top = 4.dp, bottom = 78.dp)
+                        .testTag("free_canvas_save_list"),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                  ) {
+                    for (index in 0 until slotCount) {
+                      val slot = uiState.saveSlots.getOrNull(index)
+                      val isEmptySlot = slot == null
+                      val defaultName =
+                        stringResource(R.string.free_canvas_slot_default_name, index + 1)
+                      val slotTitle = if (isEmptySlot) defaultName else slot.name
+                      val slotInteraction = remember(index) { MutableInteractionSource() }
+                      val slotTactile = rememberTactileMotion(slotInteraction, pressedScale = 0.97f)
+                      val slotShape = RoundedCornerShape(22.dp)
+
+                      Surface(
+                        shape = slotShape,
+                        color =
+                          if (isEmptySlot) {
+                            MaterialTheme.colorScheme.surfaceContainerLow.copy(
+                              alpha = if (blurEnabled) 0.78f else 1f
+                            )
+                          } else {
+                            MaterialTheme.colorScheme.surfaceContainer.copy(
+                              alpha = if (blurEnabled) 0.86f else 1f
+                            )
+                          },
+                        border =
+                          BorderStroke(
+                            width = 1.dp,
+                            color =
+                              if (isEmptySlot) MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
+                              else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                          ),
+                        modifier = Modifier.fillMaxWidth().tactileScale(slotTactile),
+                      ) {
+                        Row(
+                          modifier =
+                            Modifier.fillMaxWidth()
+                              .clip(slotShape)
+                              .combinedClickable(
+                                interactionSource = slotInteraction,
+                                indication = LocalIndication.current,
+                                role = Role.Button,
+                                onClick = {
+                                  slotTactile.triggerClickBounce()
+                                  if (isEmptySlot) {
+                                    onSaveToSlot(index, null)
+                                  } else if (!uiState.hasAnyDrawing) {
+                                    onLoadSlot(index)
+                                  } else {
+                                    lastOverwriteSlotIndex = index
+                                    pendingOverwriteSlotIndex = index
+                                  }
+                                },
+                                onLongClick =
+                                  if (isEmptySlot) {
+                                    null
+                                  } else {
+                                    {
+                                      haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                      slotTactile.triggerClickBounce(performHaptic = false)
+                                      lastActionMenuSlotIndex = index
+                                      actionMenuSlotIndex = index
+                                    }
+                                  },
+                              )
+                              .padding(12.dp)
+                              .testTag("free_canvas_save_slot_$index"),
+                          verticalAlignment = Alignment.CenterVertically,
+                          horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                          FreeCanvasSlotPreview(
+                            slot = slot,
+                            fallbackBackgroundColor = uiState.canvasBackgroundColor,
+                            fallbackDecoration = uiState.pageDecoration,
+                            isDarkTheme = uiState.isDarkTheme,
+                            preserveBackground = uiState.preserveCanvasBackground,
+                            isEmptySlot = isEmptySlot,
+                            textPaletteColors = uiState.textPaletteColors,
+                            modifier = Modifier.testTag("free_canvas_save_slot_preview_$index"),
+                          )
+
+                          Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                          ) {
+                            Text(
+                              text = slotTitle,
+                              style = MaterialTheme.typography.titleMedium,
+                              fontWeight = FontWeight.Bold,
+                              color = MaterialTheme.colorScheme.onSurface,
+                              maxLines = 1,
+                              overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                              text =
+                                if (isEmptySlot) {
+                                  stringResource(R.string.free_canvas_slot_empty_hint)
+                                } else {
+                                  val strokeCount = slot.strokes.size
+                                  val textCount = slot.textItems.count { it.text.isNotEmpty() }
+                                  val strokeLabel =
+                                    "$strokeCount ${if (strokeCount == 1) "stroke" else "strokes"}"
+                                  if (textCount > 0) {
+                                    "$strokeLabel, $textCount ${if (textCount == 1) "text" else "texts"}"
+                                  } else {
+                                    strokeLabel
+                                  }
+                                },
+                              style = MaterialTheme.typography.bodySmall,
+                              color =
+                                if (isEmptySlot) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                          }
+
+                          if (isEmptySlot) {
+                            Surface(
+                              shape = CircleShape,
+                              color = MaterialTheme.colorScheme.primaryContainer,
+                              contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                              modifier = Modifier.size(36.dp),
+                            ) {
+                              Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                  imageVector = Icons.Rounded.Add,
+                                  contentDescription = null,
+                                  modifier = Modifier.size(18.dp),
+                                )
+                              }
+                            }
+                          } else {
+                            val loadInteraction = remember(index) { MutableInteractionSource() }
+                            val loadTactile = rememberTactileMotion(loadInteraction, pressedScale = 0.90f)
+                            val loadCd = stringResource(R.string.cd_load_slot, slotTitle)
+                            Surface(
+                              onClick = {
+                                loadTactile.triggerClickBounce()
+                                onLoadSlot(index)
+                              },
+                              interactionSource = loadInteraction,
+                              shape = RoundedCornerShape(14.dp),
+                              color = MaterialTheme.colorScheme.secondaryContainer,
+                              contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                              border =
+                                BorderStroke(
+                                  1.dp,
+                                  MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                ),
+                              modifier =
+                                Modifier.defaultMinSize(minWidth = 54.dp, minHeight = 48.dp)
+                                  .tactileScale(loadTactile)
+                                  .semantics { contentDescription = loadCd }
+                                  .testTag("free_canvas_load_slot_$index"),
+                            ) {
+                              Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                              ) {
+                                Icon(
+                                  imageVector = Icons.Rounded.FileOpen,
+                                  contentDescription = null,
+                                  modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                  text = stringResource(R.string.free_canvas_load_label),
+                                  style = MaterialTheme.typography.labelSmall,
+                                  fontWeight = FontWeight.Bold,
+                                  maxLines = 1,
+                                )
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+
+                val importInteraction = remember { MutableInteractionSource() }
+                val importTactile = rememberTactileMotion(importInteraction, pressedScale = 0.94f)
+                Button(
+                  onClick = {
+                    importTactile.triggerClickBounce()
+                    onImportCanvasClick()
+                  },
+                  interactionSource = importInteraction,
+                  shape = CircleShape,
+                  elevation =
+                    ButtonDefaults.buttonElevation(
+                      defaultElevation = 6.dp,
+                      pressedElevation = 2.dp,
+                    ),
+                  contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                  modifier =
+                    Modifier.align(Alignment.BottomCenter)
+                      .padding(bottom = 4.dp)
+                      .heightIn(min = 48.dp)
+                      .tactileScale(importTactile)
+                      .testTag("free_canvas_import_canvas_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.UploadFile,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Spacer(modifier = Modifier.width(8.dp))
+                  SingleLineAutoSizeText(
+                    text = stringResource(R.string.free_canvas_import_canvas_button),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Overwrite Confirmation Dialog (blurs Save modal + workspace underneath)
+    val activeOverwriteIdx = pendingOverwriteSlotIndex ?: lastOverwriteSlotIndex
+    val activeOverwriteSlot = uiState.saveSlots.getOrNull(activeOverwriteIdx)
+    val overwriteSlotName =
+      activeOverwriteSlot?.name
+        ?: stringResource(R.string.free_canvas_slot_default_name, activeOverwriteIdx + 1)
+
+    AnimatedVisibility(
+      visibleState = overwriteVisibleState,
+      enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+      exit = fadeOut(tween(130, easing = SaveModalAccelerateEasing)),
+    ) {
+      val backVal = overwriteBackProgress.value.coerceIn(0f, 1f)
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .background(Color.Black.copy(alpha = (0.35f * (1f - 0.72f * backVal)).coerceIn(0f, 0.35f)))
+            .clickable(
+              interactionSource = remember { MutableInteractionSource() },
+              indication = null,
+              onClick = { pendingOverwriteSlotIndex = null },
+            )
+      )
+    }
+
+    AnimatedVisibility(
+      visibleState = overwriteVisibleState,
+      enter =
+        slideInVertically(
+          initialOffsetY = { it },
+          animationSpec =
+            spring(
+              dampingRatio = Spring.DampingRatioNoBouncy,
+              stiffness = 410f,
+              visibilityThreshold = IntOffset.VisibilityThreshold,
+            ),
+        ),
+      exit =
+        slideOutVertically(
+          targetOffsetY = { it },
+          animationSpec = tween(180, easing = SaveModalAccelerateEasing),
+        ),
+      modifier = Modifier.fillMaxSize(),
+    ) {
+      FreeCanvasOverwriteConfirmDialog(
+        slotName = overwriteSlotName,
+        disableBlur = disableBlur,
+        backdrop = saveNestedBackdrop,
+        backProgress = overwriteBackProgress.value.coerceIn(0f, 1f),
+        onCancel = { pendingOverwriteSlotIndex = null },
+        onConfirm = {
+          pendingOverwriteSlotIndex = null
+          onSaveToSlot(activeOverwriteIdx, null)
+        },
+      )
+    }
+
+    // Rename Slot Dialog (blurs Save modal + workspace underneath)
+    val activeRenameIdx = renamingSlotIndex ?: lastRenamingSlotIndex
+    val activeRenameInitial =
+      uiState.saveSlots.getOrNull(activeRenameIdx)?.name
+        ?: stringResource(R.string.free_canvas_slot_default_name, activeRenameIdx + 1)
+
+    AnimatedVisibility(
+      visibleState = renameVisibleState,
+      enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+      exit = fadeOut(tween(130, easing = SaveModalAccelerateEasing)),
+    ) {
+      val backVal = renameBackProgress.value.coerceIn(0f, 1f)
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .background(Color.Black.copy(alpha = (0.35f * (1f - 0.72f * backVal)).coerceIn(0f, 0.35f)))
+            .clickable(
+              interactionSource = remember { MutableInteractionSource() },
+              indication = null,
+              onClick = { renamingSlotIndex = null },
+            )
+      )
+    }
+
+    AnimatedVisibility(
+      visibleState = renameVisibleState,
+      enter =
+        slideInVertically(
+          initialOffsetY = { it },
+          animationSpec =
+            spring(
+              dampingRatio = Spring.DampingRatioNoBouncy,
+              stiffness = 410f,
+              visibilityThreshold = IntOffset.VisibilityThreshold,
+            ),
+        ),
+      exit =
+        slideOutVertically(
+          targetOffsetY = { it },
+          animationSpec = tween(180, easing = SaveModalAccelerateEasing),
+        ),
+      modifier = Modifier.fillMaxSize(),
+    ) {
+      FreeCanvasRenameSlotDialog(
+        slotKey = activeRenameIdx,
+        initialName = activeRenameInitial,
+        disableBlur = disableBlur,
+        backdrop = saveNestedBackdrop,
+        backProgress = renameBackProgress.value.coerceIn(0f, 1f),
+        onDismiss = { renamingSlotIndex = null },
+        onSaveName = { edited ->
+          val cleaned = edited.trim()
+          val defaultName = "Slot ${activeRenameIdx + 1}"
+          val finalName = cleaned.ifEmpty { defaultName }
+          if (activeRenameIdx in uiState.saveSlots.indices) {
+            onRenameSlot(activeRenameIdx, finalName)
+          }
+          renamingSlotIndex = null
+        },
+      )
+    }
+    // Slot Actions Popup (Rename / Export / Delete) triggered by long-pressing a saved slot
+    val activeActionIdx = actionMenuSlotIndex ?: lastActionMenuSlotIndex
+    val activeActionSlot = uiState.saveSlots.getOrNull(activeActionIdx)
+    val activeActionName =
+      activeActionSlot?.name
+        ?: stringResource(R.string.free_canvas_slot_default_name, activeActionIdx + 1)
+
+    AnimatedVisibility(
+      visibleState = slotActionsVisibleState,
+      enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+      exit = fadeOut(tween(130, easing = SaveModalAccelerateEasing)),
+    ) {
+      val backVal = actionsBackProgress.value.coerceIn(0f, 1f)
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .background(Color.Black.copy(alpha = (0.35f * (1f - 0.72f * backVal)).coerceIn(0f, 0.35f)))
+            .clickable(
+              interactionSource = remember { MutableInteractionSource() },
+              indication = null,
+              onClick = { actionMenuSlotIndex = null },
+            )
+      )
+    }
+
+    AnimatedVisibility(
+      visibleState = slotActionsVisibleState,
+      enter =
+        slideInVertically(
+          initialOffsetY = { it },
+          animationSpec =
+            spring(
+              dampingRatio = Spring.DampingRatioNoBouncy,
+              stiffness = 410f,
+              visibilityThreshold = IntOffset.VisibilityThreshold,
+            ),
+        ),
+      exit =
+        slideOutVertically(
+          targetOffsetY = { it },
+          animationSpec = tween(180, easing = SaveModalAccelerateEasing),
+        ),
+      modifier = Modifier.fillMaxSize(),
+    ) {
+      FreeCanvasSlotActionsDialog(
+        slotIndex = activeActionIdx,
+        slot = activeActionSlot,
+        slotName = activeActionName,
+        uiState = uiState,
+        disableBlur = disableBlur,
+        backdrop = saveNestedBackdrop,
+        backProgress = actionsBackProgress.value.coerceIn(0f, 1f),
+        onDismiss = { actionMenuSlotIndex = null },
+        onRename = {
+          actionMenuSlotIndex = null
+          lastRenamingSlotIndex = activeActionIdx
+          renamingSlotIndex = activeActionIdx
+        },
+        onExport = {
+          actionMenuSlotIndex = null
+          lastExportFormatSlotIndex = activeActionIdx
+          exportFormatSlotIndex = activeActionIdx
+        },
+        onRequestDelete = {
+          actionMenuSlotIndex = null
+          lastDeleteSlotIndex = activeActionIdx
+          pendingDeleteSlotIndex = activeActionIdx
+        },
+      )
+    }
+
+    // Export Format Dialog (Export as image / Export as file)
+    val activeExportFormatIdx = exportFormatSlotIndex ?: lastExportFormatSlotIndex
+    val activeExportFormatSlot = uiState.saveSlots.getOrNull(activeExportFormatIdx)
+    val activeExportFormatName =
+      activeExportFormatSlot?.name
+        ?: stringResource(R.string.free_canvas_slot_default_name, activeExportFormatIdx + 1)
+
+    AnimatedVisibility(
+      visibleState = exportFormatVisibleState,
+      enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+      exit = fadeOut(tween(130, easing = SaveModalAccelerateEasing)),
+    ) {
+      val backVal = exportFormatBackProgress.value.coerceIn(0f, 1f)
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .background(Color.Black.copy(alpha = (0.35f * (1f - 0.72f * backVal)).coerceIn(0f, 0.35f)))
+            .clickable(
+              interactionSource = remember { MutableInteractionSource() },
+              indication = null,
+              onClick = { exportFormatSlotIndex = null },
+            )
+      )
+    }
+
+    AnimatedVisibility(
+      visibleState = exportFormatVisibleState,
+      enter =
+        slideInVertically(
+          initialOffsetY = { it },
+          animationSpec =
+            spring(
+              dampingRatio = Spring.DampingRatioNoBouncy,
+              stiffness = 410f,
+              visibilityThreshold = IntOffset.VisibilityThreshold,
+            ),
+        ),
+      exit =
+        slideOutVertically(
+          targetOffsetY = { it },
+          animationSpec = tween(180, easing = SaveModalAccelerateEasing),
+        ),
+      modifier = Modifier.fillMaxSize(),
+    ) {
+      FreeCanvasExportFormatDialog(
+        slotName = activeExportFormatName,
+        disableBlur = disableBlur,
+        backdrop = saveNestedBackdrop,
+        backProgress = exportFormatBackProgress.value.coerceIn(0f, 1f),
+        onDismiss = { exportFormatSlotIndex = null },
+        onExportAsImage = {
+          exportFormatSlotIndex = null
+          onExportSlotAsImage(activeExportFormatIdx)
+        },
+        onExportAsFile = {
+          exportFormatSlotIndex = null
+          onExportSlotAsFile(activeExportFormatIdx)
+        },
+      )
+    }
+
+    // Delete Confirmation Dialog (blurs Save modal + workspace underneath)
+    val activeDeleteIdx = pendingDeleteSlotIndex ?: lastDeleteSlotIndex
+    val activeDeleteSlot = uiState.saveSlots.getOrNull(activeDeleteIdx)
+    val activeDeleteName =
+      activeDeleteSlot?.name
+        ?: stringResource(R.string.free_canvas_slot_default_name, activeDeleteIdx + 1)
+
+    AnimatedVisibility(
+      visibleState = deleteConfirmVisibleState,
+      enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+      exit = fadeOut(tween(130, easing = SaveModalAccelerateEasing)),
+    ) {
+      val backVal = deleteBackProgress.value.coerceIn(0f, 1f)
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .background(Color.Black.copy(alpha = (0.35f * (1f - 0.72f * backVal)).coerceIn(0f, 0.35f)))
+            .clickable(
+              interactionSource = remember { MutableInteractionSource() },
+              indication = null,
+              onClick = { pendingDeleteSlotIndex = null },
+            )
+      )
+    }
+
+    AnimatedVisibility(
+      visibleState = deleteConfirmVisibleState,
+      enter =
+        slideInVertically(
+          initialOffsetY = { it },
+          animationSpec =
+            spring(
+              dampingRatio = Spring.DampingRatioNoBouncy,
+              stiffness = 410f,
+              visibilityThreshold = IntOffset.VisibilityThreshold,
+            ),
+        ),
+      exit =
+        slideOutVertically(
+          targetOffsetY = { it },
+          animationSpec = tween(180, easing = SaveModalAccelerateEasing),
+        ),
+      modifier = Modifier.fillMaxSize(),
+    ) {
+      FreeCanvasDeleteConfirmDialog(
+        slotName = activeDeleteName,
+        disableBlur = disableBlur,
+        backdrop = saveNestedBackdrop,
+        backProgress = deleteBackProgress.value.coerceIn(0f, 1f),
+        onCancel = { pendingDeleteSlotIndex = null },
+        onConfirmDelete = {
+          pendingDeleteSlotIndex = null
+          onDeleteSlot(activeDeleteIdx)
+        },
+      )
+    }
+  }
+}
+
+@Composable
+private fun FreeCanvasOverwriteConfirmDialog(
+  slotName: String,
+  disableBlur: Boolean,
+  backdrop: BackdropCaptureState?,
+  backProgress: Float,
+  onCancel: () -> Unit,
+  onConfirm: () -> Unit,
+) {
+  val blurEnabled = !disableBlur && backdrop != null
+  val dialogShape = RoundedCornerShape(28.dp)
+  val dialogTint =
+    MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+      alpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 1f
+    )
+  val swipeState = rememberSwipeDownDismissState(resetKey = slotName, onDismiss = onCancel)
+
+  LaunchedEffect(blurEnabled, swipeState.isDragging, swipeState.offsetPx) {
+    if (blurEnabled && (swipeState.isDragging || swipeState.offsetPx > 0.5f)) {
+      while (true) {
+        withFrameNanos { backdrop.invalidateConsumers() }
+      }
+    }
+  }
+
+  Box(
+    modifier = Modifier.fillMaxSize().padding(24.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Surface(
+      shape = dialogShape,
+      color = Color.Transparent,
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+      tonalElevation = if (blurEnabled) 0.dp else 8.dp,
+      shadowElevation = if (blurEnabled) 0.dp else 12.dp,
+      modifier =
+        Modifier.widthIn(max = 360.dp)
+          .fillMaxWidth()
+          .graphicsLayer {
+            val dy = swipeState.offsetPx
+            val totalY = (if (backProgress > 0f) backProgress * size.height * 0.45f else 0f) + dy
+            if (totalY > 0.01f) translationY = totalY
+            if (dy > 0.01f) {
+              val fadeT = (dy / (swipeState.dismissThresholdPx * 2.5f)).coerceIn(0f, 1f)
+              alpha = (1f - 0.16f * fadeT).coerceIn(0.6f, 1f)
+            }
+          }
+          .pointerInput(Unit) { detectTapGestures {} }
+          .testTag("free_canvas_overwrite_dialog"),
+    ) {
+      Column(
+        modifier =
+          Modifier.liveBackdropBlur(
+            backdrop = backdrop,
+            enabled = blurEnabled,
+            shape = dialogShape,
+          )
+            .background(dialogTint)
+            .swipeDownDismissHandle(swipeState)
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        PopupDragHandleBar(verticalPadding = 0.dp)
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.size(38.dp),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Icon(
+                imageVector = Icons.Rounded.Save,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+              )
+            }
+          }
+          Text(
+            text = stringResource(R.string.free_canvas_overwrite_title, slotName),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+        }
+
+        Text(
+          text = stringResource(R.string.free_canvas_overwrite_subtitle),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          val noInteraction = remember { MutableInteractionSource() }
+          val noTactile = rememberTactileMotion(noInteraction, pressedScale = 0.94f)
+          OutlinedButton(
+            onClick = {
+              noTactile.triggerClickBounce()
+              onCancel()
+            },
+            interactionSource = noInteraction,
+            shape = CircleShape,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            colors =
+              ButtonDefaults.outlinedButtonColors(
+                containerColor = Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+              ),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            modifier =
+              Modifier.weight(1f)
+                .heightIn(min = 48.dp)
+                .tactileScale(noTactile)
+                .testTag("free_canvas_overwrite_no_button"),
+          ) {
+            SingleLineAutoSizeText(
+              text = stringResource(R.string.action_no),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+              textAlign = TextAlign.Center,
+              modifier = Modifier.fillMaxWidth(),
+            )
+          }
+
+          val yesInteraction = remember { MutableInteractionSource() }
+          val yesTactile = rememberTactileMotion(yesInteraction, pressedScale = 0.94f)
+          Button(
+            onClick = {
+              yesTactile.triggerClickBounce()
+              onConfirm()
+            },
+            interactionSource = yesInteraction,
+            shape = CircleShape,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            modifier =
+              Modifier.weight(1f)
+                .heightIn(min = 48.dp)
+                .tactileScale(yesTactile)
+                .testTag("free_canvas_overwrite_yes_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Check,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            SingleLineAutoSizeText(
+              text = stringResource(R.string.action_yes),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              textAlign = TextAlign.Center,
+              modifier = Modifier.weight(1f, fill = false),
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun FreeCanvasRenameSlotDialog(
+  slotKey: Int,
+  initialName: String,
+  disableBlur: Boolean,
+  backdrop: BackdropCaptureState?,
+  backProgress: Float,
+  onDismiss: () -> Unit,
+  onSaveName: (String) -> Unit,
+) {
+  val blurEnabled = !disableBlur && backdrop != null
+  val dialogShape = RoundedCornerShape(28.dp)
+  val dialogTint =
+    MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+      alpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 1f
+    )
+  var nameText by remember(slotKey, initialName) { mutableStateOf(initialName) }
+  val swipeState = rememberSwipeDownDismissState(resetKey = slotKey, onDismiss = onDismiss)
+
+  LaunchedEffect(blurEnabled, swipeState.isDragging, swipeState.offsetPx) {
+    if (blurEnabled && (swipeState.isDragging || swipeState.offsetPx > 0.5f)) {
+      while (true) {
+        withFrameNanos { backdrop.invalidateConsumers() }
+      }
+    }
+  }
+
+  Box(
+    modifier = Modifier.fillMaxSize().padding(24.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Surface(
+      shape = dialogShape,
+      color = Color.Transparent,
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+      tonalElevation = if (blurEnabled) 0.dp else 8.dp,
+      shadowElevation = if (blurEnabled) 0.dp else 12.dp,
+      modifier =
+        Modifier.widthIn(max = 360.dp)
+          .fillMaxWidth()
+          .graphicsLayer {
+            val dy = swipeState.offsetPx
+            val totalY = (if (backProgress > 0f) backProgress * size.height * 0.45f else 0f) + dy
+            if (totalY > 0.01f) translationY = totalY
+            if (dy > 0.01f) {
+              val fadeT = (dy / (swipeState.dismissThresholdPx * 2.5f)).coerceIn(0f, 1f)
+              alpha = (1f - 0.16f * fadeT).coerceIn(0.6f, 1f)
+            }
+          }
+          .pointerInput(Unit) { detectTapGestures {} }
+          .testTag("free_canvas_rename_dialog"),
+    ) {
+      Column(
+        modifier =
+          Modifier.liveBackdropBlur(
+            backdrop = backdrop,
+            enabled = blurEnabled,
+            shape = dialogShape,
+          )
+            .background(dialogTint)
+            .swipeDownDismissHandle(swipeState)
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+      ) {
+        PopupDragHandleBar(verticalPadding = 0.dp)
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.size(38.dp),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Icon(
+                imageVector = Icons.Rounded.Edit,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+              )
+            }
+          }
+          Text(
+            text = stringResource(R.string.free_canvas_rename_slot_title),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+        }
+
+        OutlinedTextField(
+          value = nameText,
+          onValueChange = { nameText = it },
+          label = { Text(stringResource(R.string.free_canvas_rename_slot_label)) },
+          singleLine = true,
+          shape = RoundedCornerShape(16.dp),
+          modifier = Modifier.fillMaxWidth().testTag("free_canvas_rename_input"),
+        )
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          val cancelInteraction = remember { MutableInteractionSource() }
+          val cancelTactile = rememberTactileMotion(cancelInteraction, pressedScale = 0.94f)
+          TextButton(
+            onClick = {
+              cancelTactile.triggerClickBounce()
+              onDismiss()
+            },
+            interactionSource = cancelInteraction,
+            modifier =
+              Modifier.weight(1f)
+                .heightIn(min = 48.dp)
+                .tactileScale(cancelTactile)
+                .testTag("free_canvas_rename_cancel_button"),
+          ) {
+            SingleLineAutoSizeText(text = stringResource(R.string.action_cancel))
+          }
+
+          val saveInteraction = remember { MutableInteractionSource() }
+          val saveTactile = rememberTactileMotion(saveInteraction, pressedScale = 0.94f)
+          Button(
+            onClick = {
+              saveTactile.triggerClickBounce()
+              onSaveName(nameText)
+            },
+            interactionSource = saveInteraction,
+            shape = CircleShape,
+            modifier =
+              Modifier.weight(1f)
+                .heightIn(min = 48.dp)
+                .tactileScale(saveTactile)
+                .testTag("free_canvas_rename_save_button"),
+          ) {
+            SingleLineAutoSizeText(
+              text = stringResource(R.string.action_save),
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
+      }
+    }
+  }
+}

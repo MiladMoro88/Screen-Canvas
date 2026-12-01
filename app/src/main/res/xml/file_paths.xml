@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <external-path
+        name="external_downloads"
+        path="Download/ScreenCanvas/" />
+    <external-files-path
+        name="external_app_downloads"
+        path="Download/ScreenCanvas/" />
+    <cache-path
+        name="cache_exports"
+        path="exports/" />
+</paths>
