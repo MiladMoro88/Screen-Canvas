@@ -188,31 +188,67 @@ internal fun computeWaterWorldTransform(
 internal fun WaterCanvasHost(
   visible: Boolean,
   disableBlur: Boolean = false,
+  animateHostVisibility: Boolean = true,
+  externalTopBarActive: Boolean = false,
+  introAllowed: Boolean = true,
   repository: WaterCanvasRepository,
   onRequestClose: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val hostVisibleState = remember { MutableTransitionState(visible) }
-  hostVisibleState.targetState = visible
-  val isHostActive = hostVisibleState.currentState || hostVisibleState.targetState
-
   val systemDark = isSystemInDarkTheme()
   LaunchedEffect(systemDark, repository) {
     repository.updateSystemDarkTheme(systemDark)
   }
 
-  AnimatedVisibility(
-    visibleState = hostVisibleState,
-    enter = fadeIn(tween(durationMillis = 180, easing = LinearOutSlowInEasing)),
-    exit =
-      slideOutVertically(
-        targetOffsetY = { (it * 0.22f).roundToInt() },
-        animationSpec = tween(durationMillis = 220, easing = WaterAccelerateEasing),
-      ) + fadeOut(tween(durationMillis = 180, easing = FastOutSlowInEasing)),
-    modifier = modifier.fillMaxSize(),
-  ) {
-    if (!isHostActive) return@AnimatedVisibility
+  if (animateHostVisibility) {
+    val hostVisibleState = remember { MutableTransitionState(visible) }
+    hostVisibleState.targetState = visible
+    val isHostActive = hostVisibleState.currentState || hostVisibleState.targetState
 
+    AnimatedVisibility(
+      visibleState = hostVisibleState,
+      enter = fadeIn(tween(durationMillis = 180, easing = LinearOutSlowInEasing)),
+      exit =
+        slideOutVertically(
+          targetOffsetY = { (it * 0.22f).roundToInt() },
+          animationSpec = tween(durationMillis = 220, easing = WaterAccelerateEasing),
+        ) + fadeOut(tween(durationMillis = 180, easing = FastOutSlowInEasing)),
+      modifier = modifier.fillMaxSize(),
+    ) {
+      if (!isHostActive) return@AnimatedVisibility
+      WaterCanvasHostBody(
+        visible = visible,
+        disableBlur = disableBlur,
+        externalTopBarActive = externalTopBarActive,
+        introAllowed = introAllowed,
+        repository = repository,
+        onRequestClose = onRequestClose,
+        modifier = Modifier.fillMaxSize(),
+      )
+    }
+  } else if (visible) {
+    WaterCanvasHostBody(
+      visible = visible,
+      disableBlur = disableBlur,
+      externalTopBarActive = externalTopBarActive,
+      introAllowed = introAllowed,
+      repository = repository,
+      onRequestClose = onRequestClose,
+      modifier = modifier.fillMaxSize(),
+    )
+  }
+}
+
+@Composable
+private fun WaterCanvasHostBody(
+  visible: Boolean,
+  disableBlur: Boolean,
+  externalTopBarActive: Boolean,
+  introAllowed: Boolean,
+  repository: WaterCanvasRepository,
+  onRequestClose: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
     val uiState by repository.state.collectAsStateWithLifecycle()
     val view = LocalView.current
     val density = LocalDensity.current
@@ -273,7 +309,7 @@ internal fun WaterCanvasHost(
       }
     }
 
-    BackHandler(enabled = visible) {
+    BackHandler(enabled = visible && introAllowed) {
       when {
         colorPickerTargetIsOpen(editingPaletteTarget) -> editingPaletteTarget = null
         showSettingsModal -> showSettingsModal = false
@@ -313,10 +349,18 @@ internal fun WaterCanvasHost(
 
     Box(
       modifier =
-        Modifier.fillMaxSize()
+        modifier.fillMaxSize()
           .onSizeChanged { viewportSize = Size(it.width.toFloat(), it.height.toFloat()) }
           .testTag("water_canvas_root"),
     ) {
+      if (introAllowed) {
+        Box(
+          modifier =
+            Modifier.fillMaxSize().pointerInput(Unit) {
+              awaitEachGesture { awaitFirstDown(requireUnconsumed = false).consume() }
+            },
+        )
+      }
       Box(
         modifier =
           Modifier.fillMaxSize()
@@ -336,6 +380,7 @@ internal fun WaterCanvasHost(
           val canDraw =
             uiState.phase == WaterGamePhase.DRAWING &&
               uiState.introSeen &&
+              introAllowed &&
               !showSettingsModal &&
               editingPaletteTarget == null
 
@@ -401,12 +446,13 @@ internal fun WaterCanvasHost(
           }
         }
 
-        // Top Bar (Close left, Level + Score centered, Settings right)
+        // Top Bar (Hidden without tags while external pinned morphing top bar is active)
         WaterCanvasTopBar(
           levelNumber = uiState.levelNumber,
           score = uiState.score,
           disableBlur = disableBlur,
           backdrop = canvasBackdrop,
+          hiddenForExternalBar = externalTopBarActive,
           onCloseClick = onRequestClose,
           onSettingsClick = { showSettingsModal = true },
           onHeightMeasured = { h -> if (h > 0) topBarHeightPx = h },
@@ -432,13 +478,31 @@ internal fun WaterCanvasHost(
           modifier = Modifier.align(Alignment.BottomCenter),
         )
 
-        // First-trigger Tutorial Intro Popup
-        if (!uiState.introSeen) {
-          WaterCanvasIntroDialog(
-            disableBlur = disableBlur,
-            backdrop = canvasBackdrop,
-            onDismiss = { repository.markIntroSeen() },
-          )
+        // First-trigger Tutorial Intro Popup (enters smoothly once menu slide finishes)
+        val introVisibleState = remember { MutableTransitionState(!uiState.introSeen && introAllowed) }
+        introVisibleState.targetState = !uiState.introSeen && introAllowed
+        if (introVisibleState.currentState || introVisibleState.targetState) {
+          AnimatedVisibility(
+            visibleState = introVisibleState,
+            enter =
+              fadeIn(tween(durationMillis = 190, easing = LinearOutSlowInEasing)) +
+                scaleIn(
+                  initialScale = 0.94f,
+                  animationSpec = tween(durationMillis = 200, easing = WaterDecelerateEasing),
+                ),
+            exit =
+              fadeOut(tween(durationMillis = 130, easing = FastOutSlowInEasing)) +
+                scaleOut(
+                  targetScale = 0.96f,
+                  animationSpec = tween(durationMillis = 130, easing = FastOutSlowInEasing),
+                ),
+          ) {
+            WaterCanvasIntroDialog(
+              disableBlur = disableBlur,
+              backdrop = canvasBackdrop,
+              onDismiss = { repository.markIntroSeen() },
+            )
+          }
         }
 
         // Level Result Dialog (Win / Loss)
@@ -515,7 +579,6 @@ internal fun WaterCanvasHost(
         )
       }
     }
-  }
 }
 
 private fun colorPickerTargetIsOpen(target: PaletteEditTarget?): Boolean = target != null
@@ -683,6 +746,7 @@ private fun WaterCanvasTopBar(
   score: Int,
   disableBlur: Boolean,
   backdrop: BackdropCaptureState?,
+  hiddenForExternalBar: Boolean = false,
   onCloseClick: () -> Unit,
   onSettingsClick: () -> Unit,
   onHeightMeasured: (Int) -> Unit,
@@ -707,13 +771,16 @@ private fun WaterCanvasTopBar(
   Surface(
     shape = barShape,
     color = Color.Transparent,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-    tonalElevation = if (blurEnabled) 0.dp else 6.dp,
-    shadowElevation = if (blurEnabled) 0.dp else 6.dp,
+    border =
+      if (hiddenForExternalBar) null
+      else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+    tonalElevation = if (blurEnabled || hiddenForExternalBar) 0.dp else 6.dp,
+    shadowElevation = if (blurEnabled || hiddenForExternalBar) 0.dp else 6.dp,
     modifier =
       modifier.fillMaxWidth()
         .onSizeChanged { onHeightMeasured(it.height) }
-        .testTag("water_canvas_top_bar"),
+        .graphicsLayer { alpha = if (hiddenForExternalBar) 0f else 1f }
+        .let { if (hiddenForExternalBar) it else it.testTag("water_canvas_top_bar") },
   ) {
     Box(
       modifier =
@@ -922,7 +989,7 @@ private fun WaterCanvasBottomControls(
       }
     }
 
-    // Floating Pill: Proceed pill button + 2 circular Undo & Redo buttons
+    // Floating Pill: Undo - Redo - Reset - Proceed (Proceed emphasized in primary)
     Surface(
       shape = CircleShape,
       color = Color.Transparent,
@@ -931,6 +998,13 @@ private fun WaterCanvasBottomControls(
       shadowElevation = if (blurEnabled) 0.dp else 10.dp,
       modifier = Modifier.testTag("water_canvas_floating_pill"),
     ) {
+      val secondaryToolColors =
+        IconButtonDefaults.filledTonalIconButtonColors(
+          containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+          contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+          disabledContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
+          disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f),
+        )
       Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -939,81 +1013,6 @@ private fun WaterCanvasBottomControls(
             .background(pillTint)
             .padding(horizontal = 8.dp, vertical = 6.dp),
       ) {
-        val proceedInteraction = remember { MutableInteractionSource() }
-        val proceedTactile = rememberTactileMotion(proceedInteraction, pressedScale = 0.94f)
-        var proceedIconPulse by remember { mutableIntStateOf(0) }
-        Button(
-          onClick = {
-            proceedIconPulse++
-            proceedTactile.triggerClickBounce()
-            onProceed()
-          },
-          enabled = uiState.canProceed,
-          interactionSource = proceedInteraction,
-          shape = CircleShape,
-          colors =
-            ButtonDefaults.buttonColors(
-              containerColor = MaterialTheme.colorScheme.primary,
-              contentColor = MaterialTheme.colorScheme.onPrimary,
-              disabledContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
-              disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
-            ),
-          contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-          modifier =
-            Modifier.heightIn(min = 48.dp)
-              .tactileScale(proceedTactile)
-              .testTag("water_canvas_proceed_button"),
-        ) {
-          AnimatedForwardSlideIcon(
-            pulseKey = proceedIconPulse,
-            imageVector = Icons.Rounded.PlayArrow,
-            iconSize = 20.dp,
-          )
-          Spacer(modifier = Modifier.width(5.dp))
-          SingleLineAutoSizeText(
-            text = stringResource(R.string.water_canvas_proceed),
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-          )
-        }
-
-        val resetInteraction = remember { MutableInteractionSource() }
-        val resetTactile = rememberTactileMotion(resetInteraction, pressedScale = 0.90f)
-        val resetAnimScope = rememberCoroutineScope()
-        val resetSpinRot = remember { Animatable(0f) }
-        val resetDesc = stringResource(R.string.cd_water_canvas_reset)
-        FilledTonalIconButton(
-          onClick = {
-            resetTactile.triggerClickBounce()
-            resetAnimScope.launch {
-              resetSpinRot.snapTo(0f)
-              resetSpinRot.animateTo(-360f, tween(220, easing = FastOutSlowInEasing))
-            }
-            onReset()
-          },
-          enabled = uiState.canReset,
-          interactionSource = resetInteraction,
-          colors =
-            IconButtonDefaults.filledTonalIconButtonColors(
-              containerColor = MaterialTheme.colorScheme.secondaryContainer,
-              contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-              disabledContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-              disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.32f),
-            ),
-          modifier =
-            Modifier.size(48.dp)
-              .tactileScale(resetTactile)
-              .semantics { contentDescription = resetDesc }
-              .testTag("water_canvas_reset_button"),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.RestartAlt,
-            contentDescription = null,
-            modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = resetSpinRot.value },
-          )
-        }
-
         val undoInteraction = remember { MutableInteractionSource() }
         val undoTactile = rememberTactileMotion(undoInteraction, pressedScale = 0.90f)
         val undoDesc = stringResource(R.string.action_undo)
@@ -1024,13 +1023,7 @@ private fun WaterCanvasBottomControls(
           },
           enabled = uiState.canUndo,
           interactionSource = undoInteraction,
-          colors =
-            IconButtonDefaults.filledTonalIconButtonColors(
-              containerColor = MaterialTheme.colorScheme.secondaryContainer,
-              contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-              disabledContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-              disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.32f),
-            ),
+          colors = secondaryToolColors,
           modifier =
             Modifier.size(48.dp)
               .tactileScale(undoTactile)
@@ -1054,13 +1047,7 @@ private fun WaterCanvasBottomControls(
           },
           enabled = uiState.canRedo,
           interactionSource = redoInteraction,
-          colors =
-            IconButtonDefaults.filledTonalIconButtonColors(
-              containerColor = MaterialTheme.colorScheme.secondaryContainer,
-              contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-              disabledContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-              disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.32f),
-            ),
+          colors = secondaryToolColors,
           modifier =
             Modifier.size(48.dp)
               .tactileScale(redoTactile)
@@ -1071,6 +1058,81 @@ private fun WaterCanvasBottomControls(
             imageVector = Icons.AutoMirrored.Rounded.Redo,
             contentDescription = null,
             modifier = Modifier.size(20.dp),
+          )
+        }
+
+        val resetInteraction = remember { MutableInteractionSource() }
+        val resetTactile = rememberTactileMotion(resetInteraction, pressedScale = 0.90f)
+        val resetAnimScope = rememberCoroutineScope()
+        val resetSpinRot = remember { Animatable(0f) }
+        val resetDesc = stringResource(R.string.cd_water_canvas_reset)
+        FilledTonalIconButton(
+          onClick = {
+            resetTactile.triggerClickBounce()
+            resetAnimScope.launch {
+              resetSpinRot.snapTo(0f)
+              resetSpinRot.animateTo(-360f, tween(220, easing = FastOutSlowInEasing))
+            }
+            onReset()
+          },
+          enabled = uiState.canReset,
+          interactionSource = resetInteraction,
+          colors = secondaryToolColors,
+          modifier =
+            Modifier.size(48.dp)
+              .tactileScale(resetTactile)
+              .semantics { contentDescription = resetDesc }
+              .testTag("water_canvas_reset_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.RestartAlt,
+            contentDescription = null,
+            modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = resetSpinRot.value },
+          )
+        }
+
+        val proceedInteraction = remember { MutableInteractionSource() }
+        val proceedTactile = rememberTactileMotion(proceedInteraction, pressedScale = 0.94f)
+        var proceedIconPulse by remember { mutableIntStateOf(0) }
+        Button(
+          onClick = {
+            proceedIconPulse++
+            proceedTactile.triggerClickBounce()
+            onProceed()
+          },
+          enabled = uiState.canProceed,
+          interactionSource = proceedInteraction,
+          shape = CircleShape,
+          colors =
+            ButtonDefaults.buttonColors(
+              containerColor = MaterialTheme.colorScheme.primary,
+              contentColor = MaterialTheme.colorScheme.onPrimary,
+              disabledContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+              disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.36f),
+            ),
+          elevation =
+            ButtonDefaults.buttonElevation(
+              defaultElevation = 4.dp,
+              pressedElevation = 8.dp,
+              disabledElevation = 0.dp,
+            ),
+          contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+          modifier =
+            Modifier.heightIn(min = 48.dp)
+              .tactileScale(proceedTactile)
+              .testTag("water_canvas_proceed_button"),
+        ) {
+          AnimatedForwardSlideIcon(
+            pulseKey = proceedIconPulse,
+            imageVector = Icons.Rounded.PlayArrow,
+            iconSize = 20.dp,
+          )
+          Spacer(modifier = Modifier.width(5.dp))
+          SingleLineAutoSizeText(
+            text = stringResource(R.string.water_canvas_proceed),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
           )
         }
       }

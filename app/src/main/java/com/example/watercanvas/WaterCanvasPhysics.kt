@@ -12,10 +12,10 @@ object WaterCanvasPhysics {
   private const val GRAVITY = 1040f
   private const val SUBSTEPS = 5
   private const val GLASS_MASS = 4.2f
-  private const val GLASS_RESTITUTION = 0.20f
-  private const val GLASS_FRICTION = 0.36f
+  private const val GLASS_RESTITUTION = 0.22f
+  private const val GLASS_FRICTION = 0.12f
   private const val PARTICLE_RESTITUTION = 0.16f
-  private const val PARTICLE_FRICTION = 0.04f
+  private const val PARTICLE_FRICTION = 0.008f
   private const val PARTICLE_INTERACT_DIST = WATER_PARTICLE_RADIUS * 2.15f
   private const val MAX_SIMULATION_TIME_SEC = 14.0f
 
@@ -253,8 +253,8 @@ object WaterCanvasPhysics {
               pvx[j] -= nx * imp
               pvy[j] -= ny * imp
             }
-            // Subtle fluid viscosity blend so streams flow smoothly together
-            val visc = 0.03f
+            // Light fluid viscosity blend keeps streams cohesive without sluggish drag
+            val visc = 0.022f
             pvx[i] += rvx * visc
             pvy[i] += rvy * visc
             pvx[j] -= rvx * visc
@@ -300,12 +300,12 @@ object WaterCanvasPhysics {
               val jn = -(1f + 0.14f) * vn
               pvx[i] += nx * jn
               pvy[i] += ny * jn
-              // Slight low-friction tangential damping
+              // Slippery cup wall tangential damping so fluid pours freely
               val tx = -ny
               val ty = nx
               val vt = relVx * tx + relVy * ty
-              pvx[i] -= tx * vt * 0.03f
-              pvy[i] -= ty * vt * 0.03f
+              pvx[i] -= tx * vt * 0.008f
+              pvy[i] -= ty * vt * 0.008f
             }
           }
         }
@@ -361,6 +361,7 @@ object WaterCanvasPhysics {
     var inBoxCount = 0
     var lostCount = 0
     var maxInBoxSpeedSq = 0f
+    var sumInBoxSpeedSq = 0f
     var maxSpeedSq = 0f
 
     for (i in 0 until count) {
@@ -373,6 +374,7 @@ object WaterCanvasPhysics {
         if (spdSq > maxSpeedSq) maxSpeedSq = spdSq
         if (state.level.targetBox.containsParticleCenter(wp.x, wp.y)) {
           inBoxCount++
+          sumInBoxSpeedSq += spdSq
           if (spdSq > maxInBoxSpeedSq) maxInBoxSpeedSq = spdSq
         }
       }
@@ -385,9 +387,13 @@ object WaterCanvasPhysics {
     val isGlassCalm = glassOffWorld || glassSpeedSq < 4500f
     val winThreshold = state.difficulty.winThreshold
     val capturedFraction = if (count == 0) 0f else inBoxCount.toFloat() / count.toFloat()
-    val relevantParticleSpeedSq =
-      if (capturedFraction >= winThreshold) maxInBoxSpeedSq else maxSpeedSq
-    val isCalmNow = relevantParticleSpeedSq < 4200f && isGlassCalm
+    val avgInBoxSpeedSq = if (inBoxCount > 0) sumInBoxSpeedSq / inBoxCount.toFloat() else Float.MAX_VALUE
+    val isCalmNow =
+      if (capturedFraction >= winThreshold) {
+        avgInBoxSpeedSq < 4800f && maxInBoxSpeedSq < 20000f && isGlassCalm
+      } else {
+        maxSpeedSq < 5600f && isGlassCalm
+      }
 
     val nextSettledFrames = if (isCalmNow) state.settledSimFrames + 1 else 0
     val requiredParticlesToWin = ceil(count * winThreshold).toInt()
@@ -397,8 +403,8 @@ object WaterCanvasPhysics {
 
     val nextPhase =
       when {
-        // Win once >= difficulty threshold captured and fluid inside box has settled (or enough time passed)
-        capturedFraction >= winThreshold && (nextSettledFrames >= 16 || elapsed >= 7.5f) ->
+        // Win once >= difficulty threshold captured and fluid inside box has calmed (or held past 4.5s)
+        capturedFraction >= winThreshold && (nextSettledFrames >= 16 || elapsed >= 4.5f) ->
           WaterGamePhase.WON
         // Loss if impossible to ever reach difficulty threshold for ~0.4s
         nextImpossibleFrames >= 25 ->

@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -113,7 +114,7 @@ class WaterCanvasRobolectricTest {
         phase = WaterGamePhase.SIMULATING,
       )
 
-    repeat(240) {
+    repeat(300) {
       if (simState.phase != WaterGamePhase.SIMULATING) return@repeat
       val step = WaterCanvasPhysics.stepSimulation(simState, 1f / 60f)
       simState =
@@ -208,6 +209,15 @@ class WaterCanvasRobolectricTest {
     composeTestRule.onNodeWithTag("water_canvas_close_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("water_canvas_settings_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("water_canvas_ink_bar").assertIsDisplayed()
+
+    // Verify floating pill order left-to-right: Undo -> Redo -> Reset -> Proceed
+    val undoBounds = composeTestRule.onNodeWithTag("water_canvas_undo_button").getUnclippedBoundsInRoot()
+    val redoBounds = composeTestRule.onNodeWithTag("water_canvas_redo_button").getUnclippedBoundsInRoot()
+    val resetBounds = composeTestRule.onNodeWithTag("water_canvas_reset_button").getUnclippedBoundsInRoot()
+    val proceedBounds = composeTestRule.onNodeWithTag("water_canvas_proceed_button").getUnclippedBoundsInRoot()
+    assertTrue("Undo must sit left of Redo", undoBounds.right <= redoBounds.left)
+    assertTrue("Redo must sit left of Reset", redoBounds.right <= resetBounds.left)
+    assertTrue("Reset must sit left of Proceed", resetBounds.right <= proceedBounds.left)
 
     // Proceed & Reset start disabled when no lines drawn
     composeTestRule.onNodeWithTag("water_canvas_proceed_button").assertIsNotEnabled()

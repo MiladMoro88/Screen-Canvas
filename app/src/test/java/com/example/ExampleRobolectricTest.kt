@@ -103,7 +103,7 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertEquals("Screen Canvas", appName)
-    assertEquals("2.0.0-pre1", BuildConfig.VERSION_NAME)
+    assertEquals("2.0.0-pre2", BuildConfig.VERSION_NAME)
     assertEquals("com.aistudio.screencanvas.kmpqzx", context.packageName)
   }
 
@@ -4886,7 +4886,7 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     assertTrue(waterRepo.state.value.introSeen)
     composeTestRule.onNodeWithTag("water_canvas_close_button").performClick()
-    composeTestRule.mainClock.advanceTimeBy(500)
+    composeTestRule.mainClock.advanceTimeBy(650)
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("water_canvas_root").assertDoesNotExist()
 
@@ -5154,6 +5154,83 @@ class ExampleRobolectricTest {
       )
     assertEquals(1, afterErase.size)
     assertEquals(DrawingTool.BRUSH, afterErase.single().tool)
+  }
+
+  @Test
+  @Config(qualifiers = "w412dp-h915dp")
+  fun `pre2 overscroll triggers over settings groups without shifting top bar and reverse-closes smoothly`() {
+    val drawingRepo = DrawingRepository.createForTesting()
+    val waterRepo = com.example.watercanvas.WaterCanvasRepository.createForTesting()
+    drawingRepo.unlockEasterEgg()
+    waterRepo.markIntroSeen()
+
+    composeTestRule.setContent {
+      val uiState by drawingRepo.state.collectAsStateWithLifecycle()
+      val waterState by waterRepo.state.collectAsStateWithLifecycle()
+      ScreenCanvasTheme {
+        ScreenCanvasScreen(
+          uiState = uiState,
+          hasOverlayPermission = true,
+          onRequestOverlayPermission = {},
+          onToggleOverlay = {},
+          onSelectDirection = {},
+          onToggleHorizontalLtr = {},
+          onSelectSize = {},
+          onSelectTransparency = {},
+          onBrushSizeChange = {},
+          onHighlightSizeChange = {},
+          onHighlightOpacityChange = {},
+          onUpdatePaletteColor = { _, _ -> },
+          onResetPaletteColor = {},
+          onUpdateHighlightPaletteColor = { _, _ -> },
+          onResetHighlightPaletteColor = {},
+          onUnlockEasterEgg = drawingRepo::unlockEasterEgg,
+          onToggleEasterEgg = drawingRepo::setEasterEggEnabled,
+          onForgetEasterEgg = drawingRepo::forgetEasterEgg,
+          waterCanvasUiState = waterState,
+          waterCanvasRepository = waterRepo,
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    // Scroll to bottom so scrolled_top_bar is visible and pinned at top
+    composeTestRule.onNodeWithTag("app_version_text").performScrollTo()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("scrolled_top_bar").assertIsDisplayed()
+    val initialTopBarTop =
+      composeTestRule.onNodeWithTag("scrolled_top_bar").getUnclippedBoundsInRoot().top
+
+    // Drag upward starting directly over settings_group_tools_header (without releasing yet)
+    // and assert scrolled_top_bar remains completely unshifted while the overscroll bay opens.
+    composeTestRule.onNodeWithTag("settings_group_tools_header").performTouchInput {
+      down(center)
+      moveBy(Offset(0f, -150.dp.toPx()))
+    }
+    composeTestRule.waitForIdle()
+    val topBarDuringOverscrollTop =
+      composeTestRule.onNodeWithTag("scrolled_top_bar").getUnclippedBoundsInRoot().top
+    assertEquals(
+      "Overscroll pull must NOT translate the sticky top bar",
+      initialTopBarTop.value,
+      topBarDuringOverscrollTop.value,
+      0.5f,
+    )
+    composeTestRule.onNodeWithTag("easter_egg_overscroll_bay").assertIsDisplayed()
+
+    // Release finger -> menu slides up revealing WaterCanvas and top bar settles into WaterCanvasTopBar
+    composeTestRule.onNodeWithTag("settings_group_tools_header").performTouchInput { up() }
+    composeTestRule.mainClock.advanceTimeBy(700L)
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("water_canvas_root").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_canvas_top_bar").assertIsDisplayed()
+
+    // Close via upward-arrow button -> runs reverse close animation back to menu with pinned top bar
+    composeTestRule.onNodeWithTag("water_canvas_close_button").performClick()
+    composeTestRule.mainClock.advanceTimeBy(700L)
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("water_canvas_root").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("scrolled_top_bar").assertIsDisplayed()
   }
 }
 

@@ -45,6 +45,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -65,6 +66,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
@@ -98,8 +100,10 @@ import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -166,6 +170,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp as lerpDp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.R
@@ -234,6 +240,7 @@ import kotlin.math.exp
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 internal fun scrolledTopBarBackgroundAlpha(disableBlur: Boolean): Float =
@@ -305,14 +312,19 @@ fun ScreenCanvasScreen(
     if (waterCanvasRepository != null) waterCanvasUiState else collectedWaterCanvasState
   var freeCanvasVisible by rememberSaveable { mutableStateOf(false) }
   var waterCanvasVisible by rememberSaveable { mutableStateOf(false) }
+  var waterCanvasLaunching by remember { mutableStateOf(false) }
+  var waterCanvasClosing by remember { mutableStateOf(false) }
+  var morphToWaterCanvas by remember { mutableStateOf(false) }
   var freeCanvasOpenDirectToken by rememberSaveable { mutableIntStateOf(0) }
   var handledShortcutTrigger by rememberSaveable { mutableIntStateOf(0) }
   var freeCanvasButtonBounds by remember { mutableStateOf<Rect?>(null) }
 
+  val showWaterCanvasLayer = waterCanvasVisible || waterCanvasLaunching || waterCanvasClosing
+  val waterCanvasInteractive = waterCanvasVisible && !waterCanvasLaunching && !waterCanvasClosing
+
   // Easter egg states & bottom overscroll morph transition states
   val context = LocalContext.current
   val view = LocalView.current
-  val coroutineScope = rememberCoroutineScope()
 
   val easterEggActive = uiState.easterEggDiscovered && uiState.easterEggEnabled
   var versionTapCount by remember(uiState.easterEggDiscovered) { mutableIntStateOf(0) }
@@ -359,7 +371,9 @@ fun ScreenCanvasScreen(
         (colorPickerVisibleState.currentState != colorPickerVisibleState.targetState) ||
         (resetConfirmVisibleState.currentState != resetConfirmVisibleState.targetState) ||
         (forgetConfirmVisibleState.currentState != forgetConfirmVisibleState.targetState) ||
-        (stickyTopBarVisibleState.currentState != stickyTopBarVisibleState.targetState))
+        (stickyTopBarVisibleState.currentState != stickyTopBarVisibleState.targetState) ||
+        waterCanvasLaunching ||
+        waterCanvasClosing)
 
   val captureScreenForOverlayChrome =
     !uiState.disableBlur &&
@@ -367,7 +381,9 @@ fun ScreenCanvasScreen(
         colorPickerActive ||
         resetConfirmActive ||
         forgetConfirmActive ||
-        stickyTopBarActive)
+        stickyTopBarActive ||
+        waterCanvasLaunching ||
+        waterCanvasClosing)
   var backdropRequested by remember(uiState.disableBlur) { mutableStateOf(false) }
   if (captureScreenForOverlayChrome && !backdropRequested) {
     backdropRequested = true
@@ -407,11 +423,12 @@ fun ScreenCanvasScreen(
   var pullOffsetRawPx by remember { mutableFloatStateOf(0f) }
   var isUserDraggingPull by remember { mutableStateOf(false) }
   var isEggReady by remember { mutableStateOf(false) }
-  var waterCanvasLaunching by remember { mutableStateOf(false) }
-  var morphToWaterCanvas by remember { mutableStateOf(false) }
   var releaseReturnSeq by remember { mutableIntStateOf(0) }
   val releaseReturnAnim = remember { Animatable(0f) }
   val menuSlideUpProgress = remember { Animatable(0f) }
+  val topBarWaterBlend = remember { Animatable(0f) }
+  val launchBarFadeAlpha = remember { Animatable(1f) }
+  val closeBarFadeAlpha = remember { Animatable(1f) }
   var rootHeightPx by remember { mutableIntStateOf(0) }
 
   val currentPullRaw = pullOffsetRawPx.coerceAtLeast(0f)
@@ -451,7 +468,7 @@ fun ScreenCanvasScreen(
   val handlePullRelease: () -> Unit = {
     val activePull = pullOffsetRawPx
     val wasReady = isEggReady || activePull >= triggerThresholdPx
-    if (wasReady && easterEggActive && !waterCanvasLaunching && !waterCanvasVisible) {
+    if (wasReady && easterEggActive && !waterCanvasLaunching && !waterCanvasClosing && !waterCanvasVisible) {
       isUserDraggingPull = false
       onStopActiveOverlay()
       waterCanvasLaunching = true
@@ -464,16 +481,38 @@ fun ScreenCanvasScreen(
 
   val latestEasterEggActive by rememberUpdatedState(easterEggActive)
   val latestWaterLaunching by rememberUpdatedState(waterCanvasLaunching)
+  val latestWaterClosing by rememberUpdatedState(waterCanvasClosing)
   val latestWaterVisible by rememberUpdatedState(waterCanvasVisible)
   val latestHandlePullRelease by rememberUpdatedState(handlePullRelease)
+  val latestShowStickyTopBar by rememberUpdatedState(showStickyTopBar)
 
   LaunchedEffect(waterCanvasLaunching) {
     if (waterCanvasLaunching) {
       morphToWaterCanvas = true
+      topBarWaterBlend.snapTo(0f)
+      val barFadeJob = launch {
+        if (latestShowStickyTopBar) {
+          launchBarFadeAlpha.snapTo(1f)
+        } else {
+          launchBarFadeAlpha.snapTo(0f)
+          launchBarFadeAlpha.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 220, easing = LinearOutSlowInEasing),
+          )
+        }
+      }
+      val barMorphJob = launch {
+        topBarWaterBlend.animateTo(
+          targetValue = 1f,
+          animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        )
+      }
       menuSlideUpProgress.animateTo(
         targetValue = 1f,
-        animationSpec = tween(durationMillis = 175, easing = StickyBarDecelerateEasing),
+        animationSpec = tween(durationMillis = 380, easing = StickyBarDecelerateEasing),
       )
+      barFadeJob.join()
+      barMorphJob.join()
       waterCanvasVisible = true
       pullOffsetRawPx = 0f
       releaseReturnAnim.snapTo(0f)
@@ -482,15 +521,36 @@ fun ScreenCanvasScreen(
     }
   }
 
-  LaunchedEffect(waterCanvasVisible) {
-    if (!waterCanvasVisible && !waterCanvasLaunching) {
-      morphToWaterCanvas = false
-      if (menuSlideUpProgress.value > 0.001f) {
-        menuSlideUpProgress.animateTo(
+  LaunchedEffect(waterCanvasClosing) {
+    if (waterCanvasClosing) {
+      topBarWaterBlend.snapTo(1f)
+      closeBarFadeAlpha.snapTo(1f)
+      menuSlideUpProgress.snapTo(1f)
+      val barMorphJob = launch {
+        topBarWaterBlend.animateTo(
           targetValue = 0f,
-          animationSpec = tween(durationMillis = 200, easing = StickyBarDecelerateEasing),
+          animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
         )
       }
+      val barFadeJob = launch {
+        delay(140L)
+        if (!latestShowStickyTopBar) {
+          closeBarFadeAlpha.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+          )
+        }
+      }
+      menuSlideUpProgress.animateTo(
+        targetValue = 0f,
+        animationSpec = tween(durationMillis = 380, easing = StickyBarDecelerateEasing),
+      )
+      barMorphJob.join()
+      barFadeJob.join()
+      morphToWaterCanvas = false
+      waterCanvasVisible = false
+      waterCanvasClosing = false
+      closeBarFadeAlpha.snapTo(1f)
     }
   }
 
@@ -498,7 +558,14 @@ fun ScreenCanvasScreen(
     remember(triggerThresholdPx, maxRawPullPx) {
       object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-          if (!latestEasterEggActive || latestWaterLaunching || latestWaterVisible) return Offset.Zero
+          if (
+            !latestEasterEggActive ||
+              latestWaterLaunching ||
+              latestWaterClosing ||
+              latestWaterVisible
+          ) {
+            return Offset.Zero
+          }
           if (source == NestedScrollSource.UserInput && pullOffsetRawPx > 0f && available.y > 0f) {
             val consumedY = minOf(available.y, pullOffsetRawPx)
             pullOffsetRawPx = (pullOffsetRawPx - consumedY).coerceAtLeast(0f)
@@ -516,7 +583,14 @@ fun ScreenCanvasScreen(
           available: Offset,
           source: NestedScrollSource,
         ): Offset {
-          if (!latestEasterEggActive || latestWaterLaunching || latestWaterVisible) return Offset.Zero
+          if (
+            !latestEasterEggActive ||
+              latestWaterLaunching ||
+              latestWaterClosing ||
+              latestWaterVisible
+          ) {
+            return Offset.Zero
+          }
           if (source == NestedScrollSource.UserInput && available.y < 0f) {
             pullOffsetRawPx = (pullOffsetRawPx - available.y).coerceIn(0f, maxRawPullPx)
             isUserDraggingPull = true
@@ -572,186 +646,265 @@ fun ScreenCanvasScreen(
           }
         }
       val safeRootHeightPx = rootHeightPx.takeIf { it > 0 }?.toFloat() ?: 1800f
-      val slideUpOffsetPx = menuSlideUpProgress.value * safeRootHeightPx
-      val menuTranslationY = -visualBayHeightPx - slideUpOffsetPx
+      val slideUpProgress = menuSlideUpProgress.value.coerceIn(0f, 1f)
+      val remainingPullOffsetPx = visualBayHeightPx * (1f - slideUpProgress)
+      val menuTranslationY = -remainingPullOffsetPx - (slideUpProgress * safeRootHeightPx)
+      val stageScrollOffsetProvider =
+        remember(mainScrollState) {
+          { mainScrollState.value - menuTranslationY.roundToInt() }
+        }
+      val bayDismissAlpha =
+        if (waterCanvasLaunching || slideUpProgress > 0.001f) {
+          (1f - slideUpProgress * 2.8f).coerceIn(0f, 1f)
+        } else {
+          1f
+        }
       val showOverscrollBay =
-        (visualBayHeightPx > 0.5f && easterEggActive) ||
-          waterCanvasLaunching ||
-          menuSlideUpProgress.value > 0.001f
-      val bayHeightPx = (visualBayHeightPx + slideUpOffsetPx).coerceAtLeast(0f)
+        !waterCanvasClosing &&
+          !waterCanvasVisible &&
+          ((visualBayHeightPx > 0.5f && easterEggActive) ||
+            (waterCanvasLaunching && bayDismissAlpha > 0.01f))
+      val bayHeightPx = visualBayHeightPx.coerceAtLeast(0f)
 
-      if (showOverscrollBay && bayHeightPx > 0.5f) {
-        EasterEggOverscrollBay(
-          pullPx = currentPullRaw,
-          thresholdPx = triggerThresholdPx,
-          eggReady = isEggReady || waterCanvasLaunching || menuSlideUpProgress.value > 0.01f,
-          slideUpProgress = menuSlideUpProgress.value,
-          bayHeightDp = with(density) { bayHeightPx.toDp() },
-          modifier = Modifier.align(Alignment.BottomCenter),
-        )
-      }
-
+      // Captured stage containing WaterCanvas reveal layer, temporary egg bay, and sliding main menu
       Box(
         modifier =
           Modifier.fillMaxSize()
-            .graphicsLayer { translationY = menuTranslationY }
-            .pointerInput(Unit) {
-              awaitPointerEventScope {
-                while (true) {
-                  val event = awaitPointerEvent(PointerEventPass.Final)
-                  if (
-                    latestEasterEggActive &&
-                      !event.changes.any { it.pressed } &&
-                      (pullOffsetRawPx > 0f || isUserDraggingPull)
-                  ) {
-                    latestHandlePullRelease()
+            .captureBackdrop(
+              state = screenBackdrop,
+              active = captureScreenForOverlayChrome,
+              scrollOffsetProvider = stageScrollOffsetProvider,
+            ),
+      ) {
+        if (showWaterCanvasLayer) {
+          WaterCanvasHost(
+            visible = true,
+            disableBlur = uiState.disableBlur,
+            animateHostVisibility = false,
+            externalTopBarActive = !waterCanvasInteractive,
+            introAllowed = waterCanvasInteractive,
+            repository = effectiveWaterCanvasRepo,
+            onRequestClose = {
+              if (!waterCanvasClosing && !waterCanvasLaunching) {
+                waterCanvasClosing = true
+              }
+            },
+            modifier =
+              Modifier.fillMaxSize()
+                .zIndex(if (waterCanvasInteractive) 2f else 0f),
+          )
+        }
+
+        if (showOverscrollBay && bayHeightPx > 0.5f) {
+          EasterEggOverscrollBay(
+            pullPx = currentPullRaw,
+            thresholdPx = triggerThresholdPx,
+            eggReady = isEggReady || waterCanvasLaunching,
+            slideUpProgress = slideUpProgress,
+            bayHeightDp = with(density) { bayHeightPx.toDp() },
+            modifier =
+              Modifier.align(Alignment.BottomCenter)
+                .zIndex(0.5f)
+                .graphicsLayer { alpha = bayDismissAlpha },
+          )
+        }
+
+        // Stationary scroll viewport keeps nestedScroll pointer coordinates 1:1 over every card & group;
+        // only the inner sheet Column translates upward during overscroll/launch/close.
+        // Keeping BoxWithConstraints mounted preserves SettingsGroupBox rememberSaveable expand state.
+        CompositionLocalProvider(LocalBringIntoViewSpec provides stickyTopBringIntoViewSpec) {
+          BoxWithConstraints(
+            modifier =
+              Modifier.fillMaxSize()
+                .zIndex(if (waterCanvasInteractive) 0f else 1f)
+                .graphicsLayer { alpha = if (waterCanvasInteractive) 0f else 1f }
+                .pointerInput(Unit) {
+                  awaitPointerEventScope {
+                    while (true) {
+                      val event = awaitPointerEvent(PointerEventPass.Final)
+                      if (
+                        latestEasterEggActive &&
+                          !event.changes.any { it.pressed } &&
+                          (pullOffsetRawPx > 0f || isUserDraggingPull)
+                      ) {
+                        latestHandlePullRelease()
+                      }
+                    }
                   }
                 }
+                .nestedScroll(easterEggNestedScroll)
+                .verticalScroll(mainScrollState, enabled = !showWaterCanvasLayer),
+          ) {
+            Column(
+              modifier =
+                Modifier.fillMaxWidth()
+                  .heightIn(min = maxHeight)
+                  .graphicsLayer { translationY = menuTranslationY }
+                  .background(screenGradientBrush)
+                  .statusBarsPadding()
+                  .navigationBarsPadding()
+                  .padding(horizontal = 10.dp, vertical = 18.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+              Column(
+                modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+              ) {
+                StudioHeaderCard(
+                  isOverlayActive = uiState.isOverlayActive,
+                  hasOverlayPermission = hasOverlayPermission,
+                  morphToWaterCanvas = morphToWaterCanvas,
+                  onToggleOverlay = onToggleOverlay,
+                  onRequestOverlayPermission = onRequestOverlayPermission,
+                  onOpenFreeCanvas = {
+                    onStopActiveOverlay()
+                    freeCanvasVisible = true
+                  },
+                  onFreeCanvasBoundsChanged = { freeCanvasButtonBounds = it },
+                  modifier = Modifier.onSizeChanged { headerHeightPx = it.height },
+                )
+
+                OverlayPermissionCard(
+                  visible = !hasOverlayPermission,
+                  onRequestOverlayPermission = onRequestOverlayPermission,
+                )
+
+                SettingsContainerCard(
+                  uiState = uiState,
+                  onToggleDisableBlur = onToggleDisableBlur,
+                  onToggleEasterEgg = onToggleEasterEgg,
+                  onSelectDirection = onSelectDirection,
+                  onToggleHorizontalLtr = onToggleHorizontalLtr,
+                  onSelectSize = onSelectSize,
+                  onSelectTransparency = onSelectTransparency,
+                  onBrushSizeChange = onBrushSizeChange,
+                  onHighlightSizeChange = onHighlightSizeChange,
+                  onHighlightOpacityChange = onHighlightOpacityChange,
+                  onClickBrushPaletteSlot = onClickBrushPaletteSlot,
+                  onClickHighlightPaletteSlot = onClickHighlightPaletteSlot,
+                  onEraserSizeChange = onEraserSizeChange,
+                  onToggleStrokeEraser = onToggleStrokeEraser,
+                  onOpenGestureConfigurator = onOpenGestureConfigurator,
+                  onToggleShapeAutoCorrection = onToggleShapeAutoCorrection,
+                  onClickResetSettings = { showResetConfirm = true },
+                )
+
+                OverlayGestureGuideCard(gestureBindings = uiState.gestureBindings)
+
+                VersionLabelPillButton(
+                  versionName = BuildConfig.VERSION_NAME,
+                  easterEggDiscovered = uiState.easterEggDiscovered,
+                  canForgetEasterEgg = uiState.easterEggDiscovered,
+                  onClickUnlock = {
+                    if (!uiState.easterEggDiscovered) {
+                      val now = SystemClock.elapsedRealtime()
+                      val nextCount =
+                        if (
+                          lastVersionTapElapsedMs > 0L &&
+                            now - lastVersionTapElapsedMs > 3_500L
+                        ) {
+                          1
+                        } else {
+                          versionTapCount + 1
+                        }
+                      lastVersionTapElapsedMs = now
+                      versionTapCount = nextCount
+                      when {
+                        nextCount in 4..6 -> {
+                          val stepsAway = 7 - nextCount
+                          val message =
+                            if (stepsAway == 1) {
+                              context.getString(R.string.easter_egg_steps_away_singular)
+                            } else {
+                              context.getString(R.string.easter_egg_steps_away_plural, stepsAway)
+                            }
+                          activeEasterEggToast?.cancel()
+                          activeEasterEggToast =
+                            Toast.makeText(context, message, Toast.LENGTH_SHORT).also { it.show() }
+                        }
+                        nextCount >= 7 -> {
+                          versionTapCount = 0
+                          lastVersionTapElapsedMs = 0L
+                          activeEasterEggToast?.cancel()
+                          activeEasterEggToast =
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.easter_egg_unlocked_toast),
+                                Toast.LENGTH_SHORT,
+                              )
+                              .also { it.show() }
+                          onUnlockEasterEgg()
+                        }
+                      }
+                    }
+                  },
+                  onLongPressForget = {
+                    view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    showForgetEasterEggConfirm = true
+                  },
+                )
               }
             }
-      ) {
-      CompositionLocalProvider(LocalBringIntoViewSpec provides stickyTopBringIntoViewSpec) {
-        Column(
-          modifier =
-            Modifier.fillMaxSize()
-              .captureBackdrop(
-                state = screenBackdrop,
-                active = captureScreenForOverlayChrome,
-                scrollOffsetProvider = scrollOffsetProvider,
-              )
-              .background(screenGradientBrush)
-              .nestedScroll(easterEggNestedScroll)
-              .verticalScroll(mainScrollState)
-              .statusBarsPadding()
-              .navigationBarsPadding()
-              .padding(horizontal = 10.dp, vertical = 18.dp),
-          horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(18.dp),
-        ) {
-          Column(
-            modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-          ) {
-            StudioHeaderCard(
-              isOverlayActive = uiState.isOverlayActive,
-              hasOverlayPermission = hasOverlayPermission,
-              morphToWaterCanvas = morphToWaterCanvas,
-              onToggleOverlay = onToggleOverlay,
-              onRequestOverlayPermission = onRequestOverlayPermission,
-              onOpenFreeCanvas = {
-                onStopActiveOverlay()
-                freeCanvasVisible = true
-              },
-              onFreeCanvasBoundsChanged = { freeCanvasButtonBounds = it },
-              modifier = Modifier.onSizeChanged { headerHeightPx = it.height },
-            )
-
-          OverlayPermissionCard(
-            visible = !hasOverlayPermission,
-            onRequestOverlayPermission = onRequestOverlayPermission,
-          )
-
-          SettingsContainerCard(
-            uiState = uiState,
-            onToggleDisableBlur = onToggleDisableBlur,
-            onToggleEasterEgg = onToggleEasterEgg,
-            onSelectDirection = onSelectDirection,
-            onToggleHorizontalLtr = onToggleHorizontalLtr,
-            onSelectSize = onSelectSize,
-            onSelectTransparency = onSelectTransparency,
-            onBrushSizeChange = onBrushSizeChange,
-            onHighlightSizeChange = onHighlightSizeChange,
-            onHighlightOpacityChange = onHighlightOpacityChange,
-            onClickBrushPaletteSlot = onClickBrushPaletteSlot,
-            onClickHighlightPaletteSlot = onClickHighlightPaletteSlot,
-            onEraserSizeChange = onEraserSizeChange,
-            onToggleStrokeEraser = onToggleStrokeEraser,
-            onOpenGestureConfigurator = onOpenGestureConfigurator,
-            onToggleShapeAutoCorrection = onToggleShapeAutoCorrection,
-            onClickResetSettings = { showResetConfirm = true },
-          )
-
-          OverlayGestureGuideCard(gestureBindings = uiState.gestureBindings)
-
-          VersionLabelPillButton(
-            versionName = BuildConfig.VERSION_NAME,
-            easterEggDiscovered = uiState.easterEggDiscovered,
-            canForgetEasterEgg = uiState.easterEggDiscovered,
-            onClickUnlock = {
-              if (!uiState.easterEggDiscovered) {
-                val now = SystemClock.elapsedRealtime()
-                val nextCount =
-                  if (lastVersionTapElapsedMs > 0L && now - lastVersionTapElapsedMs > 3_500L) {
-                    1
-                  } else {
-                    versionTapCount + 1
-                  }
-                lastVersionTapElapsedMs = now
-                versionTapCount = nextCount
-                when {
-                  nextCount in 4..6 -> {
-                    val stepsAway = 7 - nextCount
-                    val message =
-                      if (stepsAway == 1) {
-                        context.getString(R.string.easter_egg_steps_away_singular)
-                      } else {
-                        context.getString(R.string.easter_egg_steps_away_plural, stepsAway)
-                      }
-                    activeEasterEggToast?.cancel()
-                    activeEasterEggToast =
-                      Toast.makeText(context, message, Toast.LENGTH_SHORT).also { it.show() }
-                  }
-                  nextCount >= 7 -> {
-                    versionTapCount = 0
-                    lastVersionTapElapsedMs = 0L
-                    activeEasterEggToast?.cancel()
-                    activeEasterEggToast =
-                      Toast.makeText(
-                          context,
-                          context.getString(R.string.easter_egg_unlocked_toast),
-                          Toast.LENGTH_SHORT,
-                        )
-                        .also { it.show() }
-                    onUnlockEasterEgg()
-                  }
-                }
-              }
-            },
-            onLongPressForget = {
-              view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-              showForgetEasterEggConfirm = true
-            },
-          )
           }
         }
       }
 
-      AnimatedVisibility(
-        visibleState = stickyTopBarVisibleState,
-        enter =
-          slideInVertically(
-            initialOffsetY = { -it },
-            animationSpec = tween(durationMillis = 260, easing = StickyBarDecelerateEasing),
-          ) + fadeIn(tween(durationMillis = 200, easing = LinearOutSlowInEasing)),
-        exit =
-          slideOutVertically(
-            targetOffsetY = { -it },
-            animationSpec = tween(durationMillis = 200, easing = StickyBarAccelerateEasing),
-          ) + fadeOut(tween(durationMillis = 150, easing = FastOutSlowInEasing)),
-        modifier = Modifier.align(Alignment.TopCenter),
-      ) {
-        ScrolledTopAppBar(
-          isOverlayActive = uiState.isOverlayActive,
-          hasOverlayPermission = hasOverlayPermission,
-          disableBlur = uiState.disableBlur,
-          morphToWaterCanvas = morphToWaterCanvas,
-          screenBackdrop = screenBackdrop,
-          scrollOffsetProvider = scrollOffsetProvider,
-          onToggleOverlay = onToggleOverlay,
-          onRequestOverlayPermission = onRequestOverlayPermission,
-        )
+      // Pinned top bar outside menuTranslationY so overscroll never shifts or wobbles it.
+      // During WaterCanvas launch/close it cross-fades cleanly in place with the WaterCanvas header.
+      if (!waterCanvasInteractive) {
+        if (waterCanvasLaunching || waterCanvasClosing) {
+          val transitionBarAlpha =
+            if (waterCanvasLaunching) launchBarFadeAlpha.value else closeBarFadeAlpha.value
+          Box(
+            modifier =
+              Modifier.align(Alignment.TopCenter)
+                .zIndex(3f)
+                .graphicsLayer { alpha = transitionBarAlpha },
+          ) {
+            ScrolledTopAppBar(
+              isOverlayActive = uiState.isOverlayActive,
+              hasOverlayPermission = hasOverlayPermission,
+              disableBlur = uiState.disableBlur,
+              waterBlend = topBarWaterBlend.value,
+              waterLevelNumber = activeWaterCanvasState.levelNumber,
+              waterScore = activeWaterCanvasState.score,
+              screenBackdrop = screenBackdrop,
+              scrollOffsetProvider = stageScrollOffsetProvider,
+              onToggleOverlay = onToggleOverlay,
+              onRequestOverlayPermission = onRequestOverlayPermission,
+            )
+          }
+        } else {
+          AnimatedVisibility(
+            visibleState = stickyTopBarVisibleState,
+            enter =
+              slideInVertically(
+                initialOffsetY = { -it },
+                animationSpec = tween(durationMillis = 260, easing = StickyBarDecelerateEasing),
+              ) + fadeIn(tween(durationMillis = 200, easing = LinearOutSlowInEasing)),
+            exit =
+              slideOutVertically(
+                targetOffsetY = { -it },
+                animationSpec = tween(durationMillis = 200, easing = StickyBarAccelerateEasing),
+              ) + fadeOut(tween(durationMillis = 150, easing = FastOutSlowInEasing)),
+            modifier = Modifier.align(Alignment.TopCenter).zIndex(3f),
+          ) {
+            ScrolledTopAppBar(
+              isOverlayActive = uiState.isOverlayActive,
+              hasOverlayPermission = hasOverlayPermission,
+              disableBlur = uiState.disableBlur,
+              waterBlend = 0f,
+              waterLevelNumber = activeWaterCanvasState.levelNumber,
+              waterScore = activeWaterCanvasState.score,
+              screenBackdrop = screenBackdrop,
+              scrollOffsetProvider = stageScrollOffsetProvider,
+              onToggleOverlay = onToggleOverlay,
+              onRequestOverlayPermission = onRequestOverlayPermission,
+            )
+          }
+        }
       }
-      } // End sliding main menu container
 
       if (colorPickerActive) {
         AnimatedColorPickerModal(
@@ -837,13 +990,6 @@ fun ScreenCanvasScreen(
         repository = effectiveFreeCanvasRepo,
         onRequestClose = { freeCanvasVisible = false },
       )
-
-      WaterCanvasHost(
-        visible = waterCanvasVisible,
-        disableBlur = uiState.disableBlur,
-        repository = effectiveWaterCanvasRepo,
-        onRequestClose = { waterCanvasVisible = false },
-      )
     }
   }
 }
@@ -853,13 +999,17 @@ private fun ScrolledTopAppBar(
   isOverlayActive: Boolean,
   hasOverlayPermission: Boolean,
   disableBlur: Boolean,
-  morphToWaterCanvas: Boolean = false,
+  waterBlend: Float = 0f,
+  waterLevelNumber: Int = 1,
+  waterScore: Int = 0,
   screenBackdrop: com.example.ui.components.BackdropCaptureState?,
   scrollOffsetProvider: () -> Int,
   onToggleOverlay: () -> Unit,
   onRequestOverlayPermission: () -> Unit,
 ) {
   val blurEnabled = !disableBlur
+  val clampedBlend = waterBlend.coerceIn(0f, 1f)
+  val screenAlpha = (1f - clampedBlend).coerceIn(0f, 1f)
   val barShape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
   val barTint =
     MaterialTheme.colorScheme.surfaceContainerHigh.copy(
@@ -883,6 +1033,8 @@ private fun ScrolledTopAppBar(
     )
   val buttonInteraction = remember { MutableInteractionSource() }
   val buttonTactile = rememberTactileMotion(buttonInteraction, pressedScale = 0.94f)
+  val horizPad = lerpDp(14.dp, 12.dp, clampedBlend)
+  val badgeSize = lerpDp(38.dp, 36.dp, clampedBlend)
 
   Surface(
     shape = barShape,
@@ -907,92 +1059,190 @@ private fun ScrolledTopAppBar(
           )
           .background(barTint)
           .statusBarsPadding()
-          .padding(horizontal = 14.dp, vertical = 10.dp),
+          .padding(horizontal = horizPad, vertical = 10.dp),
       contentAlignment = Alignment.Center,
     ) {
-      Row(
+      Box(
         modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
       ) {
+        // Left: Icon + Title pure cross-fade between Screen Canvas and WaterCanvas
         Row(
-          modifier = Modifier.weight(1f).padding(end = 10.dp),
+          modifier = Modifier.align(Alignment.CenterStart),
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          horizontalArrangement = Arrangement.spacedBy(lerpDp(10.dp, 8.dp, clampedBlend)),
         ) {
           Surface(
             shape = RoundedCornerShape(12.dp),
             color = MaterialTheme.colorScheme.primaryContainer,
-            modifier = Modifier.size(38.dp).testTag("scrolled_top_bar_icon"),
+            modifier = Modifier.size(badgeSize).testTag("scrolled_top_bar_icon"),
           ) {
-            AnimatedContent(
-              targetState = morphToWaterCanvas,
-              label = "scrolledBarEmblemMorph",
-            ) { isWater ->
-              if (isWater) {
-                Icon(
-                  imageVector = Icons.Rounded.WaterDrop,
-                  contentDescription = stringResource(R.string.water_canvas_title),
-                  tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                  modifier = Modifier.fillMaxSize().padding(7.dp),
-                )
-              } else {
+            Box(modifier = Modifier.fillMaxSize()) {
+              if (screenAlpha > 0.01f) {
                 Icon(
                   painter = painterResource(id = R.drawable.ic_launcher_monochrome),
                   contentDescription = null,
                   tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                  modifier = Modifier.fillMaxSize().padding(2.dp),
+                  modifier =
+                    Modifier.fillMaxSize()
+                      .padding(2.dp)
+                      .graphicsLayer { alpha = screenAlpha },
+                )
+              }
+              if (clampedBlend > 0.01f) {
+                Icon(
+                  imageVector = Icons.Rounded.WaterDrop,
+                  contentDescription = stringResource(R.string.water_canvas_title),
+                  tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                  modifier =
+                    Modifier.fillMaxSize()
+                      .padding(7.dp)
+                      .graphicsLayer { alpha = clampedBlend },
                 )
               }
             }
           }
-          AnimatedContent(
-            targetState = morphToWaterCanvas,
-            label = "scrolledBarTitleMorph",
-          ) { isWater ->
+          Box(contentAlignment = Alignment.CenterStart) {
+            if (screenAlpha > 0.01f) {
+              Text(
+                text = stringResource(R.string.app_name),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier =
+                  Modifier.graphicsLayer { alpha = screenAlpha }
+                    .let { if (clampedBlend < 0.5f) it.testTag("scrolled_top_bar_title") else it },
+              )
+            }
+            if (clampedBlend > 0.01f) {
+              Text(
+                text = stringResource(R.string.water_canvas_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.graphicsLayer { alpha = clampedBlend },
+              )
+            }
+          }
+        }
+
+        // Center: WaterCanvas Level & Score fade cleanly in/out
+        if (clampedBlend > 0.01f) {
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+            modifier =
+              Modifier.align(Alignment.Center)
+                .padding(horizontal = 4.dp)
+                .graphicsLayer { alpha = clampedBlend },
+          ) {
             Text(
-              text =
-                if (isWater) stringResource(R.string.water_canvas_title)
-                else stringResource(R.string.app_name),
-              style = MaterialTheme.typography.titleMedium,
+              text = stringResource(R.string.water_canvas_level_label, waterLevelNumber),
+              style = MaterialTheme.typography.titleSmall,
               fontWeight = FontWeight.Bold,
               color = MaterialTheme.colorScheme.onSurface,
               maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.testTag("scrolled_top_bar_title"),
+            )
+            Text(
+              text = stringResource(R.string.water_canvas_score_label, waterScore),
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.primary,
+              maxLines = 1,
             )
           }
         }
 
-        Button(
-          onClick = {
-            buttonTactile.triggerClickBounce()
-            if (hasOverlayPermission) onToggleOverlay() else onRequestOverlayPermission()
-          },
-          interactionSource = buttonInteraction,
-          shape = CircleShape,
-          colors =
-            ButtonDefaults.buttonColors(
-              containerColor = buttonColor,
-              contentColor = buttonContentColor,
-            ),
-          contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-          modifier =
-            Modifier.heightIn(min = 48.dp)
-              .tactileScale(buttonTactile)
-              .testTag("scrolled_top_bar_overlay_button"),
+        // Right: Show/Hide Overlay pill pure cross-fades with Settings + ArrowUpward Close buttons
+        Box(
+          contentAlignment = Alignment.CenterEnd,
+          modifier = Modifier.align(Alignment.CenterEnd),
         ) {
-          AnimatedPlayStopIcon(isOverlayActive = isOverlayActive, iconSize = 18.dp)
-          Spacer(modifier = Modifier.width(6.dp))
-          SingleLineAutoSizeText(
-            text =
-              if (isOverlayActive) stringResource(R.string.hide_overlay)
-              else stringResource(R.string.show_overlay),
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.weight(1f, fill = false),
-          )
+          if (screenAlpha > 0.01f) {
+            Button(
+              onClick = {
+                buttonTactile.triggerClickBounce()
+                if (hasOverlayPermission) onToggleOverlay() else onRequestOverlayPermission()
+              },
+              enabled = clampedBlend < 0.5f,
+              interactionSource = buttonInteraction,
+              shape = CircleShape,
+              colors =
+                ButtonDefaults.buttonColors(
+                  containerColor = buttonColor,
+                  contentColor = buttonContentColor,
+                  disabledContainerColor = buttonColor,
+                  disabledContentColor = buttonContentColor,
+                ),
+              contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+              modifier =
+                Modifier.heightIn(min = 48.dp)
+                  .tactileScale(buttonTactile)
+                  .graphicsLayer { alpha = (1f - clampedBlend * 1.45f).coerceIn(0f, 1f) }
+                  .let {
+                    if (clampedBlend < 0.5f) it.testTag("scrolled_top_bar_overlay_button") else it
+                  },
+            ) {
+              AnimatedPlayStopIcon(isOverlayActive = isOverlayActive, iconSize = 18.dp)
+              Spacer(modifier = Modifier.width(6.dp))
+              SingleLineAutoSizeText(
+                text =
+                  if (isOverlayActive) stringResource(R.string.hide_overlay)
+                  else stringResource(R.string.show_overlay),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f, fill = false),
+              )
+            }
+          }
+
+          if (clampedBlend > 0.01f) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              modifier =
+                Modifier.graphicsLayer {
+                  alpha = ((clampedBlend - 0.15f) / 0.85f).coerceIn(0f, 1f)
+                },
+            ) {
+              FilledTonalIconButton(
+                onClick = {},
+                enabled = false,
+                colors =
+                  IconButtonDefaults.filledTonalIconButtonColors(
+                    disabledContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    disabledContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                  ),
+                modifier = Modifier.size(48.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Settings,
+                  contentDescription = null,
+                  modifier = Modifier.size(20.dp),
+                )
+              }
+              FilledTonalIconButton(
+                onClick = {},
+                enabled = false,
+                colors =
+                  IconButtonDefaults.filledTonalIconButtonColors(
+                    disabledContainerColor = MaterialTheme.colorScheme.secondary,
+                    disabledContentColor = MaterialTheme.colorScheme.onSecondary,
+                  ),
+                modifier = Modifier.size(48.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.ArrowUpward,
+                  contentDescription = null,
+                  modifier = Modifier.size(20.dp),
+                )
+              }
+            }
+          }
         }
       }
     }
