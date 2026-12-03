@@ -3,6 +3,7 @@ package com.example.freecanvas
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -10,10 +11,13 @@ import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
@@ -62,6 +66,7 @@ import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Title
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.ButtonDefaults
@@ -79,6 +84,7 @@ import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameNanos
@@ -88,9 +94,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
@@ -99,8 +108,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -129,6 +140,7 @@ import com.example.ui.components.SettingsToggleCard
 import com.example.ui.components.ShapeAutoCorrectionSection
 import com.example.ui.components.SingleLineAutoSizeText
 import com.example.ui.components.StrokeEraserSection
+import com.example.ui.components.decorationStrokeStyle
 import com.example.ui.components.liveBackdropBlur
 import com.example.ui.components.rememberSliderHaptics
 import com.example.ui.components.rememberSliderTouchMotion
@@ -156,6 +168,7 @@ internal fun FreeCanvasSettingsModal(
   onSelectCanvasBackground: (Color) -> Unit,
   onOpenCustomBackgroundPicker: () -> Unit,
   onSelectPageDecoration: (FreeCanvasPageDecoration) -> Unit,
+  onSelectPageDecorationType: (FreeCanvasPageDecorationType) -> Unit = {},
   onSelectDirection: (OverlayDirection) -> Unit,
   onToggleHorizontalLtr: (Boolean) -> Unit,
   onSelectSize: (OverlaySize) -> Unit,
@@ -167,12 +180,11 @@ internal fun FreeCanvasSettingsModal(
   onClickHighlightPaletteSlot: (Int) -> Unit,
   onTextFontSizeChange: (Float) -> Unit = {},
   onClickTextPaletteSlot: (Int) -> Unit = {},
-  onSelectTextFont: (FreeCanvasFontOption) -> Unit = {},
+  onSelectTextFont: (FreeCanvasFontOption, String?) -> Unit = { _, _ -> },
+  onImportFontClick: () -> Unit = {},
   onEraserSizeChange: (Float) -> Unit,
   onToggleStrokeEraser: (Boolean) -> Unit,
-  onToggleRelativeBrushScaling: (Boolean) -> Unit,
-  onToggleRelativeHighlightScaling: (Boolean) -> Unit,
-  onToggleRelativeEraserScaling: (Boolean) -> Unit,
+  onToggleRelativeSizeScaling: (Boolean) -> Unit,
   onBrowseExportLocation: () -> Unit = {},
   onResetExportLocation: () -> Unit = {},
   onTogglePreserveCanvasBackground: (Boolean) -> Unit = {},
@@ -442,8 +454,10 @@ internal fun FreeCanvasSettingsModal(
                 SettingsDivider()
                 PageDecorationSection(
                   selectedDecoration = uiState.pageDecoration,
+                  selectedDecorationType = uiState.pageDecorationType,
                   canvasBackgroundColor = uiState.canvasBackgroundColor,
                   onSelectDecoration = onSelectPageDecoration,
+                  onSelectDecorationType = onSelectPageDecorationType,
                 )
               }
 
@@ -501,13 +515,6 @@ internal fun FreeCanvasSettingsModal(
                   paletteColors = uiState.paletteColors,
                   onClickSlot = onClickBrushPaletteSlot,
                 )
-                SettingsDivider()
-                RelativeSizeScalingSection(
-                  enabled = uiState.relativeBrushScaling,
-                  cardTag = "relative_brush_scaling_card",
-                  switchTag = "relative_brush_scaling_switch",
-                  onToggle = onToggleRelativeBrushScaling,
-                )
               }
 
               // Group 3: Highlighter Settings
@@ -540,13 +547,6 @@ internal fun FreeCanvasSettingsModal(
                   paletteColors = uiState.highlightPaletteColors,
                   onClickSlot = onClickHighlightPaletteSlot,
                 )
-                SettingsDivider()
-                RelativeSizeScalingSection(
-                  enabled = uiState.relativeHighlightScaling,
-                  cardTag = "relative_highlight_scaling_card",
-                  switchTag = "relative_highlight_scaling_switch",
-                  onToggle = onToggleRelativeHighlightScaling,
-                )
               }
 
               // Group 4: Text Settings (beneath Highlighter)
@@ -574,7 +574,10 @@ internal fun FreeCanvasSettingsModal(
                 SettingsDivider()
                 TextDefaultFontSection(
                   selectedFont = uiState.defaultTextFont,
+                  selectedCustomFontId = uiState.defaultCustomFontId,
+                  importedFonts = uiState.importedFonts,
                   onSelectFont = onSelectTextFont,
+                  onImportFontClick = onImportFontClick,
                 )
               }
 
@@ -599,13 +602,6 @@ internal fun FreeCanvasSettingsModal(
                 StrokeEraserSection(
                   enabled = uiState.strokeEraserEnabled,
                   onToggle = onToggleStrokeEraser,
-                )
-                SettingsDivider()
-                RelativeSizeScalingSection(
-                  enabled = uiState.relativeEraserScaling,
-                  cardTag = "relative_eraser_scaling_card",
-                  switchTag = "relative_eraser_scaling_switch",
-                  onToggle = onToggleRelativeEraserScaling,
                 )
               }
 
@@ -635,7 +631,7 @@ internal fun FreeCanvasSettingsModal(
                 )
               }
 
-              // Group 7: Tools Settings (Gestures with 3F/4F only + Shape Auto-Correction)
+              // Group 7: Tools Settings (Gestures with 3F/4F only + Shape Auto-Correction + Relative Size Scaling)
               SettingsGroupBox(
                 title = stringResource(R.string.settings_group_tools),
                 testTag = "free_canvas_settings_group_tools",
@@ -657,6 +653,13 @@ internal fun FreeCanvasSettingsModal(
                 ShapeAutoCorrectionSection(
                   enabled = uiState.shapeAutoCorrectionEnabled,
                   onToggle = onToggleShapeAutoCorrection,
+                )
+                SettingsDivider()
+                RelativeSizeScalingSection(
+                  enabled = uiState.relativeSizeScaling,
+                  cardTag = "relative_size_scaling_card",
+                  switchTag = "relative_size_scaling_switch",
+                  onToggle = onToggleRelativeSizeScaling,
                 )
               }
             }
@@ -857,8 +860,17 @@ private fun TextPaletteSection(
 @Composable
 private fun TextDefaultFontSection(
   selectedFont: FreeCanvasFontOption,
-  onSelectFont: (FreeCanvasFontOption) -> Unit,
+  selectedCustomFontId: String?,
+  importedFonts: List<ImportedFontFamily>,
+  onSelectFont: (FreeCanvasFontOption, String?) -> Unit,
+  onImportFontClick: () -> Unit,
 ) {
+  val animScope = rememberCoroutineScope()
+  val importIconScale = remember { Animatable(1f) }
+  val importIconLiftDp = remember { Animatable(0f) }
+  val importInteraction = remember { MutableInteractionSource() }
+  val importTactile = rememberTactileMotion(importInteraction, pressedScale = 0.95f)
+
   Column(
     verticalArrangement = Arrangement.spacedBy(10.dp),
     modifier = Modifier.fillMaxWidth().testTag("text_default_font_card"),
@@ -870,9 +882,75 @@ private fun TextDefaultFontSection(
 
     FreeCanvasFontDropdown(
       selectedFont = selectedFont,
+      selectedCustomFontId = selectedCustomFontId,
+      importedFonts = importedFonts,
       onSelectFont = onSelectFont,
       triggerTestTag = "text_default_font_dropdown",
     )
+
+    FilledTonalButton(
+      onClick = {
+        importTactile.triggerClickBounce()
+        animScope.launch {
+          importIconLiftDp.snapTo(0f)
+          importIconScale.snapTo(1f)
+          launch {
+            importIconLiftDp.animateTo(
+              targetValue = -5f,
+              animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+            )
+            importIconLiftDp.animateTo(
+              targetValue = 0f,
+              animationSpec =
+                spring(
+                  dampingRatio = Spring.DampingRatioMediumBouncy,
+                  stiffness = Spring.StiffnessMedium,
+                ),
+            )
+          }
+          launch {
+            importIconScale.animateTo(
+              targetValue = 1.24f,
+              animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+            )
+            importIconScale.animateTo(
+              targetValue = 1f,
+              animationSpec =
+                spring(
+                  dampingRatio = Spring.DampingRatioMediumBouncy,
+                  stiffness = Spring.StiffnessMedium,
+                ),
+            )
+          }
+        }
+        onImportFontClick()
+      },
+      interactionSource = importInteraction,
+      shape = RoundedCornerShape(16.dp),
+      contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+      modifier =
+        Modifier.fillMaxWidth()
+          .heightIn(min = 48.dp)
+          .tactileScale(importTactile)
+          .testTag("text_import_font_button"),
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.UploadFile,
+        contentDescription = null,
+        modifier =
+          Modifier.size(18.dp).graphicsLayer {
+            scaleX = importIconScale.value
+            scaleY = importIconScale.value
+            translationY = importIconLiftDp.value * density
+          },
+      )
+      Spacer(modifier = Modifier.width(8.dp))
+      SingleLineAutoSizeText(
+        text = stringResource(R.string.text_import_font_button),
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+      )
+    }
   }
 }
 
@@ -1033,7 +1111,7 @@ private fun PreserveCanvasBackgroundSection(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CanvasBackgroundSection(
+internal fun CanvasBackgroundSection(
   selectedColor: Color,
   onSelectPreset: (Color) -> Unit,
   onOpenCustomPicker: () -> Unit,
@@ -1157,10 +1235,12 @@ private fun CanvasBackgroundSection(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PageDecorationSection(
+internal fun PageDecorationSection(
   selectedDecoration: FreeCanvasPageDecoration,
+  selectedDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
   canvasBackgroundColor: Color,
   onSelectDecoration: (FreeCanvasPageDecoration) -> Unit,
+  onSelectDecorationType: (FreeCanvasPageDecorationType) -> Unit = {},
 ) {
   val isLightPaper = FreeCanvasBackgroundPresets.isLightColor(canvasBackgroundColor)
   val previewPatternColor =
@@ -1226,27 +1306,49 @@ private fun PageDecorationSection(
             val w = size.width
             val h = size.height
             val strokePx = 1.2.dp.toPx()
+            val strokeStyle = decorationStrokeStyle(selectedDecorationType, strokePx)
             when (deco) {
               FreeCanvasPageDecoration.BLANK -> Unit
               FreeCanvasPageDecoration.CLOSE_LINES -> {
                 val count = 5
                 for (i in 1..count) {
                   val y = h * i / (count + 1)
-                  drawLine(previewPatternColor, Offset(0f, y), Offset(w, y), strokePx)
+                  drawLine(
+                    color = previewPatternColor,
+                    start = Offset(0f, y),
+                    end = Offset(w, y),
+                    strokeWidth = strokePx,
+                    cap = strokeStyle.cap,
+                    pathEffect = strokeStyle.pathEffect,
+                  )
                 }
               }
               FreeCanvasPageDecoration.NORMAL_LINES -> {
                 val count = 3
                 for (i in 1..count) {
                   val y = h * i / (count + 1)
-                  drawLine(previewPatternColor, Offset(0f, y), Offset(w, y), strokePx)
+                  drawLine(
+                    color = previewPatternColor,
+                    start = Offset(0f, y),
+                    end = Offset(w, y),
+                    strokeWidth = strokePx,
+                    cap = strokeStyle.cap,
+                    pathEffect = strokeStyle.pathEffect,
+                  )
                 }
               }
               FreeCanvasPageDecoration.FAR_LINES -> {
                 val count = 2
                 for (i in 1..count) {
                   val y = h * i / (count + 1)
-                  drawLine(previewPatternColor, Offset(0f, y), Offset(w, y), strokePx)
+                  drawLine(
+                    color = previewPatternColor,
+                    start = Offset(0f, y),
+                    end = Offset(w, y),
+                    strokeWidth = strokePx,
+                    cap = strokeStyle.cap,
+                    pathEffect = strokeStyle.pathEffect,
+                  )
                 }
               }
               FreeCanvasPageDecoration.SMALL_GRID -> {
@@ -1254,8 +1356,22 @@ private fun PageDecorationSection(
                 for (i in 1..count) {
                   val y = h * i / (count + 1)
                   val x = w * i / (count + 1)
-                  drawLine(previewPatternColor, Offset(0f, y), Offset(w, y), strokePx)
-                  drawLine(previewPatternColor, Offset(x, 0f), Offset(x, h), strokePx)
+                  drawLine(
+                    color = previewPatternColor,
+                    start = Offset(0f, y),
+                    end = Offset(w, y),
+                    strokeWidth = strokePx,
+                    cap = strokeStyle.cap,
+                    pathEffect = strokeStyle.pathEffect,
+                  )
+                  drawLine(
+                    color = previewPatternColor,
+                    start = Offset(x, 0f),
+                    end = Offset(x, h),
+                    strokeWidth = strokePx,
+                    cap = strokeStyle.cap,
+                    pathEffect = strokeStyle.pathEffect,
+                  )
                 }
               }
               FreeCanvasPageDecoration.BIG_GRID -> {
@@ -1263,8 +1379,22 @@ private fun PageDecorationSection(
                 for (i in 1..count) {
                   val y = h * i / (count + 1)
                   val x = w * i / (count + 1)
-                  drawLine(previewPatternColor, Offset(0f, y), Offset(w, y), strokePx)
-                  drawLine(previewPatternColor, Offset(x, 0f), Offset(x, h), strokePx)
+                  drawLine(
+                    color = previewPatternColor,
+                    start = Offset(0f, y),
+                    end = Offset(w, y),
+                    strokeWidth = strokePx,
+                    cap = strokeStyle.cap,
+                    pathEffect = strokeStyle.pathEffect,
+                  )
+                  drawLine(
+                    color = previewPatternColor,
+                    start = Offset(x, 0f),
+                    end = Offset(x, h),
+                    strokeWidth = strokePx,
+                    cap = strokeStyle.cap,
+                    pathEffect = strokeStyle.pathEffect,
+                  )
                 }
               }
             }
@@ -1272,5 +1402,224 @@ private fun PageDecorationSection(
         }
       }
     }
+
+    AnimatedVisibility(
+      visible = selectedDecoration != FreeCanvasPageDecoration.BLANK,
+      enter =
+        expandVertically(
+          expandFrom = Alignment.Top,
+          animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f),
+        ) +
+          slideInVertically(
+            initialOffsetY = { -it / 3 },
+            animationSpec = tween(durationMillis = 200, easing = CanvasModalDecelerateEasing),
+          ) +
+          fadeIn(animationSpec = tween(durationMillis = 170, easing = LinearOutSlowInEasing)),
+      exit =
+        shrinkVertically(
+          shrinkTowards = Alignment.Top,
+          animationSpec = tween(durationMillis = 190, easing = CanvasModalAccelerateEasing),
+        ) +
+          slideOutVertically(
+            targetOffsetY = { -it / 3 },
+            animationSpec = tween(durationMillis = 180, easing = CanvasModalAccelerateEasing),
+          ) +
+          fadeOut(animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing)),
+    ) {
+      Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).testTag("page_decoration_type_section"),
+      ) {
+        SettingsDivider()
+        SettingTitleRow(
+          icon = DecorationTypeDashedIcon,
+          title = stringResource(R.string.page_decoration_type_title),
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth().testTag("page_decoration_type_selector"),
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          val types = FreeCanvasPageDecorationType.entries
+          types.forEachIndexed { index, type ->
+            val selected = type == selectedDecorationType
+            val isFirst = index == 0
+            val isLast = index == types.lastIndex
+            val startCorner by
+              animateDpAsState(
+                targetValue = if (selected || isFirst) 24.dp else 8.dp,
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f),
+                label = "decoTypeStartCorner",
+              )
+            val endCorner by
+              animateDpAsState(
+                targetValue = if (selected || isLast) 24.dp else 8.dp,
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f),
+                label = "decoTypeEndCorner",
+              )
+            val buttonShape =
+              RoundedCornerShape(
+                topStart = startCorner,
+                bottomStart = startCorner,
+                topEnd = endCorner,
+                bottomEnd = endCorner,
+              )
+            val containerColor by
+              animateColorAsState(
+                targetValue =
+                  if (selected) MaterialTheme.colorScheme.primaryContainer
+                  else MaterialTheme.colorScheme.surfaceContainerHighest,
+                animationSpec = tween(durationMillis = 170),
+                label = "decoTypeBg",
+              )
+            val contentColor by
+              animateColorAsState(
+                targetValue =
+                  if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
+                animationSpec = tween(durationMillis = 170),
+                label = "decoTypeFg",
+              )
+            val labelRes =
+              when (type) {
+                FreeCanvasPageDecorationType.SOLID -> R.string.page_decoration_type_solid
+                FreeCanvasPageDecorationType.DASHED -> R.string.page_decoration_type_dashed
+                FreeCanvasPageDecorationType.DOTTED -> R.string.page_decoration_type_dotted
+              }
+            val iconVec =
+              when (type) {
+                FreeCanvasPageDecorationType.SOLID -> DecorationTypeSolidIcon
+                FreeCanvasPageDecorationType.DASHED -> DecorationTypeDashedIcon
+                FreeCanvasPageDecorationType.DOTTED -> DecorationTypeDottedIcon
+              }
+            val labelText = stringResource(labelRes)
+            val interaction = remember { MutableInteractionSource() }
+            val tactile = rememberTactileMotion(interaction, pressedScale = 0.93f)
+
+            Surface(
+              onClick = {
+                tactile.triggerClickBounce()
+                onSelectDecorationType(type)
+              },
+              interactionSource = interaction,
+              shape = buttonShape,
+              color = containerColor,
+              contentColor = contentColor,
+              border =
+                BorderStroke(
+                  width = if (selected) 1.5.dp else 1.dp,
+                  color =
+                    if (selected) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.outlineVariant,
+                ),
+              modifier =
+                Modifier.weight(1f)
+                  .heightIn(min = 48.dp)
+                  .tactileScale(tactile)
+                  .semantics {
+                    this.selected = selected
+                    contentDescription = labelText
+                  }
+                  .testTag("page_decoration_type_${type.name.lowercase()}"),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+              ) {
+                Icon(
+                  imageVector = iconVec,
+                  contentDescription = null,
+                  tint = contentColor,
+                  modifier = Modifier.size(18.dp),
+                )
+                Text(
+                  text = labelText,
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
   }
+}
+
+private val DecorationTypeSolidIcon: ImageVector by lazy {
+  ImageVector.Builder(
+    name = "DecorationTypeSolid",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+  )
+    .apply {
+      path(fill = SolidColor(Color.Black)) {
+        // Crisp rounded horizontal solid bar
+        moveTo(4f, 10.75f)
+        horizontalLineTo(20f)
+        curveTo(20.69f, 10.75f, 21.25f, 11.31f, 21.25f, 12f)
+        curveTo(21.25f, 12.69f, 20.69f, 13.25f, 20f, 13.25f)
+        horizontalLineTo(4f)
+        curveTo(3.31f, 13.25f, 2.75f, 12.69f, 2.75f, 12f)
+        curveTo(2.75f, 11.31f, 3.31f, 10.75f, 4f, 10.75f)
+        close()
+      }
+    }
+    .build()
+}
+
+private val DecorationTypeDashedIcon: ImageVector by lazy {
+  ImageVector.Builder(
+    name = "DecorationTypeDashed",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+  )
+    .apply {
+      val segments = listOf(3f to 7.5f, 9.75f to 14.25f, 16.5f to 21f)
+      segments.forEach { (startX, endX) ->
+        path(fill = SolidColor(Color.Black)) {
+          moveTo(startX, 10.75f)
+          horizontalLineTo(endX)
+          curveTo(endX + 0.65f, 10.75f, endX + 1.15f, 11.31f, endX + 1.15f, 12f)
+          curveTo(endX + 1.15f, 12.69f, endX + 0.65f, 13.25f, endX, 13.25f)
+          horizontalLineTo(startX)
+          curveTo(startX - 0.65f, 13.25f, startX - 1.15f, 12.69f, startX - 1.15f, 12f)
+          curveTo(startX - 1.15f, 11.31f, startX - 0.65f, 10.75f, startX, 10.75f)
+          close()
+        }
+      }
+    }
+    .build()
+}
+
+private val DecorationTypeDottedIcon: ImageVector by lazy {
+  ImageVector.Builder(
+    name = "DecorationTypeDotted",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+  )
+    .apply {
+      val centers = listOf(4.2f, 9.4f, 14.6f, 19.8f)
+      val r = 1.65f
+      centers.forEach { cx ->
+        path(fill = SolidColor(Color.Black)) {
+          moveTo(cx, 12f - r)
+          curveTo(cx + r * 0.55f, 12f - r, cx + r, 12f - r * 0.55f, cx + r, 12f)
+          curveTo(cx + r, 12f + r * 0.55f, cx + r * 0.55f, 12f + r, cx, 12f + r)
+          curveTo(cx - r * 0.55f, 12f + r, cx - r, 12f + r * 0.55f, cx - r, 12f)
+          curveTo(cx - r, 12f - r * 0.55f, cx - r * 0.55f, 12f - r, cx, 12f - r)
+          close()
+        }
+      }
+    }
+    .build()
 }

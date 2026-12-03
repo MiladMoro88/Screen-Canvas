@@ -65,6 +65,7 @@ import com.example.ui.components.BackdropCaptureState
 import com.example.ui.components.POPUP_BLUR_ACTIVE_ALPHA
 import com.example.ui.components.PopupDragHandleBar
 import com.example.ui.components.SingleLineAutoSizeText
+import com.example.ui.components.decorationStrokeStyle
 import com.example.ui.components.drawInterleavedFreeCanvasContent
 import com.example.ui.components.liveBackdropBlur
 import com.example.ui.components.rememberSwipeDownDismissState
@@ -77,10 +78,12 @@ internal fun FreeCanvasSlotPreview(
   slot: FreeCanvasSaveSlot?,
   fallbackBackgroundColor: Color,
   fallbackDecoration: FreeCanvasPageDecoration,
+  fallbackDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
   isDarkTheme: Boolean,
   preserveBackground: Boolean,
   isEmptySlot: Boolean,
   textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
+  importedFonts: List<ImportedFontFamily> = emptyList(),
   previewSize: Dp = 72.dp,
   modifier: Modifier = Modifier,
 ) {
@@ -89,6 +92,7 @@ internal fun FreeCanvasSlotPreview(
   val bgColor =
     if (useSlotBg) slot.resolvedBackgroundColor(isDarkTheme) else fallbackBackgroundColor
   val decoration = if (useSlotBg) slot.pageDecoration else fallbackDecoration
+  val decorationType = if (useSlotBg) slot.pageDecorationType else fallbackDecorationType
   val isLightBg = FreeCanvasBackgroundPresets.isLightColor(bgColor)
   val patternColor =
     if (isLightBg) Color(0xFF64748B).copy(alpha = 0.28f)
@@ -119,27 +123,49 @@ internal fun FreeCanvasSlotPreview(
       val w = size.width
       val h = size.height
       val lineStroke = 1.dp.toPx()
+      val strokeStyle = decorationStrokeStyle(decorationType, lineStroke)
       when (decoration) {
         FreeCanvasPageDecoration.BLANK -> Unit
         FreeCanvasPageDecoration.CLOSE_LINES -> {
           val count = 6
           for (i in 1..count) {
             val y = h * i / (count + 1)
-            drawLine(patternColor, Offset(0f, y), Offset(w, y), lineStroke)
+            drawLine(
+              color = patternColor,
+              start = Offset(0f, y),
+              end = Offset(w, y),
+              strokeWidth = lineStroke,
+              cap = strokeStyle.cap,
+              pathEffect = strokeStyle.pathEffect,
+            )
           }
         }
         FreeCanvasPageDecoration.NORMAL_LINES -> {
           val count = 4
           for (i in 1..count) {
             val y = h * i / (count + 1)
-            drawLine(patternColor, Offset(0f, y), Offset(w, y), lineStroke)
+            drawLine(
+              color = patternColor,
+              start = Offset(0f, y),
+              end = Offset(w, y),
+              strokeWidth = lineStroke,
+              cap = strokeStyle.cap,
+              pathEffect = strokeStyle.pathEffect,
+            )
           }
         }
         FreeCanvasPageDecoration.FAR_LINES -> {
           val count = 2
           for (i in 1..count) {
             val y = h * i / (count + 1)
-            drawLine(patternColor, Offset(0f, y), Offset(w, y), lineStroke)
+            drawLine(
+              color = patternColor,
+              start = Offset(0f, y),
+              end = Offset(w, y),
+              strokeWidth = lineStroke,
+              cap = strokeStyle.cap,
+              pathEffect = strokeStyle.pathEffect,
+            )
           }
         }
         FreeCanvasPageDecoration.SMALL_GRID -> {
@@ -147,8 +173,22 @@ internal fun FreeCanvasSlotPreview(
           for (i in 1..count) {
             val y = h * i / (count + 1)
             val x = w * i / (count + 1)
-            drawLine(patternColor, Offset(0f, y), Offset(w, y), lineStroke)
-            drawLine(patternColor, Offset(x, 0f), Offset(x, h), lineStroke)
+            drawLine(
+              color = patternColor,
+              start = Offset(0f, y),
+              end = Offset(w, y),
+              strokeWidth = lineStroke,
+              cap = strokeStyle.cap,
+              pathEffect = strokeStyle.pathEffect,
+            )
+            drawLine(
+              color = patternColor,
+              start = Offset(x, 0f),
+              end = Offset(x, h),
+              strokeWidth = lineStroke,
+              cap = strokeStyle.cap,
+              pathEffect = strokeStyle.pathEffect,
+            )
           }
         }
         FreeCanvasPageDecoration.BIG_GRID -> {
@@ -156,8 +196,22 @@ internal fun FreeCanvasSlotPreview(
           for (i in 1..count) {
             val y = h * i / (count + 1)
             val x = w * i / (count + 1)
-            drawLine(patternColor, Offset(0f, y), Offset(w, y), lineStroke)
-            drawLine(patternColor, Offset(x, 0f), Offset(x, h), lineStroke)
+            drawLine(
+              color = patternColor,
+              start = Offset(0f, y),
+              end = Offset(w, y),
+              strokeWidth = lineStroke,
+              cap = strokeStyle.cap,
+              pathEffect = strokeStyle.pathEffect,
+            )
+            drawLine(
+              color = patternColor,
+              start = Offset(x, 0f),
+              end = Offset(x, h),
+              strokeWidth = lineStroke,
+              cap = strokeStyle.cap,
+              pathEffect = strokeStyle.pathEffect,
+            )
           }
         }
       }
@@ -184,6 +238,7 @@ internal fun FreeCanvasSlotPreview(
             canvasBackgroundColor = bgColor,
             context = context,
             textPaletteColors = textPaletteColors,
+            importedFonts = importedFonts,
             pathCache = null,
             cullBounds = null,
           )
@@ -294,9 +349,12 @@ internal fun FreeCanvasSlotActionsDialog(
             slot = slot,
             fallbackBackgroundColor = uiState.canvasBackgroundColor,
             fallbackDecoration = uiState.pageDecoration,
+            fallbackDecorationType = uiState.pageDecorationType,
             isDarkTheme = uiState.isDarkTheme,
             preserveBackground = uiState.preserveCanvasBackground,
             isEmptySlot = slot == null,
+            textPaletteColors = uiState.textPaletteColors,
+            importedFonts = uiState.importedFonts,
             previewSize = 48.dp,
           )
           Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {

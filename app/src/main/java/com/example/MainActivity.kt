@@ -106,6 +106,7 @@ class MainActivity : ComponentActivity() {
         val lifecycleOwner = LocalLifecycleOwner.current
         val uiState by viewModel.uiState.collectAsStateWithLifecycle()
         val freeCanvasUiState by viewModel.freeCanvasUiState.collectAsStateWithLifecycle()
+        val waterCanvasUiState by viewModel.waterCanvasUiState.collectAsStateWithLifecycle()
 
         var hasOverlayPermission by remember {
           mutableStateOf(Settings.canDrawOverlays(context))
@@ -195,12 +196,17 @@ class MainActivity : ComponentActivity() {
           onToggleStrokeEraser = viewModel::setStrokeEraserEnabled,
           onToggleShapeAutoCorrection = viewModel::setShapeAutoCorrectionEnabled,
           onToggleDisableBlur = viewModel::setDisableBlur,
+          onUnlockEasterEgg = viewModel::unlockEasterEgg,
+          onToggleEasterEgg = viewModel::setEasterEggEnabled,
+          onForgetEasterEgg = viewModel::forgetEasterEgg,
           onSaveGestureBindings = viewModel::setGestureBindings,
           onResetAllSettings = viewModel::resetAllSettings,
           onStopActiveOverlay = stopActiveOverlayIfRunning,
           openFreeCanvasShortcutTrigger = openFreeCanvasShortcutTrigger,
           freeCanvasUiState = freeCanvasUiState,
           freeCanvasRepository = viewModel.freeCanvasRepository,
+          waterCanvasUiState = waterCanvasUiState,
+          waterCanvasRepository = viewModel.waterCanvasRepository,
         )
       }
     }

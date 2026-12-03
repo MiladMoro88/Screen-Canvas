@@ -60,7 +60,33 @@ internal object StrokeEraseHelper {
         return true
       }
     }
+    if (stroke.isFilled && stroke.points.size >= 3) {
+      val mid = Offset((segA.x + segB.x) * 0.5f, (segA.y + segB.y) * 0.5f)
+      if (
+        isPointInPolygon(segA, stroke.points) ||
+          isPointInPolygon(segB, stroke.points) ||
+          isPointInPolygon(mid, stroke.points)
+      ) {
+        return true
+      }
+    }
     return false
+  }
+
+  private fun isPointInPolygon(pt: Offset, polygon: List<Offset>): Boolean {
+    if (polygon.size < 3) return false
+    var inside = false
+    var j = polygon.lastIndex
+    for (i in polygon.indices) {
+      val pi = polygon[i]
+      val pj = polygon[j]
+      val intersects =
+        ((pi.y > pt.y) != (pj.y > pt.y)) &&
+          (pt.x < (pj.x - pi.x) * (pt.y - pi.y) / ((pj.y - pi.y).takeIf { kotlin.math.abs(it) > 1e-6f } ?: 1e-6f) + pi.x)
+      if (intersects) inside = !inside
+      j = i
+    }
+    return inside
   }
 
   private fun segmentToSegmentDistSq(

@@ -83,6 +83,7 @@ internal class FreeCanvasTouchContainer(
 
   private var downViewPt: Offset = Offset.Zero
   private var hitTextIdOnDown: Long? = null
+  private var hitTextWasSelectedOnDown: Boolean = false
   private var suppressStrokeForTextTap: Boolean = false
   private var movedPastSlopSinceDown: Boolean = false
   private var trackingSingleTextDrag: Boolean = false
@@ -158,6 +159,7 @@ internal class FreeCanvasTouchContainer(
     shapeCorrectedThisStroke = false
     holdAnchorPoint = null
     hitTextIdOnDown = null
+    hitTextWasSelectedOnDown = false
     suppressStrokeForTextTap = false
     movedPastSlopSinceDown = false
     trackingSingleTextDrag = false
@@ -281,9 +283,18 @@ internal class FreeCanvasTouchContainer(
         val stateNow = repository.state.value
         val hadTextFocus = stateNow.selectedTextId != null || stateNow.editingTextId != null
         val worldPt = stateNow.viewToCanvas(startPt)
-        val hitItem = hitTestTextItemsWorld(stateNow.textItems, worldPt, context, stateNow.zoom)
+        val hitItem =
+          hitTestTextItemsWorld(
+            items = stateNow.textItems,
+            worldPt = worldPt,
+            context = context,
+            zoom = stateNow.zoom,
+            importedFonts = stateNow.importedFonts,
+          )
         if (hitItem != null) {
           hitTextIdOnDown = hitItem.id
+          hitTextWasSelectedOnDown =
+            (hitItem.id == stateNow.selectedTextId) || (hitItem.id == stateNow.editingTextId)
           suppressStrokeForTextTap = true
           trackingSingleTextDrag = false
           triggeredTextLongPress = false
@@ -297,6 +308,7 @@ internal class FreeCanvasTouchContainer(
         if (hadTextFocus) {
           repository.commitOrClearTextFocus()
           hitTextIdOnDown = null
+          hitTextWasSelectedOnDown = false
           suppressStrokeForTextTap = true
           trackingSingleTextDrag = false
           trackingSingleStroke = false
@@ -306,6 +318,7 @@ internal class FreeCanvasTouchContainer(
         }
 
         hitTextIdOnDown = null
+        hitTextWasSelectedOnDown = false
         suppressStrokeForTextTap = false
         trackingSingleTextDrag = false
         trackingSingleStroke = true
@@ -332,9 +345,25 @@ internal class FreeCanvasTouchContainer(
                 multiTouchTracker.maxPointerCount <= 1 &&
                 !multiTouchTracker.chordConsumed
             ) {
-              trackingSingleTextDrag = true
-              prevSingleTextViewPt = downViewPt
-              repository.beginSingleFingerTextDrag(touchedTextId, initialPointerView = currentPt)
+              if (hitTextWasSelectedOnDown) {
+                trackingSingleTextDrag = true
+                prevSingleTextViewPt = downViewPt
+                repository.beginSingleFingerTextDrag(touchedTextId, initialPointerView = currentPt)
+              } else {
+                // Unselected text: dragging with one finger draws using the active tool
+                hitTextIdOnDown = null
+                hitTextWasSelectedOnDown = false
+                suppressStrokeForTextTap = false
+                val stateNow = repository.state.value
+                if (stateNow.selectedTextId != null || stateNow.editingTextId != null) {
+                  repository.commitOrClearTextFocus()
+                }
+                trackingSingleStroke = true
+                shapeCorrectedThisStroke = false
+                holdAnchorPoint = downViewPt
+                repository.startStrokeAtViewPoint(downViewPt)
+                scheduleHoldCheck()
+              }
             } else if (suppressStrokeForTextTap && touchedTextId == null) {
               // If user touched empty space after text focus and dragged past slop, start stroke cleanly
               suppressStrokeForTextTap = false
@@ -407,6 +436,7 @@ internal class FreeCanvasTouchContainer(
         if (triggeredTextLongPress) {
           triggeredTextLongPress = false
           hitTextIdOnDown = null
+          hitTextWasSelectedOnDown = false
           suppressStrokeForTextTap = false
           movedPastSlopSinceDown = false
           holdAnchorPoint = null
@@ -417,6 +447,7 @@ internal class FreeCanvasTouchContainer(
           trackingSingleTextDrag = false
           prevSingleTextViewPt = Offset.Zero
           hitTextIdOnDown = null
+          hitTextWasSelectedOnDown = false
           suppressStrokeForTextTap = false
           movedPastSlopSinceDown = false
           holdAnchorPoint = null
@@ -430,6 +461,7 @@ internal class FreeCanvasTouchContainer(
             !movedPastSlopSinceDown &&
             multiTouchTracker.maxPointerCount <= 1
         hitTextIdOnDown = null
+        hitTextWasSelectedOnDown = false
         suppressStrokeForTextTap = false
         movedPastSlopSinceDown = false
         holdAnchorPoint = null
@@ -482,9 +514,27 @@ internal class FreeCanvasTouchContainer(
     val stateNow = repository.state.value
     val selectedId = stateNow.selectedTextId ?: return false
     val selectedItem = stateNow.textItems.firstOrNull { it.id == selectedId } ?: return false
-    return isPointNearSelectedTextWorld(selectedItem, stateNow.viewToCanvas(centroid), context, stateNow.zoom) ||
-      isPointNearSelectedTextWorld(selectedItem, stateNow.viewToCanvas(pt0), context, stateNow.zoom) ||
-      isPointNearSelectedTextWorld(selectedItem, stateNow.viewToCanvas(pt1), context, stateNow.zoom)
+    return isPointNearSelectedTextWorld(
+      item = selectedItem,
+      worldPt = stateNow.viewToCanvas(centroid),
+      context = context,
+      zoom = stateNow.zoom,
+      importedFonts = stateNow.importedFonts,
+    ) ||
+      isPointNearSelectedTextWorld(
+        item = selectedItem,
+        worldPt = stateNow.viewToCanvas(pt0),
+        context = context,
+        zoom = stateNow.zoom,
+        importedFonts = stateNow.importedFonts,
+      ) ||
+      isPointNearSelectedTextWorld(
+        item = selectedItem,
+        worldPt = stateNow.viewToCanvas(pt1),
+        context = context,
+        zoom = stateNow.zoom,
+        importedFonts = stateNow.importedFonts,
+      )
   }
 
   private fun handleTwoFingerTransform(ev: MotionEvent) {

@@ -55,10 +55,13 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -77,32 +80,96 @@ enum class FreeCanvasFontOption(
   val id: String,
   val displayName: String,
   @FontRes val fontResId: Int,
+  @FontRes val boldResId: Int,
+  @FontRes val italicResId: Int,
+  @FontRes val boldItalicResId: Int,
 ) {
-  SYSTEM_FONT("system_font", "System Font", 0),
-  COMIC_SANS("comic_sans", "Comic Sans", R.font.comic_neue),
-  VERDANA("verdana", "Verdana", R.font.pt_sans),
-  MONTSERRAT("montserrat", "Montserrat", R.font.montserrat),
-  PLAYFAIR_DISPLAY("playfair_display", "Playfair Display", R.font.playfair_display),
-  ROBOTO_MONO("roboto_mono", "Roboto Mono", R.font.roboto_mono),
-  PACIFICO("pacifico", "Pacifico", R.font.pacifico);
+  SYSTEM_FONT("system_font", "System Font", 0, 0, 0, 0),
+  COMIC_SANS(
+    "comic_sans",
+    "Comic Sans",
+    R.font.comic_neue,
+    R.font.comic_neue_bold,
+    R.font.comic_neue_italic,
+    R.font.comic_neue_bold_italic,
+  ),
+  VERDANA(
+    "verdana",
+    "Verdana",
+    R.font.pt_sans,
+    R.font.pt_sans_bold,
+    R.font.pt_sans_italic,
+    R.font.pt_sans_bold_italic,
+  ),
+  MONTSERRAT(
+    "montserrat",
+    "Montserrat",
+    R.font.montserrat,
+    R.font.montserrat_bold,
+    R.font.montserrat_italic,
+    R.font.montserrat_bold_italic,
+  ),
+  PLAYFAIR_DISPLAY(
+    "playfair_display",
+    "Playfair Display",
+    R.font.playfair_display,
+    R.font.playfair_display_bold,
+    R.font.playfair_display_italic,
+    R.font.playfair_display_bold_italic,
+  ),
+  ROBOTO_MONO(
+    "roboto_mono",
+    "Roboto Mono",
+    R.font.roboto_mono,
+    R.font.roboto_mono_bold,
+    R.font.roboto_mono_italic,
+    R.font.roboto_mono_bold_italic,
+  ),
+  LOBSTER_TWO(
+    "lobster_two",
+    "Lobster Two",
+    R.font.lobster_two,
+    R.font.lobster_two_bold,
+    R.font.lobster_two_italic,
+    R.font.lobster_two_bold_italic,
+  );
 
   fun composeFontFamily(): FontFamily {
-    return if (fontResId == 0) {
-      FontFamily.Default
-    } else {
-      FontFamily(Font(fontResId))
+    if (fontResId == 0) {
+      return FontFamily.Default
     }
+    return FontFamily(
+      Font(resId = fontResId, weight = FontWeight.Normal, style = FontStyle.Normal),
+      Font(resId = boldResId, weight = FontWeight.Bold, style = FontStyle.Normal),
+      Font(resId = italicResId, weight = FontWeight.Normal, style = FontStyle.Italic),
+      Font(resId = boldItalicResId, weight = FontWeight.Bold, style = FontStyle.Italic),
+    )
   }
 
-  fun loadAndroidTypeface(context: Context?): Typeface {
-    if (fontResId == 0 || context == null) return Typeface.DEFAULT
-    return runCatching { ResourcesCompat.getFont(context, fontResId) }.getOrNull()
-      ?: Typeface.DEFAULT
+  fun loadAndroidTypeface(
+    context: Context?,
+    isBold: Boolean = false,
+    isItalic: Boolean = false,
+  ): Typeface {
+    val styleMask = (if (isBold) Typeface.BOLD else 0) or (if (isItalic) Typeface.ITALIC else 0)
+    if (fontResId == 0 || context == null) return Typeface.defaultFromStyle(styleMask)
+    val targetResId =
+      when {
+        isBold && isItalic -> boldItalicResId
+        isBold -> boldResId
+        isItalic -> italicResId
+        else -> fontResId
+      }
+    val loaded = runCatching { ResourcesCompat.getFont(context, targetResId) }.getOrNull()
+    if (loaded != null) return loaded
+    val base = runCatching { ResourcesCompat.getFont(context, fontResId) }.getOrNull() ?: Typeface.DEFAULT
+    return Typeface.create(base, styleMask)
   }
 
   companion object {
     fun fromId(raw: String?): FreeCanvasFontOption {
       if (raw.isNullOrBlank()) return SYSTEM_FONT
+      if (raw.equals("pacifico", ignoreCase = true)) return LOBSTER_TWO
       return entries.firstOrNull {
         it.id.equals(raw, ignoreCase = true) || it.name.equals(raw, ignoreCase = true)
       } ?: SYSTEM_FONT
@@ -113,9 +180,10 @@ enum class FreeCanvasFontOption(
 object FreeCanvasTextPalette {
   const val MIN_FONT_SIZE_WORLD = 16f
   const val MAX_FONT_SIZE_WORLD = 120f
+  const val MAX_PLACED_TEXT_SLIDER_FONT_SIZE_WORLD = 250f
   const val DEFAULT_FONT_SIZE_WORLD = 44f
   const val MIN_PINCH_FONT_SIZE_WORLD = 10f
-  const val MAX_PINCH_FONT_SIZE_WORLD = 450f
+  const val MAX_PINCH_FONT_SIZE_WORLD = 4000f
   const val DEFAULT_TEXT_PLACEHOLDER = "Type Anything"
 
   val LIGHT_BG_AUTO_TEXT_COLOR = Color(0xFF14111D)
@@ -164,10 +232,60 @@ data class FreeCanvasTextItem(
   val customColorArgb: Int? = null,
   val rotationDegrees: Float = 0f,
   val fontOption: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+  val customFontId: String? = null,
+  val isBold: Boolean = false,
+  val isItalic: Boolean = false,
+  val isUnderline: Boolean = false,
+  val isStrikethrough: Boolean = false,
   val zOrder: Long = 0L,
 ) {
   val center: Offset
     get() = Offset(centerX, centerY)
+
+  val effectiveFontId: String
+    get() = customFontId?.takeIf { it.isNotBlank() } ?: fontOption.id
+
+  fun findImportedFamily(importedFonts: List<ImportedFontFamily>): ImportedFontFamily? =
+    customFontId?.let { id -> importedFonts.firstOrNull { it.id == id } }
+
+  fun supportsBoldStyle(importedFonts: List<ImportedFontFamily>): Boolean =
+    if (customFontId.isNullOrBlank()) true else findImportedFamily(importedFonts)?.supportsBold == true
+
+  fun supportsItalicStyle(importedFonts: List<ImportedFontFamily>): Boolean =
+    if (customFontId.isNullOrBlank()) true else findImportedFamily(importedFonts)?.supportsItalic == true
+
+  fun resolveComposeFontFamily(
+    context: Context?,
+    importedFonts: List<ImportedFontFamily> = emptyList(),
+  ): FontFamily {
+    val custom = findImportedFamily(importedFonts)
+    return if (custom != null) {
+      FreeCanvasFontStorage.composeFontFamily(context, custom)
+    } else {
+      fontOption.composeFontFamily()
+    }
+  }
+
+  fun resolveAndroidTypeface(
+    context: Context?,
+    importedFonts: List<ImportedFontFamily> = emptyList(),
+  ): Typeface {
+    val custom = findImportedFamily(importedFonts)
+    return if (custom != null) {
+      FreeCanvasFontStorage.loadAndroidTypeface(
+        context = context,
+        family = custom,
+        isBold = isBold,
+        isItalic = isItalic,
+      )
+    } else {
+      fontOption.loadAndroidTypeface(
+        context = context,
+        isBold = isBold,
+        isItalic = isItalic,
+      )
+    }
+  }
 
   fun resolvedColor(
     canvasBackgroundColor: Color,
@@ -214,11 +332,14 @@ private fun createTextPaintForWorld(
   item: FreeCanvasTextItem,
   colorArgb: Int,
   context: Context?,
+  importedFonts: List<ImportedFontFamily> = emptyList(),
 ): TextPaint {
   return TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
     color = colorArgb
     textSize = item.fontSizeWorld.coerceAtLeast(6f)
-    typeface = item.fontOption.loadAndroidTypeface(context)
+    typeface = item.resolveAndroidTypeface(context, importedFonts)
+    isUnderlineText = item.isUnderline
+    isStrikeThruText = item.isStrikethrough
   }
 }
 
@@ -243,10 +364,11 @@ private fun buildWorldStaticLayout(
 internal fun measureTextItemWorldBox(
   item: FreeCanvasTextItem,
   context: Context?,
+  importedFonts: List<ImportedFontFamily> = emptyList(),
 ): MeasuredTextWorldBox {
   val displayText =
     if (item.text.isEmpty()) FreeCanvasTextPalette.DEFAULT_TEXT_PLACEHOLDER else item.text
-  val paint = createTextPaintForWorld(item, android.graphics.Color.BLACK, context)
+  val paint = createTextPaintForWorld(item, android.graphics.Color.BLACK, context, importedFonts)
   val maxWidth = max(600, (item.fontSizeWorld * 14f).roundToInt())
   val layout = buildWorldStaticLayout(displayText, paint, maxWidth)
   var widest = 0f
@@ -268,6 +390,7 @@ internal fun measureTextItemWorldBox(
 internal fun computeTextItemsWorldBounds(
   items: List<FreeCanvasTextItem>,
   context: Context?,
+  importedFonts: List<ImportedFontFamily> = emptyList(),
 ): RectF? {
   if (items.isEmpty()) return null
   var minX = Float.POSITIVE_INFINITY
@@ -275,7 +398,7 @@ internal fun computeTextItemsWorldBounds(
   var maxX = Float.NEGATIVE_INFINITY
   var maxY = Float.NEGATIVE_INFINITY
   for (item in items) {
-    val box = measureTextItemWorldBox(item, context)
+    val box = measureTextItemWorldBox(item, context, importedFonts)
     val hw = box.totalWidthWorld * 0.5f
     val hh = box.totalHeightWorld * 0.5f
     val rad = item.rotationDegrees * (PI.toFloat() / 180f)
@@ -307,11 +430,12 @@ internal fun hitTestTextItemsWorld(
   context: Context,
   zoom: Float,
   extraScreenPaddingPx: Float = 22f,
+  importedFonts: List<ImportedFontFamily> = emptyList(),
 ): FreeCanvasTextItem? {
   val safeZoom = zoom.coerceAtLeast(0.05f)
   val extraWorld = extraScreenPaddingPx / safeZoom
   for (item in items.sortedByDescending { it.zOrder }) {
-    val box = measureTextItemWorldBox(item, context)
+    val box = measureTextItemWorldBox(item, context, importedFonts)
     val local = worldPointToLocalTextSpace(item, worldPt)
     if (
       abs(local.x) <= box.totalWidthWorld * 0.5f + extraWorld &&
@@ -329,10 +453,11 @@ internal fun isPointNearSelectedTextWorld(
   context: Context,
   zoom: Float,
   extraMarginScreenPx: Float = 72f,
+  importedFonts: List<ImportedFontFamily> = emptyList(),
 ): Boolean {
   val safeZoom = zoom.coerceAtLeast(0.05f)
   val extraWorld = extraMarginScreenPx / safeZoom
-  val box = measureTextItemWorldBox(item, context)
+  val box = measureTextItemWorldBox(item, context, importedFonts)
   val local = worldPointToLocalTextSpace(item, worldPt)
   return abs(local.x) <= box.totalWidthWorld * 0.5f + extraWorld &&
     abs(local.y) <= box.totalHeightWorld * 0.5f + extraWorld
@@ -344,10 +469,11 @@ internal fun drawSingleFreeCanvasTextItemOnAndroidCanvas(
   canvasBackgroundColor: Color,
   context: Context?,
   textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
+  importedFonts: List<ImportedFontFamily> = emptyList(),
 ) {
   if (item.text.isEmpty()) return
   val textColor = item.resolvedColor(canvasBackgroundColor, textPaletteColors).toArgb()
-  val paint = createTextPaintForWorld(item, textColor, context)
+  val paint = createTextPaintForWorld(item, textColor, context, importedFonts)
   val maxWidth = max(600, (item.fontSizeWorld * 14f).roundToInt())
   val layout = buildWorldStaticLayout(item.text, paint, maxWidth)
   canvas.save()
@@ -367,6 +493,7 @@ internal fun drawFreeCanvasTextItemsOnAndroidCanvas(
   context: Context?,
   skipEditingId: Long? = null,
   textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
+  importedFonts: List<ImportedFontFamily> = emptyList(),
 ) {
   for (item in items) {
     if (skipEditingId != null && item.id == skipEditingId) continue
@@ -376,6 +503,7 @@ internal fun drawFreeCanvasTextItemsOnAndroidCanvas(
       canvasBackgroundColor = canvasBackgroundColor,
       context = context,
       textPaletteColors = textPaletteColors,
+      importedFonts = importedFonts,
     )
   }
 }
@@ -388,6 +516,7 @@ internal fun FreeCanvasTextLayer(
   deletingText: FreeCanvasDeletingText? = null,
   canvasBackgroundColor: Color,
   textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
+  importedFonts: List<ImportedFontFamily> = emptyList(),
   renderCommittedText: Boolean = true,
   panOffset: Offset,
   zoom: Float,
@@ -435,6 +564,7 @@ internal fun FreeCanvasTextLayer(
             context = context,
             skipEditingId = editingTextId,
             textPaletteColors = textPaletteColors,
+            importedFonts = importedFonts,
           )
         }
 
@@ -445,7 +575,7 @@ internal fun FreeCanvasTextLayer(
             null
           }
         if (selectedItem != null) {
-          val box = measureTextItemWorldBox(selectedItem, context)
+          val box = measureTextItemWorldBox(selectedItem, context, importedFonts)
           val invZoom = 1f / zoom.coerceAtLeast(0.05f)
           val strokeW = (2.dp.toPx() * invZoom)
           val dashOn = (6.dp.toPx() * invZoom)
@@ -489,10 +619,10 @@ internal fun FreeCanvasTextLayer(
               if (item.text.isEmpty()) placeholderColor
               else item.resolvedColor(canvasBackgroundColor, textPaletteColors)
             val fadedColor = baseColor.copy(alpha = baseColor.alpha * alpha)
-            val paint = createTextPaintForWorld(item, fadedColor.toArgb(), context)
+            val paint = createTextPaintForWorld(item, fadedColor.toArgb(), context, importedFonts)
             val maxWidth = max(600, (item.fontSizeWorld * 14f).roundToInt())
             val layout = buildWorldStaticLayout(displayString, paint, maxWidth)
-            val box = measureTextItemWorldBox(item, context)
+            val box = measureTextItemWorldBox(item, context, importedFonts)
             val invZoom = 1f / zoom.coerceAtLeast(0.05f)
             val strokeW = (2.dp.toPx() * invZoom)
             val dashOn = (6.dp.toPx() * invZoom)
@@ -570,7 +700,24 @@ internal fun FreeCanvasTextLayer(
           .coerceIn(6f, 240f)
           .sp
       val textColor = editingItem.resolvedColor(canvasBackgroundColor, textPaletteColors)
-      val fontFamily = remember(editingItem.fontOption) { editingItem.fontOption.composeFontFamily() }
+      val fontFamily =
+        remember(editingItem.fontOption, editingItem.customFontId, importedFonts) {
+          editingItem.resolveComposeFontFamily(context, importedFonts)
+        }
+      val effectiveWeight =
+        if (editingItem.isBold && editingItem.supportsBoldStyle(importedFonts)) FontWeight.Bold
+        else FontWeight.Normal
+      val effectiveStyle =
+        if (editingItem.isItalic && editingItem.supportsItalicStyle(importedFonts)) FontStyle.Italic
+        else FontStyle.Normal
+      val effectiveDecoration =
+        when {
+          editingItem.isUnderline && editingItem.isStrikethrough ->
+            TextDecoration.combine(listOf(TextDecoration.Underline, TextDecoration.LineThrough))
+          editingItem.isUnderline -> TextDecoration.Underline
+          editingItem.isStrikethrough -> TextDecoration.LineThrough
+          else -> TextDecoration.None
+        }
 
       Box(
         contentAlignment = Alignment.Center,
@@ -620,6 +767,9 @@ internal fun FreeCanvasTextLayer(
               color = textColor,
               fontSize = baseFontSp,
               fontFamily = fontFamily,
+              fontWeight = effectiveWeight,
+              fontStyle = effectiveStyle,
+              textDecoration = effectiveDecoration,
               textAlign = TextAlign.Center,
             ),
           cursorBrush = SolidColor(textColor),
@@ -637,6 +787,9 @@ internal fun FreeCanvasTextLayer(
                   color = placeholderColor,
                   fontSize = baseFontSp,
                   fontFamily = fontFamily,
+                  fontWeight = effectiveWeight,
+                  fontStyle = effectiveStyle,
+                  textDecoration = effectiveDecoration,
                   textAlign = TextAlign.Center,
                 )
               }
@@ -661,6 +814,7 @@ internal fun FreeCanvasPreviewTextOverlay(
   centerOffsetX: Float,
   centerOffsetY: Float,
   textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
+  importedFonts: List<ImportedFontFamily> = emptyList(),
   modifier: Modifier = Modifier,
 ) {
   if (textItems.isEmpty()) return
@@ -681,6 +835,7 @@ internal fun FreeCanvasPreviewTextOverlay(
         context = context,
         skipEditingId = null,
         textPaletteColors = textPaletteColors,
+        importedFonts = importedFonts,
       )
     }
   }

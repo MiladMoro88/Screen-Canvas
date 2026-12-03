@@ -22,6 +22,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -32,6 +33,8 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.datastore.preferences.core.edit
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ApplicationProvider
 import com.example.drawing.CanvasHighlightPalette
 import com.example.drawing.CanvasPalette
@@ -100,7 +103,7 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertEquals("Screen Canvas", appName)
-    assertEquals("2.0.0-beta10", BuildConfig.VERSION_NAME)
+    assertEquals("2.0.0-pre1", BuildConfig.VERSION_NAME)
     assertEquals("com.aistudio.screencanvas.kmpqzx", context.packageName)
   }
 
@@ -4660,18 +4663,497 @@ class ExampleRobolectricTest {
 
     // Verify FreeCanvasRepository.resetAllSettings restores settings defaults cleanly
     val freeRepo = com.example.freecanvas.FreeCanvasRepository.createForTesting()
-    freeRepo.setRelativeBrushScaling(false)
-    freeRepo.setRelativeHighlightScaling(false)
-    freeRepo.setRelativeEraserScaling(false)
+    freeRepo.setRelativeSizeScaling(false)
     freeRepo.setOverlayTransparency(OverlayTransparency.OPAQUE)
     freeRepo.setAppBrushThickness(42f)
     freeRepo.resetAllSettings()
 
+    assertTrue(freeRepo.state.value.relativeSizeScaling)
     assertTrue(freeRepo.state.value.relativeBrushScaling)
     assertTrue(freeRepo.state.value.relativeHighlightScaling)
     assertTrue(freeRepo.state.value.relativeEraserScaling)
     assertEquals(OverlayTransparency.SEMI_TRANSPARENT, freeRepo.state.value.overlayTransparency)
     assertEquals(15f, freeRepo.state.value.savedBrushThicknessPx, 0.01f)
+  }
+
+  @Test
+  fun `beta11 overlay default includes 4-finger tap open gesture settings`() {
+    assertEquals(
+      GestureAction.OPEN_GESTURE_SETTINGS,
+      GestureDefaults.defaultBindings[GestureTrigger.FOUR_FINGER_TAP],
+    )
+    assertEquals(
+      GestureAction.TOGGLE_TOUCH_MODE,
+      GestureDefaults.defaultBindings[GestureTrigger.THREE_FINGER_TAP],
+    )
+
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val legacyBindings =
+      GestureDefaults.defaultBindings.keys.associateWith { trigger ->
+        if (trigger == GestureTrigger.TWO_FINGER_PINCH_IN) GestureAction.SELECT_HIGHLIGHTER
+        else GestureAction.NONE
+      }
+    val legacyRepo = DrawingRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking { legacyRepo.awaitInitialLoad() }
+    legacyRepo.setGestureBindings(legacyBindings)
+    Thread.sleep(200)
+
+    val migratedKeyField =
+      DrawingRepository::class.java.getDeclaredField("KEY_BETA11_GESTURE_DEFAULTS_MIGRATED")
+        .apply { isAccessible = true }
+    @Suppress("UNCHECKED_CAST")
+    val migratedKey =
+      migratedKeyField.get(null) as androidx.datastore.preferences.core.Preferences.Key<Boolean>
+
+    val getStoreMethod =
+      Class.forName("com.example.drawing.DrawingRepositoryKt")
+        .getDeclaredMethod("getDrawingDataStore", Context::class.java)
+        .apply { isAccessible = true }
+    @Suppress("UNCHECKED_CAST")
+    val ds =
+      getStoreMethod.invoke(null, context)
+        as androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences>
+
+    kotlinx.coroutines.runBlocking {
+      ds.edit { prefs -> prefs.remove(migratedKey) }
+    }
+
+    val upgradedRepo = DrawingRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking { upgradedRepo.awaitInitialLoad() }
+    val afterUpgrade = upgradedRepo.state.value.gestureBindings
+    assertEquals(GestureAction.SELECT_HIGHLIGHTER, afterUpgrade[GestureTrigger.TWO_FINGER_PINCH_IN])
+    assertEquals(GestureAction.OPEN_GESTURE_SETTINGS, afterUpgrade[GestureTrigger.FOUR_FINGER_TAP])
+
+    upgradedRepo.setGestureBindings(afterUpgrade + (GestureTrigger.FOUR_FINGER_TAP to GestureAction.NONE))
+    Thread.sleep(200)
+    val relaunchedRepo = DrawingRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking { relaunchedRepo.awaitInitialLoad() }
+    assertEquals(GestureAction.NONE, relaunchedRepo.state.value.gestureBindings[GestureTrigger.FOUR_FINGER_TAP])
+  }
+
+  @Test
+  fun `pre1 seven-tap version unlock, countdown toasts, toggle cycle, long-press reset while enabled, and re-lock work`() {
+    val drawingRepo = DrawingRepository.createForTesting()
+    val waterRepo = com.example.watercanvas.WaterCanvasRepository.createForTesting()
+
+    org.robolectric.shadows.ShadowToast.reset()
+    composeTestRule.setContent {
+      val uiState by drawingRepo.state.collectAsStateWithLifecycle()
+      val waterState by waterRepo.state.collectAsStateWithLifecycle()
+      ScreenCanvasTheme {
+        ScreenCanvasScreen(
+          uiState = uiState,
+          hasOverlayPermission = true,
+          onRequestOverlayPermission = {},
+          onToggleOverlay = {},
+          onSelectDirection = {},
+          onToggleHorizontalLtr = {},
+          onSelectSize = {},
+          onSelectTransparency = {},
+          onBrushSizeChange = {},
+          onHighlightSizeChange = {},
+          onHighlightOpacityChange = {},
+          onUpdatePaletteColor = { _, _ -> },
+          onResetPaletteColor = {},
+          onUpdateHighlightPaletteColor = { _, _ -> },
+          onResetHighlightPaletteColor = {},
+          onUnlockEasterEgg = drawingRepo::unlockEasterEgg,
+          onToggleEasterEgg = drawingRepo::setEasterEggEnabled,
+          onForgetEasterEgg = {
+            drawingRepo.forgetEasterEgg()
+            waterRepo.forgetAndResetProgress()
+          },
+          waterCanvasUiState = waterState,
+          waterCanvasRepository = waterRepo,
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    // Stage 1 (default): Easter egg is disabled and its toggle is hidden inside App group
+    assertFalse(drawingRepo.state.value.easterEggDiscovered)
+    assertFalse(drawingRepo.state.value.easterEggEnabled)
+    composeTestRule.onNodeWithTag("settings_group_app_header").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("toggle_easter_egg_card").assertDoesNotExist()
+
+    // Holding on version pill before unlocking must do nothing
+    composeTestRule.onNodeWithTag("app_version_text").performScrollTo().performTouchInput { longClick() }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("forget_easter_egg_dialog").assertDoesNotExist()
+
+    // Bottom overscroll before unlocking must NOT launch WaterCanvas
+    composeTestRule.onNodeWithTag("settings_box").performTouchInput {
+      swipe(
+        start = Offset(centerX, bottom - 20f),
+        end = Offset(centerX, top - 600f),
+        durationMillis = 350L,
+      )
+    }
+    composeTestRule.mainClock.advanceTimeBy(400)
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("water_canvas_root").assertDoesNotExist()
+
+    // Taps 1..3: silent, no unlock yet
+    repeat(3) {
+      composeTestRule.onNodeWithTag("app_version_text").performScrollTo().performClick()
+      composeTestRule.waitForIdle()
+    }
+    assertEquals(0, org.robolectric.shadows.ShadowToast.shownToastCount())
+    assertFalse(drawingRepo.state.value.easterEggDiscovered)
+
+    // Tap 4: "You are 3 steps away from unlocking something..."
+    composeTestRule.onNodeWithTag("app_version_text").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(
+      "You are 3 steps away from unlocking something...",
+      org.robolectric.shadows.ShadowToast.getTextOfLatestToast(),
+    )
+    assertFalse(drawingRepo.state.value.easterEggDiscovered)
+
+    // Tap 5: "You are 2 steps away from unlocking something..."
+    composeTestRule.onNodeWithTag("app_version_text").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(
+      "You are 2 steps away from unlocking something...",
+      org.robolectric.shadows.ShadowToast.getTextOfLatestToast(),
+    )
+    assertFalse(drawingRepo.state.value.easterEggDiscovered)
+
+    // Tap 6: "You are 1 step away from unlocking something..."
+    composeTestRule.onNodeWithTag("app_version_text").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(
+      "You are 1 step away from unlocking something...",
+      org.robolectric.shadows.ShadowToast.getTextOfLatestToast(),
+    )
+    assertFalse(drawingRepo.state.value.easterEggDiscovered)
+
+    // Tap 7: unlocks Easter Egg and shows "Easter egg unlocked."
+    composeTestRule.onNodeWithTag("app_version_text").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(
+      "Easter egg unlocked.",
+      org.robolectric.shadows.ShadowToast.getTextOfLatestToast(),
+    )
+    assertTrue(drawingRepo.state.value.easterEggDiscovered)
+    assertTrue(drawingRepo.state.value.easterEggEnabled)
+
+    // Stage 2: Toggle Easter Egg appears inside App Settings and is ON by default
+    composeTestRule.onNodeWithTag("studio_header_title").performScrollTo()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("toggle_easter_egg_card").performScrollTo().assertIsDisplayed()
+
+    // Disable Easter Egg -> swipe up at bottom does NOT launch WaterCanvas
+    composeTestRule.onNodeWithTag("toggle_easter_egg_switch").performClick()
+    composeTestRule.waitForIdle()
+    assertFalse(drawingRepo.state.value.easterEggEnabled)
+    composeTestRule.onNodeWithTag("app_version_text").performScrollTo()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_box").performTouchInput {
+      swipe(
+        start = Offset(centerX, bottom - 20f),
+        end = Offset(centerX, top - 600f),
+        durationMillis = 350L,
+      )
+    }
+    composeTestRule.mainClock.advanceTimeBy(400)
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("water_canvas_root").assertDoesNotExist()
+
+    // Re-enable Easter Egg -> swipe up at bottom launches WaterCanvas
+    composeTestRule.onNodeWithTag("studio_header_title").performScrollTo()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("toggle_easter_egg_switch").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertTrue(drawingRepo.state.value.easterEggEnabled)
+
+    composeTestRule.onNodeWithTag("app_version_text").performScrollTo()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_box").performTouchInput {
+      swipe(
+        start = Offset(centerX, bottom - 20f),
+        end = Offset(centerX, top - 600f),
+        durationMillis = 350L,
+      )
+    }
+    composeTestRule.mainClock.advanceTimeBy(900)
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("water_canvas_root").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_canvas_intro_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_canvas_intro_ok_button").performClick()
+    composeTestRule.waitForIdle()
+    assertTrue(waterRepo.state.value.introSeen)
+    composeTestRule.onNodeWithTag("water_canvas_close_button").performClick()
+    composeTestRule.mainClock.advanceTimeBy(500)
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("water_canvas_root").assertDoesNotExist()
+
+    // Long press on version pill while Easter Egg is ON MUST show reset prompt
+    composeTestRule.onNodeWithTag("app_version_text").performScrollTo().performTouchInput { longClick() }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("forget_easter_egg_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("forget_easter_egg_yes_button").performClick()
+    composeTestRule.waitForIdle()
+
+    // Confirm full return to Stage 1 (not enabled, toggle hidden, progress reset)
+    assertFalse(drawingRepo.state.value.easterEggDiscovered)
+    assertFalse(drawingRepo.state.value.easterEggEnabled)
+    assertEquals(1, waterRepo.state.value.levelNumber)
+    assertEquals(0, waterRepo.state.value.score)
+    assertFalse(waterRepo.state.value.introSeen)
+    composeTestRule.onNodeWithTag("toggle_easter_egg_card").assertDoesNotExist()
+
+    // Holding again after reset must do nothing
+    composeTestRule.onNodeWithTag("app_version_text").performScrollTo().performTouchInput { longClick() }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("forget_easter_egg_dialog").assertDoesNotExist()
+
+    // Re-unlocking after reset must require the full 7-tap procedure again
+    org.robolectric.shadows.ShadowToast.reset()
+    repeat(6) {
+      composeTestRule.onNodeWithTag("app_version_text").performScrollTo().performClick()
+      composeTestRule.waitForIdle()
+      assertFalse(drawingRepo.state.value.easterEggDiscovered)
+    }
+    assertEquals(
+      "You are 1 step away from unlocking something...",
+      org.robolectric.shadows.ShadowToast.getTextOfLatestToast(),
+    )
+    composeTestRule.onNodeWithTag("app_version_text").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals("Easter egg unlocked.", org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+    assertTrue(drawingRepo.state.value.easterEggDiscovered)
+    assertTrue(drawingRepo.state.value.easterEggEnabled)
+    composeTestRule.onNodeWithTag("studio_header_title").performScrollTo()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("toggle_easter_egg_card").performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  fun `pre1 upgrade migration resets legacy unlocked easter egg to disabled once and preserves future unlocks`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val getStoreMethod =
+      Class.forName("com.example.drawing.DrawingRepositoryKt")
+        .getDeclaredMethod("getDrawingDataStore", Context::class.java)
+        .apply { isAccessible = true }
+    @Suppress("UNCHECKED_CAST")
+    val ds =
+      getStoreMethod.invoke(null, context)
+        as androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences>
+
+    val discoveredField =
+      DrawingRepository::class.java.getDeclaredField("KEY_EASTER_EGG_DISCOVERED").apply {
+        isAccessible = true
+      }
+    val enabledField =
+      DrawingRepository::class.java.getDeclaredField("KEY_EASTER_EGG_ENABLED").apply {
+        isAccessible = true
+      }
+    val migratedField =
+      DrawingRepository::class.java.getDeclaredField("KEY_PRE1_EASTER_EGG_RESET_MIGRATED").apply {
+        isAccessible = true
+      }
+    @Suppress("UNCHECKED_CAST")
+    val discoveredKey = discoveredField.get(null) as androidx.datastore.preferences.core.Preferences.Key<Boolean>
+    @Suppress("UNCHECKED_CAST")
+    val enabledKey = enabledField.get(null) as androidx.datastore.preferences.core.Preferences.Key<Boolean>
+    @Suppress("UNCHECKED_CAST")
+    val migratedKey = migratedField.get(null) as androidx.datastore.preferences.core.Preferences.Key<Boolean>
+
+    // Simulate legacy beta14/beta15 DataStore where Easter Egg was already discovered without pre1 flag
+    kotlinx.coroutines.runBlocking {
+      ds.edit { prefs ->
+        prefs[discoveredKey] = true
+        prefs[enabledKey] = true
+        prefs.remove(migratedKey)
+      }
+    }
+
+    val migratedRepo = DrawingRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking { migratedRepo.awaitInitialLoad() }
+    assertFalse(migratedRepo.state.value.easterEggDiscovered)
+    assertFalse(migratedRepo.state.value.easterEggEnabled)
+
+    // Unlocking after migration persists normally across app relaunches
+    migratedRepo.unlockEasterEgg()
+    Thread.sleep(200)
+    val relaunchedRepo = DrawingRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking { relaunchedRepo.awaitInitialLoad() }
+    assertTrue(relaunchedRepo.state.value.easterEggDiscovered)
+    assertTrue(relaunchedRepo.state.value.easterEggEnabled)
+  }
+
+  @Test
+  fun `beta15 shape corrector recognizes diamond, pentagon, hexagon, star, rounded rect, arrow, checkmark, single-stroke fill, and multi-stroke context fill`() {
+    // 1. Diamond (rotated rhombus)
+    val diamondRaw = mutableListOf<Offset>()
+    val dPts = listOf(Offset(300f, 120f), Offset(430f, 260f), Offset(300f, 400f), Offset(170f, 260f), Offset(300f, 120f))
+    for (edge in 0 until 4) {
+      for (i in 0..10) diamondRaw += lerpOffset(dPts[edge], dPts[edge + 1], i / 10f)
+    }
+    val diamondRes = ShapeCorrector.refine(diamondRaw)!!
+    assertEquals(RefinedShapeKind.DIAMOND, diamondRes.kind)
+    assertTrue(diamondRes.useSharpSegments)
+    assertFalse(diamondRes.isFilled)
+
+    // 2. Pentagon
+    val pentRaw = mutableListOf<Offset>()
+    val pentVerts = (0..5).map { i ->
+      val a = (-kotlin.math.PI / 2.0 + i * 2.0 * kotlin.math.PI / 5.0).toFloat()
+      Offset(300f + kotlin.math.cos(a) * 140f, 300f + kotlin.math.sin(a) * 140f)
+    }
+    for (edge in 0 until 5) {
+      for (i in 0..10) pentRaw += lerpOffset(pentVerts[edge], pentVerts[edge + 1], i / 10f)
+    }
+    val pentRes = ShapeCorrector.refine(pentRaw)!!
+    assertEquals(RefinedShapeKind.PENTAGON, pentRes.kind)
+    assertTrue(pentRes.useSharpSegments)
+
+    // 3. Hexagon
+    val hexRaw = mutableListOf<Offset>()
+    val hexVerts = (0..6).map { i ->
+      val a = (i * 2.0 * kotlin.math.PI / 6.0).toFloat()
+      Offset(300f + kotlin.math.cos(a) * 145f, 300f + kotlin.math.sin(a) * 145f)
+    }
+    for (edge in 0 until 6) {
+      for (i in 0..9) hexRaw += lerpOffset(hexVerts[edge], hexVerts[edge + 1], i / 9f)
+    }
+    val hexRes = ShapeCorrector.refine(hexRaw)!!
+    assertEquals(RefinedShapeKind.HEXAGON, hexRes.kind)
+    assertTrue(hexRes.useSharpSegments)
+
+    // 4. 5-pointed Star (10-vertex outer/inner contour) & pentagram
+    val starRaw = mutableListOf<Offset>()
+    val starVerts = (0..10).map { i ->
+      val a = (-kotlin.math.PI / 2.0 + i * kotlin.math.PI / 5.0).toFloat()
+      val r = if (i % 2 == 0) 150f else 62f
+      Offset(300f + kotlin.math.cos(a) * r, 300f + kotlin.math.sin(a) * r)
+    }
+    for (edge in 0 until 10) {
+      for (i in 0..6) starRaw += lerpOffset(starVerts[edge], starVerts[edge + 1], i / 6f)
+    }
+    val starRes = ShapeCorrector.refine(starRaw)!!
+    assertEquals(RefinedShapeKind.STAR, starRes.kind)
+
+    // 5. Rounded rectangle
+    val rrRaw = mutableListOf<Offset>()
+    val rw = 160f; val rh = 100f; val rc = 34f
+    fun arcPts(cx: Float, cy: Float, startDeg: Float, endDeg: Float): List<Offset> =
+      (0..6).map { k ->
+        val deg = startDeg + (endDeg - startDeg) * (k / 6f)
+        val rad = Math.toRadians(deg.toDouble()).toFloat()
+        Offset(cx + kotlin.math.cos(rad) * rc, cy + kotlin.math.sin(rad) * rc)
+      }
+    for (i in 0..8) rrRaw += lerpOffset(Offset(300f - rw + rc, 300f - rh), Offset(300f + rw - rc, 300f - rh), i / 8f)
+    rrRaw += arcPts(300f + rw - rc, 300f - rh + rc, -90f, 0f)
+    for (i in 0..6) rrRaw += lerpOffset(Offset(300f + rw, 300f - rh + rc), Offset(300f + rw, 300f + rh - rc), i / 6f)
+    rrRaw += arcPts(300f + rw - rc, 300f + rh - rc, 0f, 90f)
+    for (i in 0..8) rrRaw += lerpOffset(Offset(300f + rw - rc, 300f + rh), Offset(300f - rw + rc, 300f + rh), i / 8f)
+    rrRaw += arcPts(300f - rw + rc, 300f + rh - rc, 90f, 180f)
+    for (i in 0..6) rrRaw += lerpOffset(Offset(300f - rw, 300f + rh - rc), Offset(300f - rw, 300f - rh + rc), i / 6f)
+    rrRaw += arcPts(300f - rw + rc, 300f - rh + rc, 180f, 270f)
+    val rrRes = ShapeCorrector.refine(rrRaw)!!
+    assertEquals(RefinedShapeKind.ROUNDED_RECTANGLE, rrRes.kind)
+    assertFalse(rrRes.useSharpSegments)
+
+    // 6. Arrow
+    val arrowRaw = mutableListOf<Offset>()
+    for (i in 0..14) arrowRaw += lerpOffset(Offset(100f, 300f), Offset(380f, 300f), i / 14f)
+    for (i in 1..6) arrowRaw += lerpOffset(Offset(380f, 300f), Offset(335f, 255f), i / 6f)
+    for (i in 1..6) arrowRaw += lerpOffset(Offset(335f, 255f), Offset(380f, 300f), i / 6f)
+    for (i in 1..6) arrowRaw += lerpOffset(Offset(380f, 300f), Offset(335f, 345f), i / 6f)
+    val arrowRes = ShapeCorrector.refine(arrowRaw)!!
+    assertEquals(RefinedShapeKind.ARROW, arrowRes.kind)
+    assertTrue(arrowRes.useSharpSegments)
+
+    // 7. Checkmark
+    val checkRaw = mutableListOf<Offset>()
+    for (i in 0..8) checkRaw += lerpOffset(Offset(180f, 310f), Offset(240f, 380f), i / 8f)
+    for (i in 1..14) checkRaw += lerpOffset(Offset(240f, 380f), Offset(390f, 210f), i / 14f)
+    val checkRes = ShapeCorrector.refine(checkRaw)!!
+    assertEquals(RefinedShapeKind.CHECKMARK, checkRes.kind)
+    assertTrue(checkRes.useSharpSegments)
+
+    // 8. Single-stroke closed circle + continuous interior hatching -> isFilled == true
+    val filledSingleRaw = mutableListOf<Offset>()
+    for (i in 0..48) {
+      val a = (2.0 * kotlin.math.PI * i / 48.0).toFloat()
+      filledSingleRaw += Offset(300f + kotlin.math.cos(a) * 110f, 300f + kotlin.math.sin(a) * 110f)
+    }
+    // Zig-zag back and forth inside the circle without lifting
+    for (k in 0..5) {
+      val y = 240f + k * 24f
+      val xStart = if (k % 2 == 0) 240f else 360f
+      val xEnd = if (k % 2 == 0) 360f else 240f
+      for (i in 0..6) filledSingleRaw += lerpOffset(Offset(xStart, y), Offset(xEnd, y), i / 6f)
+    }
+    val filledSingleRes = ShapeCorrector.refine(filledSingleRaw)!!
+    assertEquals(RefinedShapeKind.CIRCLE, filledSingleRes.kind)
+    assertTrue("Single-stroke circle with interior scribble must become filled", filledSingleRes.isFilled)
+
+    // 9. DrawingRepository multi-stroke context fill (same material consumes + cross-material layers behind outline) + undo + stroke eraser
+    val repo = DrawingRepository.createForTesting()
+    repo.setShapeAutoCorrectionEnabled(true)
+    repo.selectTool(DrawingTool.BRUSH)
+    repo.selectColor(Color(0xFF1E88E5))
+
+    // Draw hollow circle stroke #1
+    val hollowCirclePts = (0..48).map { i ->
+      val a = (2.0 * kotlin.math.PI * i / 48.0).toFloat()
+      Offset(400f + kotlin.math.cos(a) * 110f, 400f + kotlin.math.sin(a) * 110f)
+    }
+    repo.startStroke(hollowCirclePts.first())
+    repo.appendPoints(hollowCirclePts.drop(1))
+    assertTrue(repo.refineActiveStroke())
+    repo.finishStroke()
+    assertEquals(1, repo.state.value.strokes.size)
+    assertFalse(repo.state.value.strokes.single().isFilled)
+
+    // Hatch inside with SAME blue Brush -> consumes hollow circle and replaces with filled blue Brush circle
+    val sameColorHatch = mutableListOf<Offset>()
+    for (k in 0..4) {
+      val y = 345f + k * 26f
+      val x0 = if (k % 2 == 0) 340f else 460f
+      val x1 = if (k % 2 == 0) 460f else 340f
+      for (i in 0..5) sameColorHatch += lerpOffset(Offset(x0, y), Offset(x1, y), i / 5f)
+    }
+    repo.startStroke(sameColorHatch.first())
+    repo.appendPoints(sameColorHatch.drop(1))
+    assertTrue(repo.refineActiveStroke())
+    assertTrue(repo.state.value.activeStroke!!.isFilled)
+    repo.finishStroke()
+    assertEquals(1, repo.state.value.strokes.size)
+    assertTrue(repo.state.value.strokes.single().isFilled)
+
+    // Undo restores hollow circle cleanly
+    repo.undo()
+    assertEquals(1, repo.state.value.strokes.size)
+    assertFalse(repo.state.value.strokes.single().isFilled)
+
+    // Now hatch inside blue Brush circle using HIGHLIGHTER -> keeps outline on top and inserts Highlighter fill BEFORE outline
+    repo.selectTool(DrawingTool.HIGHLIGHTER)
+    repo.startStroke(sameColorHatch.first())
+    repo.appendPoints(sameColorHatch.drop(1))
+    assertTrue(repo.refineActiveStroke())
+    repo.finishStroke()
+    assertEquals(2, repo.state.value.strokes.size)
+    assertEquals(DrawingTool.HIGHLIGHTER, repo.state.value.strokes[0].tool)
+    assertTrue(repo.state.value.strokes[0].isFilled)
+    assertEquals(DrawingTool.BRUSH, repo.state.value.strokes[1].tool)
+    assertFalse(repo.state.value.strokes[1].isFilled)
+
+    // Stroke eraser tapping right in the interior removes filled Highlighter stroke cleanly
+    val afterErase =
+      com.example.drawing.StrokeEraseHelper.eraseTouchedStrokes(
+        strokes = repo.state.value.strokes,
+        segA = Offset(398f, 398f),
+        segB = Offset(404f, 404f),
+        eraserRadius = 12f,
+      )
+    assertEquals(1, afterErase.size)
+    assertEquals(DrawingTool.BRUSH, afterErase.single().tool)
   }
 }
 

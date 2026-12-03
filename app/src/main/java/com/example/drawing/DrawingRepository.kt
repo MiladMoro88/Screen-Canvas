@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,6 +28,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val _state = MutableStateFlow(DrawingUiState())
   val state: StateFlow<DrawingUiState> = _state.asStateFlow()
+  private val initialLoadDeferred = CompletableDeferred<Unit>()
 
   private var nextStrokeId = 1L
   private var nextSparkleId = 1L
@@ -37,85 +39,140 @@ class DrawingRepository private constructor(private val appContext: Context?) {
   private var isAreaErasingGesture = false
   private var lastAreaEraserPoint: Offset? = null
   private var preAreaEraseSnapshot: List<DrawingStroke>? = null
+  private var preRefineStrokesSnapshot: List<DrawingStroke>? = null
+  private var pendingInsertBeforeStrokeId: Long? = null
 
   init {
-    appContext?.let { ctx ->
+    val ctx = appContext
+    if (ctx == null) {
+      initialLoadDeferred.complete(Unit)
+    } else {
       scope.launch {
-        val prefs = ctx.drawingDataStore.data.first()
-        if (prefs.asMap().isEmpty()) return@launch
-        val savedBrush = prefs[KEY_BRUSH_THICKNESS]?.coerceIn(MIN_THICKNESS_PX, MAX_THICKNESS_PX)
-        val savedHighlight =
-          prefs[KEY_HIGHLIGHT_THICKNESS]?.coerceIn(
-            MIN_HIGHLIGHT_THICKNESS_PX,
-            MAX_HIGHLIGHT_THICKNESS_PX,
-          )
-        val savedHighlightOpacity =
-          prefs[KEY_HIGHLIGHT_OPACITY_PERCENT]?.coerceIn(
-            MIN_HIGHLIGHT_OPACITY_PERCENT,
-            MAX_HIGHLIGHT_OPACITY_PERCENT,
-          )
-        val savedEraser =
-          prefs[KEY_ERASER_THICKNESS]?.coerceIn(
-            MIN_ERASER_THICKNESS_PX,
-            MAX_ERASER_THICKNESS_PX,
-          )
-        val savedColorArgb = prefs[KEY_SELECTED_COLOR]
-        val savedHighlightColorArgb = prefs[KEY_SELECTED_HIGHLIGHT_COLOR]
-        val savedDirection =
-          prefs[KEY_OVERLAY_DIRECTION]?.let { name ->
-            runCatching { OverlayDirection.valueOf(name) }.getOrNull()
+        try {
+          val prefs = ctx.drawingDataStore.data.first()
+          if (prefs.asMap().isEmpty()) return@launch
+          val savedBrush = prefs[KEY_BRUSH_THICKNESS]?.coerceIn(MIN_THICKNESS_PX, MAX_THICKNESS_PX)
+          val savedHighlight =
+            prefs[KEY_HIGHLIGHT_THICKNESS]?.coerceIn(
+              MIN_HIGHLIGHT_THICKNESS_PX,
+              MAX_HIGHLIGHT_THICKNESS_PX,
+            )
+          val savedHighlightOpacity =
+            prefs[KEY_HIGHLIGHT_OPACITY_PERCENT]?.coerceIn(
+              MIN_HIGHLIGHT_OPACITY_PERCENT,
+              MAX_HIGHLIGHT_OPACITY_PERCENT,
+            )
+          val savedEraser =
+            prefs[KEY_ERASER_THICKNESS]?.coerceIn(
+              MIN_ERASER_THICKNESS_PX,
+              MAX_ERASER_THICKNESS_PX,
+            )
+          val savedColorArgb = prefs[KEY_SELECTED_COLOR]
+          val savedHighlightColorArgb = prefs[KEY_SELECTED_HIGHLIGHT_COLOR]
+          val savedDirection =
+            prefs[KEY_OVERLAY_DIRECTION]?.let { name ->
+              runCatching { OverlayDirection.valueOf(name) }.getOrNull()
+            }
+          val savedLtr = prefs[KEY_HORIZONTAL_LTR]
+          val savedSize =
+            prefs[KEY_OVERLAY_SIZE]?.let { name ->
+              runCatching { OverlaySize.valueOf(name) }.getOrNull()
+            }
+          val savedTransparency =
+            prefs[KEY_OVERLAY_TRANSPARENCY]?.let { name ->
+              runCatching { OverlayTransparency.valueOf(name) }.getOrNull()
+            }
+          val savedStrokeEraser = prefs[KEY_STROKE_ERASER]
+          val savedShapeAutoCorrection = prefs[KEY_SHAPE_AUTO_CORRECTION]
+          val savedDisableBlur = prefs[KEY_DISABLE_BLUR]
+          val pre1EasterEggMigrated = prefs[KEY_PRE1_EASTER_EGG_RESET_MIGRATED] == true
+          val savedEasterEggDiscovered =
+            if (pre1EasterEggMigrated) (prefs[KEY_EASTER_EGG_DISCOVERED] ?: false) else false
+          val savedEasterEggEnabled =
+            if (pre1EasterEggMigrated) (prefs[KEY_EASTER_EGG_ENABLED] ?: false) else false
+          val savedGestureBindings = parseGestureBindings(prefs[KEY_GESTURE_BINDINGS])
+          val beta11Migrated = prefs[KEY_BETA11_GESTURE_DEFAULTS_MIGRATED] == true
+          var migratedGestureBindings: Map<GestureTrigger, GestureAction>? = null
+          val resolvedGestureBindings =
+            if (!beta11Migrated) {
+              val base = (savedGestureBindings ?: GestureDefaults.defaultBindings).toMutableMap()
+              var changed = false
+              GestureDefaults.beta11DefaultMigrations.forEach { (trigger, defaultAction) ->
+                val existing = base[trigger]
+                if (existing == null || existing == GestureAction.NONE) {
+                  base[trigger] = defaultAction
+                  changed = true
+                }
+              }
+              if (changed && savedGestureBindings != null) {
+                migratedGestureBindings = base
+              }
+              base
+            } else {
+              savedGestureBindings
+            }
+          val savedPalette =
+            prefs[KEY_PALETTE_COLORS]
+              ?.split(",")
+              ?.mapNotNull { token -> token.toIntOrNull()?.let { Color(it) } }
+              ?.takeIf { it.size == CanvasPalette.colors.size }
+          val savedHighlightPalette =
+            prefs[KEY_HIGHLIGHT_PALETTE_COLORS]
+              ?.split(",")
+              ?.mapNotNull { token -> token.toIntOrNull()?.let { Color(it) } }
+              ?.takeIf { it.size == CanvasHighlightPalette.colors.size }
+          _state.update { current ->
+            val resolvedBrush = savedBrush ?: current.savedBrushThicknessPx
+            val resolvedHighlight = savedHighlight ?: current.savedHighlightThicknessPx
+            current.copy(
+              brushThicknessPx = resolvedBrush,
+              savedBrushThicknessPx = resolvedBrush,
+              highlightThicknessPx = resolvedHighlight,
+              savedHighlightThicknessPx = resolvedHighlight,
+              highlightOpacityPercent = savedHighlightOpacity ?: current.highlightOpacityPercent,
+              eraserThicknessPx = savedEraser ?: current.eraserThicknessPx,
+              selectedColor = savedColorArgb?.let { Color(it) } ?: current.selectedColor,
+              paletteColors = savedPalette ?: current.paletteColors,
+              selectedHighlightColor =
+                savedHighlightColorArgb?.let { Color(it) } ?: current.selectedHighlightColor,
+              highlightPaletteColors = savedHighlightPalette ?: current.highlightPaletteColors,
+              overlayDirection = savedDirection ?: current.overlayDirection,
+              horizontalLeftToRight = savedLtr ?: current.horizontalLeftToRight,
+              overlaySize = savedSize ?: current.overlaySize,
+              overlayTransparency = savedTransparency ?: current.overlayTransparency,
+              strokeEraserEnabled = savedStrokeEraser ?: current.strokeEraserEnabled,
+              shapeAutoCorrectionEnabled =
+                savedShapeAutoCorrection ?: current.shapeAutoCorrectionEnabled,
+              disableBlur = savedDisableBlur ?: current.disableBlur,
+              easterEggDiscovered = savedEasterEggDiscovered,
+              easterEggEnabled = savedEasterEggEnabled,
+              gestureBindings = resolvedGestureBindings ?: current.gestureBindings,
+            )
           }
-        val savedLtr = prefs[KEY_HORIZONTAL_LTR]
-        val savedSize =
-          prefs[KEY_OVERLAY_SIZE]?.let { name ->
-            runCatching { OverlaySize.valueOf(name) }.getOrNull()
+          if (!beta11Migrated || !pre1EasterEggMigrated) {
+            ctx.drawingDataStore.edit { editPrefs ->
+              if (!beta11Migrated) {
+                migratedGestureBindings?.let { updated ->
+                  editPrefs[KEY_GESTURE_BINDINGS] = serializeGestureBindings(updated)
+                }
+                editPrefs[KEY_BETA11_GESTURE_DEFAULTS_MIGRATED] = true
+              }
+              if (!pre1EasterEggMigrated) {
+                editPrefs.remove(KEY_EASTER_EGG_DISCOVERED)
+                editPrefs.remove(KEY_EASTER_EGG_ENABLED)
+                editPrefs[KEY_PRE1_EASTER_EGG_RESET_MIGRATED] = true
+              }
+            }
           }
-        val savedTransparency =
-          prefs[KEY_OVERLAY_TRANSPARENCY]?.let { name ->
-            runCatching { OverlayTransparency.valueOf(name) }.getOrNull()
-          }
-        val savedStrokeEraser = prefs[KEY_STROKE_ERASER]
-        val savedShapeAutoCorrection = prefs[KEY_SHAPE_AUTO_CORRECTION]
-        val savedDisableBlur = prefs[KEY_DISABLE_BLUR]
-        val savedGestureBindings = parseGestureBindings(prefs[KEY_GESTURE_BINDINGS])
-        val savedPalette =
-          prefs[KEY_PALETTE_COLORS]
-            ?.split(",")
-            ?.mapNotNull { token -> token.toIntOrNull()?.let { Color(it) } }
-            ?.takeIf { it.size == CanvasPalette.colors.size }
-        val savedHighlightPalette =
-          prefs[KEY_HIGHLIGHT_PALETTE_COLORS]
-            ?.split(",")
-            ?.mapNotNull { token -> token.toIntOrNull()?.let { Color(it) } }
-            ?.takeIf { it.size == CanvasHighlightPalette.colors.size }
-        _state.update { current ->
-          val resolvedBrush = savedBrush ?: current.savedBrushThicknessPx
-          val resolvedHighlight = savedHighlight ?: current.savedHighlightThicknessPx
-          current.copy(
-            brushThicknessPx = resolvedBrush,
-            savedBrushThicknessPx = resolvedBrush,
-            highlightThicknessPx = resolvedHighlight,
-            savedHighlightThicknessPx = resolvedHighlight,
-            highlightOpacityPercent = savedHighlightOpacity ?: current.highlightOpacityPercent,
-            eraserThicknessPx = savedEraser ?: current.eraserThicknessPx,
-            selectedColor = savedColorArgb?.let { Color(it) } ?: current.selectedColor,
-            paletteColors = savedPalette ?: current.paletteColors,
-            selectedHighlightColor =
-              savedHighlightColorArgb?.let { Color(it) } ?: current.selectedHighlightColor,
-            highlightPaletteColors = savedHighlightPalette ?: current.highlightPaletteColors,
-            overlayDirection = savedDirection ?: current.overlayDirection,
-            horizontalLeftToRight = savedLtr ?: current.horizontalLeftToRight,
-            overlaySize = savedSize ?: current.overlaySize,
-            overlayTransparency = savedTransparency ?: current.overlayTransparency,
-            strokeEraserEnabled = savedStrokeEraser ?: current.strokeEraserEnabled,
-            shapeAutoCorrectionEnabled =
-              savedShapeAutoCorrection ?: current.shapeAutoCorrectionEnabled,
-            disableBlur = savedDisableBlur ?: current.disableBlur,
-            gestureBindings = savedGestureBindings ?: current.gestureBindings,
-          )
+        } finally {
+          initialLoadDeferred.complete(Unit)
         }
       }
     }
+  }
+
+  suspend fun awaitInitialLoad() {
+    initialLoadDeferred.await()
   }
 
   fun selectTool(tool: DrawingTool) {
@@ -273,16 +330,57 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     }
   }
 
+  fun unlockEasterEgg() {
+    _state.update { it.copy(easterEggDiscovered = true, easterEggEnabled = true) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.drawingDataStore.edit { prefs ->
+          prefs[KEY_EASTER_EGG_DISCOVERED] = true
+          prefs[KEY_EASTER_EGG_ENABLED] = true
+          prefs[KEY_PRE1_EASTER_EGG_RESET_MIGRATED] = true
+        }
+      }
+    }
+  }
+
+  fun setEasterEggEnabled(enabled: Boolean) {
+    _state.update { it.copy(easterEggEnabled = enabled) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.drawingDataStore.edit { prefs ->
+          prefs[KEY_EASTER_EGG_ENABLED] = enabled
+          prefs[KEY_PRE1_EASTER_EGG_RESET_MIGRATED] = true
+        }
+      }
+    }
+  }
+
+  fun forgetEasterEgg() {
+    _state.update { it.copy(easterEggDiscovered = false, easterEggEnabled = false) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.drawingDataStore.edit { prefs ->
+          prefs.remove(KEY_EASTER_EGG_DISCOVERED)
+          prefs.remove(KEY_EASTER_EGG_ENABLED)
+          prefs[KEY_PRE1_EASTER_EGG_RESET_MIGRATED] = true
+        }
+      }
+    }
+  }
+
   fun setGestureBindings(bindings: Map<GestureTrigger, GestureAction>) {
     val normalized =
       GestureTrigger.entries.associateWith { trigger ->
         bindings[trigger] ?: GestureDefaults.defaultBindings.getValue(trigger)
       }
     _state.update { it.copy(gestureBindings = normalized) }
-    val serialized = normalized.entries.joinToString(";") { "${it.key.name}=${it.value.name}" }
+    val serialized = serializeGestureBindings(normalized)
     appContext?.let { ctx ->
       scope.launch {
-        ctx.drawingDataStore.edit { prefs -> prefs[KEY_GESTURE_BINDINGS] = serialized }
+        ctx.drawingDataStore.edit { prefs ->
+          prefs[KEY_GESTURE_BINDINGS] = serialized
+          prefs[KEY_BETA11_GESTURE_DEFAULTS_MIGRATED] = true
+        }
       }
     }
   }
@@ -483,13 +581,27 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     }
 
     val preAreaSnapshot = if (isAreaErasingGesture) preAreaEraseSnapshot else null
+    val preRefineSnapshot = preRefineStrokesSnapshot
+    val insertBeforeId = pendingInsertBeforeStrokeId
     clearEraseTracking()
     _state.update { current ->
       val active = current.activeStroke ?: return@update current
-      val undoBase = preAreaSnapshot ?: current.strokes
+      val undoBase = preAreaSnapshot ?: preRefineSnapshot ?: current.strokes
+      val insertIdx =
+        if (insertBeforeId != null) {
+          current.strokes.indexOfFirst { it.id == insertBeforeId }
+        } else {
+          -1
+        }
+      val nextStrokes =
+        if (insertIdx >= 0) {
+          current.strokes.toMutableList().apply { add(insertIdx, active) }.toList()
+        } else {
+          current.strokes + active
+        }
       current.copy(
         undoHistory = current.undoHistory + listOf(undoBase),
-        strokes = current.strokes + active,
+        strokes = nextStrokes,
         redoHistory = emptyList(),
         activeStroke = null,
         eraserCursorPosition = null,
@@ -505,13 +617,33 @@ class DrawingRepository private constructor(private val appContext: Context?) {
       }
       val active = current.activeStroke ?: return@update current
       if (active.isEraser) return@update current
-      val refined = ShapeCorrector.refine(active.points) ?: return@update current
+      val baseStrokes = preRefineStrokesSnapshot ?: current.strokes
+      val contextual =
+        ShapeCorrector.refineWithContext(
+          rawPoints = active.points,
+          existingStrokes = baseStrokes,
+          activeTool = active.tool,
+          activeColor = active.color,
+        ) ?: return@update current
+      if (preRefineStrokesSnapshot == null) {
+        preRefineStrokesSnapshot = baseStrokes
+      }
+      val refined = contextual.refined
+      val updatedExisting =
+        if (contextual.consumedStrokeIds.isNotEmpty()) {
+          baseStrokes.filterNot { it.id in contextual.consumedStrokeIds }
+        } else {
+          baseStrokes
+        }
+      pendingInsertBeforeStrokeId = contextual.insertBeforeStrokeId
       refinedApplied = true
       current.copy(
+        strokes = updatedExisting,
         activeStroke =
           active.copy(
             points = refined.points,
             useSharpSegments = refined.useSharpSegments,
+            isFilled = refined.isFilled,
           ),
         shapeCorrectionSparkle =
           ShapeCorrectionSparkle(
@@ -530,6 +662,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
       when {
         isStrokeErasingGesture -> preStrokeEraseSnapshot
         isAreaErasingGesture -> preAreaEraseSnapshot
+        preRefineStrokesSnapshot != null -> preRefineStrokesSnapshot
         else -> null
       }
     clearEraseTracking()
@@ -797,6 +930,8 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     isAreaErasingGesture = false
     lastAreaEraserPoint = null
     preAreaEraseSnapshot = null
+    preRefineStrokesSnapshot = null
+    pendingInsertBeforeStrokeId = null
   }
 
   private fun eraseTouchedStrokes(
@@ -856,6 +991,9 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     }
   }
 
+  private fun serializeGestureBindings(bindings: Map<GestureTrigger, GestureAction>): String =
+    bindings.entries.joinToString(";") { "${it.key.name}=${it.value.name}" }
+
   private fun parseGestureBindings(raw: String?): Map<GestureTrigger, GestureAction>? {
     if (raw.isNullOrBlank()) return null
     val merged = GestureDefaults.defaultBindings.toMutableMap()
@@ -896,7 +1034,13 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     private val KEY_STROKE_ERASER = booleanPreferencesKey("stroke_eraser_enabled")
     private val KEY_SHAPE_AUTO_CORRECTION = booleanPreferencesKey("shape_auto_correction_enabled")
     private val KEY_DISABLE_BLUR = booleanPreferencesKey("disable_blur")
+    private val KEY_EASTER_EGG_DISCOVERED = booleanPreferencesKey("easter_egg_discovered")
+    private val KEY_EASTER_EGG_ENABLED = booleanPreferencesKey("easter_egg_enabled")
+    private val KEY_PRE1_EASTER_EGG_RESET_MIGRATED =
+      booleanPreferencesKey("pre1_easter_egg_reset_migrated")
     private val KEY_GESTURE_BINDINGS = stringPreferencesKey("gesture_bindings_v1")
+    private val KEY_BETA11_GESTURE_DEFAULTS_MIGRATED =
+      booleanPreferencesKey("beta11_gesture_defaults_migrated")
     private val KEY_PALETTE_COLORS = stringPreferencesKey("palette_colors_argb")
     private val KEY_HIGHLIGHT_PALETTE_COLORS = stringPreferencesKey("highlight_palette_colors_argb")
 
@@ -910,5 +1054,8 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     }
 
     fun createForTesting(): DrawingRepository = DrawingRepository(null)
+
+    internal fun createForTesting(context: Context): DrawingRepository =
+      DrawingRepository(context.applicationContext)
   }
 }

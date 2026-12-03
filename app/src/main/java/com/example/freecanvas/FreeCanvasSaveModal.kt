@@ -724,10 +724,12 @@ internal fun FreeCanvasSaveModal(
                             slot = slot,
                             fallbackBackgroundColor = uiState.canvasBackgroundColor,
                             fallbackDecoration = uiState.pageDecoration,
+                            fallbackDecorationType = uiState.pageDecorationType,
                             isDarkTheme = uiState.isDarkTheme,
                             preserveBackground = uiState.preserveCanvasBackground,
                             isEmptySlot = isEmptySlot,
                             textPaletteColors = uiState.textPaletteColors,
+                            importedFonts = uiState.importedFonts,
                             modifier = Modifier.testTag("free_canvas_save_slot_preview_$index"),
                           )
 

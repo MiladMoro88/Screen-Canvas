@@ -26,6 +26,7 @@ data class FreeCanvasDcfSlotPayload(
   val darkBackgroundColor: Color = FreeCanvasBackgroundPresets.defaultDarkColor,
   val activeBackgroundOverride: Color? = null,
   val pageDecoration: FreeCanvasPageDecoration = FreeCanvasPageDecoration.BLANK,
+  val pageDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
   val hasSavedBackground: Boolean = true,
   val updatedAtMs: Long = 0L,
   val schemaMetadataJson: String? = null,
@@ -40,6 +41,7 @@ data class FreeCanvasDcfSlotPayload(
       darkBackgroundColor = darkBackgroundColor,
       activeBackgroundOverride = activeBackgroundOverride,
       pageDecoration = pageDecoration,
+      pageDecorationType = pageDecorationType,
       hasSavedBackground = hasSavedBackground,
       updatedAtMs = updatedAtMs,
       schemaMetadataJson = schemaMetadataJson,
@@ -55,6 +57,9 @@ object FreeCanvasDcfCodec {
     sObj.put("width", stroke.strokeWidthPx.toDouble())
     sObj.put("tool", stroke.tool.name)
     sObj.put("sharp", stroke.useSharpSegments)
+    if (stroke.isFilled) {
+      sObj.put("filled", true)
+    }
     sObj.put("hlGroup", stroke.highlightGroupId)
     if (stroke.zOrder > 0L) {
       sObj.put("zOrder", stroke.zOrder)
@@ -86,6 +91,7 @@ object FreeCanvasDcfCodec {
         runCatching { DrawingTool.valueOf(sObj.optString("tool", "BRUSH")) }
           .getOrDefault(DrawingTool.BRUSH)
       val sharp = sObj.optBoolean("sharp", false)
+      val isFilled = sObj.optBoolean("filled", false)
       val hlGroup = sObj.optLong("hlGroup", 0L)
       val zOrder = sObj.optLong("zOrder", 0L).coerceAtLeast(0L)
       val ptsArr = sObj.optJSONArray("points") ?: JSONArray()
@@ -109,6 +115,7 @@ object FreeCanvasDcfCodec {
             useSharpSegments = sharp,
             highlightGroupId = hlGroup,
             zOrder = zOrder,
+            isFilled = isFilled,
           )
         )
       }
@@ -126,7 +133,11 @@ object FreeCanvasDcfCodec {
     tObj.put("colorIndex", item.colorIndex)
     item.customColorArgb?.let { tObj.put("customColorArgb", it) }
     tObj.put("rotationDeg", item.rotationDegrees.toDouble())
-    tObj.put("fontId", item.fontOption.id)
+    tObj.put("fontId", item.effectiveFontId)
+    if (item.isBold) tObj.put("bold", true)
+    if (item.isItalic) tObj.put("italic", true)
+    if (item.isUnderline) tObj.put("underline", true)
+    if (item.isStrikethrough) tObj.put("strikethrough", true)
     if (item.zOrder > 0L) {
       tObj.put("zOrder", item.zOrder)
     }
@@ -162,7 +173,16 @@ object FreeCanvasDcfCodec {
           null
         }
       val rotationDeg = tObj.optDouble("rotationDeg", 0.0).toFloat()
-      val fontOption = FreeCanvasFontOption.fromId(tObj.optString("fontId", ""))
+      val rawFontId = tObj.optString("fontId", "")
+      val isImportedFont = rawFontId.startsWith(IMPORTED_FONT_ID_PREFIX)
+      val fontOption =
+        if (isImportedFont) FreeCanvasFontOption.SYSTEM_FONT
+        else FreeCanvasFontOption.fromId(rawFontId)
+      val customFontId = if (isImportedFont) rawFontId else null
+      val isBold = tObj.optBoolean("bold", false)
+      val isItalic = tObj.optBoolean("italic", false)
+      val isUnderline = tObj.optBoolean("underline", false)
+      val isStrikethrough = tObj.optBoolean("strikethrough", false)
       val zOrder = tObj.optLong("zOrder", 0L).coerceAtLeast(0L)
       if (cx.isFinite() && cy.isFinite() && fontSizeWorld.isFinite()) {
         parsed.add(
@@ -176,6 +196,11 @@ object FreeCanvasDcfCodec {
             customColorArgb = customColorArgb,
             rotationDegrees = if (rotationDeg.isFinite()) rotationDeg else 0f,
             fontOption = fontOption,
+            customFontId = customFontId,
+            isBold = isBold,
+            isItalic = isItalic,
+            isUnderline = isUnderline,
+            isStrikethrough = isStrikethrough,
             zOrder = zOrder,
           )
         )
@@ -219,6 +244,7 @@ object FreeCanvasDcfCodec {
     slotObj.put("darkBg", slot.darkBackgroundColor.toArgb())
     slot.activeBackgroundOverride?.let { slotObj.put("overrideBg", it.toArgb()) }
     slotObj.put("decoration", slot.pageDecoration.name)
+    slotObj.put("decorationType", slot.pageDecorationType.name)
     slotObj.put("hasSavedBg", slot.hasSavedBackground)
     slotObj.put("updatedAtMs", slot.updatedAtMs)
     slotObj.put("worldWidth", FREE_CANVAS_WORLD_WIDTH.toDouble())
@@ -244,6 +270,7 @@ object FreeCanvasDcfCodec {
               put("width", FREE_CANVAS_WORLD_WIDTH.toDouble())
               put("height", FREE_CANVAS_WORLD_HEIGHT.toDouble())
               put("decoration", slot.pageDecoration.name)
+              put("decorationType", slot.pageDecorationType.name)
               put("lightBg", slot.lightBackgroundColor.toArgb())
               put("darkBg", slot.darkBackgroundColor.toArgb())
               slot.activeBackgroundOverride?.let { put("overrideBg", it.toArgb()) }
@@ -297,6 +324,10 @@ object FreeCanvasDcfCodec {
         runCatching {
           FreeCanvasPageDecoration.valueOf(slotObj.optString("decoration", "BLANK"))
         }.getOrDefault(FreeCanvasPageDecoration.BLANK)
+      val decorationType =
+        runCatching {
+          FreeCanvasPageDecorationType.valueOf(slotObj.optString("decorationType", "SOLID"))
+        }.getOrDefault(FreeCanvasPageDecorationType.SOLID)
       val hasSavedBg = slotObj.optBoolean("hasSavedBg", true)
       val updatedAtMs = slotObj.optLong("updatedAtMs", System.currentTimeMillis())
 
@@ -333,6 +364,7 @@ object FreeCanvasDcfCodec {
         darkBackgroundColor = darkBg,
         activeBackgroundOverride = overrideBg,
         pageDecoration = decoration,
+        pageDecorationType = decorationType,
         hasSavedBackground = hasSavedBg,
         updatedAtMs = updatedAtMs,
         schemaMetadataJson = futureMeta,

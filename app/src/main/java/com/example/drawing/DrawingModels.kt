@@ -138,6 +138,11 @@ data class GestureFeedbackEvent(
 )
 
 object GestureDefaults {
+  val beta11DefaultMigrations: Map<GestureTrigger, GestureAction> =
+    mapOf(
+      GestureTrigger.FOUR_FINGER_TAP to GestureAction.OPEN_GESTURE_SETTINGS,
+    )
+
   val defaultBindings: Map<GestureTrigger, GestureAction> =
     GestureTrigger.entries.associateWith { trigger ->
       when (trigger) {
@@ -148,6 +153,7 @@ object GestureDefaults {
         GestureTrigger.TWO_FINGER_SWIPE_LEFT -> GestureAction.UNDO
         GestureTrigger.TWO_FINGER_SWIPE_RIGHT -> GestureAction.REDO
         GestureTrigger.THREE_FINGER_TAP -> GestureAction.TOGGLE_TOUCH_MODE
+        GestureTrigger.FOUR_FINGER_TAP -> GestureAction.OPEN_GESTURE_SETTINGS
         else -> GestureAction.NONE
       }
     }
@@ -201,6 +207,7 @@ data class DrawingStroke(
   val useSharpSegments: Boolean = false,
   val highlightGroupId: Long = id,
   val zOrder: Long = 0L,
+  val isFilled: Boolean = false,
 ) {
   val isEraser: Boolean
     get() = tool == DrawingTool.ERASER
@@ -242,6 +249,8 @@ data class DrawingUiState(
   val overlayTransparency: OverlayTransparency = OverlayTransparency.OPAQUE,
   val strokeEraserEnabled: Boolean = true,
   val shapeAutoCorrectionEnabled: Boolean = true,
+  val easterEggDiscovered: Boolean = false,
+  val easterEggEnabled: Boolean = false,
   val gestureBindings: Map<GestureTrigger, GestureAction> = GestureDefaults.defaultBindings,
   val shapeCorrectionSparkle: ShapeCorrectionSparkle? = null,
   val eraserCursorPosition: Offset? = null,

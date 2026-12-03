@@ -1,0 +1,536 @@
+package com.example.watercanvas
+
+import android.content.Context
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.freecanvas.FreeCanvasBackgroundPresets
+import com.example.freecanvas.FreeCanvasPageDecoration
+import com.example.freecanvas.FreeCanvasPageDecorationType
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+private val Context.waterCanvasDataStore by preferencesDataStore(name = "water_canvas_prefs")
+
+class WaterCanvasRepository private constructor(private val appContext: Context?) {
+
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private val _state = MutableStateFlow(WaterCanvasUiState())
+  val state: StateFlow<WaterCanvasUiState> = _state.asStateFlow()
+  private val initialLoadDeferred = CompletableDeferred<Unit>()
+  private var nextStrokeId = 1L
+
+  init {
+    val ctx = appContext
+    if (ctx == null) {
+      initialLoadDeferred.complete(Unit)
+    } else {
+      scope.launch {
+        try {
+          val prefs = ctx.waterCanvasDataStore.data.first()
+          if (prefs.asMap().isEmpty()) return@launch
+          val bgArgb = prefs[KEY_BG_COLOR_ARGB]
+          val hasCustomBg = prefs[KEY_HAS_CUSTOM_BG] ?: false
+          val deco =
+            prefs[KEY_PAGE_DECORATION]?.let { raw ->
+              runCatching { FreeCanvasPageDecoration.valueOf(raw) }.getOrNull()
+            }
+          val decoType =
+            prefs[KEY_PAGE_DECORATION_TYPE]?.let { raw ->
+              runCatching { FreeCanvasPageDecorationType.valueOf(raw) }.getOrNull()
+            }
+          val palette =
+            prefs[KEY_BRUSH_PALETTE]
+              ?.split(",")
+              ?.mapNotNull { it.toIntOrNull()?.let(::Color) }
+              ?.takeIf { it.size == WaterCanvasBrushPalette.defaultColors.size }
+          val selectedSlot = prefs[KEY_SELECTED_BRUSH_SLOT]?.coerceIn(0, WaterCanvasBrushPalette.defaultColors.lastIndex)
+          val customBrushArgb = prefs[KEY_CUSTOM_BRUSH_ARGB]
+          val difficulty = WaterCanvasDifficulty.fromId(prefs[KEY_DIFFICULTY])
+          val introSeen = prefs[KEY_INTRO_SEEN] ?: false
+
+          _state.update { current ->
+            val resolvedLevel = WaterCanvasLevelGenerator.generateLevel(current.levelNumber, difficulty)
+            val resolvedBg =
+              if (bgArgb != null) Color(bgArgb)
+              else current.canvasBackgroundColor
+            current.copy(
+              difficulty = difficulty,
+              canvasBackgroundColor = resolvedBg,
+              hasCustomBackgroundColor = hasCustomBg,
+              pageDecoration = deco ?: current.pageDecoration,
+              pageDecorationType = decoType ?: current.pageDecorationType,
+              brushPaletteColors = palette ?: current.brushPaletteColors,
+              selectedBrushSlotIndex = selectedSlot ?: current.selectedBrushSlotIndex,
+              customBrushColor = customBrushArgb?.let(::Color),
+              introSeen = introSeen,
+              level = resolvedLevel,
+              glass = resolvedLevel.glass,
+              particles = resolvedLevel.initialParticles,
+            )
+          }
+        } finally {
+          initialLoadDeferred.complete(Unit)
+        }
+      }
+    }
+  }
+
+  suspend fun awaitInitialLoad() {
+    initialLoadDeferred.await()
+  }
+
+  fun updateSystemDarkTheme(isDark: Boolean) {
+    _state.update { current ->
+      val isDefaultThemeBg =
+        current.canvasBackgroundColor == FreeCanvasBackgroundPresets.defaultLightColor ||
+          current.canvasBackgroundColor == FreeCanvasBackgroundPresets.defaultDarkColor
+      val nextBg =
+        if (!current.hasCustomBackgroundColor && isDefaultThemeBg) {
+          if (isDark) FreeCanvasBackgroundPresets.defaultDarkColor
+          else FreeCanvasBackgroundPresets.defaultLightColor
+        } else {
+          current.canvasBackgroundColor
+        }
+      current.copy(isDarkTheme = isDark, canvasBackgroundColor = nextBg)
+    }
+  }
+
+  fun markIntroSeen() {
+    _state.update { it.copy(introSeen = true) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.waterCanvasDataStore.edit { prefs -> prefs[KEY_INTRO_SEEN] = true }
+      }
+    }
+  }
+
+  fun selectPresetBackgroundColor(color: Color) {
+    val argb = color.toArgb()
+    _state.update { it.copy(canvasBackgroundColor = color, hasCustomBackgroundColor = false) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.waterCanvasDataStore.edit { prefs ->
+          prefs[KEY_BG_COLOR_ARGB] = argb
+          prefs[KEY_HAS_CUSTOM_BG] = false
+        }
+      }
+    }
+  }
+
+  fun setCustomBackgroundColor(color: Color) {
+    val argb = color.toArgb()
+    _state.update { it.copy(canvasBackgroundColor = color, hasCustomBackgroundColor = true) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.waterCanvasDataStore.edit { prefs ->
+          prefs[KEY_BG_COLOR_ARGB] = argb
+          prefs[KEY_HAS_CUSTOM_BG] = true
+        }
+      }
+    }
+  }
+
+  fun resetCanvasBackgroundColor() {
+    val defaultColor =
+      if (_state.value.isDarkTheme) FreeCanvasBackgroundPresets.defaultDarkColor
+      else FreeCanvasBackgroundPresets.defaultLightColor
+    selectPresetBackgroundColor(defaultColor)
+  }
+
+  fun setPageDecoration(decoration: FreeCanvasPageDecoration) {
+    _state.update { it.copy(pageDecoration = decoration) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.waterCanvasDataStore.edit { prefs -> prefs[KEY_PAGE_DECORATION] = decoration.name }
+      }
+    }
+  }
+
+  fun setPageDecorationType(decorationType: FreeCanvasPageDecorationType) {
+    _state.update { it.copy(pageDecorationType = decorationType) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.waterCanvasDataStore.edit { prefs ->
+          prefs[KEY_PAGE_DECORATION_TYPE] = decorationType.name
+        }
+      }
+    }
+  }
+
+  fun selectBrushPaletteSlot(index: Int) {
+    _state.update { current ->
+      val safeIndex = index.coerceIn(0, current.brushPaletteColors.lastIndex.coerceAtLeast(0))
+      current.copy(selectedBrushSlotIndex = safeIndex, customBrushColor = null)
+    }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.waterCanvasDataStore.edit { prefs ->
+          prefs[KEY_SELECTED_BRUSH_SLOT] = _state.value.selectedBrushSlotIndex
+          prefs.remove(KEY_CUSTOM_BRUSH_ARGB)
+        }
+      }
+    }
+  }
+
+  fun setBrushPaletteSlotColor(index: Int, color: Color) {
+    val currentPalette = _state.value.brushPaletteColors
+    if (index !in currentPalette.indices) return
+    val updatedPalette = currentPalette.toMutableList().apply { this[index] = color }
+    _state.update { current ->
+      current.copy(
+        brushPaletteColors = updatedPalette,
+        selectedBrushSlotIndex = index,
+        customBrushColor = null,
+      )
+    }
+    persistBrushPalette(updatedPalette)
+  }
+
+  fun resetBrushPaletteSlotColor(index: Int) {
+    val defaultColor = WaterCanvasBrushPalette.defaultColors.getOrNull(index) ?: return
+    setBrushPaletteSlotColor(index, defaultColor)
+  }
+
+  fun setCustomBrushColor(color: Color) {
+    val argb = color.toArgb()
+    _state.update { it.copy(customBrushColor = color) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.waterCanvasDataStore.edit { prefs -> prefs[KEY_CUSTOM_BRUSH_ARGB] = argb }
+      }
+    }
+  }
+
+  fun resetCustomBrushColor() {
+    _state.update { it.copy(customBrushColor = null) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.waterCanvasDataStore.edit { prefs -> prefs.remove(KEY_CUSTOM_BRUSH_ARGB) }
+      }
+    }
+  }
+
+  fun setDifficulty(difficulty: WaterCanvasDifficulty) {
+    _state.update { current ->
+      if (current.difficulty == difficulty) return@update current
+      val updatedLevel = WaterCanvasLevelGenerator.rescaleLevelForDifficulty(current.level, difficulty)
+      if (current.phase == WaterGamePhase.DRAWING) {
+        current.copy(
+          difficulty = difficulty,
+          level = updatedLevel,
+          glass = updatedLevel.glass,
+          particles = updatedLevel.initialParticles,
+        )
+      } else {
+        current.copy(difficulty = difficulty, level = updatedLevel)
+      }
+    }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.waterCanvasDataStore.edit { prefs -> prefs[KEY_DIFFICULTY] = difficulty.id }
+      }
+    }
+  }
+
+  fun startStroke(worldPt: Vec2) {
+    _state.update { current ->
+      if (current.phase != WaterGamePhase.DRAWING) return@update current
+      if (current.remainingInk <= 2f) return@update current
+      val clamped =
+        Vec2(
+          worldPt.x.coerceIn(12f, WATER_WORLD_WIDTH - 12f),
+          worldPt.y.coerceIn(12f, WATER_WORLD_HEIGHT - 12f),
+        )
+      val stroke =
+        WaterStroke(
+          id = nextStrokeId++,
+          points = listOf(clamped),
+          color = current.activeBrushColor,
+        )
+      current.copy(activeStroke = stroke)
+    }
+  }
+
+  fun appendWorldPoint(worldPt: Vec2) {
+    _state.update { current ->
+      if (current.phase != WaterGamePhase.DRAWING) return@update current
+      val active = current.activeStroke ?: return@update current
+      val clamped =
+        Vec2(
+          worldPt.x.coerceIn(12f, WATER_WORLD_WIDTH - 12f),
+          worldPt.y.coerceIn(12f, WATER_WORLD_HEIGHT - 12f),
+        )
+      val last = active.points.lastOrNull() ?: return@update current
+      val segLen = last.distanceTo(clamped)
+      if (segLen < 6f) return@update current
+
+      val budgetLeft = (current.inkLimit - current.committedInkUsed - active.arcLength).coerceAtLeast(0f)
+      if (budgetLeft <= 0.5f) return@update current
+
+      val nextPoint =
+        if (segLen <= budgetLeft) {
+          clamped
+        } else {
+          val ratio = budgetLeft / segLen
+          Vec2(last.x + (clamped.x - last.x) * ratio, last.y + (clamped.y - last.y) * ratio)
+        }
+      current.copy(activeStroke = active.copy(points = active.points + nextPoint))
+    }
+  }
+
+  fun finishStroke() {
+    _state.update { current ->
+      val active = current.activeStroke ?: return@update current
+      if (active.points.size < 2 || active.arcLength < 8f) {
+        return@update current.copy(activeStroke = null)
+      }
+      current.copy(
+        undoHistory = current.undoHistory + listOf(current.strokes),
+        strokes = current.strokes + active,
+        redoHistory = emptyList(),
+        activeStroke = null,
+      )
+    }
+  }
+
+  fun cancelActiveStroke() {
+    _state.update { it.copy(activeStroke = null) }
+  }
+
+  fun undo() {
+    _state.update { current ->
+      if (current.phase != WaterGamePhase.DRAWING || current.undoHistory.isEmpty()) {
+        return@update current
+      }
+      val previous = current.undoHistory.last()
+      current.copy(
+        strokes = previous,
+        undoHistory = current.undoHistory.dropLast(1),
+        redoHistory = current.redoHistory + listOf(current.strokes),
+        activeStroke = null,
+      )
+    }
+  }
+
+  fun redo() {
+    _state.update { current ->
+      if (current.phase != WaterGamePhase.DRAWING || current.redoHistory.isEmpty()) {
+        return@update current
+      }
+      val restored = current.redoHistory.last()
+      current.copy(
+        strokes = restored,
+        undoHistory = current.undoHistory + listOf(current.strokes),
+        redoHistory = current.redoHistory.dropLast(1),
+        activeStroke = null,
+      )
+    }
+  }
+
+  fun proceedSimulation() {
+    _state.update { current ->
+      if (!current.canProceed) return@update current
+      current.copy(
+        phase = WaterGamePhase.SIMULATING,
+        activeStroke = null,
+        glass = current.level.glass,
+        particles = current.level.initialParticles,
+        simulationElapsedSec = 0f,
+        settledSimFrames = 0,
+        impossibleLossFrames = 0,
+      )
+    }
+  }
+
+  fun tickPhysics(dtSec: Float) {
+    _state.update { current ->
+      if (current.phase != WaterGamePhase.SIMULATING) return@update current
+      val stepped = WaterCanvasPhysics.stepSimulation(current, dtSec)
+      val nextScoreEarned =
+        if (stepped.nextPhase == WaterGamePhase.WON) {
+          val captured =
+            stepped.particles.count { !it.isLost && current.level.targetBox.containsParticleCenter(it.x, it.y) }
+          val frac =
+            if (stepped.particles.isEmpty()) 0f
+            else captured.toFloat() / stepped.particles.size.toFloat()
+          WaterCanvasPhysics.computeScoreEarned(
+            levelNumber = current.levelNumber,
+            difficulty = current.difficulty,
+            inkUsed = current.committedInkUsed,
+            inkLimit = current.inkLimit,
+            capturedFraction = frac,
+          )
+        } else {
+          current.lastLevelScoreEarned
+        }
+      current.copy(
+        glass = stepped.glass,
+        particles = stepped.particles,
+        simulationElapsedSec = stepped.nextElapsedSec,
+        settledSimFrames = stepped.nextSettledFrames,
+        impossibleLossFrames = stepped.nextImpossibleLossFrames,
+        phase = stepped.nextPhase,
+        lastLevelScoreEarned = nextScoreEarned,
+        score =
+          if (stepped.nextPhase == WaterGamePhase.WON) current.score + nextScoreEarned
+          else current.score,
+      )
+    }
+  }
+
+  fun retryKeepLines() {
+    _state.update { current ->
+      current.copy(
+        phase = WaterGamePhase.DRAWING,
+        activeStroke = null,
+        glass = current.level.glass,
+        particles = current.level.initialParticles,
+        simulationElapsedSec = 0f,
+        settledSimFrames = 0,
+        impossibleLossFrames = 0,
+      )
+    }
+  }
+
+  fun retryClearLines() {
+    _state.update { current ->
+      current.copy(
+        phase = WaterGamePhase.DRAWING,
+        strokes = emptyList(),
+        activeStroke = null,
+        undoHistory = emptyList(),
+        redoHistory = emptyList(),
+        glass = current.level.glass,
+        particles = current.level.initialParticles,
+        simulationElapsedSec = 0f,
+        settledSimFrames = 0,
+        impossibleLossFrames = 0,
+      )
+    }
+  }
+
+  fun nextLevel() {
+    _state.update { current ->
+      val nextNum = current.levelNumber + 1
+      val generated = WaterCanvasLevelGenerator.generateLevel(nextNum, current.difficulty)
+      current.copy(
+        levelNumber = nextNum,
+        lastLevelScoreEarned = 0,
+        phase = WaterGamePhase.DRAWING,
+        level = generated,
+        glass = generated.glass,
+        particles = generated.initialParticles,
+        strokes = emptyList(),
+        activeStroke = null,
+        undoHistory = emptyList(),
+        redoHistory = emptyList(),
+        simulationElapsedSec = 0f,
+        settledSimFrames = 0,
+        impossibleLossFrames = 0,
+      )
+    }
+  }
+
+  fun resetDrawingOrSimulation() {
+    retryClearLines()
+  }
+
+  fun forgetAndResetProgress() {
+    _state.update { current ->
+      val generated = WaterCanvasLevelGenerator.generateLevel(1, current.difficulty)
+      current.copy(
+        levelNumber = 1,
+        score = 0,
+        lastLevelScoreEarned = 0,
+        introSeen = false,
+        phase = WaterGamePhase.DRAWING,
+        level = generated,
+        glass = generated.glass,
+        particles = generated.initialParticles,
+        strokes = emptyList(),
+        activeStroke = null,
+        undoHistory = emptyList(),
+        redoHistory = emptyList(),
+        simulationElapsedSec = 0f,
+        settledSimFrames = 0,
+        impossibleLossFrames = 0,
+      )
+    }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.waterCanvasDataStore.edit { prefs -> prefs.remove(KEY_INTRO_SEEN) }
+      }
+    }
+  }
+
+  fun resetSessionToLevelOne() {
+    _state.update { current ->
+      val generated = WaterCanvasLevelGenerator.generateLevel(1, current.difficulty)
+      current.copy(
+        levelNumber = 1,
+        score = 0,
+        lastLevelScoreEarned = 0,
+        phase = WaterGamePhase.DRAWING,
+        level = generated,
+        glass = generated.glass,
+        particles = generated.initialParticles,
+        strokes = emptyList(),
+        activeStroke = null,
+        undoHistory = emptyList(),
+        redoHistory = emptyList(),
+        simulationElapsedSec = 0f,
+        settledSimFrames = 0,
+        impossibleLossFrames = 0,
+      )
+    }
+  }
+
+  private fun persistBrushPalette(colors: List<Color>) {
+    val serialized = colors.joinToString(",") { it.toArgb().toString() }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.waterCanvasDataStore.edit { prefs ->
+          prefs[KEY_BRUSH_PALETTE] = serialized
+          prefs[KEY_SELECTED_BRUSH_SLOT] = _state.value.selectedBrushSlotIndex
+          prefs.remove(KEY_CUSTOM_BRUSH_ARGB)
+        }
+      }
+    }
+  }
+
+  companion object {
+    private val KEY_BG_COLOR_ARGB = intPreferencesKey("water_bg_color_argb")
+    private val KEY_HAS_CUSTOM_BG = booleanPreferencesKey("water_has_custom_bg")
+    private val KEY_PAGE_DECORATION = stringPreferencesKey("water_page_decoration")
+    private val KEY_PAGE_DECORATION_TYPE = stringPreferencesKey("water_page_decoration_type")
+    private val KEY_BRUSH_PALETTE = stringPreferencesKey("water_brush_palette")
+    private val KEY_SELECTED_BRUSH_SLOT = intPreferencesKey("water_selected_brush_slot")
+    private val KEY_CUSTOM_BRUSH_ARGB = intPreferencesKey("water_custom_brush_argb")
+    private val KEY_DIFFICULTY = stringPreferencesKey("water_difficulty")
+    private val KEY_INTRO_SEEN = booleanPreferencesKey("water_intro_seen")
+
+    @Volatile private var instance: WaterCanvasRepository? = null
+
+    fun getInstance(context: Context): WaterCanvasRepository {
+      return instance
+        ?: synchronized(this) {
+          instance ?: WaterCanvasRepository(context.applicationContext).also { instance = it }
+        }
+    }
+
+    fun createForTesting(): WaterCanvasRepository = WaterCanvasRepository(null)
+  }
+}

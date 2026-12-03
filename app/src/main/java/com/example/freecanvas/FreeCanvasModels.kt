@@ -33,6 +33,12 @@ enum class FreeCanvasPageDecoration {
   BIG_GRID,
 }
 
+enum class FreeCanvasPageDecorationType {
+  SOLID,
+  DASHED,
+  DOTTED,
+}
+
 data class FreeCanvasHistorySnapshot(
   val strokes: List<DrawingStroke>,
   val textItems: List<FreeCanvasTextItem> = emptyList(),
@@ -53,6 +59,7 @@ data class FreeCanvasSaveSlot(
   val darkBackgroundColor: Color = FreeCanvasBackgroundPresets.defaultDarkColor,
   val activeBackgroundOverride: Color? = null,
   val pageDecoration: FreeCanvasPageDecoration = FreeCanvasPageDecoration.BLANK,
+  val pageDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
   val hasSavedBackground: Boolean = true,
   val updatedAtMs: Long = 0L,
   val schemaMetadataJson: String? = null,
@@ -87,10 +94,20 @@ object FreeCanvasGestureDefaults {
   val supportedActions: List<GestureAction> =
     GestureAction.entries.filter { it != GestureAction.TOGGLE_TOUCH_MODE }
 
+  val beta11DefaultMigrations: Map<GestureTrigger, GestureAction> =
+    mapOf(
+      GestureTrigger.THREE_FINGER_SWIPE_UP to GestureAction.SELECT_BRUSH,
+      GestureTrigger.THREE_FINGER_SWIPE_DOWN to GestureAction.SELECT_ERASER,
+      GestureTrigger.THREE_FINGER_SWIPE_LEFT to GestureAction.UNDO,
+      GestureTrigger.THREE_FINGER_SWIPE_RIGHT to GestureAction.REDO,
+      GestureTrigger.THREE_FINGER_TAP to GestureAction.SELECT_HIGHLIGHTER,
+      GestureTrigger.FOUR_FINGER_TAP to GestureAction.OPEN_GESTURE_SETTINGS,
+    )
+
   val defaultBindings: Map<GestureTrigger, GestureAction> =
     GestureTrigger.entries
       .filter { it.group != GestureFingerGroup.TWO_FINGERS }
-      .associateWith { GestureAction.NONE }
+      .associateWith { trigger -> beta11DefaultMigrations[trigger] ?: GestureAction.NONE }
 
   fun sanitizeBindings(
     raw: Map<GestureTrigger, GestureAction>,
@@ -107,6 +124,7 @@ data class FreeCanvasUiState(
   val isDarkTheme: Boolean = false,
   val activeBackgroundOverride: Color? = null,
   val pageDecoration: FreeCanvasPageDecoration = FreeCanvasPageDecoration.BLANK,
+  val pageDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
   val strokes: List<DrawingStroke> = emptyList(),
   val textItems: List<FreeCanvasTextItem> = emptyList(),
   val selectedTextId: Long? = null,
@@ -118,6 +136,8 @@ data class FreeCanvasUiState(
   val selectedTextColorIndex: Int = 0,
   val textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
   val defaultTextFont: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+  val defaultCustomFontId: String? = null,
+  val importedFonts: List<ImportedFontFamily> = emptyList(),
   val undoHistory: List<FreeCanvasHistorySnapshot> = emptyList(),
   val redoHistory: List<FreeCanvasHistorySnapshot> = emptyList(),
   val activeStroke: DrawingStroke? = null,
@@ -136,9 +156,7 @@ data class FreeCanvasUiState(
   val savedHighlightThicknessPx: Float = 40f,
   val highlightOpacityPercent: Int = 50,
   val eraserThicknessPx: Float = 50f,
-  val relativeBrushScaling: Boolean = true,
-  val relativeHighlightScaling: Boolean = true,
-  val relativeEraserScaling: Boolean = true,
+  val relativeSizeScaling: Boolean = true,
   val overlayDirection: OverlayDirection = OverlayDirection.VERTICAL,
   val horizontalLeftToRight: Boolean = false,
   val overlaySize: OverlaySize = OverlaySize.MEDIUM,
@@ -173,12 +191,16 @@ data class FreeCanvasUiState(
         DrawingTool.ERASER -> eraserThicknessPx
       }
 
-  fun isRelativeScalingEnabled(tool: DrawingTool): Boolean =
-    when (tool) {
-      DrawingTool.BRUSH -> relativeBrushScaling
-      DrawingTool.HIGHLIGHTER -> relativeHighlightScaling
-      DrawingTool.ERASER -> relativeEraserScaling
-    }
+  val relativeBrushScaling: Boolean
+    get() = relativeSizeScaling
+
+  val relativeHighlightScaling: Boolean
+    get() = relativeSizeScaling
+
+  val relativeEraserScaling: Boolean
+    get() = relativeSizeScaling
+
+  fun isRelativeScalingEnabled(tool: DrawingTool): Boolean = relativeSizeScaling
 
   fun effectiveToolWorldThicknessPx(tool: DrawingTool = selectedTool): Float {
     val base =

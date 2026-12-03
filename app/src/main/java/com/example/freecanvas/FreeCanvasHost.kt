@@ -285,7 +285,7 @@ internal fun FreeCanvasHost(
         else morphProgress.value.coerceIn(0f, 1f)
       morphProgress.snapTo(startingVisual)
       backProgress.snapTo(0f)
-      repository.clearHudMessage()
+      repository.clearTransientEffects()
       phase = FreeCanvasLaunchPhase.MORPHING_CLOSED
       val closeMs =
         (FREE_CANVAS_CLOSE_MORPH_DURATION_MS * startingVisual).roundToInt().coerceAtLeast(60)
@@ -295,7 +295,7 @@ internal fun FreeCanvasHost(
       )
       repository.commitOrClearTextFocus()
       repository.cancelOrRollbackRecentEdgeStroke()
-      repository.clearHudMessage()
+      repository.clearTransientEffects()
       phase = FreeCanvasLaunchPhase.CLOSED
     }
   }
@@ -596,6 +596,43 @@ private fun FreeCanvasWorkspace(
       }
     }
 
+  val importFontsLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> ->
+      if (uris.isNotEmpty()) {
+        coroutineScope.launch {
+          val result = withContext(Dispatchers.IO) { repository.importFonts(uris) }
+          val msg =
+            when {
+              result.newlyVisibleFamilies.size == 1 && result.variantOnlyFamilies.isEmpty() ->
+                context.getString(
+                  R.string.text_imported_font_single_toast,
+                  result.newlyVisibleFamilies.first().displayName,
+                )
+              result.newlyVisibleFamilies.size > 1 ->
+                context.getString(
+                  R.string.text_imported_font_multi_toast,
+                  result.newlyVisibleFamilies.size,
+                )
+              result.importedFileCount > 0 && result.variantOnlyFamilies.isNotEmpty() ->
+                context.getString(
+                  R.string.text_imported_font_variants_toast,
+                  result.variantOnlyFamilies.first(),
+                )
+              result.importedFileCount == 1 -> {
+                val updatedFam = result.families.lastOrNull()?.displayName ?: "Font"
+                context.getString(R.string.text_imported_font_single_toast, updatedFam)
+              }
+              result.importedFileCount > 1 ->
+                context.getString(R.string.text_imported_font_multi_toast, result.importedFileCount)
+              else -> context.getString(R.string.text_import_font_failed_toast)
+            }
+          repository.showHudMessage(msg)
+        }
+      }
+    }
+
   var isPillCollapsed by remember { mutableStateOf(false) }
   var openPopover by remember { mutableStateOf(OverlayPopover.NONE) }
   var showSettingsModal by remember { mutableStateOf(false) }
@@ -798,12 +835,14 @@ private fun FreeCanvasWorkspace(
 
   val sparkleAnim = remember { Animatable(1f) }
   LaunchedEffect(uiState.shapeCorrectionSparkle?.id) {
-    if (uiState.shapeCorrectionSparkle != null) {
+    val activeSparkle = uiState.shapeCorrectionSparkle
+    if (activeSparkle != null) {
       sparkleAnim.snapTo(0f)
       sparkleAnim.animateTo(
         targetValue = 1f,
         animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
       )
+      repository.clearShapeCorrectionSparkle(expectedId = activeSparkle.id)
     } else {
       sparkleAnim.snapTo(1f)
     }
@@ -811,12 +850,14 @@ private fun FreeCanvasWorkspace(
 
   val gestureFeedbackAnim = remember { Animatable(1f) }
   LaunchedEffect(uiState.gestureFeedback?.id) {
-    if (uiState.gestureFeedback != null) {
+    val activeFeedback = uiState.gestureFeedback
+    if (activeFeedback != null) {
       gestureFeedbackAnim.snapTo(0f)
       gestureFeedbackAnim.animateTo(
         targetValue = 1f,
         animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
       )
+      repository.clearGestureFeedback(expectedId = activeFeedback.id)
     } else {
       gestureFeedbackAnim.snapTo(1f)
     }
@@ -875,6 +916,7 @@ private fun FreeCanvasWorkspace(
           FreeCanvasStrokesCanvas(
             canvasBackgroundColor = uiState.canvasBackgroundColor,
             pageDecoration = uiState.pageDecoration,
+            pageDecorationType = uiState.pageDecorationType,
             strokes = uiState.strokes,
             activeStroke = uiState.activeStroke,
             panOffset = uiState.panOffset,
@@ -882,6 +924,7 @@ private fun FreeCanvasWorkspace(
             textItems = uiState.textItems,
             editingTextId = uiState.editingTextId,
             textPaletteColors = uiState.textPaletteColors,
+            importedFonts = uiState.importedFonts,
             eraserCursorViewportPosition = uiState.eraserCursorViewportPosition,
             eraserCursorViewportDiameterPx =
               uiState.effectiveToolWorldThicknessPx(DrawingTool.ERASER) * uiState.zoom,
@@ -894,6 +937,7 @@ private fun FreeCanvasWorkspace(
             deletingText = uiState.deletingText,
             canvasBackgroundColor = uiState.canvasBackgroundColor,
             textPaletteColors = uiState.textPaletteColors,
+            importedFonts = uiState.importedFonts,
             renderCommittedText = false,
             panOffset = uiState.panOffset,
             zoom = uiState.zoom,
@@ -1324,6 +1368,7 @@ private fun FreeCanvasWorkspace(
               )
           },
           onSelectPageDecoration = repository::setPageDecoration,
+          onSelectPageDecorationType = repository::setPageDecorationType,
           onSelectDirection = repository::setOverlayDirection,
           onToggleHorizontalLtr = repository::setHorizontalLeftToRight,
           onSelectSize = repository::setOverlaySize,
@@ -1346,12 +1391,11 @@ private fun FreeCanvasWorkspace(
                   FreeCanvasTextPalette.resolveContrastAutoColor(uiState.canvasBackgroundColor),
               )
           },
-          onSelectTextFont = repository::setDefaultTextFont,
+          onSelectTextFont = repository::setDefaultFontSelection,
+          onImportFontClick = { importFontsLauncher.launch(arrayOf("*/*")) },
           onEraserSizeChange = repository::setAppEraserThickness,
           onToggleStrokeEraser = repository::setStrokeEraserEnabled,
-          onToggleRelativeBrushScaling = repository::setRelativeBrushScaling,
-          onToggleRelativeHighlightScaling = repository::setRelativeHighlightScaling,
-          onToggleRelativeEraserScaling = repository::setRelativeEraserScaling,
+          onToggleRelativeSizeScaling = repository::setRelativeSizeScaling,
           onBrowseExportLocation = {
             val initialUri = uiState.exportTreeUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
             exportFolderLauncher.launch(initialUri)
@@ -1370,6 +1414,9 @@ private fun FreeCanvasWorkspace(
           item = activePlacedTextItem,
           textPaletteColors = uiState.textPaletteColors,
           canvasBackgroundColor = uiState.canvasBackgroundColor,
+          pageDecoration = uiState.pageDecoration,
+          pageDecorationType = uiState.pageDecorationType,
+          importedFonts = uiState.importedFonts,
           disableBlur = disableBlur,
           canvasBackdrop = settingsBackdrop,
           onDismiss = {
@@ -1379,7 +1426,12 @@ private fun FreeCanvasWorkspace(
           onFontSizeSliderStart = repository::beginPlacedTextSliderEdit,
           onFontSizeChange = repository::updatePlacedTextFontSize,
           onFontSizeSliderEnd = repository::commitPlacedTextSliderEdit,
-          onSelectFont = repository::updatePlacedTextFont,
+          onSelectFont = repository::updatePlacedTextFontSelection,
+          onToggleBold = repository::togglePlacedTextBold,
+          onToggleItalic = repository::togglePlacedTextItalic,
+          onToggleUnderline = repository::togglePlacedTextUnderline,
+          onToggleStrikethrough = repository::togglePlacedTextStrikethrough,
+          onUnavailableStyleClick = repository::showHudMessage,
           onSelectPaletteColor = repository::updatePlacedTextPaletteColor,
           onOpenCustomColorPicker = { item ->
             editingPaletteTarget =
@@ -1622,11 +1674,14 @@ private fun FreeCanvasWorkspace(
               Icon(Icons.Rounded.FileOpen, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
             msg.startsWith(exportedToastPrefix) ->
               Icon(Icons.Rounded.Download, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
-            msg.startsWith(importedSingleToastPrefix) || msg.startsWith("Imported ") ->
+            msg.startsWith(importedSingleToastPrefix) ||
+              msg.startsWith("Imported ") ||
+              msg.startsWith("Installed variants ") ->
               Icon(Icons.Rounded.UploadFile, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
             msg.startsWith(deletedToastPrefix) ->
               Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
-            msg == textSoonText ->
+            msg == textSoonText ||
+              msg.contains("not available for ") ->
               Icon(Icons.Rounded.Title, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
             msg == "Undo" ->
               Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
@@ -1678,6 +1733,7 @@ private fun FreeCanvasWorkspace(
               repository.setTextPaletteColor(target.slotIndex, color)
             is PaletteEditTarget.PlacedTextCustom ->
               repository.updatePlacedTextCustomColor(target.textId, color)
+            is PaletteEditTarget.WaterBrushCustom -> Unit
           }
         },
         onResetColor = { target ->
@@ -1690,6 +1746,7 @@ private fun FreeCanvasWorkspace(
               repository.resetTextPaletteColor(target.slotIndex)
             is PaletteEditTarget.PlacedTextCustom ->
               repository.updatePlacedTextPaletteColor(target.textId, 0)
+            is PaletteEditTarget.WaterBrushCustom -> Unit
           }
         },
       )

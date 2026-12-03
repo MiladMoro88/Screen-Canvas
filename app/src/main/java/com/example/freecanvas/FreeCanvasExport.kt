@@ -22,14 +22,13 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.FileProvider
 import com.example.ui.components.drawInterleavedFreeCanvasContent
+import com.example.ui.components.drawWorldRegionPageDecoration
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.ceil
-import kotlin.math.floor
 import kotlin.math.roundToInt
 
 internal data class FreeCanvasExportResult(
@@ -95,11 +94,14 @@ internal fun renderSlotToBitmap(
   preserveBackground: Boolean,
   context: Context? = null,
   textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
+  importedFonts: List<ImportedFontFamily> = emptyList(),
+  fallbackDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
 ): Bitmap {
   val useSavedBg = preserveBackground && slot.hasSavedBackground
   val bgColor =
     if (useSavedBg) slot.resolvedBackgroundColor(isDarkTheme) else fallbackBackgroundColor
   val decoration = if (useSavedBg) slot.pageDecoration else fallbackDecoration
+  val decorationType = if (useSavedBg) slot.pageDecorationType else fallbackDecorationType
 
   val defaultSize = 1200f
   var minX = Float.POSITIVE_INFINITY
@@ -119,7 +121,12 @@ internal fun renderSlotToBitmap(
       if (pt.y + pad > maxY) maxY = pt.y + pad
     }
   }
-  val textBounds = computeTextItemsWorldBounds(slot.textItems.filter { it.text.isNotEmpty() }, context)
+  val textBounds =
+    computeTextItemsWorldBounds(
+      items = slot.textItems.filter { it.text.isNotEmpty() },
+      context = context,
+      importedFonts = importedFonts,
+    )
   if (textBounds != null) {
     hasPoint = true
     minX = minOf(minX, textBounds.left - 80f)
@@ -183,49 +190,22 @@ internal fun renderSlotToBitmap(
   ) {
     drawRect(color = bgColor, size = size)
     if (decoration != FreeCanvasPageDecoration.BLANK) {
-      val spacing =
-        when (decoration) {
-          FreeCanvasPageDecoration.BLANK -> 0f
-          FreeCanvasPageDecoration.CLOSE_LINES -> 48f
-          FreeCanvasPageDecoration.NORMAL_LINES -> 84f
-          FreeCanvasPageDecoration.FAR_LINES -> 132f
-          FreeCanvasPageDecoration.SMALL_GRID -> 52f
-          FreeCanvasPageDecoration.BIG_GRID -> 116f
-        }
-      val isGrid =
-        decoration == FreeCanvasPageDecoration.SMALL_GRID ||
-          decoration == FreeCanvasPageDecoration.BIG_GRID
       val lineStroke = (2.2f / scale).coerceIn(1.5f, 4f)
       withTransform({
         scale(scaleX = scale, scaleY = scale, pivot = Offset.Zero)
         translate(left = -cropLeft, top = -cropTop)
       }) {
-        val firstYIdx = ceil(cropTop / spacing).toInt().coerceAtLeast(1)
-        val lastYIdx = floor(cropBottom / spacing).toInt()
-        for (iy in firstYIdx..lastYIdx) {
-          val y = iy * spacing
-          if (y >= FREE_CANVAS_WORLD_HEIGHT) break
-          drawLine(
-            color = patternColor,
-            start = Offset(cropLeft, y),
-            end = Offset(cropRight, y),
-            strokeWidth = lineStroke,
-          )
-        }
-        if (isGrid) {
-          val firstXIdx = ceil(cropLeft / spacing).toInt().coerceAtLeast(1)
-          val lastXIdx = floor(cropRight / spacing).toInt()
-          for (ix in firstXIdx..lastXIdx) {
-            val x = ix * spacing
-            if (x >= FREE_CANVAS_WORLD_WIDTH) break
-            drawLine(
-              color = patternColor,
-              start = Offset(x, cropTop),
-              end = Offset(x, cropBottom),
-              strokeWidth = lineStroke,
-            )
-          }
-        }
+        drawWorldRegionPageDecoration(
+          decoration = decoration,
+          lineColor = patternColor,
+          visLeft = cropLeft,
+          visTop = cropTop,
+          visRight = cropRight,
+          visBottom = cropBottom,
+          patternStrokeWidth = lineStroke,
+          clampToFreeCanvasSheet = true,
+          decorationType = decorationType,
+        )
       }
     }
   }
@@ -252,6 +232,7 @@ internal fun renderSlotToBitmap(
             canvasBackgroundColor = bgColor,
             context = context,
             textPaletteColors = textPaletteColors,
+            importedFonts = importedFonts,
             pathCache = null,
             cullBounds = null,
           )
@@ -282,6 +263,8 @@ internal fun exportFreeCanvasSlotToPng(
       preserveBackground = uiState.preserveCanvasBackground,
       context = context,
       textPaletteColors = uiState.textPaletteColors,
+      importedFonts = uiState.importedFonts,
+      fallbackDecorationType = uiState.pageDecorationType,
     )
 
   return try {

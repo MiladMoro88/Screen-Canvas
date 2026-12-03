@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -46,8 +47,10 @@ import com.example.freecanvas.FREE_CANVAS_WORLD_HEIGHT
 import com.example.freecanvas.FREE_CANVAS_WORLD_WIDTH
 import com.example.freecanvas.FreeCanvasBackgroundPresets
 import com.example.freecanvas.FreeCanvasPageDecoration
+import com.example.freecanvas.FreeCanvasPageDecorationType
 import com.example.freecanvas.FreeCanvasTextItem
 import com.example.freecanvas.FreeCanvasTextPalette
+import com.example.freecanvas.ImportedFontFamily
 import com.example.freecanvas.drawSingleFreeCanvasTextItemOnAndroidCanvas
 import java.util.IdentityHashMap
 import kotlin.math.abs
@@ -118,6 +121,7 @@ fun DrawingStrokesCanvas(
 fun FreeCanvasStrokesCanvas(
   canvasBackgroundColor: Color,
   pageDecoration: FreeCanvasPageDecoration = FreeCanvasPageDecoration.BLANK,
+  pageDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
   strokes: List<DrawingStroke>,
   activeStroke: DrawingStroke?,
   panOffset: Offset,
@@ -125,6 +129,7 @@ fun FreeCanvasStrokesCanvas(
   textItems: List<FreeCanvasTextItem> = emptyList(),
   editingTextId: Long? = null,
   textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
+  importedFonts: List<ImportedFontFamily> = emptyList(),
   eraserCursorViewportPosition: Offset? = null,
   eraserCursorViewportDiameterPx: Float = 12f,
   modifier: Modifier = Modifier,
@@ -135,12 +140,7 @@ fun FreeCanvasStrokesCanvas(
   val surroundColor = if (isLightBg) Color(0xFFE6E8EC) else Color(0xFF0A0C10)
   val sheetBorderColor =
     if (isLightBg) Color.Black.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.18f)
-  val patternColor =
-    when {
-      isLightBg -> Color(0xFF64748B).copy(alpha = 0.21f)
-      canvasBackgroundColor.luminance() < 0.1f -> Color(0xFF9CA3AF).copy(alpha = 0.22f)
-      else -> Color(0xFFE2E8F0).copy(alpha = 0.24f)
-    }
+  val patternColor = freeCanvasPageDecorationColor(canvasBackgroundColor)
 
   Box(modifier = modifier.fillMaxSize()) {
     // Bottom layer: outer matte margin + crisp paper sheet background fill + subtle page decoration
@@ -157,15 +157,18 @@ fun FreeCanvasStrokesCanvas(
           size = Size(FREE_CANVAS_WORLD_WIDTH, FREE_CANVAS_WORLD_HEIGHT),
         )
         if (pageDecoration != FreeCanvasPageDecoration.BLANK) {
-          drawFreeCanvasPageDecoration(
-            decoration = pageDecoration,
-            lineColor = patternColor,
-            panOffset = panOffset,
-            zoom = safeZoom,
-            viewportWidth = size.width,
-            viewportHeight = size.height,
-            patternStrokeWidth = (1.dp.toPx() / safeZoom).coerceAtMost(2.5f),
-          )
+          clipRect(0f, 0f, FREE_CANVAS_WORLD_WIDTH, FREE_CANVAS_WORLD_HEIGHT) {
+            drawFreeCanvasPageDecoration(
+              decoration = pageDecoration,
+              decorationType = pageDecorationType,
+              lineColor = patternColor,
+              panOffset = panOffset,
+              zoom = safeZoom,
+              viewportWidth = size.width,
+              viewportHeight = size.height,
+              patternStrokeWidth = (1.dp.toPx() / safeZoom).coerceAtMost(2.5f),
+            )
+          }
         }
         drawRect(
           color = sheetBorderColor,
@@ -213,6 +216,7 @@ fun FreeCanvasStrokesCanvas(
             context = context,
             editingTextId = editingTextId,
             textPaletteColors = textPaletteColors,
+            importedFonts = importedFonts,
             pathCache = pathCache,
             cullBounds = viewportWorldBounds,
           )
@@ -245,6 +249,142 @@ fun FreeCanvasStrokesCanvas(
   }
 }
 
+internal fun freeCanvasPageDecorationColor(canvasBackgroundColor: Color): Color {
+  val isLightBg = FreeCanvasBackgroundPresets.isLightColor(canvasBackgroundColor)
+  return when {
+    isLightBg -> Color(0xFF64748B).copy(alpha = 0.21f)
+    canvasBackgroundColor.luminance() < 0.1f -> Color(0xFF9CA3AF).copy(alpha = 0.22f)
+    else -> Color(0xFFE2E8F0).copy(alpha = 0.24f)
+  }
+}
+
+internal fun freeCanvasPageDecorationSpacing(decoration: FreeCanvasPageDecoration): Float =
+  when (decoration) {
+    FreeCanvasPageDecoration.BLANK -> 0f
+    FreeCanvasPageDecoration.CLOSE_LINES -> 48f
+    FreeCanvasPageDecoration.NORMAL_LINES -> 84f
+    FreeCanvasPageDecoration.FAR_LINES -> 132f
+    FreeCanvasPageDecoration.SMALL_GRID -> 52f
+    FreeCanvasPageDecoration.BIG_GRID -> 116f
+  }
+
+internal data class DecorationStrokeStyle(
+  val pathEffect: PathEffect?,
+  val cap: StrokeCap,
+  val periodPx: Float,
+)
+
+internal fun decorationStrokeStyle(
+  decorationType: FreeCanvasPageDecorationType,
+  strokeWidthPx: Float,
+  spacingPx: Float = 0f,
+): DecorationStrokeStyle {
+  val safeW = strokeWidthPx.coerceAtLeast(0.8f)
+  return when (decorationType) {
+    FreeCanvasPageDecorationType.SOLID ->
+      DecorationStrokeStyle(pathEffect = null, cap = StrokeCap.Butt, periodPx = 0f)
+    FreeCanvasPageDecorationType.DASHED -> {
+      val on = safeW * 5.2f
+      val off = safeW * 3.8f
+      val rawPeriod = on + off
+      val period =
+        if (spacingPx > rawPeriod) spacingPx / kotlin.math.round(spacingPx / rawPeriod).coerceAtLeast(1f)
+        else rawPeriod
+      val ratio = (on / rawPeriod)
+      val adjOn = period * ratio
+      val adjOff = (period - adjOn).coerceAtLeast(0.5f)
+      DecorationStrokeStyle(
+        pathEffect = PathEffect.dashPathEffect(floatArrayOf(adjOn, adjOff), 0f),
+        cap = StrokeCap.Round,
+        periodPx = adjOn + adjOff,
+      )
+    }
+    FreeCanvasPageDecorationType.DOTTED -> {
+      val dot = (safeW * 0.14f).coerceAtLeast(0.1f)
+      val rawGap = safeW * 3.4f
+      val rawPeriod = dot + rawGap
+      val period =
+        if (spacingPx > rawPeriod) spacingPx / kotlin.math.round(spacingPx / rawPeriod).coerceAtLeast(1f)
+        else rawPeriod
+      val adjGap = (period - dot).coerceAtLeast(0.8f)
+      DecorationStrokeStyle(
+        pathEffect = PathEffect.dashPathEffect(floatArrayOf(dot, adjGap), 0f),
+        cap = StrokeCap.Round,
+        periodPx = dot + adjGap,
+      )
+    }
+  }
+}
+
+internal fun DrawScope.drawWorldRegionPageDecoration(
+  decoration: FreeCanvasPageDecoration,
+  lineColor: Color,
+  visLeft: Float,
+  visTop: Float,
+  visRight: Float,
+  visBottom: Float,
+  patternStrokeWidth: Float,
+  clampToFreeCanvasSheet: Boolean = true,
+  decorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
+) {
+  val spacing = freeCanvasPageDecorationSpacing(decoration)
+  if (spacing <= 0f || visRight <= visLeft || visBottom <= visTop) return
+  val isGrid =
+    decoration == FreeCanvasPageDecoration.SMALL_GRID ||
+      decoration == FreeCanvasPageDecoration.BIG_GRID
+  val style = decorationStrokeStyle(decorationType, patternStrokeWidth, spacing)
+  val lineStartX =
+    if (style.periodPx > 0f) {
+      floor(visLeft / style.periodPx).let { k ->
+        (if (clampToFreeCanvasSheet) k.coerceAtLeast(0f) else k) * style.periodPx
+      }
+    } else {
+      visLeft
+    }
+  val lineStartY =
+    if (style.periodPx > 0f) {
+      floor(visTop / style.periodPx).let { k ->
+        (if (clampToFreeCanvasSheet) k.coerceAtLeast(0f) else k) * style.periodPx
+      }
+    } else {
+      visTop
+    }
+
+  val firstYIdx =
+    ceil(visTop / spacing).toInt().let { idx -> if (clampToFreeCanvasSheet) idx.coerceAtLeast(1) else idx }
+  val lastYIdx = floor(visBottom / spacing).toInt()
+  for (iy in firstYIdx..lastYIdx) {
+    val y = iy * spacing
+    if (clampToFreeCanvasSheet && y >= FREE_CANVAS_WORLD_HEIGHT) break
+    drawLine(
+      color = lineColor,
+      start = Offset(lineStartX, y),
+      end = Offset(visRight, y),
+      strokeWidth = patternStrokeWidth,
+      cap = style.cap,
+      pathEffect = style.pathEffect,
+    )
+  }
+
+  if (isGrid) {
+    val firstXIdx =
+      ceil(visLeft / spacing).toInt().let { idx -> if (clampToFreeCanvasSheet) idx.coerceAtLeast(1) else idx }
+    val lastXIdx = floor(visRight / spacing).toInt()
+    for (ix in firstXIdx..lastXIdx) {
+      val x = ix * spacing
+      if (clampToFreeCanvasSheet && x >= FREE_CANVAS_WORLD_WIDTH) break
+      drawLine(
+        color = lineColor,
+        start = Offset(x, lineStartY),
+        end = Offset(x, visBottom),
+        strokeWidth = patternStrokeWidth,
+        cap = style.cap,
+        pathEffect = style.pathEffect,
+      )
+    }
+  }
+}
+
 internal fun DrawScope.drawFreeCanvasPageDecoration(
   decoration: FreeCanvasPageDecoration,
   lineColor: Color,
@@ -253,52 +393,24 @@ internal fun DrawScope.drawFreeCanvasPageDecoration(
   viewportWidth: Float,
   viewportHeight: Float,
   patternStrokeWidth: Float,
+  decorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
 ) {
-  val spacing =
-    when (decoration) {
-      FreeCanvasPageDecoration.BLANK -> return
-      FreeCanvasPageDecoration.CLOSE_LINES -> 48f
-      FreeCanvasPageDecoration.NORMAL_LINES -> 84f
-      FreeCanvasPageDecoration.FAR_LINES -> 132f
-      FreeCanvasPageDecoration.SMALL_GRID -> 52f
-      FreeCanvasPageDecoration.BIG_GRID -> 116f
-    }
-  val isGrid =
-    decoration == FreeCanvasPageDecoration.SMALL_GRID ||
-      decoration == FreeCanvasPageDecoration.BIG_GRID
+  if (decoration == FreeCanvasPageDecoration.BLANK) return
   val visLeft = ((-panOffset.x) / zoom).coerceIn(0f, FREE_CANVAS_WORLD_WIDTH)
   val visRight = ((viewportWidth - panOffset.x) / zoom).coerceIn(0f, FREE_CANVAS_WORLD_WIDTH)
   val visTop = ((-panOffset.y) / zoom).coerceIn(0f, FREE_CANVAS_WORLD_HEIGHT)
   val visBottom = ((viewportHeight - panOffset.y) / zoom).coerceIn(0f, FREE_CANVAS_WORLD_HEIGHT)
-  if (visRight <= visLeft || visBottom <= visTop) return
-
-  val firstYIdx = ceil(visTop / spacing).toInt().coerceAtLeast(1)
-  val lastYIdx = floor(visBottom / spacing).toInt()
-  for (iy in firstYIdx..lastYIdx) {
-    val y = iy * spacing
-    if (y >= FREE_CANVAS_WORLD_HEIGHT) break
-    drawLine(
-      color = lineColor,
-      start = Offset(visLeft, y),
-      end = Offset(visRight, y),
-      strokeWidth = patternStrokeWidth,
-    )
-  }
-
-  if (isGrid) {
-    val firstXIdx = ceil(visLeft / spacing).toInt().coerceAtLeast(1)
-    val lastXIdx = floor(visRight / spacing).toInt()
-    for (ix in firstXIdx..lastXIdx) {
-      val x = ix * spacing
-      if (x >= FREE_CANVAS_WORLD_WIDTH) break
-      drawLine(
-        color = lineColor,
-        start = Offset(x, visTop),
-        end = Offset(x, visBottom),
-        strokeWidth = patternStrokeWidth,
-      )
-    }
-  }
+  drawWorldRegionPageDecoration(
+    decoration = decoration,
+    lineColor = lineColor,
+    visLeft = visLeft,
+    visTop = visTop,
+    visRight = visRight,
+    visBottom = visBottom,
+    patternStrokeWidth = patternStrokeWidth,
+    clampToFreeCanvasSheet = true,
+    decorationType = decorationType,
+  )
 }
 
 internal data class FreeCanvasScrollbarThumb(
@@ -616,6 +728,7 @@ internal fun drawInterleavedFreeCanvasContent(
   context: android.content.Context?,
   editingTextId: Long? = null,
   textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
+  importedFonts: List<ImportedFontFamily> = emptyList(),
   pathCache: IdentityHashMap<DrawingStroke, Path>? = null,
   cullBounds: Rect? = null,
 ) {
@@ -699,6 +812,7 @@ internal fun drawInterleavedFreeCanvasContent(
           canvasBackgroundColor = canvasBackgroundColor,
           context = context,
           textPaletteColors = textPaletteColors,
+          importedFonts = importedFonts,
         )
       }
     }
@@ -800,6 +914,35 @@ internal fun drawSingleStroke(
     return
   }
 
+  if (stroke.isFilled && points.size >= 3) {
+    val fillPath =
+      pathCache?.get(stroke)
+        ?: buildFilledShapePath(stroke = stroke).also { built ->
+          pathCache?.put(stroke, built)
+        }
+    drawScope.drawPath(
+      path = fillPath,
+      color = drawColor,
+      style = Fill,
+      blendMode = blendMode,
+    )
+    if (!stroke.isHighlighter && !stroke.isEraser && strokeWidthPx > 1f) {
+      val strokeJoin = if (stroke.useSharpSegments) StrokeJoin.Miter else StrokeJoin.Round
+      drawScope.drawPath(
+        path = fillPath,
+        color = drawColor,
+        style =
+          Stroke(
+            width = (strokeWidthPx * 0.45f).coerceAtLeast(1f),
+            cap = StrokeCap.Round,
+            join = strokeJoin,
+          ),
+        blendMode = blendMode,
+      )
+    }
+    return
+  }
+
   if (stroke.isHighlighter) {
     val path =
       pathCache?.get(stroke)
@@ -827,6 +970,30 @@ internal fun drawSingleStroke(
     style = Stroke(width = strokeWidthPx, cap = StrokeCap.Round, join = strokeJoin),
     blendMode = blendMode,
   )
+}
+
+private fun buildFilledShapePath(stroke: DrawingStroke): Path {
+  val points = stroke.points
+  val hasDupClose = points.size >= 4 && (points.first() - points.last()).getDistanceSquared() <= 0.25f
+  val endExclusive = if (hasDupClose) points.lastIndex else points.size
+  return Path().apply {
+    fillType = PathFillType.NonZero
+    moveTo(points[0].x, points[0].y)
+    if (stroke.useSharpSegments || points.size >= 16) {
+      for (i in 1 until endExclusive) {
+        lineTo(points[i].x, points[i].y)
+      }
+    } else {
+      for (i in 1 until endExclusive - 1) {
+        val current = points[i]
+        val next = points[i + 1]
+        quadraticTo(current.x, current.y, (current.x + next.x) * 0.5f, (current.y + next.y) * 0.5f)
+      }
+      val last = points[endExclusive - 1]
+      lineTo(last.x, last.y)
+    }
+    close()
+  }
 }
 
 private fun buildStandardStrokePath(stroke: DrawingStroke): Path {

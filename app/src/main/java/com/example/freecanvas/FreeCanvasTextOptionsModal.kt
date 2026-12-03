@@ -47,7 +47,11 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FormatBold
+import androidx.compose.material.icons.rounded.FormatItalic
 import androidx.compose.material.icons.rounded.FormatSize
+import androidx.compose.material.icons.rounded.FormatStrikethrough
+import androidx.compose.material.icons.rounded.FormatUnderlined
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.TextFields
@@ -66,6 +70,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -81,12 +86,17 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -105,8 +115,21 @@ import com.example.ui.components.rememberTactileMotion
 import com.example.ui.components.swipeDownDismissHandle
 import com.example.ui.components.tactileScale
 import com.example.ui.components.verticalScrollEdgeFade
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.nativeCanvas
+import com.example.ui.components.drawWorldRegionPageDecoration
+import com.example.ui.components.freeCanvasPageDecorationColor
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.coroutines.launch
 
 private val PlacedTextDecelerateEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
@@ -121,19 +144,34 @@ internal fun fontOptionDisplayLabel(fontOption: FreeCanvasFontOption): String =
     FreeCanvasFontOption.MONTSERRAT -> stringResource(R.string.font_montserrat)
     FreeCanvasFontOption.PLAYFAIR_DISPLAY -> stringResource(R.string.font_playfair)
     FreeCanvasFontOption.ROBOTO_MONO -> stringResource(R.string.font_roboto_mono)
-    FreeCanvasFontOption.PACIFICO -> stringResource(R.string.font_pacifico)
+    FreeCanvasFontOption.LOBSTER_TWO -> stringResource(R.string.font_lobster_two)
   }
 
 @Composable
 internal fun FreeCanvasFontDropdown(
   selectedFont: FreeCanvasFontOption,
-  onSelectFont: (FreeCanvasFontOption) -> Unit,
+  selectedCustomFontId: String? = null,
+  importedFonts: List<ImportedFontFamily> = emptyList(),
+  onSelectFont: (FreeCanvasFontOption, String?) -> Unit,
   triggerTestTag: String,
   modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current
   var expanded by remember { mutableStateOf(false) }
-  val selectedLabel = fontOptionDisplayLabel(selectedFont)
-  val selectedFamily = remember(selectedFont) { selectedFont.composeFontFamily() }
+  val normalImportedFonts = remember(importedFonts) { importedFonts.filter { it.hasNormal } }
+  val selectedCustomFamily =
+    remember(selectedCustomFontId, normalImportedFonts) {
+      selectedCustomFontId?.let { id -> normalImportedFonts.firstOrNull { it.id == id } }
+    }
+  val selectedLabel = selectedCustomFamily?.displayName ?: fontOptionDisplayLabel(selectedFont)
+  val selectedFamily =
+    remember(selectedFont, selectedCustomFamily, context) {
+      if (selectedCustomFamily != null) {
+        FreeCanvasFontStorage.composeFontFamily(context, selectedCustomFamily)
+      } else {
+        selectedFont.composeFontFamily()
+      }
+    }
   val triggerInteraction = remember { MutableInteractionSource() }
   val triggerTactile = rememberTactileMotion(triggerInteraction, pressedScale = 0.97f)
   val dropdownDesc = stringResource(R.string.cd_font_dropdown)
@@ -199,7 +237,7 @@ internal fun FreeCanvasFontDropdown(
       modifier = Modifier.widthIn(min = 220.dp, max = 320.dp),
     ) {
       FreeCanvasFontOption.entries.forEach { fontOption ->
-        val selected = fontOption == selectedFont
+        val selected = selectedCustomFamily == null && fontOption == selectedFont
         val labelText = fontOptionDisplayLabel(fontOption)
         val itemFontFamily = remember(fontOption) { fontOption.composeFontFamily() }
         DropdownMenuItem(
@@ -229,10 +267,55 @@ internal fun FreeCanvasFontDropdown(
             } else null,
           onClick = {
             expanded = false
-            onSelectFont(fontOption)
+            onSelectFont(fontOption, null)
           },
           modifier = Modifier.testTag("text_font_option_${fontOption.id}"),
         )
+      }
+
+      if (normalImportedFonts.isNotEmpty()) {
+        HorizontalDivider(
+          color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+          modifier = Modifier.padding(vertical = 4.dp),
+        )
+        normalImportedFonts.forEach { customFamily ->
+          val selected = selectedCustomFamily?.id == customFamily.id
+          val itemFontFamily =
+            remember(customFamily, context) {
+              FreeCanvasFontStorage.composeFontFamily(context, customFamily)
+            }
+          DropdownMenuItem(
+            text = {
+              Text(
+                text = customFamily.displayName,
+                style =
+                  MaterialTheme.typography.bodyLarge.copy(
+                    fontFamily = itemFontFamily,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                  ),
+                color =
+                  if (selected) MaterialTheme.colorScheme.primary
+                  else MaterialTheme.colorScheme.onSurface,
+              )
+            },
+            trailingIcon =
+              if (selected) {
+                {
+                  Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                  )
+                }
+              } else null,
+            onClick = {
+              expanded = false
+              onSelectFont(FreeCanvasFontOption.SYSTEM_FONT, customFamily.id)
+            },
+            modifier = Modifier.testTag("text_font_option_${customFamily.id}"),
+          )
+        }
       }
     }
   }
@@ -245,17 +328,26 @@ internal fun FreeCanvasPlacedTextModal(
   item: FreeCanvasTextItem?,
   textPaletteColors: List<Color?>,
   canvasBackgroundColor: Color,
+  pageDecoration: FreeCanvasPageDecoration = FreeCanvasPageDecoration.BLANK,
+  pageDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
+  importedFonts: List<ImportedFontFamily> = emptyList(),
   disableBlur: Boolean,
   canvasBackdrop: BackdropCaptureState?,
   onDismiss: () -> Unit,
   onFontSizeSliderStart: (Long) -> Unit,
   onFontSizeChange: (Long, Float) -> Unit,
   onFontSizeSliderEnd: () -> Unit,
-  onSelectFont: (Long, FreeCanvasFontOption) -> Unit,
+  onSelectFont: (Long, FreeCanvasFontOption, String?) -> Unit,
+  onToggleBold: (Long) -> Unit = {},
+  onToggleItalic: (Long) -> Unit = {},
+  onToggleUnderline: (Long) -> Unit = {},
+  onToggleStrikethrough: (Long) -> Unit = {},
+  onUnavailableStyleClick: (String) -> Unit = {},
   onSelectPaletteColor: (Long, Int) -> Unit,
   onOpenCustomColorPicker: (FreeCanvasTextItem) -> Unit,
   onDeleteText: (Long) -> Unit,
 ) {
+  val context = LocalContext.current
   val blurEnabled = !disableBlur && canvasBackdrop != null
   val modalShowing = visibleState.currentState || visibleState.targetState
   val modalTransitioning = visibleState.currentState != visibleState.targetState
@@ -270,6 +362,11 @@ internal fun FreeCanvasPlacedTextModal(
     lastItem = item
   }
   val activeItem = item ?: lastItem ?: return
+  val supportsBold = activeItem.supportsBoldStyle(importedFonts)
+  val supportsItalic = activeItem.supportsItalicStyle(importedFonts)
+  val activeFontDisplayName =
+    activeItem.findImportedFamily(importedFonts)?.displayName
+      ?: fontOptionDisplayLabel(activeItem.fontOption)
 
   LaunchedEffect(visible) {
     if (visible) {
@@ -374,9 +471,9 @@ internal fun FreeCanvasPlacedTextModal(
         ),
       modifier = Modifier.fillMaxSize(),
     ) {
-      val modalShape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
+      val modalShape = RoundedCornerShape(28.dp)
       val modalTint =
-        MaterialTheme.colorScheme.surfaceContainerLow.copy(
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(
           alpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 1f
         )
 
@@ -384,19 +481,21 @@ internal fun FreeCanvasPlacedTextModal(
         modifier =
           Modifier.fillMaxSize()
             .statusBarsPadding()
-            .padding(top = 56.dp),
-        contentAlignment = Alignment.BottomCenter,
+            .navigationBarsPadding()
+            .padding(horizontal = 24.dp, vertical = 18.dp),
+        contentAlignment = Alignment.Center,
       ) {
         Surface(
           shape = modalShape,
           color = Color.Transparent,
           contentColor = MaterialTheme.colorScheme.onSurface,
           border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-          shadowElevation = if (blurEnabled) 0.dp else 14.dp,
+          shadowElevation = if (blurEnabled) 0.dp else 12.dp,
           tonalElevation = if (blurEnabled) 0.dp else 8.dp,
           modifier =
-            Modifier.widthIn(max = 520.dp)
+            Modifier.widthIn(max = 360.dp)
               .fillMaxWidth()
+              .heightIn(max = 640.dp)
               .graphicsLayer {
                 val p = backProgress.value.coerceIn(0f, 1f)
                 val dy = swipeState.offsetPx
@@ -421,15 +520,17 @@ internal fun FreeCanvasPlacedTextModal(
                   scrollOffsetProvider = { scrollState.value },
                 )
                 .background(modalTint)
-                .navigationBarsPadding(),
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
           ) {
-            Column(modifier = Modifier.fillMaxWidth().swipeDownDismissHandle(swipeState)) {
-              PopupDragHandleBar()
+            Column(
+              modifier = Modifier.fillMaxWidth().swipeDownDismissHandle(swipeState),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              PopupDragHandleBar(verticalPadding = 2.dp)
 
               Row(
-                modifier =
-                  Modifier.fillMaxWidth()
-                    .padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 12.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
               ) {
@@ -455,17 +556,34 @@ internal fun FreeCanvasPlacedTextModal(
                   Column(modifier = Modifier.weight(1f)) {
                     Text(
                       text = stringResource(R.string.placed_text_options_title),
-                      style = MaterialTheme.typography.titleLarge,
+                      style = MaterialTheme.typography.titleMedium,
                       fontWeight = FontWeight.Bold,
                       maxLines = 1,
                       overflow = TextOverflow.Ellipsis,
                     )
                     if (activeItem.text.isNotBlank()) {
+                      val previewDecoration =
+                        when {
+                          activeItem.isUnderline && activeItem.isStrikethrough ->
+                            TextDecoration.combine(
+                              listOf(TextDecoration.Underline, TextDecoration.LineThrough)
+                            )
+                          activeItem.isUnderline -> TextDecoration.Underline
+                          activeItem.isStrikethrough -> TextDecoration.LineThrough
+                          else -> TextDecoration.None
+                        }
                       Text(
                         text = activeItem.text.replace('\n', ' '),
                         style =
                           MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = activeItem.fontOption.composeFontFamily(),
+                            fontFamily = activeItem.resolveComposeFontFamily(context, importedFonts),
+                            fontWeight =
+                              if (activeItem.isBold && supportsBold) FontWeight.Bold
+                              else FontWeight.Normal,
+                            fontStyle =
+                              if (activeItem.isItalic && supportsItalic) FontStyle.Italic
+                              else FontStyle.Normal,
+                            textDecoration = previewDecoration,
                           ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -496,18 +614,32 @@ internal fun FreeCanvasPlacedTextModal(
               }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(
+              color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+              thickness = 1.dp,
+              modifier = Modifier.testTag("placed_text_header_divider"),
+            )
 
             Column(
               modifier =
-                Modifier.fillMaxWidth()
+                Modifier.weight(1f, fill = false)
+                  .fillMaxWidth()
                   .nestedScroll(swipeNestedScroll)
                   .verticalScrollEdgeFade(scrollState)
                   .verticalScroll(scrollState)
-                  .padding(horizontal = 20.dp, vertical = 16.dp),
-              verticalArrangement = Arrangement.spacedBy(18.dp),
+                  .padding(top = 4.dp),
+              verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-              // Font Size Slider
+              PlacedTextPreviewCard(
+                item = activeItem,
+                canvasBackgroundColor = canvasBackgroundColor,
+                pageDecoration = pageDecoration,
+                pageDecorationType = pageDecorationType,
+                textPaletteColors = textPaletteColors,
+                importedFonts = importedFonts,
+              )
+
+              // Font Size Slider (max 250px by default; latches to opened size when > 250px so sliding down is smooth)
               Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                   modifier = Modifier.fillMaxWidth(),
@@ -534,12 +666,46 @@ internal fun FreeCanvasPlacedTextModal(
                   }
                 }
 
-                val minSize =
-                  minOf(FreeCanvasTextPalette.MIN_FONT_SIZE_WORLD, activeItem.fontSizeWorld)
-                    .coerceAtLeast(FreeCanvasTextPalette.MIN_PINCH_FONT_SIZE_WORLD)
-                val maxSize =
-                  maxOf(FreeCanvasTextPalette.MAX_FONT_SIZE_WORLD, activeItem.fontSizeWorld)
-                    .coerceAtMost(FreeCanvasTextPalette.MAX_PINCH_FONT_SIZE_WORLD)
+                var latchedSessionItemId by remember { mutableStateOf<Long?>(null) }
+                var latchedSessionWasVisible by remember { mutableStateOf(false) }
+                var minSize by remember {
+                  mutableFloatStateOf(
+                    minOf(FreeCanvasTextPalette.MIN_FONT_SIZE_WORLD, activeItem.fontSizeWorld)
+                      .coerceAtLeast(FreeCanvasTextPalette.MIN_PINCH_FONT_SIZE_WORLD)
+                  )
+                }
+                var maxSize by remember {
+                  mutableFloatStateOf(
+                    maxOf(
+                      FreeCanvasTextPalette.MAX_PLACED_TEXT_SLIDER_FONT_SIZE_WORLD,
+                      activeItem.fontSizeWorld,
+                    )
+                  )
+                }
+                if (visible && (!latchedSessionWasVisible || latchedSessionItemId != activeItem.id)) {
+                  latchedSessionItemId = activeItem.id
+                  latchedSessionWasVisible = true
+                  minSize =
+                    minOf(FreeCanvasTextPalette.MIN_FONT_SIZE_WORLD, activeItem.fontSizeWorld)
+                      .coerceAtLeast(FreeCanvasTextPalette.MIN_PINCH_FONT_SIZE_WORLD)
+                  maxSize =
+                    maxOf(
+                      FreeCanvasTextPalette.MAX_PLACED_TEXT_SLIDER_FONT_SIZE_WORLD,
+                      activeItem.fontSizeWorld,
+                    )
+                } else if (!visible && latchedSessionWasVisible) {
+                  latchedSessionWasVisible = false
+                }
+                if (visible && activeItem.fontSizeWorld > maxSize) {
+                  maxSize = activeItem.fontSizeWorld
+                }
+                if (visible && activeItem.fontSizeWorld < minSize) {
+                  minSize =
+                    activeItem.fontSizeWorld.coerceAtLeast(
+                      FreeCanvasTextPalette.MIN_PINCH_FONT_SIZE_WORLD
+                    )
+                }
+
                 val sliderInteraction = remember { MutableInteractionSource() }
                 val sliderMotion = rememberSliderTouchMotion(sliderInteraction)
                 val sliderHaptics =
@@ -573,17 +739,72 @@ internal fun FreeCanvasPlacedTextModal(
                 )
               }
 
-              // Font Family Dropdown
-              Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              // Font Family Dropdown + Style Toggle Row (B, I, U, S)
+              Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingTitleRow(
                   icon = Icons.Rounded.TextFields,
                   title = stringResource(R.string.placed_text_font_label),
                 )
                 FreeCanvasFontDropdown(
                   selectedFont = activeItem.fontOption,
-                  onSelectFont = { font -> onSelectFont(activeItem.id, font) },
+                  selectedCustomFontId = activeItem.customFontId,
+                  importedFonts = importedFonts,
+                  onSelectFont = { font, customId -> onSelectFont(activeItem.id, font, customId) },
                   triggerTestTag = "placed_text_font_dropdown",
                 )
+
+                val boldUnavailableMsg =
+                  stringResource(R.string.text_style_bold_unavailable_toast, activeFontDisplayName)
+                val italicUnavailableMsg =
+                  stringResource(R.string.text_style_italic_unavailable_toast, activeFontDisplayName)
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  PlacedTextStyleToggleButton(
+                    icon = Icons.Rounded.FormatBold,
+                    label = stringResource(R.string.cd_text_style_bold),
+                    selected = activeItem.isBold && supportsBold,
+                    available = supportsBold,
+                    testTag = "placed_text_bold_button",
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                      if (supportsBold) onToggleBold(activeItem.id)
+                      else onUnavailableStyleClick(boldUnavailableMsg)
+                    },
+                  )
+                  PlacedTextStyleToggleButton(
+                    icon = Icons.Rounded.FormatItalic,
+                    label = stringResource(R.string.cd_text_style_italic),
+                    selected = activeItem.isItalic && supportsItalic,
+                    available = supportsItalic,
+                    testTag = "placed_text_italic_button",
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                      if (supportsItalic) onToggleItalic(activeItem.id)
+                      else onUnavailableStyleClick(italicUnavailableMsg)
+                    },
+                  )
+                  PlacedTextStyleToggleButton(
+                    icon = Icons.Rounded.FormatUnderlined,
+                    label = stringResource(R.string.cd_text_style_underline),
+                    selected = activeItem.isUnderline,
+                    available = true,
+                    testTag = "placed_text_underline_button",
+                    modifier = Modifier.weight(1f),
+                    onClick = { onToggleUnderline(activeItem.id) },
+                  )
+                  PlacedTextStyleToggleButton(
+                    icon = Icons.Rounded.FormatStrikethrough,
+                    label = stringResource(R.string.cd_text_style_strikethrough),
+                    selected = activeItem.isStrikethrough,
+                    available = true,
+                    testTag = "placed_text_strikethrough_button",
+                    modifier = Modifier.weight(1f),
+                    onClick = { onToggleStrikethrough(activeItem.id) },
+                  )
+                }
               }
 
               // Color Selector: 5 palette circles + 1 Custom color picker button
@@ -607,7 +828,8 @@ internal fun FreeCanvasPlacedTextModal(
                     Box(
                       contentAlignment = Alignment.Center,
                       modifier =
-                        Modifier.size(48.dp)
+                        Modifier.weight(1f)
+                          .heightIn(min = 48.dp)
                           .tactileScale(swatchTactile)
                           .clip(CircleShape)
                           .clickable(
@@ -628,7 +850,7 @@ internal fun FreeCanvasPlacedTextModal(
                       Box(
                         contentAlignment = Alignment.Center,
                         modifier =
-                          Modifier.size(38.dp)
+                          Modifier.size(34.dp)
                             .clip(CircleShape)
                             .then(
                               if (paletteColor != null) Modifier.background(paletteColor) else Modifier
@@ -664,7 +886,7 @@ internal fun FreeCanvasPlacedTextModal(
                             Box(
                               contentAlignment = Alignment.Center,
                               modifier =
-                                Modifier.size(20.dp)
+                                Modifier.size(18.dp)
                                   .clip(CircleShape)
                                   .background(MaterialTheme.colorScheme.primaryContainer),
                             ) {
@@ -672,7 +894,7 @@ internal fun FreeCanvasPlacedTextModal(
                                 imageVector = Icons.Rounded.Check,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(14.dp),
+                                modifier = Modifier.size(12.dp),
                               )
                             }
                           }
@@ -683,7 +905,7 @@ internal fun FreeCanvasPlacedTextModal(
                             imageVector = Icons.Rounded.Check,
                             contentDescription = null,
                             tint = checkTint,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(15.dp),
                           )
                         }
                       }
@@ -712,7 +934,8 @@ internal fun FreeCanvasPlacedTextModal(
                   Box(
                     contentAlignment = Alignment.Center,
                     modifier =
-                      Modifier.size(48.dp)
+                      Modifier.weight(1f)
+                        .heightIn(min = 48.dp)
                         .tactileScale(customTactile)
                         .clip(CircleShape)
                         .clickable(
@@ -729,7 +952,7 @@ internal fun FreeCanvasPlacedTextModal(
                     Box(
                       contentAlignment = Alignment.Center,
                       modifier =
-                        Modifier.size(38.dp)
+                        Modifier.size(34.dp)
                           .clip(CircleShape)
                           .then(
                             if (customActive) Modifier.background(activeCustomColor)
@@ -755,14 +978,17 @@ internal fun FreeCanvasPlacedTextModal(
                           if (customActive) Icons.Rounded.Check else Icons.Rounded.Palette,
                         contentDescription = null,
                         tint = iconTint,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(15.dp),
                       )
                     }
                   }
                 }
               }
 
-              HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+              HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                thickness = 1.dp,
+              )
 
               // Delete option
               val deleteInteraction = remember { MutableInteractionSource() }
@@ -801,6 +1027,164 @@ internal fun FreeCanvasPlacedTextModal(
               }
             }
           }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun PlacedTextStyleToggleButton(
+  icon: androidx.compose.ui.graphics.vector.ImageVector,
+  label: String,
+  selected: Boolean,
+  available: Boolean,
+  testTag: String,
+  modifier: Modifier = Modifier,
+  onClick: () -> Unit,
+) {
+  val interactionSource = remember { MutableInteractionSource() }
+  val tactile = rememberTactileMotion(interactionSource, pressedScale = 0.92f)
+  val containerColor =
+    when {
+      !available -> MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.45f)
+      selected -> MaterialTheme.colorScheme.primaryContainer
+      else -> MaterialTheme.colorScheme.surfaceContainerHighest
+    }
+  val iconTint =
+    when {
+      !available -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
+      selected -> MaterialTheme.colorScheme.onPrimaryContainer
+      else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+  val borderColor =
+    when {
+      !available -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+      selected -> MaterialTheme.colorScheme.primary
+      else -> MaterialTheme.colorScheme.outlineVariant
+    }
+  val stateDesc =
+    when {
+      !available -> "Unavailable"
+      selected -> "On"
+      else -> "Off"
+    }
+
+  Surface(
+    onClick = {
+      tactile.triggerClickBounce()
+      onClick()
+    },
+    interactionSource = interactionSource,
+    shape = RoundedCornerShape(14.dp),
+    color = containerColor,
+    contentColor = iconTint,
+    border = BorderStroke(width = if (selected && available) 1.5.dp else 1.dp, color = borderColor),
+    modifier =
+      modifier
+        .heightIn(min = 48.dp)
+        .tactileScale(tactile)
+        .graphicsLayer { alpha = if (available) 1f else 0.55f }
+        .semantics {
+          contentDescription = label
+          this.selected = selected && available
+          stateDescription = stateDesc
+        }
+        .testTag(testTag),
+  ) {
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = iconTint,
+        modifier = Modifier.size(22.dp),
+      )
+    }
+  }
+}
+
+@Composable
+private fun PlacedTextPreviewCard(
+  item: FreeCanvasTextItem,
+  canvasBackgroundColor: Color,
+  pageDecoration: FreeCanvasPageDecoration,
+  pageDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
+  textPaletteColors: List<Color?>,
+  importedFonts: List<ImportedFontFamily>,
+) {
+  val context = LocalContext.current
+  val patternColor = freeCanvasPageDecorationColor(canvasBackgroundColor)
+  val previewDesc = stringResource(R.string.cd_placed_text_preview)
+  val previewShape = RoundedCornerShape(18.dp)
+  val displayItem =
+    remember(item) {
+      if (item.text.isEmpty()) item.copy(text = FreeCanvasTextPalette.DEFAULT_TEXT_PLACEHOLDER) else item
+    }
+
+  Surface(
+    shape = previewShape,
+    color = canvasBackgroundColor,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+    modifier =
+      Modifier.fillMaxWidth()
+        .height(88.dp)
+        .clip(previewShape)
+        .clipToBounds()
+        .semantics { contentDescription = previewDesc }
+        .testTag("placed_text_preview_box"),
+  ) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+      clipRect(0f, 0f, size.width, size.height) {
+        drawRect(color = canvasBackgroundColor)
+        val box = measureTextItemWorldBox(displayItem, context, importedFonts)
+        val rad = displayItem.rotationDegrees * (PI.toFloat() / 180f)
+        val absC = abs(cos(rad))
+        val absS = abs(sin(rad))
+        val rotatedW = box.widthWorld * absC + box.heightWorld * absS
+        val rotatedH = box.widthWorld * absS + box.heightWorld * absC
+        val padX = max(24f, displayItem.fontSizeWorld * 0.55f)
+        val padY = max(18f, displayItem.fontSizeWorld * 0.42f)
+        val cropW = (rotatedW + padX * 2f).coerceAtLeast(1f)
+        val cropH = (rotatedH + padY * 2f).coerceAtLeast(1f)
+        val fitScale = minOf(size.width / cropW, size.height / cropH).coerceIn(0.12f, 3.0f)
+
+        val panX = size.width * 0.5f - displayItem.centerX * fitScale
+        val panY = size.height * 0.5f - displayItem.centerY * fitScale
+
+        val visLeft =
+          (displayItem.centerX - (size.width * 0.5f) / fitScale).coerceIn(0f, FREE_CANVAS_WORLD_WIDTH)
+        val visRight =
+          (displayItem.centerX + (size.width * 0.5f) / fitScale).coerceIn(0f, FREE_CANVAS_WORLD_WIDTH)
+        val visTop =
+          (displayItem.centerY - (size.height * 0.5f) / fitScale).coerceIn(0f, FREE_CANVAS_WORLD_HEIGHT)
+        val visBottom =
+          (displayItem.centerY + (size.height * 0.5f) / fitScale).coerceIn(0f, FREE_CANVAS_WORLD_HEIGHT)
+
+        withTransform({
+          translate(left = panX, top = panY)
+          scale(scaleX = fitScale, scaleY = fitScale, pivot = Offset.Zero)
+        }) {
+          if (pageDecoration != FreeCanvasPageDecoration.BLANK) {
+            drawWorldRegionPageDecoration(
+              decoration = pageDecoration,
+              lineColor = patternColor,
+              visLeft = visLeft,
+              visTop = visTop,
+              visRight = visRight,
+              visBottom = visBottom,
+              patternStrokeWidth = (1.dp.toPx() / fitScale).coerceAtMost(2.5f),
+              clampToFreeCanvasSheet = true,
+              decorationType = pageDecorationType,
+            )
+          }
+          drawSingleFreeCanvasTextItemOnAndroidCanvas(
+            canvas = drawContext.canvas.nativeCanvas,
+            item = displayItem,
+            canvasBackgroundColor = canvasBackgroundColor,
+            context = context,
+            textPaletteColors = textPaletteColors,
+            importedFonts = importedFonts,
+          )
         }
       }
     }

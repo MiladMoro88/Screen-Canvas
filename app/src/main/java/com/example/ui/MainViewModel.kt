@@ -12,13 +12,17 @@ import com.example.drawing.OverlaySize
 import com.example.drawing.OverlayTransparency
 import com.example.freecanvas.FreeCanvasRepository
 import com.example.freecanvas.FreeCanvasUiState
+import com.example.watercanvas.WaterCanvasRepository
+import com.example.watercanvas.WaterCanvasUiState
 import kotlinx.coroutines.flow.StateFlow
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
   private val repository: DrawingRepository = DrawingRepository.getInstance(application)
   val freeCanvasRepository: FreeCanvasRepository = FreeCanvasRepository.getInstance(application)
+  val waterCanvasRepository: WaterCanvasRepository = WaterCanvasRepository.getInstance(application)
   val uiState: StateFlow<DrawingUiState> = repository.state
   val freeCanvasUiState: StateFlow<FreeCanvasUiState> = freeCanvasRepository.state
+  val waterCanvasUiState: StateFlow<WaterCanvasUiState> = waterCanvasRepository.state
 
   fun setOverlayDirection(direction: OverlayDirection) =
     repository.setOverlayDirection(direction)
@@ -56,6 +60,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     repository.setShapeAutoCorrectionEnabled(enabled)
 
   fun setDisableBlur(enabled: Boolean) = repository.setDisableBlur(enabled)
+
+  fun unlockEasterEgg() = repository.unlockEasterEgg()
+
+  fun setEasterEggEnabled(enabled: Boolean) = repository.setEasterEggEnabled(enabled)
+
+  fun forgetEasterEgg() {
+    repository.forgetEasterEgg()
+    waterCanvasRepository.forgetAndResetProgress()
+  }
 
   fun setGestureBindings(bindings: Map<GestureTrigger, GestureAction>) =
     repository.setGestureBindings(bindings)

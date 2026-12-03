@@ -10,12 +10,15 @@ import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
@@ -34,6 +37,7 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.datastore.preferences.core.edit
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ApplicationProvider
 import com.example.drawing.DrawingRepository
@@ -61,11 +65,14 @@ import com.example.freecanvas.FreeCanvasExportShareDialog
 import com.example.freecanvas.FreeCanvasFontOption
 import com.example.freecanvas.FreeCanvasGestureDefaults
 import com.example.freecanvas.FreeCanvasPageDecoration
+import com.example.freecanvas.FreeCanvasPageDecorationType
 import com.example.freecanvas.FreeCanvasRepository
 import com.example.freecanvas.FreeCanvasSaveSlot
 import com.example.freecanvas.FreeCanvasTextItem
 import com.example.freecanvas.FreeCanvasTextPalette
 import com.example.freecanvas.FreeCanvasTouchContainer
+import com.example.freecanvas.ImportedFontFamily
+import com.example.freecanvas.SfntFontMetadataParser
 import com.example.freecanvas.adaptStrokeColorForThemeChange
 import com.example.freecanvas.computeFreeCanvasMorphVisualState
 import com.example.freecanvas.exportFreeCanvasSlotToDcf
@@ -259,9 +266,9 @@ class FreeCanvasRobolectricTest {
     val overlayRepo = DrawingRepository.createForTesting()
     val freeRepo = FreeCanvasRepository.createForTesting()
 
-    assertTrue(
-      "Free Canvas 3F and 4F gestures must all default to NONE",
-      freeRepo.state.value.gestureBindings.values.all { it == GestureAction.NONE },
+    assertEquals(
+      FreeCanvasGestureDefaults.defaultBindings,
+      freeRepo.state.value.gestureBindings,
     )
     assertTrue(
       "Free Canvas gesture defaults must omit 2-finger triggers",
@@ -352,7 +359,7 @@ class FreeCanvasRobolectricTest {
     composeTestRule.onNodeWithTag("gesture_tab_3_fingers").assertIsDisplayed()
     composeTestRule.onNodeWithTag("gesture_tab_4_fingers").assertIsDisplayed()
 
-    // 3F Tap defaults to None and TOGGLE_TOUCH_MODE is excluded from picker options
+    // 3F Tap defaults to SELECT_HIGHLIGHTER and TOGGLE_TOUCH_MODE is excluded from picker options
     composeTestRule.onNodeWithTag("gesture_define_three_finger_tap")
       .performScrollTo()
       .performClick()
@@ -581,13 +588,36 @@ class FreeCanvasRobolectricTest {
       ).assertDoesNotExist()
     }
 
+    // M3E 3-button Decoration Type selector is hidden while BLANK
+    composeTestRule.onNodeWithTag("page_decoration_type_selector").assertDoesNotExist()
+
     composeTestRule.onNodeWithTag("page_decoration_small_grid").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     assertEquals(FreeCanvasPageDecoration.SMALL_GRID, freeRepo.state.value.pageDecoration)
 
+    // Non-blank decoration reveals M3E 3-button Decoration Type selector (Solid, Dashed, Dotted)
+    composeTestRule.onNodeWithTag("page_decoration_type_selector").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("page_decoration_type_solid").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("page_decoration_type_dashed").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("page_decoration_type_dotted").performScrollTo().assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("page_decoration_type_dashed").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(FreeCanvasPageDecorationType.DASHED, freeRepo.state.value.pageDecorationType)
+
     composeTestRule.onNodeWithTag("page_decoration_far_lines").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     assertEquals(FreeCanvasPageDecoration.FAR_LINES, freeRepo.state.value.pageDecoration)
+
+    composeTestRule.onNodeWithTag("page_decoration_type_dotted").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(FreeCanvasPageDecorationType.DOTTED, freeRepo.state.value.pageDecorationType)
+
+    // Switching back to BLANK hides the selector smoothly while preserving chosen type
+    composeTestRule.onNodeWithTag("page_decoration_blank").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("page_decoration_type_selector").assertDoesNotExist()
+    assertEquals(FreeCanvasPageDecorationType.DOTTED, freeRepo.state.value.pageDecorationType)
   }
 
   @Test
@@ -1025,9 +1055,20 @@ class FreeCanvasRobolectricTest {
     assertEquals(20f, freeRepo.state.value.savedBrushThicknessPx, 0.01f)
     assertEquals(5f, freeRepo.state.value.effectiveToolWorldThicknessPx(DrawingTool.BRUSH), 0.05f)
 
-    // Disabling Relative Size Scaling keeps world thickness fixed while zoomed in
-    freeRepo.setRelativeBrushScaling(false)
+    // Disabling unified Relative Size Scaling keeps world thickness fixed for Brush, Highlighter, and Eraser
+    freeRepo.setRelativeSizeScaling(false)
+    assertFalse(freeRepo.state.value.relativeSizeScaling)
     assertEquals(20f, freeRepo.state.value.effectiveToolWorldThicknessPx(DrawingTool.BRUSH), 0.01f)
+    assertEquals(
+      freeRepo.state.value.highlightThicknessPx,
+      freeRepo.state.value.effectiveToolWorldThicknessPx(DrawingTool.HIGHLIGHTER),
+      0.01f,
+    )
+    assertEquals(
+      freeRepo.state.value.eraserThicknessPx,
+      freeRepo.state.value.effectiveToolWorldThicknessPx(DrawingTool.ERASER),
+      0.01f,
+    )
 
     // Bidirectional brush stroke color adaptation (Light <-> Dark)
     val adaptedBlackToDark = adaptStrokeColorForThemeChange(Color.Black, fromDark = false, toDark = true)
@@ -2131,6 +2172,7 @@ class FreeCanvasRobolectricTest {
     val tid = freeRepo.state.value.editingTextId!!
     freeRepo.updateEditingText(tid, "Drag Me")
     freeRepo.commitOrClearTextFocus()
+    freeRepo.selectText(tid)
     val initialItem = freeRepo.state.value.textItems.single()
 
     val container =
@@ -2313,7 +2355,7 @@ class FreeCanvasRobolectricTest {
         val freeState by freeRepo.state.collectAsStateWithLifecycle()
         val item = freeState.textItems.firstOrNull { it.id == id1 }
         val modalState =
-          androidx.compose.animation.core.MutableTransitionState(false).apply {
+          remember { androidx.compose.animation.core.MutableTransitionState(false) }.apply {
             targetState = showPopup && item != null
           }
         com.example.freecanvas.FreeCanvasPlacedTextModal(
@@ -2322,13 +2364,19 @@ class FreeCanvasRobolectricTest {
           item = item,
           textPaletteColors = freeState.textPaletteColors,
           canvasBackgroundColor = freeState.canvasBackgroundColor,
+          importedFonts = freeState.importedFonts,
           disableBlur = true,
           canvasBackdrop = null,
           onDismiss = { showPopup = false },
           onFontSizeSliderStart = freeRepo::beginPlacedTextSliderEdit,
           onFontSizeChange = freeRepo::updatePlacedTextFontSize,
           onFontSizeSliderEnd = freeRepo::commitPlacedTextSliderEdit,
-          onSelectFont = freeRepo::updatePlacedTextFont,
+          onSelectFont = freeRepo::updatePlacedTextFontSelection,
+          onToggleBold = freeRepo::togglePlacedTextBold,
+          onToggleItalic = freeRepo::togglePlacedTextItalic,
+          onToggleUnderline = freeRepo::togglePlacedTextUnderline,
+          onToggleStrikethrough = freeRepo::togglePlacedTextStrikethrough,
+          onUnavailableStyleClick = freeRepo::showHudMessage,
           onSelectPaletteColor = freeRepo::updatePlacedTextPaletteColor,
           onOpenCustomColorPicker = { held ->
             editingTarget =
@@ -2366,24 +2414,24 @@ class FreeCanvasRobolectricTest {
     composeTestRule.onNodeWithTag("placed_text_size_slider").assertIsDisplayed()
 
     // Select font from dropdown -> applies ONLY to id1
-    composeTestRule.onNodeWithTag("placed_text_font_dropdown").performClick()
+    composeTestRule.onNodeWithTag("placed_text_font_dropdown").performScrollTo().performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("text_font_option_pacifico").performClick()
+    composeTestRule.onNodeWithTag("text_font_option_lobster_two").performClick()
     composeTestRule.waitForIdle()
-    assertEquals(FreeCanvasFontOption.PACIFICO, freeRepo.state.value.textItems.first { it.id == id1 }.fontOption)
+    assertEquals(FreeCanvasFontOption.LOBSTER_TWO, freeRepo.state.value.textItems.first { it.id == id1 }.fontOption)
     assertEquals(FreeCanvasFontOption.SYSTEM_FONT, freeRepo.state.value.textItems.first { it.id == id2 }.fontOption)
     assertEquals(FreeCanvasFontOption.SYSTEM_FONT, freeRepo.state.value.defaultTextFont)
 
     // 5 palette swatches + 1 custom color button are shown
     (0..4).forEach { idx ->
-      composeTestRule.onNodeWithTag("placed_text_color_swatch_$idx").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("placed_text_color_swatch_$idx").performScrollTo().assertIsDisplayed()
     }
-    composeTestRule.onNodeWithTag("placed_text_color_swatch_2").performClick()
+    composeTestRule.onNodeWithTag("placed_text_color_swatch_2").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     assertEquals(2, freeRepo.state.value.textItems.first { it.id == id1 }.colorIndex)
     assertEquals(0, freeRepo.state.value.textItems.first { it.id == id2 }.colorIndex)
 
-    composeTestRule.onNodeWithTag("placed_text_custom_color_button").performClick()
+    composeTestRule.onNodeWithTag("placed_text_custom_color_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("color_picker_dialog").assertIsDisplayed()
     composeTestRule.onNodeWithTag("color_picker_apply_button").performClick()
@@ -2410,7 +2458,7 @@ class FreeCanvasRobolectricTest {
     // 1. Stroke 1 drawn BEFORE text (Blue, under text at canvas center)
     freeRepo.selectColor(Color(0xFF0000FF))
     freeRepo.setAppBrushThickness(120f)
-    freeRepo.setRelativeBrushScaling(false)
+    freeRepo.setRelativeSizeScaling(false)
     freeRepo.startStrokeAtCanvasPoint(Offset(3820f, 4000f))
     freeRepo.appendCanvasPoints(listOf(Offset(4180f, 4000f)))
     freeRepo.finishStroke()
@@ -2545,5 +2593,884 @@ class FreeCanvasRobolectricTest {
     composeTestRule.onNodeWithTag("free_canvas_overwrite_dialog").assertDoesNotExist()
     composeTestRule.onNodeWithTag("free_canvas_save_popup").assertDoesNotExist()
     assertEquals(1, freeRepo.state.value.strokes.size)
+  }
+
+  @Test
+  fun `beta11 placed text slider caps at 250px normally, latches to large pinched size so dragging left lowers smoothly without jumping, and pinch is uncapped past 450px`() {
+    val freeRepo = FreeCanvasRepository.createForTesting()
+    freeRepo.updateViewportSize(IntSize(1080, 1920))
+
+    freeRepo.placeNewTextAtViewportCenter()
+    val normalId = freeRepo.state.value.editingTextId!!
+    freeRepo.updateEditingText(normalId, "Normal")
+    freeRepo.commitOrClearTextFocus()
+
+    // Second text pinched very large (> 250px and > 450px)
+    freeRepo.placeNewTextAtViewportCenter()
+    val largeId = freeRepo.state.value.editingTextId!!
+    freeRepo.updateEditingText(largeId, "Huge")
+    freeRepo.commitOrClearTextFocus()
+    freeRepo.selectText(largeId)
+    freeRepo.beginSelectedTextTransform()
+    // 44 * 12 = 528px (> 450px old cap)
+    freeRepo.transformSelectedText(panDeltaView = Offset.Zero, scaleFactor = 12f, rotationDeltaDeg = 0f)
+    freeRepo.endSelectedTextTransform()
+
+    val pinchedLarge = freeRepo.state.value.textItems.first { it.id == largeId }
+    assertTrue("Pinch enlarge should exceed old 450px cap", pinchedLarge.fontSizeWorld > 500f)
+
+    var targetId by mutableStateOf<Long?>(largeId)
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        val freeState by freeRepo.state.collectAsStateWithLifecycle()
+        val activeItem = targetId?.let { id -> freeState.textItems.firstOrNull { it.id == id } }
+        val visibleState = remember { androidx.compose.animation.core.MutableTransitionState(false) }
+        visibleState.targetState = targetId != null && activeItem != null
+        com.example.freecanvas.FreeCanvasPlacedTextModal(
+          visible = targetId != null && activeItem != null,
+          visibleState = visibleState,
+          item = activeItem,
+          textPaletteColors = freeState.textPaletteColors,
+          canvasBackgroundColor = freeState.canvasBackgroundColor,
+          importedFonts = freeState.importedFonts,
+          disableBlur = true,
+          canvasBackdrop = null,
+          onDismiss = {
+            freeRepo.commitPlacedTextSliderEdit()
+            targetId = null
+          },
+          onFontSizeSliderStart = freeRepo::beginPlacedTextSliderEdit,
+          onFontSizeChange = freeRepo::updatePlacedTextFontSize,
+          onFontSizeSliderEnd = freeRepo::commitPlacedTextSliderEdit,
+          onSelectFont = freeRepo::updatePlacedTextFontSelection,
+          onSelectPaletteColor = freeRepo::updatePlacedTextPaletteColor,
+          onOpenCustomColorPicker = {},
+          onDeleteText = freeRepo::deletePlacedTextItem,
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    // Opened on 528px item -> shows 528 px
+    composeTestRule.onNodeWithTag("placed_text_size_value").assertTextEquals("528 px")
+
+    // Drag slider from right (95%) to middle (~45%) -> must strictly lower size without jumping back to 528
+    composeTestRule.onNodeWithTag("placed_text_size_slider").performTouchInput {
+      val y = centerY
+      val startX = left + width * 0.92f
+      val endX = left + width * 0.45f
+      down(Offset(startX, y))
+      moveTo(Offset(endX, y))
+      up()
+    }
+    composeTestRule.waitForIdle()
+
+    val loweredSize = freeRepo.state.value.textItems.first { it.id == largeId }.fontSizeWorld
+    assertTrue(
+      "Sliding left from 528px should lower font size below 400px (was $loweredSize)",
+      loweredSize in 100f..400f,
+    )
+
+    // Switch to normal 44px text -> dragging to right edge must max out at 250px
+    targetId = normalId
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("placed_text_size_slider").performTouchInput {
+      val y = centerY
+      down(Offset(left + width * 0.12f, y))
+      moveTo(Offset(right + 40f, y))
+      up()
+    }
+    composeTestRule.waitForIdle()
+    val maxedNormalSize = freeRepo.state.value.textItems.first { it.id == normalId }.fontSizeWorld
+    assertEquals(250f, maxedNormalSize, 8f)
+  }
+
+  @Test
+  fun `beta11 placed text modal is narrow centered popup with inset header divider`() {
+    val freeRepo = FreeCanvasRepository.createForTesting()
+    freeRepo.placeNewTextAtViewportCenter()
+    val textId = freeRepo.state.value.editingTextId!!
+    freeRepo.updateEditingText(textId, "Centered")
+    freeRepo.commitOrClearTextFocus()
+
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        val freeState by freeRepo.state.collectAsStateWithLifecycle()
+        val activeItem = freeState.textItems.firstOrNull { it.id == textId }
+        val visibleState = remember { androidx.compose.animation.core.MutableTransitionState(true) }
+        visibleState.targetState = activeItem != null
+        com.example.freecanvas.FreeCanvasPlacedTextModal(
+          visible = activeItem != null,
+          visibleState = visibleState,
+          item = activeItem,
+          textPaletteColors = freeState.textPaletteColors,
+          canvasBackgroundColor = freeState.canvasBackgroundColor,
+          disableBlur = true,
+          canvasBackdrop = null,
+          onDismiss = {},
+          onFontSizeSliderStart = {},
+          onFontSizeChange = { _, _ -> },
+          onFontSizeSliderEnd = {},
+          onSelectFont = { _, _, _ -> },
+          onSelectPaletteColor = { _, _ -> },
+          onOpenCustomColorPicker = {},
+          onDeleteText = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    val modalBounds = composeTestRule.onNodeWithTag("placed_text_options_modal").getBoundsInRoot()
+    val dividerBounds = composeTestRule.onNodeWithTag("placed_text_header_divider").getBoundsInRoot()
+
+    val modalWidth = modalBounds.right - modalBounds.left
+    assertTrue("Modal width ($modalWidth) must be <= 360.dp", modalWidth <= 360.5.dp)
+
+    // Inset header divider must be strictly narrower than modal outer surface on both sides
+    assertTrue(
+      "Header divider left (${dividerBounds.left}) must be inset inside modal (${modalBounds.left})",
+      dividerBounds.left >= modalBounds.left + 16.dp,
+    )
+    assertTrue(
+      "Header divider right (${dividerBounds.right}) must be inset inside modal (${modalBounds.right})",
+      dividerBounds.right <= modalBounds.right - 16.dp,
+    )
+  }
+
+  @Test
+  fun `beta11 default gestures apply cleanly and migrate empty bindings on DataStore upgrade while preserving custom choices`() {
+    // 1. Fresh defaults check
+    val freeDefaults = FreeCanvasGestureDefaults.defaultBindings
+    assertEquals(GestureAction.SELECT_BRUSH, freeDefaults[GestureTrigger.THREE_FINGER_SWIPE_UP])
+    assertEquals(GestureAction.SELECT_ERASER, freeDefaults[GestureTrigger.THREE_FINGER_SWIPE_DOWN])
+    assertEquals(GestureAction.UNDO, freeDefaults[GestureTrigger.THREE_FINGER_SWIPE_LEFT])
+    assertEquals(GestureAction.REDO, freeDefaults[GestureTrigger.THREE_FINGER_SWIPE_RIGHT])
+    assertEquals(GestureAction.SELECT_HIGHLIGHTER, freeDefaults[GestureTrigger.THREE_FINGER_TAP])
+    assertEquals(GestureAction.OPEN_GESTURE_SETTINGS, freeDefaults[GestureTrigger.FOUR_FINGER_TAP])
+
+    val context = ApplicationProvider.getApplicationContext<Context>()
+
+    // Simulate pre-beta11 persisted gestures where 3F_TAP had a custom binding (CLEAR_CANVAS) and others were NONE
+    val legacyBindings =
+      FreeCanvasGestureDefaults.defaultBindings.keys.associateWith { trigger ->
+        if (trigger == GestureTrigger.THREE_FINGER_TAP) GestureAction.CLEAR_CANVAS
+        else GestureAction.NONE
+      }
+    val legacyRepo = FreeCanvasRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking { legacyRepo.awaitInitialLoad() }
+    legacyRepo.setGestureBindings(legacyBindings)
+
+    // Remove the beta11 migration flag to simulate an app update from beta10 -> beta11
+    val prefsNameField =
+      com.example.freecanvas.FreeCanvasRepository::class.java.getDeclaredField("KEY_BETA11_GESTURE_DEFAULTS_MIGRATED")
+        .apply { isAccessible = true }
+    val migratedKey =
+      prefsNameField.get(null) as androidx.datastore.preferences.core.Preferences.Key<Boolean>
+
+    // Wait for DataStore write from setGestureBindings, then simulate pre-beta11 DataStore state without migration key
+    Thread.sleep(200)
+    val prefsField =
+      Class.forName("com.example.freecanvas.FreeCanvasRepositoryKt")
+        .getDeclaredMethod("getFreeCanvasDataStore", Context::class.java)
+        .apply { isAccessible = true }
+    @Suppress("UNCHECKED_CAST")
+    val ds =
+      prefsField.invoke(null, context)
+        as androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences>
+
+    kotlinx.coroutines.runBlocking {
+      ds.edit { prefs ->
+        prefs.remove(migratedKey)
+      }
+    }
+
+    // Load repository after upgrade -> NONE triggers get Beta 11 defaults, custom 3F_TAP = CLEAR_CANVAS preserved
+    val upgradedRepo = FreeCanvasRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking { upgradedRepo.awaitInitialLoad() }
+    val afterUpgrade = upgradedRepo.state.value.gestureBindings
+    assertEquals(GestureAction.CLEAR_CANVAS, afterUpgrade[GestureTrigger.THREE_FINGER_TAP])
+    assertEquals(GestureAction.SELECT_BRUSH, afterUpgrade[GestureTrigger.THREE_FINGER_SWIPE_UP])
+    assertEquals(GestureAction.SELECT_ERASER, afterUpgrade[GestureTrigger.THREE_FINGER_SWIPE_DOWN])
+    assertEquals(GestureAction.UNDO, afterUpgrade[GestureTrigger.THREE_FINGER_SWIPE_LEFT])
+    assertEquals(GestureAction.REDO, afterUpgrade[GestureTrigger.THREE_FINGER_SWIPE_RIGHT])
+    assertEquals(GestureAction.OPEN_GESTURE_SETTINGS, afterUpgrade[GestureTrigger.FOUR_FINGER_TAP])
+
+    // Now user intentionally disables 4F tap back to NONE -> subsequent relaunch must NOT override it
+    upgradedRepo.setGestureBindings(afterUpgrade + (GestureTrigger.FOUR_FINGER_TAP to GestureAction.NONE))
+    Thread.sleep(200)
+    val relaunchedRepo = FreeCanvasRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking { relaunchedRepo.awaitInitialLoad() }
+    assertEquals(GestureAction.NONE, relaunchedRepo.state.value.gestureBindings[GestureTrigger.FOUR_FINGER_TAP])
+  }
+
+  @Test
+  fun `beta11 closing Free Canvas after shape auto-correction clears sparkle so reopening does not replay particles`() {
+    val freeRepo = FreeCanvasRepository.createForTesting()
+    freeRepo.updateViewportSize(IntSize(1080, 1920))
+
+    var openToken by mutableStateOf(1)
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        val freeState by freeRepo.state.collectAsStateWithLifecycle()
+        ScreenCanvasScreen(
+          uiState = DrawingUiState(disableBlur = true),
+          hasOverlayPermission = true,
+          onRequestOverlayPermission = {},
+          onToggleOverlay = {},
+          onSelectDirection = {},
+          onToggleHorizontalLtr = {},
+          onSelectSize = {},
+          onSelectTransparency = {},
+          onBrushSizeChange = {},
+          onHighlightSizeChange = {},
+          onHighlightOpacityChange = {},
+          onUpdatePaletteColor = { _, _ -> },
+          onResetPaletteColor = {},
+          onUpdateHighlightPaletteColor = { _, _ -> },
+          onResetHighlightPaletteColor = {},
+          freeCanvasUiState = freeState,
+          freeCanvasRepository = freeRepo,
+          openFreeCanvasShortcutTrigger = openToken,
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    // Draw a straight line and run shape auto-correction so sparkle state is produced
+    freeRepo.startStrokeAtCanvasPoint(Offset(3800f, 3800f))
+    freeRepo.appendCanvasPoints(
+      listOf(Offset(3950f, 3804f), Offset(4100f, 3798f), Offset(4250f, 3802f))
+    )
+    assertTrue(freeRepo.refineActiveStroke())
+    freeRepo.finishStroke()
+    assertNotNull(freeRepo.state.value.shapeCorrectionSparkle)
+
+    // Close Free Canvas and let close transition reach CLOSED
+    composeTestRule.onNodeWithTag("free_canvas_close_button").performClick()
+    composeTestRule.mainClock.advanceTimeBy(450)
+    composeTestRule.waitForIdle()
+
+    assertNull(
+      "Shape sparkle must be cleared on close so reopening never replays particles",
+      freeRepo.state.value.shapeCorrectionSparkle,
+    )
+    assertEquals("Drawn corrected shape persists across close", 1, freeRepo.state.value.strokes.size)
+
+    // Reopen Free Canvas directly -> sparkles must not appear
+    openToken = 2
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("free_canvas_sparkle_canvas").assertDoesNotExist()
+  }
+
+  @Test
+  fun `beta11 Relative Size Scaling toggle lives once in Tools group and is absent from Brush Highlighter Eraser`() {
+    val freeRepo = FreeCanvasRepository.createForTesting()
+
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        val freeState by freeRepo.state.collectAsStateWithLifecycle()
+        val visibleState = remember { androidx.compose.animation.core.MutableTransitionState(true) }
+        visibleState.targetState = true
+        com.example.freecanvas.FreeCanvasSettingsModal(
+          visible = true,
+          visibleState = visibleState,
+          uiState = freeState,
+          disableBlur = true,
+          canvasBackdrop = null,
+          onDismiss = {},
+          onSelectCanvasBackground = {},
+          onOpenCustomBackgroundPicker = {},
+          onSelectPageDecoration = {},
+          onSelectDirection = {},
+          onToggleHorizontalLtr = {},
+          onSelectSize = {},
+          onSelectTransparency = {},
+          onBrushSizeChange = {},
+          onClickBrushPaletteSlot = {},
+          onHighlightSizeChange = {},
+          onHighlightOpacityChange = {},
+          onClickHighlightPaletteSlot = {},
+          onEraserSizeChange = {},
+          onToggleStrokeEraser = {},
+          onToggleRelativeSizeScaling = freeRepo::setRelativeSizeScaling,
+          onOpenGestureConfigurator = {},
+          onToggleShapeAutoCorrection = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    // Expand Brush, Highlighter, Eraser, and Tools groups
+    composeTestRule.onNodeWithTag("free_canvas_settings_group_brush_header").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("free_canvas_settings_group_highlighter_header").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("free_canvas_settings_group_eraser_header").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("free_canvas_settings_group_tools_header").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("relative_brush_scaling_card").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("relative_highlight_scaling_card").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("relative_eraser_scaling_card").assertDoesNotExist()
+
+    // Single Relative Size Scaling toggle resides inside Tools group and updates all tools
+    composeTestRule.onNode(
+      hasTestTag("relative_size_scaling_card") and
+        hasAnyAncestor(hasTestTag("free_canvas_settings_group_tools"))
+    ).performScrollTo().assertIsDisplayed()
+
+    assertTrue(freeRepo.state.value.relativeSizeScaling)
+    composeTestRule.onNodeWithTag("relative_size_scaling_switch").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    assertFalse(freeRepo.state.value.relativeSizeScaling)
+    assertFalse(freeRepo.state.value.isRelativeScalingEnabled(DrawingTool.BRUSH))
+    assertFalse(freeRepo.state.value.isRelativeScalingEnabled(DrawingTool.HIGHLIGHTER))
+    assertFalse(freeRepo.state.value.isRelativeScalingEnabled(DrawingTool.ERASER))
+  }
+
+  private fun buildSyntheticTtf(
+    familyName: String,
+    subfamilyName: String,
+    weightClass: Int = 400,
+    fsSelection: Int = 0x40,
+    macStyle: Int = 0,
+  ): ByteArray {
+    fun shortBytes(v: Int): ByteArray =
+      byteArrayOf(((v ushr 8) and 0xFF).toByte(), (v and 0xFF).toByte())
+
+    // Build 'name' table with nameId 1 (family) and nameId 2 (subfamily) using UTF-16BE (platform 3)
+    val famUtf16 = familyName.toByteArray(Charsets.UTF_16BE)
+    val subUtf16 = subfamilyName.toByteArray(Charsets.UTF_16BE)
+    val nameBaos = ByteArrayOutputStream()
+    val nameDos = java.io.DataOutputStream(nameBaos)
+    nameDos.writeShort(0) // format
+    nameDos.writeShort(2) // count
+    nameDos.writeShort(6 + 2 * 12) // stringOffset
+    // record 0: nameId 1
+    nameDos.writeShort(3)
+    nameDos.writeShort(1)
+    nameDos.writeShort(0x0409)
+    nameDos.writeShort(1)
+    nameDos.writeShort(famUtf16.size)
+    nameDos.writeShort(0)
+    // record 1: nameId 2
+    nameDos.writeShort(3)
+    nameDos.writeShort(1)
+    nameDos.writeShort(0x0409)
+    nameDos.writeShort(2)
+    nameDos.writeShort(subUtf16.size)
+    nameDos.writeShort(famUtf16.size)
+    nameDos.write(famUtf16)
+    nameDos.write(subUtf16)
+    nameDos.flush()
+    val nameBytes = nameBaos.toByteArray()
+
+    // Build 'OS/2' table (minimum 64 bytes)
+    val os2Bytes = ByteArray(68)
+    val wBytes = shortBytes(weightClass)
+    os2Bytes[4] = wBytes[0]
+    os2Bytes[5] = wBytes[1]
+    val fsBytes = shortBytes(fsSelection)
+    os2Bytes[62] = fsBytes[0]
+    os2Bytes[63] = fsBytes[1]
+
+    // Build 'head' table (minimum 46 bytes)
+    val headBytes = ByteArray(54)
+    val msBytes = shortBytes(macStyle)
+    headBytes[44] = msBytes[0]
+    headBytes[45] = msBytes[1]
+
+    val tables =
+      listOf(
+        "OS/2" to os2Bytes,
+        "head" to headBytes,
+        "name" to nameBytes,
+      )
+    val baos = ByteArrayOutputStream()
+    val dos = java.io.DataOutputStream(baos)
+    dos.writeInt(0x00010000) // SFNT v1.0 TTF
+    dos.writeShort(tables.size)
+    dos.writeShort(32)
+    dos.writeShort(1)
+    dos.writeShort(tables.size * 16 - 32)
+    var offset = 12 + tables.size * 16
+    for ((tag, data) in tables) {
+      dos.writeBytes(tag)
+      dos.writeInt(0)
+      dos.writeInt(offset)
+      dos.writeInt(data.size)
+      offset += (data.size + 3) and 3.inv()
+    }
+    for ((_, data) in tables) {
+      dos.write(data)
+      val rem = data.size % 4
+      if (rem != 0) repeat(4 - rem) { dos.writeByte(0) }
+    }
+    dos.flush()
+    return baos.toByteArray()
+  }
+
+  @Test
+  fun `beta12 built-in fonts all support bold and italic and legacy pacifico maps to lobster two`() {
+    assertEquals(FreeCanvasFontOption.LOBSTER_TWO, FreeCanvasFontOption.fromId("pacifico"))
+    assertEquals(FreeCanvasFontOption.LOBSTER_TWO, FreeCanvasFontOption.fromId("lobster_two"))
+    val demoItem = FreeCanvasTextItem(id = 1L, text = "Hello", centerX = 100f, centerY = 100f)
+    FreeCanvasFontOption.entries.forEach { option ->
+      val item = demoItem.copy(fontOption = option)
+      assertTrue("${option.id} should support bold", item.supportsBoldStyle(emptyList()))
+      assertTrue("${option.id} should support italic", item.supportsItalicStyle(emptyList()))
+    }
+  }
+
+  @Test
+  fun `beta12 font import installs normal, bold, and thin variants internally while dropdown shows only normal fonts`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val freeRepo = FreeCanvasRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking { freeRepo.awaitInitialLoad() }
+
+    val normalBytes = buildSyntheticTtf("Acme Serif", "Regular", weightClass = 400, fsSelection = 0x40)
+    val boldBytes = buildSyntheticTtf("Acme Serif", "Bold", weightClass = 700, fsSelection = 0x20, macStyle = 1)
+    val thinBytes = buildSyntheticTtf("Acme Serif", "Thin", weightClass = 100, fsSelection = 0x40)
+    val orphanBoldBytes = buildSyntheticTtf("Orphan Face", "Bold", weightClass = 700, fsSelection = 0x20, macStyle = 1)
+
+    val result =
+      freeRepo.importFontPayloads(
+        filesDir = context.filesDir,
+        payloads =
+          listOf(
+            "AcmeSerif-Regular.ttf" to normalBytes,
+            "AcmeSerif-Bold.ttf" to boldBytes,
+            "AcmeSerif-Thin.ttf" to thinBytes,
+            "OrphanFace-Bold.ttf" to orphanBoldBytes,
+          ),
+      )
+
+    assertEquals(4, result.importedFileCount)
+    assertEquals(1, result.newlyVisibleFamilies.size)
+    assertEquals("Acme Serif", result.newlyVisibleFamilies.single().displayName)
+    assertTrue(result.variantOnlyFamilies.contains("Orphan Face"))
+
+    val acme = freeRepo.state.value.importedFonts.first { it.displayName == "Acme Serif" }
+    assertTrue(acme.hasNormal)
+    assertNotNull(acme.normalFileName)
+    assertNotNull(acme.boldFileName)
+    assertNotNull(acme.thinFileName)
+    assertTrue(acme.supportsBold)
+    assertFalse(acme.supportsItalic)
+
+    val orphan = freeRepo.state.value.importedFonts.first { it.displayName == "Orphan Face" }
+    assertFalse("Bold-only import without Regular must not be marked hasNormal", orphan.hasNormal)
+
+    // Render FreeCanvasSettingsModal -> expand Text -> verify Import Font sits below dropdown and dropdown only lists Normal imported fonts
+    var importClicks = 0
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        val freeState by freeRepo.state.collectAsStateWithLifecycle()
+        val visibleState = remember { androidx.compose.animation.core.MutableTransitionState(true) }
+        visibleState.targetState = true
+        com.example.freecanvas.FreeCanvasSettingsModal(
+          visible = true,
+          visibleState = visibleState,
+          uiState = freeState,
+          disableBlur = true,
+          canvasBackdrop = null,
+          onDismiss = {},
+          onSelectCanvasBackground = {},
+          onOpenCustomBackgroundPicker = {},
+          onSelectPageDecoration = {},
+          onSelectDirection = {},
+          onToggleHorizontalLtr = {},
+          onSelectSize = {},
+          onSelectTransparency = {},
+          onBrushSizeChange = {},
+          onClickBrushPaletteSlot = {},
+          onHighlightSizeChange = {},
+          onHighlightOpacityChange = {},
+          onClickHighlightPaletteSlot = {},
+          onEraserSizeChange = {},
+          onToggleStrokeEraser = {},
+          onToggleRelativeSizeScaling = {},
+          onSelectTextFont = freeRepo::setDefaultFontSelection,
+          onImportFontClick = { importClicks++ },
+          onOpenGestureConfigurator = {},
+          onToggleShapeAutoCorrection = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("free_canvas_settings_group_text_header").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    val dropdownNode = composeTestRule.onNodeWithTag("text_default_font_dropdown").performScrollTo()
+    val importNode = composeTestRule.onNodeWithTag("text_import_font_button").performScrollTo()
+    dropdownNode.assertIsDisplayed()
+    importNode.assertIsDisplayed()
+    assertTrue(
+      "Import Font button must sit directly below Default Font dropdown",
+      importNode.getUnclippedBoundsInRoot().top >= dropdownNode.getUnclippedBoundsInRoot().bottom,
+    )
+
+    importNode.performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(1, importClicks)
+
+    dropdownNode.performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("text_font_option_${acme.id}").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("text_font_option_${orphan.id}").assertDoesNotExist()
+  }
+
+  @Test
+  fun `beta12 placed text B I U S style toggles work, gray out missing styles with toast, and roundtrip in DCF`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val freeRepo = FreeCanvasRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking { freeRepo.awaitInitialLoad() }
+    freeRepo.updateViewportSize(IntSize(1080, 1920))
+
+    // Import Regular-only font (no bold, no italic)
+    val regularOnlyBytes = buildSyntheticTtf("Plain Grotesk", "Regular", weightClass = 400, fsSelection = 0x40)
+    val firstImport =
+      freeRepo.importFontPayloads(
+        filesDir = context.filesDir,
+        payloads = listOf("PlainGrotesk-Regular.ttf" to regularOnlyBytes),
+      )
+    val grotesk = firstImport.newlyVisibleFamilies.single()
+
+    freeRepo.placeNewTextAtViewportCenter()
+    val textId = freeRepo.state.value.editingTextId!!
+    freeRepo.updateEditingText(textId, "Styled Beta 12")
+    freeRepo.commitOrClearTextFocus()
+
+    val unavailableToasts = mutableListOf<String>()
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        val freeState by freeRepo.state.collectAsStateWithLifecycle()
+        val item = freeState.textItems.firstOrNull { it.id == textId }
+        val visibleState = remember { androidx.compose.animation.core.MutableTransitionState(true) }
+        visibleState.targetState = item != null
+        com.example.freecanvas.FreeCanvasPlacedTextModal(
+          visible = item != null,
+          visibleState = visibleState,
+          item = item,
+          textPaletteColors = freeState.textPaletteColors,
+          canvasBackgroundColor = freeState.canvasBackgroundColor,
+          importedFonts = freeState.importedFonts,
+          disableBlur = true,
+          canvasBackdrop = null,
+          onDismiss = {},
+          onFontSizeSliderStart = freeRepo::beginPlacedTextSliderEdit,
+          onFontSizeChange = freeRepo::updatePlacedTextFontSize,
+          onFontSizeSliderEnd = freeRepo::commitPlacedTextSliderEdit,
+          onSelectFont = freeRepo::updatePlacedTextFontSelection,
+          onToggleBold = freeRepo::togglePlacedTextBold,
+          onToggleItalic = freeRepo::togglePlacedTextItalic,
+          onToggleUnderline = freeRepo::togglePlacedTextUnderline,
+          onToggleStrikethrough = freeRepo::togglePlacedTextStrikethrough,
+          onUnavailableStyleClick = { msg -> unavailableToasts += msg },
+          onSelectPaletteColor = freeRepo::updatePlacedTextPaletteColor,
+          onOpenCustomColorPicker = {},
+          onDeleteText = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    // 1. Default System Font supports all 4 style toggles B / I / U / S
+    composeTestRule.onNodeWithTag("placed_text_bold_button").performScrollTo()
+    composeTestRule.waitForIdle()
+    val dropdownBounds =
+      composeTestRule.onNodeWithTag("placed_text_font_dropdown").getUnclippedBoundsInRoot()
+    val boldBounds =
+      composeTestRule.onNodeWithTag("placed_text_bold_button").getUnclippedBoundsInRoot()
+    assertTrue("Style toggles must sit below font dropdown", boldBounds.top >= dropdownBounds.bottom)
+
+    composeTestRule.onNodeWithTag("placed_text_bold_button").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("placed_text_italic_button").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("placed_text_underline_button").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("placed_text_strikethrough_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    val styledBuiltIn = freeRepo.state.value.textItems.single()
+    assertTrue(styledBuiltIn.isBold)
+    assertTrue(styledBuiltIn.isItalic)
+    assertTrue(styledBuiltIn.isUnderline)
+    assertTrue(styledBuiltIn.isStrikethrough)
+
+    // Verify DCF roundtrip preserves B, I, U, S
+    val slot =
+      FreeCanvasSaveSlot(
+        id = 1L,
+        name = "Styled",
+        strokes = emptyList(),
+        textItems = listOf(styledBuiltIn),
+        pageDecoration = FreeCanvasPageDecoration.BLANK,
+        updatedAtMs = 1L,
+      )
+    val decoded = FreeCanvasDcfCodec.decodeDcf(FreeCanvasDcfCodec.encodeDcf(slot))!!
+    val decodedText = decoded.textItems.single()
+    assertTrue(decodedText.isBold)
+    assertTrue(decodedText.isItalic)
+    assertTrue(decodedText.isUnderline)
+    assertTrue(decodedText.isStrikethrough)
+
+    // 2. Switch to Regular-only imported font -> B and I are grayed out (StateDescription == "Unavailable") and reset to false; clicking shows toast
+    composeTestRule.onNodeWithTag("placed_text_font_dropdown").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("text_font_option_${grotesk.id}").performClick()
+    composeTestRule.waitForIdle()
+
+    val withImported = freeRepo.state.value.textItems.single()
+    assertEquals(grotesk.id, withImported.customFontId)
+    assertFalse(withImported.isBold)
+    assertFalse(withImported.isItalic)
+    assertTrue(withImported.isUnderline)
+    assertTrue(withImported.isStrikethrough)
+
+    composeTestRule.onNodeWithTag("placed_text_bold_button").assert(
+      androidx.compose.ui.test.SemanticsMatcher.expectValue(
+        androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
+        "Unavailable",
+      )
+    )
+    composeTestRule.onNodeWithTag("placed_text_italic_button").assert(
+      androidx.compose.ui.test.SemanticsMatcher.expectValue(
+        androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
+        "Unavailable",
+      )
+    )
+
+    composeTestRule.onNodeWithTag("placed_text_bold_button").performClick()
+    composeTestRule.onNodeWithTag("placed_text_italic_button").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(2, unavailableToasts.size)
+    assertFalse(freeRepo.state.value.textItems.single().isBold)
+    assertFalse(freeRepo.state.value.textItems.single().isItalic)
+
+    // 3. Now import matching Bold weight for Plain Grotesk -> B becomes available and toggleable while I remains Unavailable
+    val boldBytes = buildSyntheticTtf("Plain Grotesk", "Bold", weightClass = 700, fsSelection = 0x20, macStyle = 1)
+    freeRepo.importFontPayloads(
+      filesDir = context.filesDir,
+      payloads = listOf("PlainGrotesk-Bold.ttf" to boldBytes),
+    )
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("placed_text_bold_button").assert(
+      androidx.compose.ui.test.SemanticsMatcher.expectValue(
+        androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
+        "Off",
+      )
+    )
+    composeTestRule.onNodeWithTag("placed_text_bold_button").performClick()
+    composeTestRule.waitForIdle()
+    assertTrue(freeRepo.state.value.textItems.single().isBold)
+  }
+
+  @Test
+  fun `beta13 unselected text draws with active tool on 1-finger drag while selected text moves and hold opens preview modal`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val freeRepo = FreeCanvasRepository.createForTesting()
+    freeRepo.updateViewportSize(IntSize(1080, 1920))
+
+    // Inject placed text unselected
+    freeRepo.placeNewTextAtViewportCenter()
+    val placedId = freeRepo.state.value.textItems.first().id
+    freeRepo.updateEditingText(placedId, "Locked Note")
+    freeRepo.commitOrClearTextFocus()
+    freeRepo.selectText(null)
+    assertNull(freeRepo.state.value.selectedTextId)
+
+    val beforeX = freeRepo.state.value.textItems.first().centerX
+    val beforeY = freeRepo.state.value.textItems.first().centerY
+    val screenBefore =
+      Offset(
+        beforeX * freeRepo.state.value.zoom + freeRepo.state.value.panOffset.x,
+        beforeY * freeRepo.state.value.zoom + freeRepo.state.value.panOffset.y,
+      )
+
+    var longPressedId: Long? = null
+    val container =
+      FreeCanvasTouchContainer(
+        context = context,
+        repository = freeRepo,
+        onCanvasTouchDown = {},
+        onLongPressTextItem = { id -> longPressedId = id },
+        onGestureAction = {},
+      )
+
+    // 1-finger drag starting right on the unselected text -> draws a stroke with active Brush, does NOT move text
+    val d1 = obtainPointerEvent(MotionEvent.ACTION_DOWN, floatArrayOf(screenBefore.x), floatArrayOf(screenBefore.y), 100L, 100L)
+    val m1 = obtainPointerEvent(MotionEvent.ACTION_MOVE, floatArrayOf(screenBefore.x + 80f), floatArrayOf(screenBefore.y + 40f), 100L, 132L)
+    val u1 = obtainPointerEvent(MotionEvent.ACTION_UP, floatArrayOf(screenBefore.x + 80f), floatArrayOf(screenBefore.y + 40f), 100L, 164L)
+    listOf(d1, m1, u1).forEach {
+      container.dispatchTouchEvent(it)
+      it.recycle()
+    }
+
+    assertEquals(1, freeRepo.state.value.strokes.size)
+    assertEquals(beforeX, freeRepo.state.value.textItems.first().centerX, 0.01f)
+    assertEquals(beforeY, freeRepo.state.value.textItems.first().centerY, 0.01f)
+
+    // Tap to select text, then 1-finger drag moves the text box instead of drawing a stroke
+    val tapD = obtainPointerEvent(MotionEvent.ACTION_DOWN, floatArrayOf(screenBefore.x), floatArrayOf(screenBefore.y), 300L, 300L)
+    val tapU = obtainPointerEvent(MotionEvent.ACTION_UP, floatArrayOf(screenBefore.x), floatArrayOf(screenBefore.y), 300L, 340L)
+    container.dispatchTouchEvent(tapD); container.dispatchTouchEvent(tapU)
+    tapD.recycle(); tapU.recycle()
+    assertEquals(placedId, freeRepo.state.value.selectedTextId)
+
+    val dragD = obtainPointerEvent(MotionEvent.ACTION_DOWN, floatArrayOf(screenBefore.x), floatArrayOf(screenBefore.y), 500L, 500L)
+    val dragM = obtainPointerEvent(MotionEvent.ACTION_MOVE, floatArrayOf(screenBefore.x + 120f), floatArrayOf(screenBefore.y + 60f), 500L, 532L)
+    val dragU = obtainPointerEvent(MotionEvent.ACTION_UP, floatArrayOf(screenBefore.x + 120f), floatArrayOf(screenBefore.y + 60f), 500L, 564L)
+    listOf(dragD, dragM, dragU).forEach {
+      container.dispatchTouchEvent(it)
+      it.recycle()
+    }
+    assertEquals(1, freeRepo.state.value.strokes.size)
+    assertTrue(freeRepo.state.value.textItems.first().centerX > beforeX + 40f)
+
+    // Deselect again, then hold on the unselected text -> still opens FreeCanvasPlacedTextModal callback
+    freeRepo.selectText(null)
+    val updated = freeRepo.state.value.textItems.first()
+    val updatedScreen =
+      Offset(
+        updated.centerX * freeRepo.state.value.zoom + freeRepo.state.value.panOffset.x,
+        updated.centerY * freeRepo.state.value.zoom + freeRepo.state.value.panOffset.y,
+      )
+    val holdD = obtainPointerEvent(MotionEvent.ACTION_DOWN, floatArrayOf(updatedScreen.x), floatArrayOf(updatedScreen.y), 700L, 700L)
+    container.dispatchTouchEvent(holdD)
+    Shadows.shadowOf(Looper.getMainLooper()).idleFor(700, java.util.concurrent.TimeUnit.MILLISECONDS)
+    val holdU = obtainPointerEvent(MotionEvent.ACTION_UP, floatArrayOf(updatedScreen.x), floatArrayOf(updatedScreen.y), 700L, 1400L)
+    container.dispatchTouchEvent(holdU)
+    holdD.recycle(); holdU.recycle()
+    assertEquals(placedId, longPressedId)
+
+    // Verify FreeCanvasPlacedTextModal renders the cropped preview box aligned to page decoration
+    freeRepo.setPageDecoration(FreeCanvasPageDecoration.SMALL_GRID)
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        val state by freeRepo.state.collectAsStateWithLifecycle()
+        val held = state.textItems.firstOrNull { it.id == placedId }
+        val visibleState = remember { androidx.compose.animation.core.MutableTransitionState(true) }
+        visibleState.targetState = held != null
+        com.example.freecanvas.FreeCanvasPlacedTextModal(
+          visible = held != null,
+          visibleState = visibleState,
+          item = held,
+          textPaletteColors = state.textPaletteColors,
+          canvasBackgroundColor = state.canvasBackgroundColor,
+          pageDecoration = state.pageDecoration,
+          importedFonts = state.importedFonts,
+          disableBlur = true,
+          canvasBackdrop = null,
+          onDismiss = {},
+          onFontSizeSliderStart = {},
+          onFontSizeChange = { _, _ -> },
+          onFontSizeSliderEnd = {},
+          onSelectFont = { _, _, _ -> },
+          onToggleBold = {},
+          onToggleItalic = {},
+          onToggleUnderline = {},
+          onToggleStrikethrough = {},
+          onUnavailableStyleClick = {},
+          onSelectPaletteColor = { _, _ -> },
+          onOpenCustomColorPicker = {},
+          onDeleteText = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("placed_text_options_modal").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("placed_text_preview_box").assertIsDisplayed()
+  }
+
+  @Test
+  fun `beta15 DCF codec, save slots, and FreeCanvas shape corrector persist decorationType and filled shapes`() {
+    val freeRepo = FreeCanvasRepository.createForTesting()
+    val waterRepo = com.example.watercanvas.WaterCanvasRepository.createForTesting()
+    freeRepo.updateViewportSize(IntSize(1080, 1920))
+    freeRepo.setPageDecoration(FreeCanvasPageDecoration.NORMAL_LINES)
+    freeRepo.setPageDecorationType(FreeCanvasPageDecorationType.DASHED)
+    assertEquals(FreeCanvasPageDecorationType.SOLID, waterRepo.state.value.pageDecorationType)
+
+    // Draw hollow diamond and fill it with cross-material highlighter hatch via FreeCanvasRepository
+    freeRepo.setShapeAutoCorrectionEnabled(true)
+    freeRepo.selectTool(DrawingTool.BRUSH)
+    freeRepo.selectColor(Color.Black)
+    val diamondViewPts = listOf(
+      Offset(540f, 700f),
+      Offset(700f, 860f),
+      Offset(540f, 1020f),
+      Offset(380f, 860f),
+      Offset(540f, 700f),
+    ).let { corners ->
+      buildList {
+        for (e in 0 until 4) {
+          for (i in 0..8) {
+            val t = i / 8f
+            add(
+              Offset(
+                corners[e].x + (corners[e + 1].x - corners[e].x) * t,
+                corners[e].y + (corners[e + 1].y - corners[e].y) * t,
+              )
+            )
+          }
+        }
+      }
+    }
+    freeRepo.startStrokeAtViewPoint(diamondViewPts.first())
+    freeRepo.appendViewPoints(diamondViewPts.drop(1))
+    assertTrue(freeRepo.refineActiveStroke())
+    freeRepo.finishStroke()
+
+    freeRepo.selectTool(DrawingTool.HIGHLIGHTER)
+    val hatchViewPts = buildList {
+      for (k in 0..4) {
+        val y = 800f + k * 30f
+        val x0 = if (k % 2 == 0) 470f else 610f
+        val x1 = if (k % 2 == 0) 610f else 470f
+        for (i in 0..5) add(Offset(x0 + (x1 - x0) * (i / 5f), y))
+      }
+    }
+    freeRepo.startStrokeAtViewPoint(hatchViewPts.first())
+    freeRepo.appendViewPoints(hatchViewPts.drop(1))
+    assertTrue(freeRepo.refineActiveStroke())
+    freeRepo.finishStroke()
+
+    assertEquals(2, freeRepo.state.value.strokes.size)
+    assertTrue(freeRepo.state.value.strokes[0].isFilled)
+    assertEquals(DrawingTool.HIGHLIGHTER, freeRepo.state.value.strokes[0].tool)
+    assertFalse(freeRepo.state.value.strokes[1].isFilled)
+
+    // Save slot, serialize to .dcf, decode, load back, and verify bitmap render succeeds
+    freeRepo.saveToSlot(0, customName = "Dashed Diamond Slot")
+    val savedSlot = freeRepo.state.value.saveSlots.single()
+    assertEquals(FreeCanvasPageDecorationType.DASHED, savedSlot.pageDecorationType)
+
+    val dcfJson = FreeCanvasDcfCodec.encodeDcf(savedSlot)
+    val decoded = FreeCanvasDcfCodec.decodeDcf(dcfJson)!!
+    assertEquals(FreeCanvasPageDecorationType.DASHED, decoded.pageDecorationType)
+    assertEquals(2, decoded.strokes.size)
+    assertTrue(decoded.strokes[0].isFilled)
+    assertFalse(decoded.strokes[1].isFilled)
+
+    freeRepo.setPageDecorationType(FreeCanvasPageDecorationType.SOLID)
+    freeRepo.clearCanvas()
+    assertTrue(freeRepo.state.value.strokes.isEmpty())
+
+    freeRepo.loadFromSlot(0)
+    assertEquals(FreeCanvasPageDecorationType.DASHED, freeRepo.state.value.pageDecorationType)
+    assertEquals(2, freeRepo.state.value.strokes.size)
+    assertTrue(freeRepo.state.value.strokes[0].isFilled)
+
+    val bitmap =
+      renderSlotToBitmap(
+        slot = savedSlot,
+        fallbackBackgroundColor = freeRepo.state.value.canvasBackgroundColor,
+        fallbackDecoration = freeRepo.state.value.pageDecoration,
+        isDarkTheme = false,
+        preserveBackground = true,
+        textPaletteColors = freeRepo.state.value.textPaletteColors,
+        fallbackDecorationType = freeRepo.state.value.pageDecorationType,
+      )
+    assertTrue(bitmap.width > 0 && bitmap.height > 0)
   }
 }

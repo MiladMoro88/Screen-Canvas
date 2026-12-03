@@ -1,6 +1,7 @@
 package com.example.freecanvas
 
 import android.content.Context
+import android.net.Uri
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -27,6 +28,7 @@ import com.example.drawing.OverlayTransparency
 import com.example.drawing.ShapeCorrectionSparkle
 import com.example.drawing.ShapeCorrector
 import com.example.drawing.StrokeEraseHelper
+import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +61,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   private var preStrokeEraseSnapshot: List<DrawingStroke>? = null
   private var isAreaErasingGesture = false
   private var preAreaEraseSnapshot: List<DrawingStroke>? = null
+  private var preRefineStrokesSnapshot: List<DrawingStroke>? = null
+  private var pendingInsertBeforeStrokeId: Long? = null
   private var rawSelectedTextRotationDeg = 0f
   private var preEditTextSnapshot: List<FreeCanvasTextItem>? = null
   private var preTransformTextSnapshot: List<FreeCanvasTextItem>? = null
@@ -94,6 +98,10 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           prefs[KEY_PAGE_DECORATION]?.let { name ->
             runCatching { FreeCanvasPageDecoration.valueOf(name) }.getOrNull()
           }
+        val savedPageDecorationType =
+          prefs[KEY_PAGE_DECORATION_TYPE]?.let { name ->
+            runCatching { FreeCanvasPageDecorationType.valueOf(name) }.getOrNull()
+          }
         val savedBrush =
           prefs[KEY_BRUSH_THICKNESS]?.coerceIn(
             DrawingRepository.MIN_THICKNESS_PX,
@@ -114,9 +122,11 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             DrawingRepository.MIN_ERASER_THICKNESS_PX,
             DrawingRepository.MAX_ERASER_THICKNESS_PX,
           )
-        val savedRelativeBrush = prefs[KEY_RELATIVE_BRUSH_SCALING]
-        val savedRelativeHighlight = prefs[KEY_RELATIVE_HIGHLIGHT_SCALING]
-        val savedRelativeEraser = prefs[KEY_RELATIVE_ERASER_SCALING]
+        val savedRelativeScaling =
+          prefs[KEY_RELATIVE_SIZE_SCALING]
+            ?: prefs[KEY_RELATIVE_BRUSH_SCALING]
+            ?: prefs[KEY_RELATIVE_HIGHLIGHT_SCALING]
+            ?: prefs[KEY_RELATIVE_ERASER_SCALING]
         val savedColorArgb = prefs[KEY_SELECTED_COLOR]
         val savedHighlightColorArgb = prefs[KEY_SELECTED_HIGHLIGHT_COLOR]
         val savedDirection =
@@ -135,6 +145,26 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         val savedStrokeEraser = prefs[KEY_STROKE_ERASER]
         val savedShapeAutoCorrection = prefs[KEY_SHAPE_AUTO_CORRECTION]
         val savedGestureBindings = parseFreeCanvasGestureBindings(prefs[KEY_GESTURE_BINDINGS])
+        val beta11GesturesMigrated = prefs[KEY_BETA11_GESTURE_DEFAULTS_MIGRATED] == true
+        var migratedGestureBindings: Map<GestureTrigger, GestureAction>? = null
+        val resolvedGestureBindings =
+          if (!beta11GesturesMigrated) {
+            val base = (savedGestureBindings ?: FreeCanvasGestureDefaults.defaultBindings).toMutableMap()
+            var changed = false
+            FreeCanvasGestureDefaults.beta11DefaultMigrations.forEach { (trigger, defaultAction) ->
+              val existing = base[trigger]
+              if (existing == null || existing == GestureAction.NONE) {
+                base[trigger] = defaultAction
+                changed = true
+              }
+            }
+            if (changed && savedGestureBindings != null) {
+              migratedGestureBindings = base
+            }
+            base
+          } else {
+            savedGestureBindings
+          }
         val savedPalette =
           prefs[KEY_PALETTE_COLORS]
             ?.split(",")
@@ -159,8 +189,14 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         val savedTextColorIndex =
           prefs[KEY_TEXT_COLOR_INDEX]?.coerceIn(0, FreeCanvasTextPalette.defaultPaletteColors.lastIndex)
         val savedTextPalette = parseTextPaletteColors(prefs[KEY_TEXT_PALETTE_COLORS])
+        val savedImportedFonts =
+          FreeCanvasFontStorage.parseImportedFontsJson(prefs[KEY_IMPORTED_FONTS_JSON])
         val savedTextFontOption =
           prefs[KEY_TEXT_FONT_OPTION]?.let { FreeCanvasFontOption.fromId(it) }
+        val savedTextCustomFontId =
+          prefs[KEY_TEXT_CUSTOM_FONT_ID]?.takeIf { customId ->
+            savedImportedFonts.any { it.id == customId && it.hasNormal }
+          }
         val savedLastThemeIsDark = prefs[KEY_LAST_THEME_IS_DARK]
         var adaptedSlotsAfterLoad: List<FreeCanvasSaveSlot>? = null
         var syncedThemeValue = false
@@ -194,6 +230,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               savedDarkBgArgb?.let { Color(it) } ?: current.darkBackgroundColor,
             activeBackgroundOverride = savedBgOverrideArgb?.let { Color(it) },
             pageDecoration = savedPageDecoration ?: current.pageDecoration,
+            pageDecorationType = savedPageDecorationType ?: current.pageDecorationType,
             saveSlots = syncedSlots,
             exportTreeUri = savedExportTreeUri,
             exportLocationDisplay = savedExportLocationDisplay,
@@ -202,15 +239,15 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             selectedTextColorIndex = savedTextColorIndex ?: current.selectedTextColorIndex,
             textPaletteColors = savedTextPalette ?: current.textPaletteColors,
             defaultTextFont = savedTextFontOption ?: current.defaultTextFont,
+            defaultCustomFontId = savedTextCustomFontId,
+            importedFonts = savedImportedFonts,
             brushThicknessPx = resolvedBrush,
             savedBrushThicknessPx = resolvedBrush,
             highlightThicknessPx = resolvedHighlight,
             savedHighlightThicknessPx = resolvedHighlight,
             highlightOpacityPercent = savedHighlightOpacity ?: current.highlightOpacityPercent,
             eraserThicknessPx = savedEraser ?: current.eraserThicknessPx,
-            relativeBrushScaling = savedRelativeBrush ?: current.relativeBrushScaling,
-            relativeHighlightScaling = savedRelativeHighlight ?: current.relativeHighlightScaling,
-            relativeEraserScaling = savedRelativeEraser ?: current.relativeEraserScaling,
+            relativeSizeScaling = savedRelativeScaling ?: current.relativeSizeScaling,
             selectedColor = savedColorArgb?.let { Color(it) } ?: current.selectedColor,
             paletteColors = savedPalette ?: current.paletteColors,
             selectedHighlightColor =
@@ -223,15 +260,27 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             strokeEraserEnabled = savedStrokeEraser ?: current.strokeEraserEnabled,
             shapeAutoCorrectionEnabled =
               savedShapeAutoCorrection ?: current.shapeAutoCorrectionEnabled,
-            gestureBindings = savedGestureBindings ?: current.gestureBindings,
+            gestureBindings = resolvedGestureBindings ?: current.gestureBindings,
           )
         }
         prefsLoaded = true
-        if (adaptedSlotsAfterLoad != null || savedLastThemeIsDark != syncedThemeValue) {
+        if (
+          adaptedSlotsAfterLoad != null ||
+            savedLastThemeIsDark != syncedThemeValue ||
+            !beta11GesturesMigrated
+        ) {
           ctx.freeCanvasDataStore.edit { editPrefs ->
-            editPrefs[KEY_LAST_THEME_IS_DARK] = syncedThemeValue
+            if (savedLastThemeIsDark != syncedThemeValue) {
+              editPrefs[KEY_LAST_THEME_IS_DARK] = syncedThemeValue
+            }
             adaptedSlotsAfterLoad?.let { updatedSlots ->
               editPrefs[KEY_SAVE_SLOTS_JSON] = encodeSaveSlotsJson(updatedSlots)
+            }
+            if (!beta11GesturesMigrated) {
+              migratedGestureBindings?.let { updated ->
+                editPrefs[KEY_GESTURE_BINDINGS] = serializeGestureBindings(updated)
+              }
+              editPrefs[KEY_BETA11_GESTURE_DEFAULTS_MIGRATED] = true
             }
           }
         }
@@ -392,6 +441,17 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     appContext?.let { ctx ->
       scope.launch {
         ctx.freeCanvasDataStore.edit { prefs -> prefs[KEY_PAGE_DECORATION] = decoration.name }
+      }
+    }
+  }
+
+  fun setPageDecorationType(decorationType: FreeCanvasPageDecorationType) {
+    _state.update { it.copy(pageDecorationType = decorationType) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.freeCanvasDataStore.edit { prefs ->
+          prefs[KEY_PAGE_DECORATION_TYPE] = decorationType.name
+        }
       }
     }
   }
@@ -607,29 +667,11 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     }
   }
 
-  fun setRelativeBrushScaling(enabled: Boolean) {
-    _state.update { it.copy(relativeBrushScaling = enabled) }
+  fun setRelativeSizeScaling(enabled: Boolean) {
+    _state.update { it.copy(relativeSizeScaling = enabled) }
     appContext?.let { ctx ->
       scope.launch {
-        ctx.freeCanvasDataStore.edit { prefs -> prefs[KEY_RELATIVE_BRUSH_SCALING] = enabled }
-      }
-    }
-  }
-
-  fun setRelativeHighlightScaling(enabled: Boolean) {
-    _state.update { it.copy(relativeHighlightScaling = enabled) }
-    appContext?.let { ctx ->
-      scope.launch {
-        ctx.freeCanvasDataStore.edit { prefs -> prefs[KEY_RELATIVE_HIGHLIGHT_SCALING] = enabled }
-      }
-    }
-  }
-
-  fun setRelativeEraserScaling(enabled: Boolean) {
-    _state.update { it.copy(relativeEraserScaling = enabled) }
-    appContext?.let { ctx ->
-      scope.launch {
-        ctx.freeCanvasDataStore.edit { prefs -> prefs[KEY_RELATIVE_ERASER_SCALING] = enabled }
+        ctx.freeCanvasDataStore.edit { prefs -> prefs[KEY_RELATIVE_SIZE_SCALING] = enabled }
       }
     }
   }
@@ -655,10 +697,13 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   fun setGestureBindings(bindings: Map<GestureTrigger, GestureAction>) {
     val normalized = FreeCanvasGestureDefaults.sanitizeBindings(bindings)
     _state.update { it.copy(gestureBindings = normalized) }
-    val serialized = normalized.entries.joinToString(";") { "${it.key.name}=${it.value.name}" }
+    val serialized = serializeGestureBindings(normalized)
     appContext?.let { ctx ->
       scope.launch {
-        ctx.freeCanvasDataStore.edit { prefs -> prefs[KEY_GESTURE_BINDINGS] = serialized }
+        ctx.freeCanvasDataStore.edit { prefs ->
+          prefs[KEY_GESTURE_BINDINGS] = serialized
+          prefs[KEY_BETA11_GESTURE_DEFAULTS_MIGRATED] = true
+        }
       }
     }
   }
@@ -791,24 +836,100 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   }
 
   fun setDefaultTextFont(font: FreeCanvasFontOption) {
+    setDefaultFontSelection(fontOption = font, customFontId = null)
+  }
+
+  fun setDefaultFontSelection(
+    fontOption: FreeCanvasFontOption,
+    customFontId: String? = null,
+  ) {
     _state.update { current ->
+      val validatedCustomId =
+        customFontId?.takeIf { id -> current.importedFonts.any { it.id == id && it.hasNormal } }
       val targetId = current.editingTextId ?: current.selectedTextId
       val updatedItems =
         if (targetId != null) {
           current.textItems.map { item ->
-            if (item.id == targetId) item.copy(fontOption = font) else item
+            if (item.id == targetId) {
+              val nextItem = item.copy(fontOption = fontOption, customFontId = validatedCustomId)
+              nextItem.copy(
+                isBold = if (nextItem.supportsBoldStyle(current.importedFonts)) nextItem.isBold else false,
+                isItalic =
+                  if (nextItem.supportsItalicStyle(current.importedFonts)) nextItem.isItalic else false,
+              )
+            } else {
+              item
+            }
           }
         } else {
           current.textItems
         }
       current.copy(
-        defaultTextFont = font,
+        defaultTextFont = fontOption,
+        defaultCustomFontId = validatedCustomId,
         textItems = updatedItems,
       )
     }
+    val persistedCustomId = _state.value.defaultCustomFontId
     appContext?.let { ctx ->
       scope.launch {
-        ctx.freeCanvasDataStore.edit { prefs -> prefs[KEY_TEXT_FONT_OPTION] = font.id }
+        ctx.freeCanvasDataStore.edit { prefs ->
+          prefs[KEY_TEXT_FONT_OPTION] = fontOption.id
+          if (persistedCustomId != null) {
+            prefs[KEY_TEXT_CUSTOM_FONT_ID] = persistedCustomId
+          } else {
+            prefs.remove(KEY_TEXT_CUSTOM_FONT_ID)
+          }
+        }
+      }
+    }
+  }
+
+  fun importFonts(uris: List<Uri>): ImportedFontsBatchResult {
+    val ctx = appContext
+    if (ctx == null || uris.isEmpty()) {
+      return ImportedFontsBatchResult(
+        families = _state.value.importedFonts,
+        newlyVisibleFamilies = emptyList(),
+        variantOnlyFamilies = emptyList(),
+        importedFileCount = 0,
+      )
+    }
+    val result =
+      FreeCanvasFontStorage.importFontsFromUris(
+        context = ctx,
+        uris = uris,
+        existingFamilies = _state.value.importedFonts,
+      )
+    if (result.importedFileCount > 0) {
+      _state.update { it.copy(importedFonts = result.families) }
+      persistImportedFonts(result.families)
+    }
+    return result
+  }
+
+  internal fun importFontPayloads(
+    filesDir: File,
+    payloads: List<Pair<String, ByteArray>>,
+  ): ImportedFontsBatchResult {
+    val result =
+      FreeCanvasFontStorage.importFontPayloads(
+        filesDir = filesDir,
+        payloads = payloads,
+        existingFamilies = _state.value.importedFonts,
+      )
+    if (result.importedFileCount > 0) {
+      _state.update { it.copy(importedFonts = result.families) }
+      persistImportedFonts(result.families)
+    }
+    return result
+  }
+
+  private fun persistImportedFonts(families: List<ImportedFontFamily>) {
+    val encoded = FreeCanvasFontStorage.encodeImportedFontsJson(families)
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.freeCanvasDataStore.edit { prefs -> prefs[KEY_IMPORTED_FONTS_JSON] = encoded }
       }
     }
   }
@@ -856,14 +977,109 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   }
 
   fun updatePlacedTextFont(textId: Long, font: FreeCanvasFontOption) {
+    updatePlacedTextFontSelection(textId = textId, font = font, customFontId = null)
+  }
+
+  fun updatePlacedTextFontSelection(
+    textId: Long,
+    font: FreeCanvasFontOption,
+    customFontId: String? = null,
+  ) {
     prePlacedSliderSnapshot = null
     _state.update { current ->
       val existing = current.textItems.firstOrNull { it.id == textId } ?: return@update current
-      if (existing.fontOption == font) return@update current
+      val validatedCustomId =
+        customFontId?.takeIf { id -> current.importedFonts.any { it.id == id && it.hasNormal } }
+      if (existing.fontOption == font && existing.customFontId == validatedCustomId) {
+        return@update current
+      }
       val baseline = current.textItems.toList()
       val updated =
         current.textItems.map { item ->
-          if (item.id == textId) item.copy(fontOption = font) else item
+          if (item.id == textId) {
+            val withFont = item.copy(fontOption = font, customFontId = validatedCustomId)
+            withFont.copy(
+              isBold = if (withFont.supportsBoldStyle(current.importedFonts)) withFont.isBold else false,
+              isItalic =
+                if (withFont.supportsItalicStyle(current.importedFonts)) withFont.isItalic else false,
+            )
+          } else {
+            item
+          }
+        }
+      current.copy(
+        textItems = updated,
+        undoHistory =
+          current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
+        redoHistory = emptyList(),
+      )
+    }
+  }
+
+  fun togglePlacedTextBold(textId: Long) {
+    prePlacedSliderSnapshot = null
+    _state.update { current ->
+      val existing = current.textItems.firstOrNull { it.id == textId } ?: return@update current
+      if (!existing.supportsBoldStyle(current.importedFonts)) return@update current
+      val baseline = current.textItems.toList()
+      val updated =
+        current.textItems.map { item ->
+          if (item.id == textId) item.copy(isBold = !item.isBold) else item
+        }
+      current.copy(
+        textItems = updated,
+        undoHistory =
+          current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
+        redoHistory = emptyList(),
+      )
+    }
+  }
+
+  fun togglePlacedTextItalic(textId: Long) {
+    prePlacedSliderSnapshot = null
+    _state.update { current ->
+      val existing = current.textItems.firstOrNull { it.id == textId } ?: return@update current
+      if (!existing.supportsItalicStyle(current.importedFonts)) return@update current
+      val baseline = current.textItems.toList()
+      val updated =
+        current.textItems.map { item ->
+          if (item.id == textId) item.copy(isItalic = !item.isItalic) else item
+        }
+      current.copy(
+        textItems = updated,
+        undoHistory =
+          current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
+        redoHistory = emptyList(),
+      )
+    }
+  }
+
+  fun togglePlacedTextUnderline(textId: Long) {
+    prePlacedSliderSnapshot = null
+    _state.update { current ->
+      if (current.textItems.none { it.id == textId }) return@update current
+      val baseline = current.textItems.toList()
+      val updated =
+        current.textItems.map { item ->
+          if (item.id == textId) item.copy(isUnderline = !item.isUnderline) else item
+        }
+      current.copy(
+        textItems = updated,
+        undoHistory =
+          current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
+        redoHistory = emptyList(),
+      )
+    }
+  }
+
+  fun togglePlacedTextStrikethrough(textId: Long) {
+    prePlacedSliderSnapshot = null
+    _state.update { current ->
+      if (current.textItems.none { it.id == textId }) return@update current
+      val baseline = current.textItems.toList()
+      val updated =
+        current.textItems.map { item ->
+          if (item.id == textId) item.copy(isStrikethrough = !item.isStrikethrough) else item
         }
       current.copy(
         textItems = updated,
@@ -975,6 +1191,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           fontSizeWorld = current.textFontSizeWorld,
           colorIndex = current.selectedTextColorIndex,
           fontOption = current.defaultTextFont,
+          customFontId = current.defaultCustomFontId,
           zOrder = assignedZOrder,
         )
       rawSelectedTextRotationDeg = 0f
@@ -1138,7 +1355,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       return true
     }
     if (pointerView != null && (pointerView - trashCenter).getDistance() <= hitRadius) {
-      val box = measureTextItemWorldBox(item, appContext)
+      val box = measureTextItemWorldBox(item, appContext, current.importedFonts)
       val dx = (trashCenter.x - textCenterView.x) / safeZoom
       val dy = (trashCenter.y - textCenterView.y) / safeZoom
       val rad = -item.rotationDegrees * (kotlin.math.PI.toFloat() / 180f)
@@ -1529,6 +1746,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     }
 
     val preAreaSnapshot = if (isAreaErasingGesture) preAreaEraseSnapshot else null
+    val preRefineSnapshot = preRefineStrokesSnapshot
+    val insertBeforeId = pendingInsertBeforeStrokeId
     clearEraseTracking()
     val startedFromEdge = activeStrokeStartedFromEdge
     val startedAtMs = activeStrokeStartTimeMs
@@ -1539,11 +1758,23 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       lastCommittedEdgeStrokeId =
         if (startedFromEdge && (nowMs - startedAtMs) <= 750L) active.id else null
       lastCommittedEdgeTimeMs = nowMs
-      val undoBaseStrokes = preAreaSnapshot ?: current.strokes
+      val undoBaseStrokes = preAreaSnapshot ?: preRefineSnapshot ?: current.strokes
+      val insertIdx =
+        if (insertBeforeId != null) {
+          current.strokes.indexOfFirst { it.id == insertBeforeId }
+        } else {
+          -1
+        }
+      val nextStrokes =
+        if (insertIdx >= 0) {
+          current.strokes.toMutableList().apply { add(insertIdx, active) }.toList()
+        } else {
+          current.strokes + active
+        }
       current.copy(
         undoHistory =
           current.undoHistory + FreeCanvasHistorySnapshot(undoBaseStrokes, current.textItems),
-        strokes = current.strokes + active,
+        strokes = nextStrokes,
         redoHistory = emptyList(),
         activeStroke = null,
         eraserCursorCanvasPosition = null,
@@ -1557,17 +1788,42 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       if (!current.shapeAutoCorrectionEnabled) return@update current
       val active = current.activeStroke ?: return@update current
       if (active.isEraser) return@update current
-      val refined = ShapeCorrector.refine(active.points) ?: return@update current
+      val baseStrokes = preRefineStrokesSnapshot ?: current.strokes
+      val contextual =
+        ShapeCorrector.refineWithContext(
+          rawPoints = active.points,
+          existingStrokes = baseStrokes,
+          activeTool = active.tool,
+          activeColor = active.color,
+        ) ?: return@update current
+      if (preRefineStrokesSnapshot == null) {
+        preRefineStrokesSnapshot = baseStrokes
+      }
+      val refined = contextual.refined
+      val updatedExisting =
+        if (contextual.consumedStrokeIds.isNotEmpty()) {
+          baseStrokes.filterNot { it.id in contextual.consumedStrokeIds }
+        } else {
+          baseStrokes
+        }
+      pendingInsertBeforeStrokeId = contextual.insertBeforeStrokeId
+      val targetZ =
+        contextual.insertBeforeStrokeId?.let { targetId ->
+          baseStrokes.firstOrNull { it.id == targetId }?.zOrder
+        }
       refinedApplied = true
       val viewportSparkles =
         refined.sparkleAnchors.map { pt ->
           Offset(pt.x * current.zoom + current.panOffset.x, pt.y * current.zoom + current.panOffset.y)
         }
       current.copy(
+        strokes = updatedExisting,
         activeStroke =
           active.copy(
             points = refined.points,
             useSharpSegments = refined.useSharpSegments,
+            isFilled = refined.isFilled,
+            zOrder = targetZ ?: active.zOrder,
           ),
         shapeCorrectionSparkle =
           ShapeCorrectionSparkle(
@@ -1587,6 +1843,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     if (
       !isStrokeErasingGesture &&
         !isAreaErasingGesture &&
+        preRefineStrokesSnapshot == null &&
         snap.activeStroke == null &&
         snap.eraserCursorCanvasPosition == null
     ) {
@@ -1596,6 +1853,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       when {
         isStrokeErasingGesture -> preStrokeEraseSnapshot
         isAreaErasingGesture -> preAreaEraseSnapshot
+        preRefineStrokesSnapshot != null -> preRefineStrokesSnapshot
         else -> null
       }
     clearEraseTracking()
@@ -1624,6 +1882,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         redoHistory = current.redoHistory + redoSnap,
         activeStroke = null,
         eraserCursorCanvasPosition = null,
+        shapeCorrectionSparkle = null,
       )
     }
   }
@@ -1644,6 +1903,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         redoHistory = current.redoHistory.dropLast(1),
         activeStroke = null,
         eraserCursorCanvasPosition = null,
+        shapeCorrectionSparkle = null,
       )
     }
   }
@@ -1762,6 +2022,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       val slotOverrideBg = if (preserveBg) current.activeBackgroundOverride else null
       val slotDecoration =
         if (preserveBg) current.pageDecoration else FreeCanvasPageDecoration.BLANK
+      val slotDecorationType =
+        if (preserveBg) current.pageDecorationType else FreeCanvasPageDecorationType.SOLID
       val updatedSlot =
         if (slotIndex in targetList.indices) {
           targetList[slotIndex].copy(
@@ -1772,6 +2034,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             darkBackgroundColor = slotDarkBg,
             activeBackgroundOverride = slotOverrideBg,
             pageDecoration = slotDecoration,
+            pageDecorationType = slotDecorationType,
             hasSavedBackground = preserveBg,
             updatedAtMs = nowMs,
           )
@@ -1785,6 +2048,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             darkBackgroundColor = slotDarkBg,
             activeBackgroundOverride = slotOverrideBg,
             pageDecoration = slotDecoration,
+            pageDecorationType = slotDecorationType,
             hasSavedBackground = preserveBg,
             updatedAtMs = nowMs,
           )
@@ -1813,6 +2077,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     var persistedOverrideBg: Color? = null
     var persistedOverrideWasApplied = false
     var persistedDecoration: FreeCanvasPageDecoration? = null
+    var persistedDecorationType: FreeCanvasPageDecorationType? = null
     _state.update { current ->
       val slot = current.saveSlots.getOrNull(slotIndex) ?: return@update current
       loadedSlot = slot
@@ -1833,12 +2098,15 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       val nextOverrideBg =
         if (applySlotBackground) slot.activeBackgroundOverride else current.activeBackgroundOverride
       val nextDecoration = if (applySlotBackground) slot.pageDecoration else current.pageDecoration
+      val nextDecorationType =
+        if (applySlotBackground) slot.pageDecorationType else current.pageDecorationType
       if (applySlotBackground) {
         persistedLightBg = nextLightBg
         persistedDarkBg = nextDarkBg
         persistedOverrideBg = nextOverrideBg
         persistedOverrideWasApplied = true
         persistedDecoration = nextDecoration
+        persistedDecorationType = nextDecorationType
       }
       val hasViewport = current.viewportSize.width > 0 && current.viewportSize.height > 0
       val centeredPan =
@@ -1867,6 +2135,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         darkBackgroundColor = nextDarkBg,
         activeBackgroundOverride = nextOverrideBg,
         pageDecoration = nextDecoration,
+        pageDecorationType = nextDecorationType,
         panOffset = centeredPan,
         zoom = 1f,
         viewportCentered = hasViewport,
@@ -1886,6 +2155,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               prefs.remove(KEY_BG_OVERRIDE_COLOR)
             }
             persistedDecoration?.let { prefs[KEY_PAGE_DECORATION] = it.name }
+            persistedDecorationType?.let { prefs[KEY_PAGE_DECORATION_TYPE] = it.name }
           }
         }
       }
@@ -2004,6 +2274,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       FreeCanvasUiState(
         isDarkTheme = current.isDarkTheme,
         saveSlots = current.saveSlots,
+        importedFonts = current.importedFonts,
         strokes = current.strokes,
         textItems = current.textItems,
         selectedTextId = current.selectedTextId,
@@ -2022,9 +2293,11 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       scope.launch {
         ctx.freeCanvasDataStore.edit { prefs ->
           val savedSlots = prefs[KEY_SAVE_SLOTS_JSON]
+          val savedImportedFonts = prefs[KEY_IMPORTED_FONTS_JSON]
           val lastTheme = prefs[KEY_LAST_THEME_IS_DARK]
           prefs.clear()
           if (savedSlots != null) prefs[KEY_SAVE_SLOTS_JSON] = savedSlots
+          if (savedImportedFonts != null) prefs[KEY_IMPORTED_FONTS_JSON] = savedImportedFonts
           if (lastTheme != null) prefs[KEY_LAST_THEME_IS_DARK] = lastTheme
         }
       }
@@ -2048,6 +2321,48 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         current
       } else {
         current.copy(
+          gestureHudMessage = null,
+          gestureHudTimestamp = 0L,
+        )
+      }
+    }
+  }
+
+  fun clearShapeCorrectionSparkle(expectedId: Long? = null) {
+    _state.update { current ->
+      val active = current.shapeCorrectionSparkle ?: return@update current
+      if (expectedId != null && active.id != expectedId) {
+        current
+      } else {
+        current.copy(shapeCorrectionSparkle = null)
+      }
+    }
+  }
+
+  fun clearGestureFeedback(expectedId: Long? = null) {
+    _state.update { current ->
+      val active = current.gestureFeedback ?: return@update current
+      if (expectedId != null && active.id != expectedId) {
+        current
+      } else {
+        current.copy(gestureFeedback = null)
+      }
+    }
+  }
+
+  fun clearTransientEffects() {
+    _state.update { current ->
+      if (
+        current.shapeCorrectionSparkle == null &&
+          current.gestureFeedback == null &&
+          current.gestureHudTimestamp == 0L &&
+          current.gestureHudMessage == null
+      ) {
+        current
+      } else {
+        current.copy(
+          shapeCorrectionSparkle = null,
+          gestureFeedback = null,
           gestureHudMessage = null,
           gestureHudTimestamp = 0L,
         )
@@ -2174,6 +2489,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     preStrokeEraseSnapshot = null
     isAreaErasingGesture = false
     preAreaEraseSnapshot = null
+    preRefineStrokesSnapshot = null
+    pendingInsertBeforeStrokeId = null
   }
 
   private fun persistThickness(tool: DrawingTool, value: Float) {
@@ -2306,6 +2623,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       obj.put("darkBg", slot.darkBackgroundColor.toArgb())
       slot.activeBackgroundOverride?.let { obj.put("overrideBg", it.toArgb()) }
       obj.put("decoration", slot.pageDecoration.name)
+      obj.put("decorationType", slot.pageDecorationType.name)
       obj.put("hasSavedBg", slot.hasSavedBackground)
       obj.put("updatedAtMs", slot.updatedAtMs)
       val strokesArr = org.json.JSONArray()
@@ -2356,6 +2674,10 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           runCatching {
             FreeCanvasPageDecoration.valueOf(obj.optString("decoration", "BLANK"))
           }.getOrDefault(FreeCanvasPageDecoration.BLANK)
+        val decorationType =
+          runCatching {
+            FreeCanvasPageDecorationType.valueOf(obj.optString("decorationType", "SOLID"))
+          }.getOrDefault(FreeCanvasPageDecorationType.SOLID)
         val updatedAtMs = obj.optLong("updatedAtMs", 0L)
         val hasSavedBg = obj.optBoolean("hasSavedBg", true)
         val parsedStrokes =
@@ -2386,6 +2708,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             darkBackgroundColor = darkBg,
             activeBackgroundOverride = overrideBg,
             pageDecoration = decoration,
+            pageDecorationType = decorationType,
             hasSavedBackground = hasSavedBg,
             updatedAtMs = updatedAtMs,
             schemaMetadataJson = futureMeta,
@@ -2395,6 +2718,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       result
     }.getOrDefault(emptyList())
   }
+
+  private fun serializeGestureBindings(bindings: Map<GestureTrigger, GestureAction>): String =
+    bindings.entries.joinToString(";") { "${it.key.name}=${it.value.name}" }
 
   private fun parseFreeCanvasGestureBindings(raw: String?): Map<GestureTrigger, GestureAction>? {
     if (raw.isNullOrBlank()) return null
@@ -2422,12 +2748,16 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     private val KEY_DARK_BG_COLOR = intPreferencesKey("free_canvas_dark_bg_color_argb")
     private val KEY_BG_OVERRIDE_COLOR = intPreferencesKey("free_canvas_bg_override_color_argb")
     private val KEY_PAGE_DECORATION = stringPreferencesKey("free_canvas_page_decoration")
+    private val KEY_PAGE_DECORATION_TYPE =
+      stringPreferencesKey("free_canvas_page_decoration_type")
     private val KEY_BRUSH_THICKNESS = floatPreferencesKey("free_canvas_brush_thickness_px")
     private val KEY_HIGHLIGHT_THICKNESS =
       floatPreferencesKey("free_canvas_highlight_thickness_px")
     private val KEY_HIGHLIGHT_OPACITY_PERCENT =
       intPreferencesKey("free_canvas_highlight_opacity_percent")
     private val KEY_ERASER_THICKNESS = floatPreferencesKey("free_canvas_eraser_thickness_px")
+    private val KEY_RELATIVE_SIZE_SCALING =
+      booleanPreferencesKey("free_canvas_relative_size_scaling")
     private val KEY_RELATIVE_BRUSH_SCALING =
       booleanPreferencesKey("free_canvas_relative_brush_scaling")
     private val KEY_RELATIVE_HIGHLIGHT_SCALING =
@@ -2445,6 +2775,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     private val KEY_SHAPE_AUTO_CORRECTION =
       booleanPreferencesKey("free_canvas_shape_auto_correction_enabled")
     private val KEY_GESTURE_BINDINGS = stringPreferencesKey("free_canvas_gesture_bindings_v1")
+    private val KEY_BETA11_GESTURE_DEFAULTS_MIGRATED =
+      booleanPreferencesKey("free_canvas_beta11_gesture_defaults_migrated")
     private val KEY_PALETTE_COLORS = stringPreferencesKey("free_canvas_palette_colors_argb")
     private val KEY_HIGHLIGHT_PALETTE_COLORS =
       stringPreferencesKey("free_canvas_highlight_palette_colors_argb")
@@ -2459,6 +2791,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     private val KEY_TEXT_COLOR_INDEX = intPreferencesKey("free_canvas_text_color_index")
     private val KEY_TEXT_PALETTE_COLORS = stringPreferencesKey("free_canvas_text_palette_colors_argb")
     private val KEY_TEXT_FONT_OPTION = stringPreferencesKey("free_canvas_text_font_option")
+    private val KEY_TEXT_CUSTOM_FONT_ID = stringPreferencesKey("free_canvas_text_custom_font_id")
+    private val KEY_IMPORTED_FONTS_JSON = stringPreferencesKey("free_canvas_imported_fonts_v1")
 
     @Volatile private var instance: FreeCanvasRepository? = null
 
@@ -2470,5 +2804,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     }
 
     fun createForTesting(): FreeCanvasRepository = FreeCanvasRepository(null)
+
+    internal fun createForTesting(context: Context): FreeCanvasRepository =
+      FreeCanvasRepository(context.applicationContext)
   }
 }

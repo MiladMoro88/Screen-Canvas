@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.screencanvas.kmpqzx"
     minSdk = 24
     targetSdk = 36
-    versionCode = 38
-    versionName = "2.0.0-beta10"
+    versionCode = 44
+    versionName = "2.0.0-pre1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

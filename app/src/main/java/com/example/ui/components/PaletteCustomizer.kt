@@ -135,6 +135,12 @@ sealed interface PaletteEditTarget {
   ) : PaletteEditTarget {
     override val slotIndex: Int = -1
   }
+
+  data class WaterBrushCustom(
+    override val slotIndex: Int,
+    val initialColor: Color,
+    val defaultColor: Color,
+  ) : PaletteEditTarget
 }
 
 @Composable
@@ -366,6 +372,7 @@ fun AnimatedColorPickerModal(
       is PaletteEditTarget.TextPalette ->
         textPaletteColors.getOrNull(activeSlotIndex) ?: activeTarget.autoContrastColor
       is PaletteEditTarget.PlacedTextCustom -> activeTarget.initialColor
+      is PaletteEditTarget.WaterBrushCustom -> activeTarget.initialColor
     }
   val defaultColor =
     when (activeTarget) {
@@ -382,6 +389,7 @@ fun AnimatedColorPickerModal(
           Color(fallbackColors.getOrElse(activeSlotIndex - 1) { 0xFF1E88E5 })
         }
       is PaletteEditTarget.PlacedTextCustom -> activeTarget.defaultColor
+      is PaletteEditTarget.WaterBrushCustom -> activeTarget.defaultColor
     }
 
   var hue by remember { mutableFloatStateOf(0f) }
@@ -577,6 +585,8 @@ fun AnimatedColorPickerModal(
                       "${stringResource(R.string.settings_group_text)} • Slot ${activeSlotIndex + 1}"
                     is PaletteEditTarget.PlacedTextCustom ->
                       stringResource(R.string.placed_text_options_title)
+                    is PaletteEditTarget.WaterBrushCustom ->
+                      stringResource(R.string.water_canvas_brush_color_title)
                   }
                 Text(
                   text = stringResource(R.string.color_picker_title),

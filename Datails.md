@@ -9,13 +9,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | Property | Value |
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
-| **Version Name** | `2.0.0-beta10` |
-| **Version Code** | `38` |
+| **Version Name** | `2.0.0-pre1` |
+| **Version Code** | `44` |
 | **Application ID** | `com.aistudio.screencanvas.kmpqzx` |
 | **Package / Namespace** | `com.example` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.0.0-beta10.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.0.0-pre1.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -28,8 +28,13 @@ Screen Canvas operates two isolated drawing environments sharing the same render
 
 2. **Free Canvas Infinite-Paper Workspace (`com.example.freecanvas`)**:
    - Full-screen in-app drawing studio launched inside `MainActivity` / `ScreenCanvasScreen` (or via launcher shortcut `ACTION_OPEN_FREE_CANVAS_SHORTCUT` or incoming `.dcf` share/open intent).
-   - Fixed **8000 × 8000** world coordinate space with **0.25x – 20.0x** two-finger pinch zoom and pan, paper presets & custom background colors, ruled/grid page decorations, persistent save slots (`n + 1` grid), rich transformable text boxes with bundled fonts and trash-drop deletion, PNG image export, and versioned `.dcf` (Drawing Canvas File) export/import/share.
+   - Fixed **8000 × 8000** world coordinate space with **0.25x – 20.0x** two-finger pinch zoom and pan, paper presets & custom background colors, ruled/grid page decorations, persistent save slots (`n + 1` grid), rich transformable text boxes with bundled/imported fonts and trash-drop deletion, PNG image export, and versioned `.dcf` (Drawing Canvas File) export/import/share.
    - Backed by `FreeCanvasRepository` (`free_canvas_prefs` DataStore).
+
+3. **WaterCanvas Physics Puzzle Game (`com.example.watercanvas`)**:
+   - Hidden Easter-Egg mini-game disabled and hidden by default; unlocked by tapping the pill-styled main-menu version label 7 consecutive times (showing countdown toasts at taps 4–6 and `"Easter egg unlocked."` at tap 7; once discovered, long-pressing resets discovery, toggle visibility, and game progress), and launched via the bottom overscroll rubber-band egg-crack transition (guarded by `Toggle Easter Egg` inside `App` settings).
+   - Fixed non-scrollable **1000 × 1600** world-coordinate physics puzzle where players spend a limited level ink budget drawing paths to guide 62 semi-transparent (`80%` opaque) water particles pouring from a tipping trapezoid (`\_/`) cup around primary-colored obstacles into a bottom catch box (`65%` Easy / `75%` Medium / `85%` Hard fluid capture wins; unused ink awards higher scores).
+   - Backed by `WaterCanvasRepository` (`water_canvas_prefs` DataStore).
 
 ---
 
@@ -63,8 +68,8 @@ For **every future version/update**, follow this mandatory release pipeline:
   - Reads `KEYSTORE_PATH` (fallback `my-upload-key.jks`), `KEY_ALIAS` (fallback `my-key-alias`), `STORE_PASSWORD`, `KEY_PASSWORD` from environment variables.
   - Note: Neither `my-upload-key.jks` nor release keystore environment variables exist in the container workspace, so workspace APKs are built from `:app:assembleDebug` using `debugConfig`.
 
-### Active Workspace Signing Certificate (`2.0.0-beta10`)
-Verified directly from `debug.keystore` and `apk/Screen-Canvas-v2.0.0-beta10.apk`:
+### Active Workspace Signing Certificate (`2.0.0-pre1`)
+Verified directly from `debug.keystore` and `apk/Screen-Canvas-v2.0.0-pre1.apk`:
 
 | Field | Value |
 | :--- | :--- |
@@ -133,7 +138,7 @@ Verified directly from `debug.keystore` and `apk/Screen-Canvas-v2.0.0-beta10.apk
   - `extractIncomingDcfUris(intent)`: Extracts `URI`s from `intent.data`, `EXTRA_STREAM` (single or `ArrayList`), and `ClipData`.
 
 #### `app/src/main/java/com/example/ui/MainViewModel.kt`
-- `MainViewModel(application)`: Holds `DrawingRepository.getInstance(application)` and `FreeCanvasRepository.getInstance(application)`. Exposes `uiState: StateFlow<DrawingUiState>` and `freeCanvasState: StateFlow<FreeCanvasUiState>` plus pass-through mutators (`updateSystemDarkTheme`, `setDisableBlur`, `selectBrushColor`, `setAppBrushThickness`, `setAppHighlightThickness`, `setAppHighlightOpacity`, `setAppEraserThickness`, `setStrokeEraserEnabled`, `setShapeAutoCorrectionEnabled`, `setOverlayDirection`, `setHorizontalLeftToRight`, `setOverlaySize`, `setOverlayTransparency`, `setGestureBindings`, `setBrushPaletteColor`, `resetBrushPaletteColor`, `setHighlightPaletteColor`, `resetHighlightPaletteColor`, `resetAllSettings`, etc.).
+- `MainViewModel(application)`: Holds `DrawingRepository.getInstance(application)`, `FreeCanvasRepository.getInstance(application)`, and `WaterCanvasRepository.getInstance(application)`. Exposes `uiState: StateFlow<DrawingUiState>`, `freeCanvasState: StateFlow<FreeCanvasUiState>`, and `waterCanvasState: StateFlow<WaterCanvasUiState>` plus pass-through mutators (`updateSystemDarkTheme`, `setDisableBlur`, `unlockEasterEgg`, `setEasterEggEnabled`, `forgetEasterEgg`, `selectBrushColor`, `setAppBrushThickness`, `setAppHighlightThickness`, `setAppHighlightOpacity`, `setAppEraserThickness`, `setStrokeEraserEnabled`, `setShapeAutoCorrectionEnabled`, `setOverlayDirection`, `setHorizontalLeftToRight`, `setOverlaySize`, `setOverlayTransparency`, `setGestureBindings`, `setBrushPaletteColor`, `resetBrushPaletteColor`, `setHighlightPaletteColor`, `resetHighlightPaletteColor`, `resetAllSettings`, etc.).
 
 ---
 
@@ -149,11 +154,11 @@ Verified directly from `debug.keystore` and `apk/Screen-Canvas-v2.0.0-beta10.apk
   - `GestureFingerGroup`: `TWO_FINGERS`, `THREE_FINGERS`, `FOUR_FINGERS`.
   - `GestureTrigger`: 32 enum entries covering `TAP`, `DOUBLE_TAP`, `TRIPLE_TAP`, `HOLD`, `DOUBLE_TAP_HOLD`, `TRIPLE_TAP_HOLD`, `PINCH_IN`, `PINCH_OUT`, `SWIPE_UP`, `SWIPE_DOWN`, `SWIPE_LEFT`, `SWIPE_RIGHT` across 2F/3F/4F (`GestureTrigger.forGroup(group)`).
   - `GestureAction`: 23 actions including `NONE`, `SELECT_BRUSH`, `SELECT_HIGHLIGHTER`, `SELECT_ERASER`, `TOGGLE_TOUCH_MODE`, `UNDO`, `REDO`, `CLEAR_CANVAS`, `TOGGLE_OVERLAY_COLLAPSE`, `CLOSE_OVERLAY`, `TOGGLE_OVERLAY_DIRECTION`, `TOGGLE_HORIZONTAL_LTR`, `TOGGLE_STROKE_ERASER`, `TOGGLE_SHAPE_AUTO_CORRECTION`, and 9 popup openers (`OPEN_OVERLAY_SIZE_PICKER`, `OPEN_OVERLAY_TRANSPARENCY_PICKER`, `OPEN_BRUSH_SIZE_SLIDER`, `OPEN_BRUSH_COLOR_PICKER`, `OPEN_HIGHLIGHT_SIZE_SLIDER`, `OPEN_HIGHLIGHT_OPACITY_SLIDER`, `OPEN_HIGHLIGHT_COLOR_PICKER`, `OPEN_ERASER_SIZE_SLIDER`, `OPEN_GESTURE_SETTINGS`).
-  - `GestureDefaults.defaultBindings`: `2F_PINCH_OUT -> SELECT_BRUSH`, `2F_PINCH_IN -> SELECT_ERASER`, `3F_SWIPE_DOWN -> UNDO`, `3F_SWIPE_UP -> REDO`, `3F_TAP -> TOGGLE_OVERLAY_COLLAPSE`, rest `NONE`.
+  - `GestureDefaults.defaultBindings`: `2F_PINCH_OUT -> SELECT_BRUSH`, `2F_PINCH_IN -> SELECT_ERASER`, `3F_SWIPE_DOWN -> UNDO`, `3F_SWIPE_UP -> REDO`, `3F_TAP -> TOGGLE_OVERLAY_COLLAPSE`, `4F_TAP -> OPEN_GESTURE_SETTINGS`, rest `NONE`.
 - **Palettes & Stroke Data**:
   - `CanvasPalette` (10 default swatches), `CanvasHighlightPalette` (4 fluorescent swatches).
-  - `DrawingStroke(id, points, color, strokeWidthPx, tool, useSharpSegments, highlightGroupId, zOrder)`: Core immutable vector stroke (with chronological `zOrder` used for Free Canvas stroke-vs-text layering). Helper properties `isHighlighter`, `isEraser`, `effectiveAlpha`.
-  - `ShapeCorrectionSparkle` & `DrawingUiState`: State model for the system overlay.
+  - `DrawingStroke(id, points, color, strokeWidthPx, tool, useSharpSegments, highlightGroupId, zOrder, isFilled)`: Core immutable vector stroke (with chronological `zOrder` for Free Canvas stroke-vs-text layering and `isFilled` for solid shape auto-correction fills). Helper properties `isHighlighter`, `isEraser`, `effectiveAlpha`.
+- `ShapeCorrectionSparkle` & `DrawingUiState`: State model for the system overlay.
 
 #### `DrawingRepository.kt`
 - Singleton repository backed by `screen_canvas_prefs` DataStore (`Context.drawingDataStore`).
@@ -168,28 +173,23 @@ Verified directly from `debug.keystore` and `apk/Screen-Canvas-v2.0.0-beta10.apk
 - **Stroke Lifecycle**:
   - `startStroke(point)`: Starts either stroke eraser tracking (`StrokeEraseHelper`), area eraser (`DrawingTool.ERASER` mask stroke), or brush/highlighter stroke (contiguous highlighter strokes within a gesture can share `highlightGroupId`).
   - `appendPoints(newPoints)`: Filters sub-threshold jitter (< 2px squared), applies stroke eraser on segment transitions or appends to `activeStroke`.
-  - `refineActiveStroke()`: Calls `ShapeCorrector.refine(active.points)` when `shapeAutoCorrectionEnabled` is true and replaces `activeStroke.points` + triggers `ShapeCorrectionSparkle`.
-  - `finishStroke()` / `cancelActiveStroke()`: Commits to `undoHistory` (clearing `redoHistory`) or rolls back pre-erase snapshot on `ACTION_CANCEL` / multi-touch escalation.
+  - `refineActiveStroke()`: Calls `ShapeCorrector.refineWithContext(rawPoints, existingStrokes, activeTool, activeColor)` when `shapeAutoCorrectionEnabled` is true, snapping shapes, supporting single-stroke and multi-stroke interior fill recognition (replacing same-material hollow outlines or inserting cross-material fills immediately behind the preserved outline with undo snapshot restoration), and triggering `ShapeCorrectionSparkle`.
+  - `finishStroke()` / `cancelActiveStroke()`: Commits to `undoHistory` (clearing `redoHistory`) or rolls back pre-erase/pre-refine snapshots cleanly.
   - `undo()`, `redo()`, `clearCanvas()`, `resetOverlaySession()`, `setOverlayActive(active)`.
   - `toggleTouchMode()`, `onThreeFingerGesture(isSwipeUp)`, `onPinchSelectTool(selectBrush)`, `executeGestureAction(...)`.
 
 #### `ShapeCorrector.kt`
-Pure-geometry single-stroke shape recognition triggered after holding still (`SHAPE_CORRECTION_HOLD_MS`).
-- `RefinedShapeKind`: `LINE`, `CIRCLE`, `ELLIPSE`, `TRIANGLE`, `RECTANGLE`, `CURVE`.
-- `refine(rawPoints)`:
-  1. Filters short (< 4 points or small total length) strokes and computes bounding box, diagonal, path length, endpoint distance, and closure check (`tryBuildClosedLoop`).
-  2. **Closed loop (`tryRecognizeClosedShape`)**:
-     - Fits circle via **Kåsa algebraic circle fit** (`fitCircleKasa`); evaluates radial RMS error & angular coverage to emit a 96-segment circle (`CIRCLE`).
-     - Computes 2D PCA principal axes (`computePcaAxes`) and tests **Ellipse** fit (`fitEllipseFromPca`).
-     - Detects corners (`detectPolygonCorners`) for **Triangle** (`fitTriangle` — maximizes vertex area, snaps near-equilateral triangles) or **Rectangle / Square** (`fitRectangleOrSquare` — axis-aligned or PCA-rotated median edge bands with square snapping when aspect ratio is close to 1:1).
-  3. **Open stroke**:
-     - **Straight Line** (`isStraightLine` + `snapLine45Degrees`): Snaps endpoints to the nearest 45° axis (8 compass directions) when within angular threshold.
-     - **Sharp V-Corner** (`tryBuildSingleSharpCorner`): 3-point polygonal elbow when two straight segments meet sharply.
-     - **Smooth Conic / Arc** (`tryBuildConicCurve` / `smoothOpenCurve`): Fits rational quadratic Bézier conic or falls back to a 7-pass pinned Chaikin/Laplacian curve smoothing pass.
+Pure-geometry single-stroke and contextual shape recognition triggered after holding still (`SHAPE_CORRECTION_HOLD_MS`).
+- `RefinedShapeKind`: `LINE`, `V_CORNER`, `ARROW`, `CHECKMARK`, `TRIANGLE`, `RECTANGLE`, `SQUARE`, `ROUNDED_RECTANGLE`, `DIAMOND`, `PENTAGON`, `HEXAGON`, `STAR`, `CIRCLE`, `ELLIPSE`, `CONIC_CURVE`, `SMOOTH_CURVE`.
+- `refine(rawPoints)` & `refineWithContext(rawPoints, existingStrokes, activeTool, activeColor)`:
+  1. Detects single-stroke closed loop + continuous interior scribble (`detectPrefixLoopFollowedByInteriorScribble`) → emits `isFilled = true`.
+  2. Multi-stroke context fill: when hatching/scribbling inside an existing closed hollow stroke (`extractClosedPolygonForStroke`), emits `isFilled = true` using the active tool/color (`consumedStrokeIds` removes same-material hollow stroke; cross-material fill sets `insertBeforeStrokeId` behind the outline).
+  3. **Closed shapes (`detectClosedShape`)**: Fits `STAR` (10-vertex contour or 5-stroke pentagram), `TRIANGLE`, `DIAMOND` (rotated rhombus), `RECTANGLE` / `SQUARE`, `ROUNDED_RECTANGLE`, `PENTAGON`, `HEXAGON`, `CIRCLE` (Kåsa fit), and `ELLIPSE` (PCA fit).
+  4. **Open strokes**: Recognizes `LINE` (45° axis snapping), `CHECKMARK` (asymmetric acute tick), `ARROW` (shaft + backward V-head barbs), `V_CORNER`, `CONIC_CURVE`, and `SMOOTH_CURVE`.
 
 #### `StrokeEraseHelper.kt`
-- `eraseTouchedStrokes(strokes, segStart, segEnd, eraserRadius)`: Filters out any non-eraser stroke whose expanded AABB + segment-to-segment distance intersects the eraser capsule `(segStart..segEnd, eraserRadius + strokeWidth/2)`.
-- `strokeIntersectsEraserCapsule`: Evaluates exact minimum squared distance between two 2D line segments (`segmentToSegmentDistanceSq`).
+- `eraseTouchedStrokes(strokes, segA, segB, eraserRadius)`: Filters out any non-eraser stroke whose expanded AABB + segment-to-segment distance intersects the eraser capsule `(segA..segB, eraserRadius + strokeWidth/2)`, or whose interior is touched when `stroke.isFilled` (`isPointInPolygon`).
+- `strokeIntersectsEraserCapsule`: Evaluates exact minimum squared distance between two 2D line segments (`segmentToSegmentDistSq`) and interior containment for filled shapes.
 
 ---
 
@@ -229,13 +229,15 @@ Standalone animated popover cards triggered by gesture actions (both in `Overlay
 #### `FreeCanvasModels.kt`
 - Constants: `FREE_CANVAS_WORLD_WIDTH = 8000f`, `FREE_CANVAS_WORLD_HEIGHT = 8000f`, `FREE_CANVAS_MIN_ZOOM = 0.25f`, `FREE_CANVAS_MAX_ZOOM = 20.0f`, `DEFAULT_EXPORT_LOCATION_DISPLAY = "Downloads/ScreenCanvas"`.
 - `FreeCanvasPageDecoration`: `BLANK`, `CLOSE_LINES`, `NORMAL_LINES`, `FAR_LINES`, `SMALL_GRID`, `BIG_GRID`.
+- `FreeCanvasPageDecorationType`: `SOLID`, `DASHED`, `DOTTED` (persisted independently in `FreeCanvasRepository` & `WaterCanvasRepository`, plus `.dcf` / save slots).
 - `FreeCanvasHistorySnapshot(strokes, textItems)`: Unified undo/redo snapshot capturing both vector strokes and rich text boxes.
 - `FreeCanvasDeletingText(animId, item, targetWorldPos)`: Ephemeral scale-down + fade-out delete animation state when dropping a text box onto the trash circle.
-- `FreeCanvasSaveSlot`: Holds `id`, `name`, `strokes`, `textItems`, `lightBackgroundColor`, `darkBackgroundColor`, `activeBackgroundOverride`, `pageDecoration`, `hasSavedBackground`, `updatedAtMs`, and `schemaMetadataJson` (preserving future multi-page/PDF fields).
+- `FreeCanvasSaveSlot`: Holds `id`, `name`, `strokes`, `textItems`, `lightBackgroundColor`, `darkBackgroundColor`, `activeBackgroundOverride`, `pageDecoration`, `pageDecorationType`, `hasSavedBackground`, `updatedAtMs`, and `schemaMetadataJson` (preserving future multi-page/PDF fields).
 - `FreeCanvasBackgroundPresets`: 8 curated paper swatches (`Almost White`, `Light Blue`, `Light Green`, `Light Purple`, `Cream`, `Gray`, `Dark Gray`, `Black`) + `isLightColor()`.
-- `FreeCanvasGestureDefaults`: Excludes 2-finger gestures (reserved for pan/zoom and text box pinch/rotate) and excludes `TOGGLE_TOUCH_MODE`.
+- `FreeCanvasGestureDefaults`: Excludes 2-finger gestures (reserved for pan/zoom and text box pinch/rotate) and excludes `TOGGLE_TOUCH_MODE`. Defaults `beta11DefaultMigrations`: `3F_SWIPE_UP -> SELECT_BRUSH`, `3F_SWIPE_DOWN -> SELECT_ERASER`, `3F_SWIPE_LEFT -> UNDO`, `3F_SWIPE_RIGHT -> REDO`, `3F_TAP -> SELECT_HIGHLIGHTER`, `4F_TAP -> OPEN_GESTURE_SETTINGS`.
 - `FreeCanvasUiState`:
-  - `relativeBrushScaling`, `relativeHighlightScaling`, `relativeEraserScaling`: All default to **`true`** (`ON`) in Free Canvas so visual ink thickness remains consistent across zoom levels.
+  - `relativeSizeScaling`: Single unified `Boolean` defaulting to **`true`** (`ON`) in Free Canvas governing Brush, Highlighter, and Eraser scaling across zoom levels (`isRelativeScalingEnabled(tool)`).
+  - `defaultCustomFontId: String?` & `importedFonts: List<ImportedFontFamily>`: Stores imported font families and default selection.
   - `textPaletteColors: List<Color?>`: Customizable 5-slot text color palette (`defaultPaletteColors`, where index `0` is `null` = Auto Contrast).
   - `viewToCanvas(Offset)`: Inverse transforms viewport `(view - panOffset) / zoom` into `[0..8000]` world space.
   - `effectiveToolWorldThicknessPx(tool)`: Divides thickness by `zoom` when `isRelativeScalingEnabled(tool)` is enabled (keeping visual stroke width constant on screen across zoom levels).
@@ -256,30 +258,37 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
   - `selectText(id)` / `startEditingText(id)` / `updateEditingText(id, newText)` / `commitOrClearTextFocus()` (auto-discards blank edited boxes, pushes unified undo snapshot if modified).
   - `beginSingleFingerTextDrag(textId, pointerView)` / `dragSelectedTextByViewDelta(...)` / `beginSelectedTextTransform()` / `transformSelectedText(panDeltaView, scaleFactor, rotationDeltaDeg, pointerView, markDragging)` / `endSelectedTextTransform(allowTrashDelete)` / `cancelSelectedTextDrag()` / `clearDeletingText(animId)`.
   - `updateTextTrashBounds` / `updateDefaultTextTrashBounds` / `computeIsTextOverTrash`: Evaluates overlap between the dragged text center/rotated bounding box and the bottom-center circular trash target (`1.48x` generous hit radius).
-  - Default tool mutators: `setTextFontSize`, `setTextColorIndex`, `setDefaultTextFont`, `setTextPaletteColor`, `resetTextPaletteColor` (`KEY_TEXT_PALETTE_COLORS`).
-  - **Isolated Per-Item Placed Text Mutators**: `beginPlacedTextSliderEdit`, `updatePlacedTextFontSize`, `commitPlacedTextSliderEdit`, `updatePlacedTextFont`, `updatePlacedTextPaletteColor`, `updatePlacedTextCustomColor`, `deletePlacedTextItem` — mutate only the targeted placed text item (without changing global defaults or sibling items) and record unified undo/redo snapshots.
+  - Default tool mutators: `setTextFontSize`, `setTextColorIndex`, `setDefaultTextFont` / `setDefaultFontSelection`, `importFonts` / `importFontPayloads`, `setTextPaletteColor`, `resetTextPaletteColor` (`KEY_TEXT_PALETTE_COLORS`), `setRelativeSizeScaling` (`KEY_RELATIVE_SIZE_SCALING`).
+  - **Isolated Per-Item Placed Text Mutators**: `beginPlacedTextSliderEdit`, `updatePlacedTextFontSize`, `commitPlacedTextSliderEdit`, `updatePlacedTextFont` / `updatePlacedTextFontSelection` (auto-clearing `isBold`/`isItalic` when switching to an imported font lacking that style), `togglePlacedTextBold`, `togglePlacedTextItalic`, `togglePlacedTextUnderline`, `togglePlacedTextStrikethrough`, `updatePlacedTextPaletteColor`, `updatePlacedTextCustomColor`, `deletePlacedTextItem` — mutate only the targeted placed text item (without changing global defaults or sibling items) and record unified undo/redo snapshots.
 - **Save Slots, DCF Import & Settings**:
   - `saveToSlot(slotIndex, customName)` / `loadFromSlot(slotIndex)` / `deleteSaveSlot(slotIndex)` / `renameSaveSlot(slotIndex, newName)`.
   - `importSaveSlots(payloads, openFirst)`: Resolves naming collisions cleanly (`rawName` if unused, else `Slot N`), remaps stroke & text IDs, normalizes legacy `zOrder` values, persists slots JSON, and loads slot 0 only when `openFirst = true` (external `SEND`/`VIEW` intents pass `true`; in-app batch `Import Canvas` passes `false`).
-  - `setExportLocation(treeUri, displayPath)`, `setPreserveCanvasBackground(enabled)`, `showHudMessage(msg)`, `clearHudMessage(expectedTimestamp)`, `resetAllSettings()` (preserves `saveSlots` and `lastThemeIsDark` while resetting all tool/UI preferences, including `textPaletteColors` and `relative*Scaling = true`).
+  - `setExportLocation(treeUri, displayPath)`, `setPreserveCanvasBackground(enabled)`, `showHudMessage(msg)`, `clearHudMessage(expectedTimestamp)`, `clearTransientEffects()`, `resetAllSettings()` (preserves `saveSlots`, `importedFonts`, and `lastThemeIsDark` while resetting all tool/UI preferences, including `textPaletteColors` and `relativeSizeScaling = true`).
+
+#### `FreeCanvasFontStorage.kt`
+- `SfntFontMetadataParser`: Parses SFNT (`.ttf`, `.otf`, `.ttc`) and unwraps compressed WOFF1 (`.woff`) streams (`name`, `OS/2`, `head`, and OpenType variable `fvar` tables) to extract normalized family display names, classify variant roles (`NORMAL`, `BOLD`, `THIN`, `ITALIC`, `BOLD_ITALIC`, `THIN_ITALIC`), and detect variable-axis Bold/Thin/Italic support (`wght`, `ital`, `slnt`).
+- `FreeCanvasFontStorage`: Stores imported variants under `files/imported_fonts/<familyId>/`, tracks `ImportedFontFamily` capabilities (`hasNormal`, `supportsBold`, `supportsItalic`), caches Compose `FontFamily` (including variable `FontVariation.Settings` on API 26+) and Android `Typeface` instances (`composeFontFamily`, `loadAndroidTypeface`), and only surfaces families with a Normal weight (`hasNormal == true`) in UI font dropdowns.
 
 #### `FreeCanvasText.kt`
-- `FreeCanvasFontOption` (7 options):
-  - `SYSTEM_FONT` (`FontFamily.Default`), `COMIC_SANS` (`R.font.comic_neue`), `VERDANA` (`R.font.pt_sans`), `MONTSERRAT` (`R.font.montserrat`), `PLAYFAIR_DISPLAY` (`R.font.playfair_display`), `ROBOTO_MONO` (`R.font.roboto_mono`), `PACIFICO` (`R.font.pacifico`).
+- `FreeCanvasFontOption` (7 built-in options, each backed by full Normal/Bold/Italic/Bold-Italic static weights/styles):
+  - `SYSTEM_FONT` (`FontFamily.Default`), `COMIC_SANS` (`comic_neue_*`), `VERDANA` (`pt_sans_*`), `MONTSERRAT` (`montserrat_*`), `PLAYFAIR_DISPLAY` (`playfair_display_*`), `ROBOTO_MONO` (`roboto_mono_*`), `LOBSTER_TWO` (`lobster_two_*`; maps legacy `"pacifico"` ID via `fromId` for backward compatibility).
   - Also bundled in `res/font/`: `outfit.ttf`, `plus_jakarta_sans.ttf` (used by app typography `Type.kt`).
-- `FreeCanvasTextPalette`: `MIN_FONT_SIZE_WORLD = 16f`, `MAX_FONT_SIZE_WORLD = 120f`, `DEFAULT_FONT_SIZE_WORLD = 44f`, pinch range `10f..450f`, `defaultPaletteColors` (index `0` = Auto Contrast `#14111D`/`#FFFFFF`, plus 4 customizable slots defaulting to Red `#E53935`, Blue `#1E88E5`, Green `#2E7D32`, Purple `#8E24AA`).
-- `FreeCanvasTextItem`: Immutable text box record with `id`, `text`, `centerX`, `centerY`, `fontSizeWorld`, `colorIndex`, `customColorArgb`, `rotationDegrees`, `fontOption`, and `zOrder`.
+- `FreeCanvasTextPalette`: `MIN_FONT_SIZE_WORLD = 16f`, `MAX_FONT_SIZE_WORLD = 120f` (default Settings), `MAX_PLACED_TEXT_SLIDER_FONT_SIZE_WORLD = 250f` (placed text popup default slider max; latches above `250f` when pinched larger), `DEFAULT_FONT_SIZE_WORLD = 44f`, pinch range `10f..4000f`, `defaultPaletteColors` (index `0` = Auto Contrast `#14111D`/`#FFFFFF`, plus 4 customizable slots defaulting to Red `#E53935`, Blue `#1E88E5`, Green `#2E7D32`, Purple `#8E24AA`).
+- `FreeCanvasTextItem`: Immutable text box record with `id`, `text`, `centerX`, `centerY`, `fontSizeWorld`, `colorIndex`, `customColorArgb`, `rotationDegrees`, `fontOption`, `customFontId`, `isBold`, `isItalic`, `isUnderline`, `isStrikethrough`, and `zOrder`. Includes `supportsBoldStyle(importedFonts)`, `supportsItalicStyle(importedFonts)`, `resolveComposeFontFamily(...)`, and `resolveAndroidTypeface(...)`.
 - `snapTextRotationFourAxes(rawDegrees, thresholdDeg = 8f)`: Snaps rotation to `0°`, `90°`, `180°`, `270°` within `±8°`.
-- `measureTextItemWorldBox`, `computeTextItemsWorldBounds`, `hitTestTextItemsWorld` (sorts highest `zOrder` first), `isPointNearSelectedTextWorld`: World-space rotated AABB measurement and hit testing using `StaticLayout`.
-- `drawSingleFreeCanvasTextItemOnAndroidCanvas` / `drawFreeCanvasTextItemsOnAndroidCanvas`: Renders crisp rotated `StaticLayout` text onto either Compose's `nativeCanvas` (`drawInterleavedFreeCanvasContent` + `FreeCanvasPreviewTextOverlay`) or offscreen export `Bitmap`, resolving each item's color against customizable `textPaletteColors` or `customColorArgb`.
-- `FreeCanvasTextLayer`: Supports `renderCommittedText: Boolean` (`false` inside `FreeCanvasWorkspace` because `FreeCanvasStrokesCanvas` renders committed text interleaved with strokes by `zOrder`), animated dashed selection box around `selectedTextId`, scale-down+fade-out `deletingText` animation (`200ms` toward trash icon), and the live rotated/scaled `BasicTextField` editor with `"Type Anything"` placeholder and auto-opened software keyboard.
+- `measureTextItemWorldBox`, `computeTextItemsWorldBounds`, `hitTestTextItemsWorld` (sorts highest `zOrder` first), `isPointNearSelectedTextWorld`: World-space rotated AABB measurement and hit testing using `StaticLayout` with active font/style flags and synthetic bold/italic flags when needed.
+- `drawSingleFreeCanvasTextItemOnAndroidCanvas` / `drawFreeCanvasTextItemsOnAndroidCanvas`: Renders crisp rotated `StaticLayout` text (including bold, italic, underline, and strikethrough spans) onto either Compose's `nativeCanvas` (`drawInterleavedFreeCanvasContent` + `FreeCanvasPreviewTextOverlay`) or offscreen export `Bitmap`.
+- `FreeCanvasTextLayer`: Supports `renderCommittedText: Boolean`, animated dashed selection box around `selectedTextId`, scale-down+fade-out `deletingText` animation (`200ms` toward trash icon), and the live rotated/scaled/styled `BasicTextField` editor with `"Type Anything"` placeholder.
 
 #### `FreeCanvasTouchView.kt`
 - `FreeCanvasTouchSurface` + `FreeCanvasTouchContainer : FrameLayout`:
   - Separates raw pointer dispatch outside Jetpack Compose `captureBackdrop` layers so backdrop blur never drops `MotionEvent` streams.
   - **1-finger priority**:
     1. Multi-touch tracker check (3F/4F gestures cancel active stroke/text drag cleanly).
-    2. If `ACTION_DOWN` hits a `FreeCanvasTextItem`: suppresses drawing; schedules a standard long-press timer (`ViewConfiguration.getLongPressTimeout()`) triggering `onLongPressTextItem(item.id)` (canceled on move past touch slop, multi-touch, or finger lift, and consuming `ACTION_UP` once triggered); drag past touch slop starts 1-finger move + shows trash drop circle; tap selects (`selectText`); double-tap opens keyboard (`startEditingText`).
+    2. If `ACTION_DOWN` hits a `FreeCanvasTextItem`: suppresses immediate dot drawing, records whether that item was already selected (`hitTextWasSelectedOnDown`), and schedules the standard long-press timer (`ViewConfiguration.getLongPressTimeout()`) triggering `onLongPressTextItem(item.id)` (works on both selected and unselected items, consumes `ACTION_UP` once triggered). Moving past touch slop behaves cleanly by selection state:
+       - **Already selected** (`selectedTextId` or `editingTextId` matches): activates 1-finger move + reveals bottom Trash Drop circle.
+       - **Unselected**: falls back immediately to drawing/erasing with the active tool (`Brush` / `Highlighter` / `Eraser`) using the down point so placed text does not block strokes until explicitly selected.
+       - **Tap** without drag selects (`selectText`); **double-tap** opens keyboard (`startEditingText`).
     3. If `ACTION_DOWN` hits empty space while text was selected/edited: commits/clears text focus without leaving an accidental dot.
     4. Otherwise starts a stroke (`startStrokeAtViewPoint`) and schedules `holdRefineRunnable` (`SHAPE_CORRECTION_HOLD_MS`) for shape auto-correction.
     5. Marks strokes starting within `48dp` of left/right viewport edge (`markActiveStrokeStartedFromEdge`) so predictive back cancellation cleanly rolls them back.
@@ -295,10 +304,12 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 
 #### `FreeCanvasTextOptionsModal.kt`
 - `fontOptionDisplayLabel`: Shared string resolver for all 7 `FreeCanvasFontOption` entries.
-- `FreeCanvasFontDropdown`: Material 3 `DropdownMenu` triggered by a styled selector row showing the active font name in its own typeface (`composeFontFamily()`), with each `DropdownMenuItem` styled in its corresponding font. Shared between `FreeCanvasSettingsModal` and `FreeCanvasPlacedTextModal`.
-- `FreeCanvasPlacedTextModal`: Slide-up blurred bottom sheet triggered by holding (long-pressing) a placed text item; edits **only** that item via:
-  - World-space font size slider (`onFontSizeSliderStart`/`onFontSizeChange`/`onFontSizeSliderEnd`),
+- `FreeCanvasFontDropdown`: Material 3 `DropdownMenu` triggered by a styled selector row showing the active font name (built-in or normal-weight imported family) in its own typeface, with each `DropdownMenuItem` styled in its corresponding font and listing only imported fonts that have a Normal style (`hasNormal == true`).
+- `FreeCanvasPlacedTextModal`: Compact centered blurred popup (`widthIn(max = 360.dp)` with inset header divider, live styled subtitle preview, and swipe-down/predictive-back dismissal) triggered by holding any placed text item (selected or unselected); edits **only** that item via:
+  - **`PlacedTextPreviewCard` (`placed_text_preview_box`)**: Rounded (`18.dp`, `88.dp` tall) cropped world preview displaying *only* the target text item (no other strokes/text), centered and fitted around its rotated bounding box and rendered over exact pixel-aligned canvas background color + `pageDecoration` (`drawWorldRegionPageDecoration`).
+  - World-space font size slider (`onFontSizeSliderStart`/`onFontSizeChange`/`onFontSizeSliderEnd`, default max `250px`, dynamically latching higher if pinched > `250px`),
   - Font family dropdown (`FreeCanvasFontDropdown`),
+  - 4 icon-only formatting toggles (`B`, `I`, `U`, `S` via `PlacedTextStyleToggleButton`): `Bold` and `Italic` gray out (`StateDescription = "Unavailable"`) when the active imported font lacks that weight/style/variable axis and display a toast via `onUnavailableStyleClick`, while `Underline` and `Strikethrough` remain available for every font,
   - Color selector strip: the 5 customizable text palette circles + a sweep-gradient **Custom** color swatch opening `AnimatedColorPickerModal` (`PaletteEditTarget.PlacedTextCustom`),
   - Full-width tonal **Delete** button (`onDeleteText`).
 
@@ -307,14 +318,14 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 
 #### `FreeCanvasSettingsModal.kt`
 - Bottom-sheet / card modal with 8 collapsible M3 groups:
-  1. **Canvas**: `CanvasBackgroundSection` (8 presets + Custom swatch picker) & `PageDecorationSection` (6 visual pattern tiles).
+  1. **Canvas**: `CanvasBackgroundSection` (8 presets + Custom swatch picker) & `PageDecorationSection` (6 visual pattern tiles + animated M3E 3-button `Canvas Decoration Type` selector [`Solid`, `Dashed`, `Dotted`] that smoothly slides in/out when switching away from or back to `Blank`).
   2. **Overlay**: Direction, Horizontal LTR switch, Size, Transparency.
-  3. **Brush**: Size slider, Palette circles, Relative Size Scaling toggle (default ON).
-  4. **Highlighter**: Size slider, Opacity slider, Palette circles, Relative Size Scaling toggle (default ON).
-  5. **Text**: `TextSizeSettingsSection` (`16..120`), `TextPaletteSection` (5 customizable palette circles opening `AnimatedColorPickerModal`, matching Brush & Highlighter palette UI), `TextDefaultFontSection` (collapsible `FreeCanvasFontDropdown`).
-  6. **Eraser**: Size slider, Stroke Eraser toggle, Relative Size Scaling toggle (default ON).
+  3. **Brush**: Size slider, Palette circles.
+  4. **Highlighter**: Size slider, Opacity slider, Palette circles.
+  5. **Text**: `TextSizeSettingsSection` (`16..120`), `TextPaletteSection` (5 customizable palette circles opening `AnimatedColorPickerModal`), `TextDefaultFontSection` (collapsible `FreeCanvasFontDropdown` + animated `Import Font` button `text_import_font_button` opening Android's document picker for `.ttf`/`.otf`/`.ttc`/`.woff`).
+  6. **Eraser**: Size slider, Stroke Eraser toggle.
   7. **Saves**: `SaveExportLocationSection` (SAF folder picker via `OpenDocumentTree` + Reset to `Downloads/ScreenCanvas`) & `PreserveCanvasBackgroundSection` toggle.
-  8. **Tools**: `GesturesSection` (3F/4F configurator) & `ShapeAutoCorrectionSection` toggle.
+  8. **Tools**: Unified `Relative Size Scaling` toggle (governs Brush, Highlighter & Eraser), `GesturesSection` (3F/4F configurator), & `ShapeAutoCorrectionSection` toggle.
 - Note: All boolean switches use unified bordered `SettingsToggleCard` styling matching Stroke Eraser.
 
 #### `FreeCanvasSaveModal.kt` & `FreeCanvasSlotDialogs.kt`
@@ -336,7 +347,7 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
   {
     "format": "screen_canvas_dcf",
     "schemaVersion": 1,
-    "appVersionName": "2.0.0-beta10",
+    "appVersionName": "2.0.0-beta12",
     "exportedAtMs": 1730000000000,
     "slot": {
       "name": "Slot 1",
@@ -353,7 +364,7 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
         { "id": 1, "color": -16777216, "width": 15.0, "tool": "BRUSH", "sharp": false, "hlGroup": 0, "zOrder": 1, "points": [[4000.0, 4000.0]] }
       ],
       "textElements": [
-        { "id": 1, "text": "Hello", "cx": 4000.0, "cy": 4000.0, "fontSizeWorld": 44.0, "colorIndex": 0, "rotationDeg": 0.0, "fontId": "system_font", "zOrder": 2 }
+        { "id": 1, "text": "Hello", "cx": 4000.0, "cy": 4000.0, "fontSizeWorld": 44.0, "colorIndex": 0, "rotationDeg": 0.0, "fontId": "system_font", "bold": false, "italic": false, "underline": false, "strikethrough": false, "zOrder": 2 }
       ],
       "pages": [
         { "pageIndex": 0, "width": 8000.0, "height": 8000.0, "decoration": "BLANK", "lightBg": -264193, "darkBg": -16777216, "strokes": [...], "textElements": [...] }
@@ -371,26 +382,52 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 
 ---
 
-### 5.5 Main Screen, Shared UI Components & Theme (`com.example.ui.*`)
+### 5.5 WaterCanvas Physics Game (`com.example.watercanvas`)
+
+#### `WaterCanvasModels.kt`
+- Arena constants: `WATER_WORLD_WIDTH = 1000f`, `WATER_WORLD_HEIGHT = 1600f`, `WATER_STROKE_WIDTH_WORLD = 20f`, `WATER_PARTICLE_RADIUS = 9f`, `WATER_PARTICLE_COUNT = 62` (~1.3× density).
+- `WaterCanvasDifficulty` (with previous Medium `1.22f` as `1×` ink baseline): `EASY` (`inkMultiplier = 4.88f` = `4×` baseline, wider catch box, `0.85x` score, **`0.65f`** win threshold), `NORMAL` (default, `2.44f` = `2×` baseline, `1.0x` box & score, **`0.75f`** win threshold), `HARD` (`0.90f`, narrower catch box, `1.35x` score, **`0.85f`** win threshold).
+- Spatial & body records: `Vec2`, `SegmentObstacle`, `TargetCatchBox` (`height = 148f`, width `132f..244f`), `GlassBody` (rotating trapezoid `\_/` cup `topWidth = 152f`, `bottomWidth = 106f`, transformed via `localToWorld` into 3 rigid walls), `WaterParticle`, `WaterStroke`, `WaterCanvasLevel`, `WaterGamePhase` (`DRAWING`, `SIMULATING`, `WON`, `LOST`), `WaterCanvasBrushPalette` (4 color slots + Custom slot), and `WaterCanvasUiState` (`pageDecorationType`, `canReset`).
+
+#### `WaterCanvasLevelGenerator.kt`
+- `generateLevel(levelNumber, difficulty)`: Deterministic procedural puzzle builder varying glass tilt/position, catch box horizontal placement/width, 1–3 angled primary-colored obstacles, `62` water particles arranged inside the trapezoid cup, and an algorithmic `inkLimit` calibrated from geometric glass-to-box path distance, obstacle complexity, and difficulty multiplier (upper bound `12000f`).
+
+#### `WaterCanvasPhysics.kt`
+- `WaterCanvasPhysics.stepSimulation(state, frameDtSec)`: 5-substep/frame 2D rigid-body + fluid particle engine (`GRAVITY = 1040f`):
+  - Integrates the tipping/falling trapezoid cup (`GlassBody`) with linear/angular impulse collisions against user strokes, primary obstacles, catch box rims, and arena bounds (freezes once fallen below world so settled wins resolve immediately).
+  - Integrates 62 SPH-style water particles with fluid repulsion, viscosity blending, and capsule collisions against moving cup walls, user strokes, obstacles, and catch box interior.
+  - Resolves **`WON`** when `>= difficulty.winThreshold` (`65%` Easy / `75%` Normal / `85%` Hard) of particles settle inside `TargetCatchBox` and **`LOST`** when spilled losses make threshold unreachable or calm settlement finishes below threshold.
+- `computeScoreEarned(...)`: Awards bonus points inversely proportional to ink consumed (`inkUsed / inkLimit`), scaled by `difficulty.scoreMultiplier` and capture accuracy.
+
+#### `WaterCanvasRepository.kt`
+- Persists `water_canvas_prefs` DataStore (canvas background, page decoration, page decoration type, 4-slot + custom brush color, difficulty, first-trigger `introSeen`) and manages stroke drawing against `remainingInk`, undo/redo (`inkUsed` refunding), `resetDrawingOrSimulation()` (clears strokes, refills ink to full, and halts active `SIMULATING` phase back to `DRAWING`), `forgetAndResetProgress()` (clears `introSeen` and resets level/score to 1 / 0), simulation ticking, retry (`retryKeepLines`, `retryClearLines`), and `nextLevel()`.
+
+#### `WaterCanvasHost.kt` & `WaterCanvasSettingsModal.kt`
+- **`WaterCanvasHost`**: Non-scrollable fixed arena rendered with world-aligned `decorationType` strokes, trapezoid `\_/` cup, 80%-opaque layered water particles (`copy(alpha = 0.80f)`), Hybrid Top Bar (Left: `WaterDrop` icon badge + `"WaterCanvas"` title; Middle: `Level N` & `Score: X`; Right: circular `Settings` gear button + circular `Close` upward-arrow `Icons.Rounded.ArrowUpward` button), floating Bottom Controls (animated `Ink Supply` progress bar above pill containing **`Proceed`** with `PlayArrow` forward-slide click animation, circular **`Reset`** [`RestartAlt`], circular `Undo`/`Redo`), scrollable M3 tutorial popup (`WaterCanvasIntroDialog`, percentage-free rules), result dialogs (**Win**: single `Next Level` button with `ArrowForward` forward-slide animation; **Loss**: single `Retry` button with `RestartAlt` spin animation, omitting exact required %), and backdrop blur stack.
+- **`WaterCanvasSettingsModal`**: 3-group M3 modal (`Canvas` bg presets + custom picker + page decorations + animated M3E 3-button decoration type selector; `Brush` color-only swatches + custom picker without thickness slider; `Game` `Easy` / `Normal` / `Hard` icon selectors).
+
+---
+
+### 5.6 Main Screen, Shared UI Components & Theme (`com.example.ui.*`)
 
 #### `ScreenCanvasScreen.kt`
-- Main host screen switching/overlaying `FreeCanvasHost` over the Home/Overlay Settings scrollable studio:
-  - Header with animated app icon + live active/inactive badge.
-  - Hero action card: **Show Overlay / Hide Overlay** primary CTA + secondary **Free Canvas** button (capturing bounds in root for morph animation) + Overlay permission prompt banner when `SYSTEM_ALERT_WINDOW` is missing.
-  - Quick controls guide (`OverlayQuickControlsGuideCard` / `GuideRow`).
-  - Collapsible Global Settings (`App`, `Overlay`, `Brush`, `Highlighter`, `Eraser`, `Tools`) + `Reset Settings` confirmation modal + bottom `GestureConfiguratorModal` and `AnimatedColorPickerModal` (using shared `SettingsSections`).
+- Main host screen switching/overlaying `FreeCanvasHost` and `WaterCanvasHost` over the Home/Overlay Settings scrollable studio:
+  - Header (`StudioHeaderCard`) and sticky `ScrolledTopAppBar` dynamically morphing app emblem → `WaterDrop` icon and `Screen Canvas` → `WaterCanvas` title upon Easter Egg launch.
+  - Hero action card: **Show Overlay / Hide Overlay** primary CTA + secondary **Free Canvas** button + Overlay permission prompt banner.
+  - Quick controls guide (`OverlayGestureGuideCard` / `GuideRow`).
+  - Collapsible Global Settings (`App` [including hidden-until-discovered **`Toggle Easter Egg`** switch ON by default after unlock], `Overlay`, `Brush`, `Highlighter`, `Eraser`, `Tools`) + `Reset Settings` modal + `ForgetEasterEggConfirmModal` (`ConfirmActionModal`) + `GestureConfiguratorModal` and `AnimatedColorPickerModal`.
+  - **`VersionLabelPillButton` (`app_version_text`)**: Centered button-styled pill highlighting on press/click and fading back out in **100ms** right after click. Starts disabled with `Toggle Easter Egg` hidden and bottom overscroll inactive (one-time `pre1_easter_egg_reset_migrated` migration clears legacy beta unlock state on upgrade); tapping 7 consecutive times within 3.5s shows countdown toasts on taps 4–6 (`"You are 3/2/1 step(s) away..."`) and `"Easter egg unlocked."` on tap 7 to reveal the switch and enable overscrolling. While unlocked (`easterEggDiscovered == true`, whether the toggle is ON or OFF), holding (`onLongClick`) opens `ForgetEasterEggConfirmModal` to reset back to the locked initial state (hiding the toggle, disabling overscrolling, resetting tap count, and resetting WaterCanvas level/score/intro progress); holding before unlocking is a silent no-op.
+  - **`EasterEggOverscrollBay` & Bottom Overscroll Pull**: Uses a single persistent `NestedScrollConnection` & pointer watcher (preventing stale captures across Toggle OFF→ON cycles) plus a continuous `pullOffsetRawPx` state so there is zero delay or 1-frame snap jank on release. Tints the bay using desaturated `MaterialTheme.colorScheme.primary` (`desaturateColor(..., 0.80f)`), animates a minimal smooth tilt + rounded quadratic-bezier egg crack (`clipPath` curved upper/lower shells + rounded pill beak chick), and slides the main menu smoothly upward into `WaterCanvasHost`.
 
 #### `DrawingCanvasView.kt`
-- Shared rendering routines for both Overlay and Free Canvas:
+- Shared rendering routines for Overlay, Free Canvas, and cropped text/WaterCanvas previews:
   - `DrawingCanvasView`: Renders `DrawingStroke` list + `activeStroke` + circular eraser cursor.
-  - `FreeCanvasStrokesCanvas`: Transforms `DrawingCanvas` by `panOffset` and `zoom`, draws page decoration lines/grids (`CLOSE_LINES` 48u, `NORMAL_LINES` 84u, `FAR_LINES` 132u, `SMALL_GRID` 52u, `BIG_GRID` 116u) in viewport bounds, caches `Path` objects via stroke ID/point count, and renders committed text boxes + strokes chronologically via `drawInterleavedFreeCanvasContent`.
-  - `drawInterleavedFreeCanvasContent`: Sorts visible committed text items and strokes by `zOrder`, partitioning strokes into bands before/between/after text items; bands that contain or precede area erasers run inside `saveLayer` so later area erasers erase earlier strokes without erasing placed text boxes.
-  - `drawStrokeList`: Renders Brush strokes cleanly, groups contiguous `HIGHLIGHTER` strokes (`highlightGroupId`) via `saveLayer` / `BlendMode` / chisel caps so self-overlaps maintain uniform semi-transparency without dark seams, and carves `ERASER` area-eraser masks cleanly.
-  - `FreeCanvasScrollbars`: Transient vertical/horizontal viewport indicator thumbs aligned below top bar.
+  - `freeCanvasPageDecorationColor`, `freeCanvasPageDecorationSpacing`, `drawWorldRegionPageDecoration`: Shared page-decoration helper (`CLOSE_LINES` 48u, `NORMAL_LINES` 84u, `FAR_LINES` 132u, `SMALL_GRID` 52u, `BIG_GRID` 116u) aligned directly in world coordinates.
+  - `FreeCanvasStrokesCanvas`, `drawInterleavedFreeCanvasContent`, `drawStrokeList`, and `FreeCanvasScrollbars`.
 
 #### `SettingsSections.kt`, `PaletteCustomizer.kt`, `GestureConfiguratorModal.kt`, `InteractiveControls.kt`, `PopupInteractions.kt`, `AutoSizeButtonText.kt`, `BackdropBlur.kt`
 - `SettingsSections.kt`: Unified `SettingsToggleCard`, `CollapsibleSettingsGroup`, `ThicknessSliderSection`, `OpacitySliderSection`, `EraserThicknessSection`, `StrokeEraserSection`, `ShapeAutoCorrectionSection`, `GesturesSection`, `OverlayDirectionSection`, `OverlaySizeSection`, `OverlayTransparencySection`, `PaletteColorRowSection`.
-- `PaletteCustomizer.kt`: `AnimatedColorPickerModal` with HSV Hue/Saturation-Value canvas + Hex input + preview swatch + Reset; supports `PaletteEditTarget.Brush`, `Highlight`, `CanvasBackground`, `TextPalette`, and `PlacedTextCustom`.
+- `PaletteCustomizer.kt`: `AnimatedColorPickerModal` with HSV Hue/Saturation-Value canvas + Hex input + preview swatch + Reset; supports `PaletteEditTarget.Brush`, `Highlight`, `CanvasBackground`, `TextPalette`, `PlacedTextCustom`, and `WaterBrushCustom`.
 - `GestureConfiguratorModal.kt`: Tabbed (`2 Fingers`, `3 Fingers`, `4 Fingers`) gesture-to-action binding picker modal.
 - `InteractiveControls.kt`: `AppHaptics`, `SliderHapticState`, `TactileMotionState`, `rememberTactileMotion`, `tactileScale`, `AnimatedSaveLoadIcon`.
 - `PopupInteractions.kt`: `SwipeDownDismissState`, `SwipeToDismissWrapper` preserving vertical drag offset across modal exit animations.
@@ -406,49 +443,54 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - `brush_thickness_px` (`Float`), `highlight_thickness_px` (`Float`), `highlight_opacity_percent` (`Int`), `eraser_thickness_px` (`Float`)
 - `selected_color_argb` (`Int`), `selected_highlight_color_argb` (`Int`)
 - `overlay_direction` (`String`), `horizontal_ltr` (`Boolean`), `overlay_size` (`String`), `overlay_transparency` (`String`)
-- `stroke_eraser_enabled` (`Boolean`), `shape_auto_correction_enabled` (`Boolean`), `disable_blur` (`Boolean`)
+- `stroke_eraser_enabled` (`Boolean`), `shape_auto_correction_enabled` (`Boolean`), `disable_blur` (`Boolean`), `easter_egg_discovered` (`Boolean`), `easter_egg_enabled` (`Boolean`), `pre1_easter_egg_reset_migrated` (`Boolean`)
 - `gesture_bindings_v1` (`String`, `"TRIGGER=ACTION;..."`)
 - `palette_colors_argb` (`String`, comma-separated ARGB ints), `highlight_palette_colors_argb` (`String`)
 
+### WaterCanvas Store (`water_canvas_prefs`)
+- `water_bg_color_argb` (`Int`), `water_has_custom_bg` (`Boolean`), `water_page_decoration` (`String`), `water_page_decoration_type` (`String`)
+- `water_brush_palette_argb` (`String`), `water_selected_brush_slot` (`Int`), `water_custom_brush_argb` (`Int`)
+- `water_difficulty` (`String`), `water_intro_seen` (`Boolean`)
+
 ### Free Canvas Store (`free_canvas_prefs`)
-- `free_canvas_light_bg_color_argb` (`Int`), `free_canvas_dark_bg_color_argb` (`Int`), `free_canvas_bg_override_color_argb` (`Int`), `free_canvas_page_decoration` (`String`)
+- `free_canvas_light_bg_color_argb` (`Int`), `free_canvas_dark_bg_color_argb` (`Int`), `free_canvas_bg_override_color_argb` (`Int`), `free_canvas_page_decoration` (`String`), `free_canvas_page_decoration_type` (`String`)
 - `free_canvas_brush_thickness_px` (`Float`), `free_canvas_highlight_thickness_px` (`Float`), `free_canvas_highlight_opacity_percent` (`Int`), `free_canvas_eraser_thickness_px` (`Float`)
-- `free_canvas_relative_brush_scaling` (`Boolean`, default `true`), `free_canvas_relative_highlight_scaling` (`Boolean`, default `true`), `free_canvas_relative_eraser_scaling` (`Boolean`, default `true`)
+- `free_canvas_relative_size_scaling` (`Boolean`, default `true`; migrated from legacy per-tool keys `free_canvas_relative_brush_scaling` / `highlight` / `eraser`)
 - `free_canvas_selected_color_argb` (`Int`), `free_canvas_selected_highlight_color_argb` (`Int`)
 - `free_canvas_overlay_direction` (`String`), `free_canvas_horizontal_ltr` (`Boolean`), `free_canvas_overlay_size` (`String`), `free_canvas_overlay_transparency` (`String`)
 - `free_canvas_stroke_eraser_enabled` (`Boolean`), `free_canvas_shape_auto_correction_enabled` (`Boolean`)
-- `free_canvas_gesture_bindings_v1` (`String`)
+- `free_canvas_gesture_bindings_v1` (`String`), `free_canvas_beta11_gesture_defaults_migrated` (`Boolean`)
 - `free_canvas_palette_colors_argb` (`String`), `free_canvas_highlight_palette_colors_argb` (`String`), `free_canvas_text_palette_colors_argb` (`String`)
 - `free_canvas_save_slots_v1` (`String` JSON array), `free_canvas_last_theme_is_dark` (`Boolean`)
 - `free_canvas_export_tree_uri` (`String`), `free_canvas_export_location_display` (`String`), `free_canvas_preserve_canvas_background` (`Boolean`)
-- `free_canvas_text_font_size_world` (`Float`), `free_canvas_text_color_index` (`Int`), `free_canvas_text_font_option` (`String`)
+- `free_canvas_text_font_size_world` (`Float`), `free_canvas_text_color_index` (`Int`), `free_canvas_text_font_option` (`String`), `free_canvas_text_custom_font_id` (`String`), `free_canvas_imported_fonts_json` (`String`)
 
 ---
 
 ## 7. Automated Test Suite (`app/src/test/java/com/example/`)
 
 - **`ExampleUnitTest.kt`**: Baseline JVM sanity check.
-- **`ExampleRobolectricTest.kt`**: Tests `MainActivity` launch, Material 3 UI, `AppHaptics` & `SliderHapticState`, overlay controls, settings sliders/switches, gestures, and `Reset Settings` modal across Overlay & Free Canvas.
-- **`FreeCanvasRobolectricTest.kt`**: Comprehensive Robolectric CUJ tests covering:
-  - Morph enter/exit & predictive back tinting + shortcut launches (`ACTION_OPEN_FREE_CANVAS_SHORTCUT`).
-  - Settings isolation (omitting `App` group and 2F gestures), Canvas presets + 6 Page Decoration tiles, relative zoom scaling (ON by default), HSL theme ink adaptation.
-  - 1F stroke drawing, silent 2F pan/zoom (`0.25x..20x`), 3F/4F gestures, highlighter chisel/seam integrity, 45° open shape snapping.
-  - Save slots (`n+1`), overwrite prompt vs direct load on completely empty canvas, disabled rename on empty slot, floating `Import Canvas`, 2-button PNG/DCF export format chooser, collision-numbered filenames, Share chooser popup, external `.dcf` intent handling (`SEND` / `VIEW`), and future `pages`/`pdfLayout`/`extensions` round-tripping.
-  - Rich text box placement (`"Type Anything"` placeholder), auto-contrast colors, 5-slot customizable Settings Text palette, 7-font dropdown menu (`FreeCanvasFontDropdown`), 4-axis 90° rotation snapping, 1F swipe drag + unclipped bottom trash-drop circle hover scaling & animated deletion, holding placed text to open isolated `FreeCanvasPlacedTextModal` (size, font dropdown, 5+1 colors, custom picker, delete), chronological `zOrder` interleaving of strokes and placed text across live draw, export, and DCF serialization, and session preservation across close/reopen without replaying stale `"Deleted Slot X"` HUD toasts.
+- **`ExampleRobolectricTest.kt`**: Tests `MainActivity` launch, Material 3 UI, `AppHaptics` & `SliderHapticState`, overlay controls, settings sliders/switches, gestures, `Reset Settings` modal across Overlay & Free Canvas, 7-tap Easter Egg unlock flow with countdown toasts, long-press reset while unlocked (ON or OFF) returning to Stage 1 + pre1 legacy-state migration, and expanded `ShapeCorrector` geometry (`DIAMOND`, `PENTAGON`, `HEXAGON`, `STAR`, `ROUNDED_RECTANGLE`, `ARROW`, `CHECKMARK`, single-stroke fill, and multi-stroke context fill + undo + stroke erase).
+- **`FreeCanvasRobolectricTest.kt`**: Comprehensive Robolectric CUJ tests covering morph enter/exit, Settings isolation, Canvas presets + 6 Page Decoration tiles + animated M3E 3-button Decoration Type selector (`Solid`/`Dashed`/`Dotted`), relative zoom scaling, 1F/2F/3F/4F input, save slots + `.dcf` round-tripping (including `decorationType` and `filled` strokes), rich text boxes + font importer + formatting toggles + cropped preview modal, and PNG export.
+- **`WaterCanvasRobolectricTest.kt`**: Procedural level scaling across `Easy` (`65%` win, `4×` baseline ink) / `Normal` (`75%` win, `2×` baseline ink) / `Hard` (`85%` win), trapezoid cup + 62-particle simulation & ink-efficiency scoring, first-trigger tutorial popup (percentage-free copy), hybrid top bar, `Reset` button (in `DRAWING` & `SIMULATING`), win `Next Level` / loss `Retry` single-button popups, and independent 3-group settings + Decoration Type selector.
 
 ---
 
-## 8. Version History Summary (Beta 5 → Beta 10)
+## 8. Version History Summary (Beta 5 → 2.0.0-pre1)
 
 - **2.0.0-beta6**: Unified bordered switch card visuals (`SettingsToggleCard`) across all toggles; added 2-option Export dialog (`Export as image` `.png` vs `Export as file` `.dcf`) with Share popup (`Intent.ACTION_SEND`) and `name (1).ext` duplicate numbering; added floating `Import Canvas` batch `.dcf` picker + external Android Share/Open `.dcf` intent support; blocked rename on empty save slots; structured `.dcf` schema v1 with future multi-page & PDF layout preservation.
 - **2.0.0-beta7**: Implemented functional Free Canvas Text tool (`T` button → bordered editable box with `"Type Anything"`, auto-contrast default color, long-press quick settings popup, Settings `Text` group with size slider, 5-color strip, and 7 bundled fonts, tap to select, double-tap to edit, 2F pinch resize / move / rotate with 4-axis 90° snapping); preserved Free Canvas drawing across close/back without discarding active canvas; added 8-axis 45° straight line snapping.
 - **2.0.0-beta8**: Consolidated Beta 6–8 features and packaging fixes under AGP 9.1.1.
 - **2.0.0-beta9** (`versionCode = 37`): Fixed stale HUD toast (`"Deleted Slot 1"`) replaying when reopening Free Canvas after deleting a slot (`clearHudMessage()` on close); added 1-finger swipe-to-move on text boxes alongside a hovering bottom circular Trash Drop target that scales on hover and triggers a 200ms shrink-to-trash delete animation on release.
-- **2.0.0-beta10** (`versionCode = 38`):
-  - Added hold-on-placed-text gesture (`FreeCanvasTouchView`) opening `FreeCanvasPlacedTextModal` (`FreeCanvasTextOptionsModal.kt`), a slide-up modal for editing only that text item's size, font family, color (5 palette slots + 1 Custom color picker), or deleting it.
-  - Replaced inline font chip buttons with a collapsible M3 font family `DropdownMenu` (`FreeCanvasFontDropdown`, items styled in their respective fonts) in both Settings and the held-text popup.
-  - Converted Free Canvas Settings Text colors (`TextPaletteSection`) to 5 customizable palette circles opening `AnimatedColorPickerModal`, matching Brush and Highlighter palette customization.
-  - Fixed boundary clipping on the floating text Trash Drop circle during `1.18x` hover scale-up via inner `16.dp` padding breathing room.
-  - Enabled Relative Size Scaling (`relativeBrushScaling`, `relativeHighlightScaling`, `relativeEraserScaling`) by default (`true`) in Free Canvas.
-  - Added chronological `zOrder` interleaving (`drawInterleavedFreeCanvasContent`) across live canvas, slot previews, PNG export, and DCF/DataStore persistence so strokes drawn after a text box render over it while earlier strokes remain beneath it.
-  - Updated Save-Load slot clicks so tapping a saved slot on a completely empty Free Canvas loads directly instead of showing the Overwrite confirmation dialog.
+- **2.0.0-beta10** (`versionCode = 38`): Added hold-on-placed-text `FreeCanvasPlacedTextModal`, M3 font family `DropdownMenu`, 5 customizable Settings Text palette circles matching Brush/Highlighter, unclipped Trash Drop scaling padding, default ON Relative Size Scaling, chronological `zOrder` interleaving of strokes and placed text, and direct Save Slot loading on an empty canvas.
+- **2.0.0-beta11** (`versionCode = 39`): Fixed placed text size slider (`250px` base max latching upward when pinched larger), narrowed/centered `FreeCanvasPlacedTextModal` (`widthIn(max = 360.dp)`), set Free Canvas 3F/4F default gestures with migration + Overlay `4F_TAP = Open Gesture Settings`, cleared transient sparkles on close, and consolidated `Relative Size Scaling` into Settings → `Tools`.
+- **2.0.0-beta12** (`versionCode = 40`): Added animated `Import Font` (`.ttf`/`.otf`/`.ttc`/`.woff`) under Settings → `Text`, added `B`/`I`/`U`/`S` formatting toggles to `FreeCanvasPlacedTextModal` with unavailable-style grayed state & toast feedback, and upgraded all 6 bundled custom fonts (replacing `Pacifico` with `Lobster Two`) to complete multi-weight/italic families.
+- **2.0.0-beta13** (`versionCode = 41`): Made 1-finger drag over unselected placed text draw/erase with the active tool while holding any text opens `FreeCanvasPlacedTextModal` with its cropped background/decoration-aligned `PlacedTextPreviewCard`, plus introduced the version-tap Easter Egg toggle and bottom overscroll WaterCanvas puzzle game.
+- **2.0.0-beta14** (`versionCode = 42`): Switched version Easter Egg unlock to silent single-tap with 100ms fading pill feedback and long-press reset, rebuilt WaterCanvas Top Bar as a hybrid header, added bottom `Reset` button between `Proceed` and `Undo`/`Redo`, re-tuned difficulty ink limits (`Easy 4×`, `Normal 2×`), and smoothed overscroll/hatch visuals with desaturated primary bay tinting.
+- **2.0.0-beta15** (`versionCode = 43`):
+  - **Easter Egg Version Label Fixes**: Fixed the bug where resetting/forgetting the Easter Egg prevented re-unlocking it via version label clicks (`VersionLabelPillButton` now keys pointer gesture state on discovery/forget state), and restricted long-press Easter Egg reset prompt (`ForgetEasterEggConfirmModal`) to show **only** when the Easter Egg is discovered and toggled **OFF**.
+  - **WaterCanvas Gameplay, Cup Geometry & Visual Upgrades**: Increased particle count by ~1.3× (`48` → `62`), reshaped the cup from `|_|` to a flared trapezoid `\_/` (`topWidth = 152f`, `bottomWidth = 106f`, expanded `TargetCatchBox` capacity), made water particles `80%` opaque, implemented difficulty-specific win thresholds (`Easy = 65%`, `Normal = 75%`, `Hard = 85%`) while removing hardcoded win percentage copy from strings, added a `PlayArrow` icon + forward-slide click animation to `Proceed`, and replaced Win/Loss popups with single-action buttons (Win: `Next Level` with forward-sliding `ArrowForward`; Loss: `Retry` with spinning `RestartAlt`).
+  - **Shared Canvas Decoration Type Selector (Free Canvas & WaterCanvas)**: Added an M3E connected 3-button selector (`Solid`, `Dashed`, `Dotted`, each with a custom vector icon and `AnimatedVisibility` slide transition when toggling `Blank` vs patterned decorations) persisted independently per workspace plus `.dcf` / save slots / PNG exports.
+  - **Shape Auto-Correction Expansion & Fill Recognition**: Added `ARROW`, `CHECKMARK`, `DIAMOND`, `PENTAGON`, `HEXAGON`, `STAR`, and `ROUNDED_RECTANGLE` shapes alongside single-stroke closed-loop + interior scribble filling and multi-stroke contextual filling (`refineWithContext` — replacing same-material hollow strokes or layering cross-material Highlighter/Brush fills directly behind preserved outlines with full undo & stroke-eraser interior hit-testing support).
+- **2.0.0-pre1** (`versionCode = 44`):
+  - **Easter Egg Default-Disabled & 7-Tap / Reset Flow**: Ensured the Easter Egg starts disabled and `Toggle Easter Egg` starts hidden (including a one-time `pre1_easter_egg_reset_migrated` DataStore migration clearing prior beta unlock states on upgrade), restored the 7-tap version unlock procedure (countdown toasts on taps 4–6 and `"Easter egg unlocked."` on tap 7) with silent hold absorption before unlock, and enabled holding the version pill to open `ForgetEasterEggConfirmModal` whenever the Easter Egg is in the unlocked stage (whether toggled ON or OFF) so confirming reset cleanly returns the app and WaterCanvas progress to the locked initial stage.
