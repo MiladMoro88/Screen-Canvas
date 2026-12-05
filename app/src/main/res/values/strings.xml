@@ -106,6 +106,8 @@
     <string name="free_canvas_save_modal_subtitle">Tap a slot to save, tap Load to open, or hold for more options</string>
     <string name="free_canvas_slot_default_name">Slot %1$d</string>
     <string name="free_canvas_slot_empty_hint">Empty slot</string>
+    <string name="free_canvas_save_type_canvas">Canvas</string>
+    <string name="free_canvas_save_type_pdf">PDF</string>
     <string name="free_canvas_load_label">Load</string>
     <string name="cd_load_slot">Load %1$s</string>
     <string name="free_canvas_saved_toast">Saved to %1$s</string>

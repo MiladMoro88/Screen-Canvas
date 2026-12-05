@@ -62,19 +62,20 @@ internal fun scrolledTopBarBackgroundAlpha(disableBlur: Boolean): Float =
 
 internal val StickyBarDecelerateEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
 internal val StickyBarAccelerateEasing = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
+internal val WaterCanvasSlideEasing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
 
-// 0.7x speed (~1.43x durations) for smoother, more graceful Water Canvas enter & exit morphs
-internal const val WATER_LAUNCH_SLIDE_MS = 545
+// Smooth, graceful Water Canvas enter & exit morph curves and durations
+internal const val WATER_LAUNCH_SLIDE_MS = 520
 internal const val WATER_LAUNCH_MORPH_MS = 460
 internal const val WATER_LAUNCH_BAR_FADE_MS = 315
-internal const val WATER_CLOSE_SLIDE_MS = 545
-internal const val WATER_CLOSE_MORPH_MS = 430
-internal const val WATER_CLOSE_BAR_FADE_DELAY_MS = 200L
+internal const val WATER_CLOSE_SLIDE_MS = 520
+internal const val WATER_CLOSE_MORPH_MS = 440
+internal const val WATER_CLOSE_BAR_FADE_DELAY_MS = 180L
 internal const val WATER_CLOSE_BAR_FADE_MS = 315
 internal const val WATER_BACKDROP_MAX_BLUR_PX = 14f
 internal const val WATER_BACKDROP_OVERLAY_ALPHA = 0.40f
 
-internal const val WATER_PREDICTIVE_BACK_SLIDE_FACTOR = 0.55f
+internal const val WATER_PREDICTIVE_BACK_SLIDE_FACTOR = 1.0f
 internal const val WATER_PREDICTIVE_BACK_TOPBAR_MORPH_AT = 0.40f
 
 internal fun waterTopBarMorphBlend(predictiveBackProgress: Float): Float =
@@ -306,7 +307,7 @@ internal fun EasterEggOverscrollBay(
         .height(maxBayHeightDp)
         .graphicsLayer {
           val slide = motion.slideUpAnim.value.coerceIn(0f, 1f)
-          alpha = (1f - slide * 2.8f).coerceIn(0f, 1f)
+          alpha = (1f - slide * 1.55f).coerceIn(0f, 1f)
         }
         .testTag("easter_egg_overscroll_bay"),
   ) {
@@ -314,7 +315,7 @@ internal fun EasterEggOverscrollBay(
       val bayH = motion.visualBayHeightPx()
       if (bayH <= 0.5f) return@Canvas
       val slide = motion.slideUpAnim.value.coerceIn(0f, 1f)
-      val eggOpacity = (1f - slide * 1.6f).coerceIn(0f, 1f)
+      val eggOpacity = (1f - slide * 1.25f).coerceIn(0f, 1f)
       if (eggOpacity <= 0.01f) return@Canvas
 
       val progress =

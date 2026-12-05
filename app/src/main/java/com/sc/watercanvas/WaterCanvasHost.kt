@@ -10,16 +10,25 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -75,6 +84,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -110,6 +120,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sc.R
@@ -132,12 +143,17 @@ import com.sc.ui.components.rememberTactileMotion
 import com.sc.ui.components.swipeDownDismissHandle
 import com.sc.ui.components.tactileScale
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val WaterDecelerateEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
-private val WaterAccelerateEasing = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
+private val WaterDecelerateEasing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
+private val WaterAccelerateEasing = CubicBezierEasing(0.32f, 0f, 0.78f, 0.2f)
 
 internal data class WaterWorldTransform(
   val scale: Float,
@@ -181,6 +197,7 @@ internal fun WaterCanvasHost(
   animateHostVisibility: Boolean = true,
   externalTopBarActive: Boolean = false,
   introAllowed: Boolean = true,
+  musicActive: Boolean = visible,
   repository: WaterCanvasRepository,
   onRequestClose: () -> Unit,
   onPredictiveBackProgress: (Float) -> Unit = {},
@@ -190,6 +207,14 @@ internal fun WaterCanvasHost(
   val systemDark = isSystemInDarkTheme()
   LaunchedEffect(systemDark, repository) {
     repository.updateSystemDarkTheme(systemDark)
+  }
+  LaunchedEffect(musicActive) {
+    WaterCanvasAudio.setAmbientMusicActive(musicActive)
+  }
+  DisposableEffect(Unit) {
+    onDispose {
+      WaterCanvasAudio.setAmbientMusicActive(false)
+    }
   }
 
   if (animateHostVisibility) {
@@ -258,12 +283,46 @@ private fun WaterCanvasHostBody(
   settingsVisibleState.targetState = showSettingsModal
   colorPickerVisibleState.targetState = editingPaletteTarget != null
 
+  var resultDismissingForAction by remember { mutableStateOf(false) }
+  var latchedResultWon by remember { mutableStateOf(true) }
+  var latchedResultCaughtPercent by remember { mutableIntStateOf(0) }
+  var latchedResultScoreEarned by remember { mutableIntStateOf(0) }
+
+  val isResultPhase = uiState.phase == WaterGamePhase.WON || uiState.phase == WaterGamePhase.LOST
+  LaunchedEffect(uiState.phase, uiState.levelNumber) {
+    if (uiState.phase == WaterGamePhase.WON || uiState.phase == WaterGamePhase.LOST) {
+      resultDismissingForAction = false
+      latchedResultWon = uiState.phase == WaterGamePhase.WON
+      latchedResultCaughtPercent = (uiState.capturedFraction * 100f).roundToInt().coerceIn(0, 100)
+      latchedResultScoreEarned = uiState.lastLevelScoreEarned
+    } else {
+      resultDismissingForAction = false
+    }
+  }
+
+  val resultVisibleState = remember { MutableTransitionState(false) }
+  resultVisibleState.targetState = isResultPhase && !resultDismissingForAction && introAllowed
+
+  LaunchedEffect(!uiState.introSeen && introAllowed) {
+    if (!uiState.introSeen && introAllowed) {
+      WaterCanvasAudio.playCue(WaterAudioCue.PLAY_POPUP)
+    }
+  }
+  LaunchedEffect(uiState.phase, introAllowed) {
+    if (!introAllowed) return@LaunchedEffect
+    when (uiState.phase) {
+      WaterGamePhase.WON -> WaterCanvasAudio.playCue(WaterAudioCue.WIN_POPUP)
+      WaterGamePhase.LOST -> WaterCanvasAudio.playCue(WaterAudioCue.LOSS_POPUP)
+      else -> Unit
+    }
+  }
+
   val settingsModalActive =
     settingsVisibleState.currentState || settingsVisibleState.targetState
   val colorPickerActive =
     colorPickerVisibleState.currentState || colorPickerVisibleState.targetState
   val resultDialogActive =
-    uiState.phase == WaterGamePhase.WON || uiState.phase == WaterGamePhase.LOST
+    resultVisibleState.currentState || resultVisibleState.targetState
 
   val blurEnabled = !disableBlur
   val canvasBackdrop = if (blurEnabled) rememberBackdropCaptureState() else null
@@ -410,6 +469,19 @@ private fun WaterCanvasHostBody(
             !showSettingsModal &&
             editingPaletteTarget == null
 
+        val wobbleTransition = rememberInfiniteTransition(label = "waterDropWobble")
+        val wobblePhaseRad by
+          wobbleTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec =
+              infiniteRepeatable(
+                animation = tween(durationMillis = 1900, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+              ),
+            label = "waterDropWobblePhase",
+          )
+
         Canvas(
           modifier =
             Modifier.fillMaxSize()
@@ -464,6 +536,7 @@ private fun WaterCanvasHostBody(
           drawWaterArenaWorld(
             uiState = uiState,
             transform = worldTransform,
+            wobblePhaseRad = wobblePhaseRad,
             primaryObstacleColor = primaryColor,
             boxWallColor = onSurfaceColor.copy(alpha = 0.85f),
             glassWallColor = glassStrokeColor,
@@ -530,11 +603,14 @@ private fun WaterCanvasHostBody(
 
       if (resultDialogActive) {
         WaterCanvasResultDialog(
-          uiState = uiState,
+          visibleState = resultVisibleState,
+          won = latchedResultWon,
+          caughtPercent = latchedResultCaughtPercent,
+          scoreEarned = latchedResultScoreEarned,
           disableBlur = disableBlur,
           backdrop = canvasBackdrop,
+          onBeginDismiss = { resultDismissingForAction = true },
           onNextLevel = { repository.nextLevel() },
-          onEditLines = { repository.retryKeepLines() },
           onClearAndRetry = { repository.retryClearLines() },
         )
       }
@@ -607,6 +683,7 @@ private fun colorPickerTargetIsOpen(target: PaletteEditTarget?): Boolean = targe
 private fun DrawScope.drawWaterArenaWorld(
   uiState: WaterCanvasUiState,
   transform: WaterWorldTransform,
+  wobblePhaseRad: Float,
   primaryObstacleColor: Color,
   boxWallColor: Color,
   glassWallColor: Color,
@@ -702,24 +779,36 @@ private fun DrawScope.drawWaterArenaWorld(
   }
 
   val pRadiusView = (WATER_PARTICLE_RADIUS * scale).coerceAtLeast(3f)
-  uiState.particles.forEach { p ->
+  uiState.particles.forEachIndexed { idx, p ->
     if (!p.isLost) {
       val center = transform.toView(Vec2(p.x, p.y))
-      drawCircle(
-        color = Color(0xFF38BDF8).copy(alpha = 0.28f * 0.80f),
-        radius = pRadiusView * 1.38f,
-        center = center,
-      )
-      drawCircle(
-        color = Color(0xFF0284C7).copy(alpha = 0.80f),
-        radius = pRadiusView,
-        center = center,
-      )
-      drawCircle(
-        color = Color(0xFFE0F2FE).copy(alpha = 0.85f * 0.80f),
-        radius = pRadiusView * 0.36f,
-        center = Offset(center.x - pRadiusView * 0.25f, center.y - pRadiusView * 0.25f),
-      )
+      val speed = hypot(p.vx, p.vy)
+      val stretch = 1f + (speed / 760f).coerceIn(0f, 0.44f)
+      val phase = wobblePhaseRad + idx * 1.17f
+      val wobbleX = 1f + 0.16f * sin(phase)
+      val wobbleY = 1f - 0.14f * cos(phase * 1.3f)
+      val rx = (pRadiusView * stretch * wobbleX).coerceAtLeast(2.2f)
+      val ry = (pRadiusView / stretch * wobbleY).coerceAtLeast(2.2f)
+      val angleDeg =
+        if (speed > 32f) {
+          (atan2(p.vy, p.vx) * (180.0 / PI)).toFloat()
+        } else {
+          sin(phase * 0.75f) * 28f
+        }
+      withTransform({
+        rotate(degrees = angleDeg, pivot = center)
+      }) {
+        drawOval(
+          color = Color(0xFF38BDF8).copy(alpha = 0.15f),
+          topLeft = Offset(center.x - rx * 1.28f, center.y - ry * 1.28f),
+          size = Size(rx * 2.56f, ry * 2.56f),
+        )
+        drawOval(
+          color = Color(0xFF0284C7).copy(alpha = 0.56f),
+          topLeft = Offset(center.x - rx, center.y - ry),
+          size = Size(rx * 2f, ry * 2f),
+        )
+      }
     }
   }
 
@@ -1367,14 +1456,16 @@ private fun WaterIntroRuleRow(
 
 @Composable
 private fun WaterCanvasResultDialog(
-  uiState: WaterCanvasUiState,
+  visibleState: MutableTransitionState<Boolean>,
+  won: Boolean,
+  caughtPercent: Int,
+  scoreEarned: Int,
   disableBlur: Boolean,
   backdrop: BackdropCaptureState?,
+  onBeginDismiss: () -> Unit,
   onNextLevel: () -> Unit,
-  onEditLines: () -> Unit,
   onClearAndRetry: () -> Unit,
 ) {
-  val won = uiState.phase == WaterGamePhase.WON
   val blurEnabled = !disableBlur && backdrop != null
   val shape = RoundedCornerShape(28.dp)
   val tint =
@@ -1382,155 +1473,187 @@ private fun WaterCanvasResultDialog(
       alpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 1f
     )
   val border = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-  val caughtPercent = (uiState.capturedFraction * 100f).roundToInt().coerceIn(0, 100)
 
-  Box(
-    modifier =
-      Modifier.fillMaxSize()
-        .background(Color.Black.copy(alpha = 0.34f))
-        .padding(20.dp),
-    contentAlignment = Alignment.Center,
-  ) {
-    Surface(
-      shape = shape,
-      color = Color.Transparent,
-      border = BorderStroke(1.dp, border),
-      tonalElevation = if (blurEnabled) 0.dp else 8.dp,
-      shadowElevation = if (blurEnabled) 0.dp else 12.dp,
-      modifier =
-        Modifier.widthIn(max = 360.dp)
-          .fillMaxWidth()
-          .testTag(if (won) "water_canvas_won_dialog" else "water_canvas_lost_dialog"),
+  Box(modifier = Modifier.fillMaxSize()) {
+    AnimatedVisibility(
+      visibleState = visibleState,
+      enter = fadeIn(tween(durationMillis = 180, easing = FastOutSlowInEasing)),
+      exit = fadeOut(tween(durationMillis = 185, easing = FastOutSlowInEasing)),
+      modifier = Modifier.fillMaxSize(),
     ) {
-      Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier =
-          Modifier.fillMaxWidth()
-            .liveBackdropBlur(backdrop = backdrop, enabled = blurEnabled, shape = shape)
-            .background(tint)
-            .padding(horizontal = 20.dp, vertical = 20.dp),
+      Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.34f)))
+    }
+
+    AnimatedVisibility(
+      visibleState = visibleState,
+      enter =
+        slideInVertically(
+          initialOffsetY = { it },
+          animationSpec =
+            spring(
+              dampingRatio = Spring.DampingRatioNoBouncy,
+              stiffness = 380f,
+              visibilityThreshold = IntOffset.VisibilityThreshold,
+            ),
+        ),
+      exit =
+        slideOutVertically(
+          targetOffsetY = { it },
+          animationSpec = tween(durationMillis = 185, easing = WaterAccelerateEasing),
+        ),
+      modifier = Modifier.fillMaxSize(),
+    ) {
+      Box(
+        modifier = Modifier.fillMaxSize().padding(20.dp),
+        contentAlignment = Alignment.Center,
       ) {
         Surface(
-          shape = CircleShape,
-          color =
-            if (won) MaterialTheme.colorScheme.primaryContainer
-            else MaterialTheme.colorScheme.errorContainer,
-          contentColor =
-            if (won) MaterialTheme.colorScheme.onPrimaryContainer
-            else MaterialTheme.colorScheme.onErrorContainer,
-          modifier = Modifier.size(52.dp),
+          shape = shape,
+          color = Color.Transparent,
+          border = BorderStroke(1.dp, border),
+          tonalElevation = if (blurEnabled) 0.dp else 8.dp,
+          shadowElevation = if (blurEnabled) 0.dp else 12.dp,
+          modifier =
+            Modifier.widthIn(max = 360.dp)
+              .fillMaxWidth()
+              .testTag(if (won) "water_canvas_won_dialog" else "water_canvas_lost_dialog"),
         ) {
-          Box(contentAlignment = Alignment.Center) {
-            Icon(
-              imageVector = if (won) Icons.Rounded.CheckCircle else Icons.Rounded.WaterDrop,
-              contentDescription = null,
-              modifier = Modifier.size(28.dp),
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier =
+              Modifier.fillMaxWidth()
+                .liveBackdropBlur(backdrop = backdrop, enabled = blurEnabled, shape = shape)
+                .background(tint)
+                .padding(horizontal = 20.dp, vertical = 20.dp),
+          ) {
+            Surface(
+              shape = CircleShape,
+              color =
+                if (won) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.errorContainer,
+              contentColor =
+                if (won) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onErrorContainer,
+              modifier = Modifier.size(52.dp),
+            ) {
+              Box(contentAlignment = Alignment.Center) {
+                Icon(
+                  imageVector = if (won) Icons.Rounded.CheckCircle else Icons.Rounded.WaterDrop,
+                  contentDescription = null,
+                  modifier = Modifier.size(28.dp),
+                )
+              }
+            }
+
+            Text(
+              text =
+                if (won) stringResource(R.string.water_canvas_won_title)
+                else stringResource(R.string.water_canvas_lost_title),
+              style = MaterialTheme.typography.titleLarge,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onSurface,
+              textAlign = TextAlign.Center,
             )
-          }
-        }
 
-        Text(
-          text =
-            if (won) stringResource(R.string.water_canvas_won_title)
-            else stringResource(R.string.water_canvas_lost_title),
-          style = MaterialTheme.typography.titleLarge,
-          fontWeight = FontWeight.Bold,
-          color = MaterialTheme.colorScheme.onSurface,
-          textAlign = TextAlign.Center,
-        )
+            Text(
+              text =
+                if (won) {
+                  stringResource(
+                    R.string.water_canvas_won_subtitle,
+                    caughtPercent,
+                    scoreEarned,
+                  )
+                } else {
+                  stringResource(R.string.water_canvas_lost_subtitle, caughtPercent)
+                },
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              textAlign = TextAlign.Center,
+            )
 
-        Text(
-          text =
             if (won) {
-              stringResource(
-                R.string.water_canvas_won_subtitle,
-                caughtPercent,
-                uiState.lastLevelScoreEarned,
-              )
+              val nextInteraction = remember { MutableInteractionSource() }
+              val nextTactile = rememberTactileMotion(nextInteraction, pressedScale = 0.94f)
+              val nextScope = rememberCoroutineScope()
+              var nextIconPulse by remember { mutableIntStateOf(0) }
+              var nextPending by remember { mutableStateOf(false) }
+              Button(
+                onClick = {
+                  if (nextPending) return@Button
+                  nextPending = true
+                  nextIconPulse++
+                  nextTactile.triggerClickBounce()
+                  onBeginDismiss()
+                  nextScope.launch {
+                    delay(195L)
+                    onNextLevel()
+                  }
+                },
+                interactionSource = nextInteraction,
+                shape = CircleShape,
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .tactileScale(nextTactile)
+                    .testTag("water_canvas_next_level_button"),
+              ) {
+                AnimatedForwardSlideIcon(
+                  pulseKey = nextIconPulse,
+                  imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                  iconSize = 18.dp,
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                SingleLineAutoSizeText(
+                  text = stringResource(R.string.water_canvas_next_level),
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.Bold,
+                  textAlign = TextAlign.Center,
+                )
+              }
             } else {
-              stringResource(R.string.water_canvas_lost_subtitle, caughtPercent)
-            },
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          textAlign = TextAlign.Center,
-        )
-
-        if (won) {
-          val nextInteraction = remember { MutableInteractionSource() }
-          val nextTactile = rememberTactileMotion(nextInteraction, pressedScale = 0.94f)
-          val nextScope = rememberCoroutineScope()
-          var nextIconPulse by remember { mutableIntStateOf(0) }
-          var nextPending by remember { mutableStateOf(false) }
-          Button(
-            onClick = {
-              if (nextPending) return@Button
-              nextPending = true
-              nextIconPulse++
-              nextTactile.triggerClickBounce()
-              nextScope.launch {
-                delay(160L)
-                onNextLevel()
+              val retryInteraction = remember { MutableInteractionSource() }
+              val retryTactile = rememberTactileMotion(retryInteraction, pressedScale = 0.94f)
+              val retryScope = rememberCoroutineScope()
+              val retrySpinRot = remember { Animatable(0f) }
+              var retryPending by remember { mutableStateOf(false) }
+              Button(
+                onClick = {
+                  if (retryPending) return@Button
+                  retryPending = true
+                  retryTactile.triggerClickBounce()
+                  onBeginDismiss()
+                  retryScope.launch {
+                    launch {
+                      retrySpinRot.snapTo(0f)
+                      retrySpinRot.animateTo(-360f, tween(175, easing = FastOutSlowInEasing))
+                    }
+                    delay(195L)
+                    onClearAndRetry()
+                  }
+                },
+                interactionSource = retryInteraction,
+                shape = CircleShape,
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .tactileScale(retryTactile)
+                    .testTag("water_canvas_retry_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.RestartAlt,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = retrySpinRot.value },
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                SingleLineAutoSizeText(
+                  text = stringResource(R.string.water_canvas_retry),
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.Bold,
+                  textAlign = TextAlign.Center,
+                )
               }
-            },
-            interactionSource = nextInteraction,
-            shape = CircleShape,
-            modifier =
-              Modifier.fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .tactileScale(nextTactile)
-                .testTag("water_canvas_next_level_button"),
-          ) {
-            AnimatedForwardSlideIcon(
-              pulseKey = nextIconPulse,
-              imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-              iconSize = 18.dp,
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            SingleLineAutoSizeText(
-              text = stringResource(R.string.water_canvas_next_level),
-              style = MaterialTheme.typography.labelLarge,
-              fontWeight = FontWeight.Bold,
-              textAlign = TextAlign.Center,
-            )
-          }
-        } else {
-          val retryInteraction = remember { MutableInteractionSource() }
-          val retryTactile = rememberTactileMotion(retryInteraction, pressedScale = 0.94f)
-          val retryScope = rememberCoroutineScope()
-          val retrySpinRot = remember { Animatable(0f) }
-          var retryPending by remember { mutableStateOf(false) }
-          Button(
-            onClick = {
-              if (retryPending) return@Button
-              retryPending = true
-              retryTactile.triggerClickBounce()
-              retryScope.launch {
-                retrySpinRot.snapTo(0f)
-                retrySpinRot.animateTo(-360f, tween(190, easing = FastOutSlowInEasing))
-                onClearAndRetry()
-              }
-            },
-            interactionSource = retryInteraction,
-            shape = CircleShape,
-            modifier =
-              Modifier.fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .tactileScale(retryTactile)
-                .testTag("water_canvas_retry_button"),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.RestartAlt,
-              contentDescription = null,
-              modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = retrySpinRot.value },
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            SingleLineAutoSizeText(
-              text = stringResource(R.string.water_canvas_retry),
-              style = MaterialTheme.typography.labelLarge,
-              fontWeight = FontWeight.Bold,
-              textAlign = TextAlign.Center,
-            )
+            }
           }
         }
       }

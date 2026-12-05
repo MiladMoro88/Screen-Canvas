@@ -20,6 +20,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -47,6 +48,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
@@ -775,7 +777,7 @@ internal fun FreeCanvasSaveModal(
 
                           Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
                           ) {
                             Text(
                               text = slotTitle,
@@ -785,26 +787,74 @@ internal fun FreeCanvasSaveModal(
                               maxLines = 1,
                               overflow = TextOverflow.Ellipsis,
                             )
-                            Text(
-                              text =
-                                if (isEmptySlot) {
-                                  stringResource(R.string.free_canvas_slot_empty_hint)
+                            if (isEmptySlot) {
+                              Text(
+                                text = stringResource(R.string.free_canvas_slot_empty_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                              )
+                            } else {
+                              val isPdf = slot?.isPdfDocument == true
+                              val badgeContainerColor =
+                                if (isPdf) {
+                                  MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.58f)
                                 } else {
-                                  val strokeCount = slot.strokes.size
-                                  val textCount = slot.textItems.count { it.text.isNotEmpty() }
-                                  val strokeLabel =
-                                    "$strokeCount ${if (strokeCount == 1) "stroke" else "strokes"}"
-                                  if (textCount > 0) {
-                                    "$strokeLabel, $textCount ${if (textCount == 1) "text" else "texts"}"
+                                  MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.58f)
+                                }
+                              val badgeContentColor =
+                                if (isPdf) MaterialTheme.colorScheme.onTertiaryContainer
+                                else MaterialTheme.colorScheme.onPrimaryContainer
+                              val badgeBorderColor =
+                                if (isPdf) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.28f)
+                                else MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                              val badgeLabel =
+                                if (isPdf) stringResource(R.string.free_canvas_save_type_pdf)
+                                else stringResource(R.string.free_canvas_save_type_canvas)
+                              Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = badgeContainerColor,
+                                contentColor = badgeContentColor,
+                                border = BorderStroke(0.8.dp, badgeBorderColor),
+                                modifier = Modifier.testTag("free_canvas_save_slot_type_badge_$index"),
+                              ) {
+                                Row(
+                                  verticalAlignment = Alignment.CenterVertically,
+                                  horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                  modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                ) {
+                                  if (isPdf) {
+                                    Icon(
+                                      painter = painterResource(id = R.drawable.ic_save_load_page),
+                                      contentDescription = null,
+                                      modifier = Modifier.size(14.dp),
+                                    )
                                   } else {
-                                    strokeLabel
+                                    Box(
+                                      contentAlignment = Alignment.Center,
+                                      modifier =
+                                        Modifier.size(14.dp)
+                                          .border(
+                                            width = 1.3.dp,
+                                            color = badgeContentColor,
+                                            shape = RoundedCornerShape(3.5.dp),
+                                          ),
+                                    ) {
+                                      Icon(
+                                        imageVector = Icons.Rounded.Brush,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(9.dp),
+                                      )
+                                    }
                                   }
-                                },
-                              style = MaterialTheme.typography.bodySmall,
-                              color =
-                                if (isEmptySlot) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                                  Text(
+                                    text = badgeLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                  )
+                                }
+                              }
+                            }
                           }
 
                           if (isEmptySlot) {

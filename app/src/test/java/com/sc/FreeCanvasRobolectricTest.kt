@@ -29,6 +29,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -3568,5 +3569,91 @@ class FreeCanvasRobolectricTest {
     assertEquals(1, closeRequested)
     assertEquals(0, fallbackActivityBackTriggered)
     composeTestRule.onNodeWithTag("free_canvas_host").assertDoesNotExist()
+  }
+
+  @Test
+  fun `pre4 Saves modal renders tight Canvas and PDF badges instead of stroke and text counts`() {
+    val freeRepo = FreeCanvasRepository.createForTesting()
+    freeRepo.startStrokeAtCanvasPoint(Offset(1400f, 1400f))
+    freeRepo.appendCanvasPoints(listOf(Offset(1650f, 1550f)))
+    freeRepo.finishStroke()
+    freeRepo.saveToSlot(0, customName = "Sketch Sheet")
+
+    val pdfDcfJson =
+      """
+      {
+        "format": "$DCF_FORMAT_ID",
+        "schemaVersion": 1,
+        "appVersionName": "2.0.0-pre4",
+        "exportedAtMs": 1730000000000,
+        "slot": {
+          "name": "Lecture Notes",
+          "lightBg": -264193,
+          "darkBg": -16777216,
+          "decoration": "BLANK",
+          "decorationType": "SOLID",
+          "hasSavedBg": true,
+          "updatedAtMs": 1730000000000,
+          "layoutMode": "pdf",
+          "pdfLayout": { "pageCount": 3 },
+          "strokes": [],
+          "textElements": []
+        }
+      }
+      """.trimIndent()
+    val decodedPdf = FreeCanvasDcfCodec.decodeDcf(pdfDcfJson)!!
+    freeRepo.importSaveSlots(listOf(decodedPdf), openFirst = false)
+
+    assertFalse(freeRepo.state.value.saveSlots[0].isPdfDocument)
+    assertTrue(freeRepo.state.value.saveSlots[1].isPdfDocument)
+
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        val freeState by freeRepo.state.collectAsStateWithLifecycle()
+        ScreenCanvasScreen(
+          uiState = DrawingUiState(disableBlur = true),
+          hasOverlayPermission = true,
+          onRequestOverlayPermission = {},
+          onToggleOverlay = {},
+          onSelectDirection = {},
+          onToggleHorizontalLtr = {},
+          onSelectSize = {},
+          onSelectTransparency = {},
+          onBrushSizeChange = {},
+          onHighlightSizeChange = {},
+          onHighlightOpacityChange = {},
+          onUpdatePaletteColor = { _, _ -> },
+          onResetPaletteColor = {},
+          onUpdateHighlightPaletteColor = { _, _ -> },
+          onResetHighlightPaletteColor = {},
+          freeCanvasUiState = freeState,
+          freeCanvasRepository = freeRepo,
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("free_canvas_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("free_canvas_save_button").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("free_canvas_save_popup").assertIsDisplayed()
+    val slot0Bounds = composeTestRule.onNodeWithTag("free_canvas_save_slot_0").getBoundsInRoot()
+    val badge0Bounds =
+      composeTestRule.onNodeWithTag("free_canvas_save_slot_type_badge_0", useUnmergedTree = true)
+        .getBoundsInRoot()
+    assertTrue(
+      "Expected badge_0 positive bounds inside slot_0=$slot0Bounds, got=$badge0Bounds",
+      badge0Bounds.right > badge0Bounds.left && badge0Bounds.bottom > badge0Bounds.top,
+    )
+    composeTestRule.onNodeWithTag("free_canvas_save_slot_type_badge_0", useUnmergedTree = true)
+      .assertIsDisplayed()
+      .assert(hasAnyDescendant(hasText("Canvas")))
+    composeTestRule.onNodeWithTag("free_canvas_save_slot_type_badge_1", useUnmergedTree = true)
+      .performScrollTo()
+      .assertIsDisplayed()
+      .assert(hasAnyDescendant(hasText("PDF")))
+    composeTestRule.onNodeWithText("1 stroke", substring = true).assertDoesNotExist()
   }
 }

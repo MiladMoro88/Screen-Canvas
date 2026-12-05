@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import com.sc.freecanvas.FreeCanvasBackgroundPresets
 import com.sc.freecanvas.FreeCanvasPageDecoration
 import com.sc.freecanvas.FreeCanvasPageDecorationType
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -148,6 +149,44 @@ data class GlassBody(
     return Vec2(cx + lx * c - ly * s, cy + lx * s + ly * c)
   }
 
+  fun worldToLocal(wx: Float, wy: Float): Vec2 {
+    val dx = wx - cx
+    val dy = wy - cy
+    val c = cos(angleRad)
+    val s = sin(angleRad)
+    return Vec2(dx * c + dy * s, -dx * s + dy * c)
+  }
+
+  fun containsWorldPoint(
+    wx: Float,
+    wy: Float,
+    margin: Float = WATER_GLASS_WALL_HALF_T + 2f,
+  ): Boolean {
+    val local = worldToLocal(wx, wy)
+    if (local.y < -halfH - 2f || local.y > halfH + margin) return false
+    val tFromBottom = ((halfH - local.y) / height.coerceAtLeast(1f)).coerceIn(0f, 1f)
+    val wallHalfAtY = bottomHalfW + (topHalfW - bottomHalfW) * tFromBottom
+    return abs(local.x) <= wallHalfAtY + margin
+  }
+
+  fun blocksStrokePoint(
+    pt: Vec2,
+    brushHalfWidth: Float = WATER_STROKE_HALF_WIDTH,
+  ): Boolean {
+    val pad = brushHalfWidth + WATER_GLASS_WALL_HALF_T + 4f
+    val local = worldToLocal(pt.x, pt.y)
+    if (local.y in (-halfH - pad)..(halfH + pad)) {
+      val tFromBottom = ((halfH - local.y) / height.coerceAtLeast(1f)).coerceIn(0f, 1f)
+      val wallHalfAtY = bottomHalfW + (topHalfW - bottomHalfW) * tFromBottom
+      if (abs(local.x) <= wallHalfAtY + pad) {
+        return true
+      }
+    }
+    return worldWallSegments().any { (a, b) ->
+      pointToSegmentDistance(pt, a, b) < pad
+    }
+  }
+
   fun worldWallSegments(): List<Pair<Vec2, Vec2>> {
     val tl = localToWorld(-topHalfW, -halfH)
     val bl = localToWorld(-bottomHalfW, halfH)
@@ -285,10 +324,63 @@ data class WaterCanvasUiState(
         (phase == WaterGamePhase.DRAWING && (strokes.isNotEmpty() || activeStroke != null))
 
   val capturedParticleCount: Int
-    get() = particles.count { !it.isLost && level.targetBox.containsParticleCenter(it.x, it.y) }
+    get() =
+      particles.count {
+        !it.isLost &&
+          level.targetBox.containsParticleCenter(it.x, it.y) &&
+          !glass.containsWorldPoint(it.x, it.y)
+      }
 
   val capturedFraction: Float
     get() =
       if (particles.isEmpty()) 0f
       else capturedParticleCount.toFloat() / particles.size.toFloat()
+}
+
+internal fun isWaterStrokePointBlocked(
+  pt: Vec2,
+  level: WaterCanvasLevel,
+  brushHalfWidth: Float = WATER_STROKE_HALF_WIDTH,
+): Boolean {
+  if (level.glass.blocksStrokePoint(pt, brushHalfWidth)) return true
+  for (obs in level.obstacles) {
+    if (pointToSegmentDistance(pt, obs.a, obs.b) < obs.halfWidth + brushHalfWidth + 3f) {
+      return true
+    }
+  }
+  return false
+}
+
+internal fun isWaterStrokeSegmentBlocked(
+  from: Vec2,
+  to: Vec2,
+  level: WaterCanvasLevel,
+  brushHalfWidth: Float = WATER_STROKE_HALF_WIDTH,
+): Boolean {
+  if (isWaterStrokePointBlocked(from, level, brushHalfWidth) ||
+    isWaterStrokePointBlocked(to, level, brushHalfWidth)
+  ) {
+    return true
+  }
+  val glassPad = brushHalfWidth + WATER_GLASS_WALL_HALF_T + 4f
+  for ((gA, gB) in level.glass.worldWallSegments()) {
+    if (segmentToSegmentDistance(from, to, gA, gB) < glassPad) {
+      return true
+    }
+  }
+  for (obs in level.obstacles) {
+    if (segmentToSegmentDistance(from, to, obs.a, obs.b) < obs.halfWidth + brushHalfWidth + 3f) {
+      return true
+    }
+  }
+  // Subdivide fast drags to ensure segments never tunnel through the interior of the cup
+  val steps = ((from.distanceTo(to) / 14f).toInt()).coerceIn(1, 24)
+  for (s in 1 until steps) {
+    val t = s.toFloat() / steps.toFloat()
+    val probe = Vec2(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t)
+    if (isWaterStrokePointBlocked(probe, level, brushHalfWidth)) {
+      return true
+    }
+  }
+  return false
 }

@@ -66,6 +66,17 @@ data class FreeCanvasSaveSlot(
 ) {
   fun resolvedBackgroundColor(isDarkTheme: Boolean): Color =
     activeBackgroundOverride ?: if (isDarkTheme) darkBackgroundColor else lightBackgroundColor
+
+  val isPdfDocument: Boolean
+    get() {
+      val raw = schemaMetadataJson ?: return false
+      return runCatching {
+        val obj = org.json.JSONObject(raw)
+        val hasPdfLayout = obj.has("pdfLayout") && !obj.isNull("pdfLayout")
+        val layoutMode = obj.optString("layoutMode", "")
+        hasPdfLayout || layoutMode.contains("pdf", ignoreCase = true)
+      }.getOrDefault(false)
+    }
 }
 
 object FreeCanvasBackgroundPresets {

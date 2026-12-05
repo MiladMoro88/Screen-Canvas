@@ -402,7 +402,7 @@ fun ScreenCanvasScreen(
       overscrollMotion.slideUpAnim.animateTo(
         targetValue = 1f,
         animationSpec =
-          tween(durationMillis = WATER_LAUNCH_SLIDE_MS, easing = StickyBarDecelerateEasing),
+          tween(durationMillis = WATER_LAUNCH_SLIDE_MS, easing = WaterCanvasSlideEasing),
       )
       barFadeJob.join()
       barMorphJob.join()
@@ -429,7 +429,10 @@ fun ScreenCanvasScreen(
       overscrollMotion.closeBarFadeAnim.snapTo(1f)
       overscrollMotion.slideUpAnim.snapTo(initialSlide)
       val remainingMorphMs = (WATER_CLOSE_MORPH_MS * initialBlend).roundToInt().coerceAtLeast(1)
-      val remainingSlideMs = (WATER_CLOSE_SLIDE_MS * initialSlide).roundToInt().coerceAtLeast(120)
+      val remainingSlideMs =
+        (WATER_CLOSE_SLIDE_MS * initialSlide).roundToInt().coerceAtLeast(
+          if (initialSlide <= 0.02f) 1 else 100
+        )
       val barMorphJob = launch {
         if (initialBlend > 0.001f) {
           overscrollMotion.topBarWaterBlendAnim.animateTo(
@@ -452,7 +455,7 @@ fun ScreenCanvasScreen(
       overscrollMotion.slideUpAnim.animateTo(
         targetValue = 0f,
         animationSpec =
-          tween(durationMillis = remainingSlideMs, easing = StickyBarDecelerateEasing),
+          tween(durationMillis = remainingSlideMs, easing = WaterCanvasSlideEasing),
       )
       barMorphJob.join()
       barFadeJob.join()
@@ -555,6 +558,7 @@ fun ScreenCanvasScreen(
               animateHostVisibility = false,
               externalTopBarActive = !waterCanvasInteractive || isWaterPredictiveBacking,
               introAllowed = waterCanvasInteractive,
+              musicActive = (waterCanvasVisible || waterCanvasLaunching) && !waterCanvasClosing,
               repository = effectiveWaterCanvasRepo,
               onRequestClose = {
                 if (!waterCanvasClosing && !waterCanvasLaunching) {
@@ -568,7 +572,7 @@ fun ScreenCanvasScreen(
                 animScope.launch {
                   overscrollMotion.predictiveBackAnim.animateTo(
                     targetValue = 0f,
-                    animationSpec = tween(durationMillis = 160, easing = StickyBarDecelerateEasing),
+                    animationSpec = tween(durationMillis = 210, easing = WaterCanvasSlideEasing),
                   )
                 }
               },

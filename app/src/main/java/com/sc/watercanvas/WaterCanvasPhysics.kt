@@ -357,9 +357,11 @@ object WaterCanvasPhysics {
       }
     }
 
+    val updatedGlass = GlassBody(gCx, gCy, gVx, gVy, gAngle, gOmega, gTopW, gBottomW, gH)
     val updatedParticles = ArrayList<WaterParticle>(count)
     var inBoxCount = 0
     var lostCount = 0
+    var outOfGlassActiveCount = 0
     var maxInBoxSpeedSq = 0f
     var sumInBoxSpeedSq = 0f
     var maxSpeedSq = 0f
@@ -372,7 +374,11 @@ object WaterCanvasPhysics {
       } else {
         val spdSq = wp.vx * wp.vx + wp.vy * wp.vy
         if (spdSq > maxSpeedSq) maxSpeedSq = spdSq
-        if (state.level.targetBox.containsParticleCenter(wp.x, wp.y)) {
+        val insideGlass = updatedGlass.containsWorldPoint(wp.x, wp.y)
+        if (!insideGlass) {
+          outOfGlassActiveCount++
+        }
+        if (state.level.targetBox.containsParticleCenter(wp.x, wp.y) && !insideGlass) {
           inBoxCount++
           sumInBoxSpeedSq += spdSq
           if (spdSq > maxInBoxSpeedSq) maxInBoxSpeedSq = spdSq
@@ -380,11 +386,15 @@ object WaterCanvasPhysics {
       }
     }
 
-    val updatedGlass = GlassBody(gCx, gCy, gVx, gVy, gAngle, gOmega, gTopW, gBottomW, gH)
     val elapsed = state.simulationElapsedSec + safeDt
     val glassOffWorld = gCy > WATER_WORLD_HEIGHT + 240f
+    val glassDispX = updatedGlass.cx - state.glass.cx
+    val glassDispY = updatedGlass.cy - state.glass.cy
+    val glassDispSq = glassDispX * glassDispX + glassDispY * glassDispY
+    val glassDeltaAngle = abs(updatedGlass.angleRad - state.glass.angleRad)
     val glassSpeedSq = gVx * gVx + gVy * gVy + gOmega * gOmega * 600f
-    val isGlassCalm = glassOffWorld || glassSpeedSq < 4500f
+    val isGlassStillByDisplacement = glassDispSq < 0.45f && glassDeltaAngle < 0.014f
+    val isGlassCalm = glassOffWorld || glassSpeedSq < 4500f || isGlassStillByDisplacement
     val winThreshold = state.difficulty.winThreshold
     val capturedFraction = if (count == 0) 0f else inBoxCount.toFloat() / count.toFloat()
     val avgInBoxSpeedSq = if (inBoxCount > 0) sumInBoxSpeedSq / inBoxCount.toFloat() else Float.MAX_VALUE
@@ -399,18 +409,29 @@ object WaterCanvasPhysics {
     val requiredParticlesToWin = ceil(count * winThreshold).toInt()
     val maxPossibleParticles = count - lostCount
     val isImpossible = maxPossibleParticles < requiredParticlesToWin
-    val nextImpossibleFrames = if (isImpossible) state.impossibleLossFrames + 1 else 0
+    // Treat a stationary cup in-arena as stalled when water inside is no longer actively pouring toward goal
+    val isGlassMotionlessFail =
+      !glassOffWorld &&
+        elapsed >= 0.22f &&
+        (isGlassStillByDisplacement || (glassSpeedSq < 65f && abs(gOmega) < 0.14f)) &&
+        capturedFraction < winThreshold &&
+        (maxSpeedSq < 4800f || outOfGlassActiveCount < requiredParticlesToWin)
+    val nextImpossibleFrames =
+      if (isImpossible || isGlassMotionlessFail) state.impossibleLossFrames + 1 else 0
 
     val nextPhase =
       when {
-        // Win once >= difficulty threshold captured and fluid inside box has calmed (or held past 4.5s)
-        capturedFraction >= winThreshold && (nextSettledFrames >= 16 || elapsed >= 4.5f) ->
+        // Win once >= difficulty threshold captured outside glass and fluid inside box has calmed (or held past 4.5s)
+        capturedFraction >= winThreshold && (nextSettledFrames >= 12 || elapsed >= 4.5f) ->
           WaterGamePhase.WON
-        // Loss if impossible to ever reach difficulty threshold for ~0.4s
-        nextImpossibleFrames >= 25 ->
+        // Immediate fail when remaining water cannot possibly reach target threshold
+        isImpossible ->
           WaterGamePhase.LOST
-        // Loss if everything settled below difficulty threshold for ~0.9s
-        nextSettledFrames >= 55 && capturedFraction < winThreshold ->
+        // Immediate fail once glass stops moving without pouring / after water settles below threshold
+        isGlassMotionlessFail && nextImpossibleFrames >= 4 ->
+          WaterGamePhase.LOST
+        // Immediate fail once everything has settled below the win threshold
+        nextSettledFrames >= 4 && capturedFraction < winThreshold && elapsed >= 0.22f ->
           WaterGamePhase.LOST
         // Hard simulation timeout
         elapsed >= MAX_SIMULATION_TIME_SEC ->

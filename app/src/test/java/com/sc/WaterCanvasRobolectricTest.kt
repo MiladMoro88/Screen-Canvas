@@ -510,4 +510,118 @@ class WaterCanvasRobolectricTest {
     assertTrue("Easter egg reset must generate a fresh random seed", resetSeed != initialSeed)
     assertEquals(1, repo.state.value.levelNumber)
   }
+
+  @Test
+  fun `pre4 excludes in-glass water from catch box, blocks drawing on glass or obstacles, triggers immediate fail, and tracks audio cues`() {
+    val repo = WaterCanvasRepository.createForTesting()
+    val base = repo.state.value
+    val box = base.level.targetBox
+
+    // 1. Place the glass cup directly inside the catch box with particles still inside the cup -> must NOT count
+    val trappedGlass =
+      base.glass.copy(cx = box.centerX, cy = box.bottomY - 82f, vx = 0f, vy = 0f, angleRad = 0f)
+    val insideCupParticles = WaterCanvasLevelGenerator.buildParticlesInsideGlass(trappedGlass, WATER_PARTICLE_COUNT)
+    val trappedState = base.copy(glass = trappedGlass, particles = insideCupParticles)
+    assertEquals(
+      "Water still inside the glass must NOT count as captured in target box",
+      0,
+      trappedState.capturedParticleCount,
+    )
+
+    // Stepping simulation while glass rests inside target box with water inside it must NOT win
+    var simTrapped =
+      trappedState.copy(
+        phase = WaterGamePhase.SIMULATING,
+        strokes = listOf(WaterStroke(1L, listOf(Vec2(10f, 10f), Vec2(40f, 40f)), base.activeBrushColor)),
+      )
+    repeat(30) {
+      if (simTrapped.phase != WaterGamePhase.SIMULATING) return@repeat
+      val step = WaterCanvasPhysics.stepSimulation(simTrapped, 1f / 60f)
+      simTrapped =
+        simTrapped.copy(
+          glass = step.glass,
+          particles = step.particles,
+          simulationElapsedSec = step.nextElapsedSec,
+          settledSimFrames = step.nextSettledFrames,
+          impossibleLossFrames = step.nextImpossibleLossFrames,
+          phase = step.nextPhase,
+        )
+    }
+    assertTrue("Trapped water inside glass must not produce WON", simTrapped.phase != WaterGamePhase.WON)
+
+    // 2. Starting a stroke on the glass or on a level obstacle is blocked
+    repo.startStroke(Vec2(base.level.glass.cx, base.level.glass.cy))
+    assertEquals(null, repo.state.value.activeStroke)
+
+    val obs = base.level.obstacles.first()
+    val obsMid = Vec2((obs.a.x + obs.b.x) * 0.5f, (obs.a.y + obs.b.y) * 0.5f)
+    repo.startStroke(obsMid)
+    assertEquals(null, repo.state.value.activeStroke)
+
+    // Dragging from a clear point toward/through an obstacle clamps before the obstacle
+    val outsidePt = Vec2(obsMid.x, obsMid.y - 95f)
+    repo.startStroke(outsidePt)
+    assertTrue(repo.state.value.activeStroke != null)
+    repo.appendWorldPoint(Vec2(obsMid.x, obsMid.y + 95f))
+    val draggedTip = repo.state.value.activeStroke!!.points.last()
+    assertTrue(
+      "Stroke must stop before obstacle midpoint (tipY=${draggedTip.y}, obsMidY=${obsMid.y})",
+      draggedTip.y < obsMid.y,
+    )
+    repo.cancelActiveStroke()
+
+    // 3. Impossible water loss triggers LOST immediately on the very first step
+    val impossibleParticles =
+      List(WATER_PARTICLE_COUNT) { idx ->
+        if (idx < 5) WaterParticle(box.centerX, box.bottomY - 25f)
+        else WaterParticle(920f, 1750f, isLost = true)
+      }
+    val stepImpossible =
+      WaterCanvasPhysics.stepSimulation(
+        base.copy(particles = impossibleParticles, phase = WaterGamePhase.SIMULATING),
+        1f / 60f,
+      )
+    assertEquals(WaterGamePhase.LOST, stepImpossible.nextPhase)
+
+    // 4. Flat shelf directly under cup making glass motionless fails promptly (~0.35s, far below 14s)
+    val cupBottomY = base.level.glass.cy + base.level.glass.halfH
+    val flatCatcher =
+      WaterStroke(
+        id = 77L,
+        points = listOf(Vec2(base.level.glass.cx - 160f, cupBottomY + 24f), Vec2(base.level.glass.cx + 160f, cupBottomY + 24f)),
+        color = base.activeBrushColor,
+      )
+    var frozenGlassState =
+      base.copy(
+        strokes = listOf(flatCatcher),
+        phase = WaterGamePhase.SIMULATING,
+      )
+    repeat(90) {
+      if (frozenGlassState.phase != WaterGamePhase.SIMULATING) return@repeat
+      val step = WaterCanvasPhysics.stepSimulation(frozenGlassState, 1f / 60f)
+      frozenGlassState =
+        frozenGlassState.copy(
+          glass = step.glass,
+          particles = step.particles,
+          simulationElapsedSec = step.nextElapsedSec,
+          settledSimFrames = step.nextSettledFrames,
+          impossibleLossFrames = step.nextImpossibleLossFrames,
+          phase = step.nextPhase,
+        )
+    }
+    assertEquals(WaterGamePhase.LOST, frozenGlassState.phase)
+    assertTrue(
+      "Motionless glass must fail immediately (< 1.5s elapsed, was ${frozenGlassState.simulationElapsedSec})",
+      frozenGlassState.simulationElapsedSec < 1.5f,
+    )
+
+    // 5. Audio synthesis & host cue triggers
+    assertTrue(com.sc.watercanvas.WaterCanvasAudio.buildCueSamples(com.sc.watercanvas.WaterAudioCue.PLAY_POPUP).isNotEmpty())
+    assertTrue(com.sc.watercanvas.WaterCanvasAudio.buildCueSamples(com.sc.watercanvas.WaterAudioCue.WIN_POPUP).isNotEmpty())
+    assertTrue(com.sc.watercanvas.WaterCanvasAudio.buildCueSamples(com.sc.watercanvas.WaterAudioCue.LOSS_POPUP).isNotEmpty())
+    com.sc.watercanvas.WaterCanvasAudio.setAmbientMusicActive(true)
+    assertTrue(com.sc.watercanvas.WaterCanvasAudio.isMusicDesiredActiveForTest)
+    com.sc.watercanvas.WaterCanvasAudio.setAmbientMusicActive(false)
+    assertFalse(com.sc.watercanvas.WaterCanvasAudio.isMusicDesiredActiveForTest)
+  }
 }

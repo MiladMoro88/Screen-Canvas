@@ -263,6 +263,7 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
           worldPt.x.coerceIn(12f, WATER_WORLD_WIDTH - 12f),
           worldPt.y.coerceIn(12f, WATER_WORLD_HEIGHT - 12f),
         )
+      if (isWaterStrokePointBlocked(clamped, current.level)) return@update current
       val stroke =
         WaterStroke(
           id = nextStrokeId++,
@@ -277,13 +278,33 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
     _state.update { current ->
       if (current.phase != WaterGamePhase.DRAWING) return@update current
       val active = current.activeStroke ?: return@update current
-      val clamped =
+      val rawClamped =
         Vec2(
           worldPt.x.coerceIn(12f, WATER_WORLD_WIDTH - 12f),
           worldPt.y.coerceIn(12f, WATER_WORLD_HEIGHT - 12f),
         )
       val last = active.points.lastOrNull() ?: return@update current
-      val segLen = last.distanceTo(clamped)
+      val safeTarget =
+        if (!isWaterStrokeSegmentBlocked(last, rawClamped, current.level)) {
+          rawClamped
+        } else {
+          // Stop cleanly right outside glass / obstacle boundary without drawing on or across them
+          var lo = 0f
+          var hi = 1f
+          repeat(9) {
+            val mid = (lo + hi) * 0.5f
+            val probe =
+              Vec2(last.x + (rawClamped.x - last.x) * mid, last.y + (rawClamped.y - last.y) * mid)
+            if (isWaterStrokeSegmentBlocked(last, probe, current.level)) {
+              hi = mid
+            } else {
+              lo = mid
+            }
+          }
+          if (lo <= 0.01f) return@update current
+          Vec2(last.x + (rawClamped.x - last.x) * lo, last.y + (rawClamped.y - last.y) * lo)
+        }
+      val segLen = last.distanceTo(safeTarget)
       if (segLen < 6f) return@update current
 
       val budgetLeft = (current.inkLimit - current.committedInkUsed - active.arcLength).coerceAtLeast(0f)
@@ -291,11 +312,12 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
 
       val nextPoint =
         if (segLen <= budgetLeft) {
-          clamped
+          safeTarget
         } else {
           val ratio = budgetLeft / segLen
-          Vec2(last.x + (clamped.x - last.x) * ratio, last.y + (clamped.y - last.y) * ratio)
+          Vec2(last.x + (safeTarget.x - last.x) * ratio, last.y + (safeTarget.y - last.y) * ratio)
         }
+      if (isWaterStrokeSegmentBlocked(last, nextPoint, current.level)) return@update current
       current.copy(activeStroke = active.copy(points = active.points + nextPoint))
     }
   }
@@ -371,7 +393,11 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
       val nextScoreEarned =
         if (stepped.nextPhase == WaterGamePhase.WON) {
           val captured =
-            stepped.particles.count { !it.isLost && current.level.targetBox.containsParticleCenter(it.x, it.y) }
+            stepped.particles.count {
+              !it.isLost &&
+                current.level.targetBox.containsParticleCenter(it.x, it.y) &&
+                !stepped.glass.containsWorldPoint(it.x, it.y)
+            }
           val frac =
             if (stepped.particles.isEmpty()) 0f
             else captured.toFloat() / stepped.particles.size.toFloat()

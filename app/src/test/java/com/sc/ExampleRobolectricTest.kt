@@ -103,7 +103,7 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertEquals("Screen Canvas", appName)
-    assertEquals("2.0.0-pre3", BuildConfig.VERSION_NAME)
+    assertEquals("2.0.0-pre4", BuildConfig.VERSION_NAME)
     assertEquals("com.miladmoro88.screencanvas", context.packageName)
   }
 
@@ -5380,5 +5380,14 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("water_canvas_root").assertDoesNotExist()
     composeTestRule.onNodeWithTag("scrolled_top_bar").assertIsDisplayed()
+
+    // Verify predictive back slide factor is 1.0 (100% swipe -> 0f menu translation / 100% slid down)
+    val motion = com.sc.ui.OverscrollMotionState(200f, 360f, 180f, 180f)
+    kotlinx.coroutines.runBlocking {
+      motion.slideUpAnim.snapTo(1f)
+      motion.predictiveBackAnim.snapTo(1f)
+    }
+    assertEquals(0f, motion.menuTranslationY(1800f), 0.01f)
+    assertEquals(1f, motion.backdropOverlayFraction(isLaunching = false, isClosing = false, isSettledVisible = true), 0.01f)
   }
 }

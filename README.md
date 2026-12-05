@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.0.0-pre3` |
-| **Version Code** | `46` |
+| **Version Name** | `2.0.0-pre4` |
+| **Version Code** | `47` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.0.0-pre3.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.0.0-pre4.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -400,16 +400,17 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 #### `WaterCanvasPhysics.kt`
 - `WaterCanvasPhysics.stepSimulation(state, frameDtSec)`: 5-substep/frame 2D rigid-body + fluid particle engine (`GRAVITY = 1040f`, tuned for slippery low-friction flow with `GLASS_FRICTION = 0.12f`, `PARTICLE_FRICTION = 0.008f`, cup-wall tangential damping `0.008f`, and fluid viscosity `0.022f`):
   - Integrates the tipping/falling trapezoid cup (`GlassBody`) with linear/angular impulse collisions against user strokes, primary obstacles, catch box rims, and arena bounds (freezes once fallen below world so settled wins resolve immediately).
-  - Integrates 62 SPH-style water particles with fluid repulsion, low-drag viscosity blending, and low-friction capsule collisions against moving cup walls, user strokes, obstacles, and catch box interior.
-  - Resolves **`WON`** when `>= difficulty.winThreshold` (`65%` Easy / `75%` Normal / `85%` Hard) of particles calm inside `TargetCatchBox` (`avgInBoxSpeedSq < 4800f && maxInBoxSpeedSq < 20000f`, or `>= 4.5s` sustained capture) and **`LOST`** when spilled losses make threshold unreachable or calm settlement finishes below threshold.
+  - Excludes water still inside `GlassBody.containsWorldPoint` from `TargetCatchBox` capture counts so the cup holding water inside the catch box never counts as captured.
+  - Triggers **`WON`** when `>= difficulty.winThreshold` (`65%` Easy / `75%` Normal / `85%` Hard) of poured particles calm inside `TargetCatchBox` and triggers **`LOST`** immediately when spilled loss makes victory impossible (`isImpossible`), when the glass settles motionless (`glassSpeedSq < 65f`) without pouring toward the goal, or once calm fluid settles below threshold.
 - `computeScoreEarned(...)`: Awards bonus points inversely proportional to ink consumed (`inkUsed / inkLimit`), scaled by `difficulty.scoreMultiplier` and capture accuracy.
 
-#### `WaterCanvasRepository.kt`
-- Persists `water_canvas_prefs` DataStore (random `water_level_seed` initialized on fresh install, canvas background, page decoration, page decoration type, 4-slot + custom brush color, difficulty, first-trigger `introSeen`) and manages stroke drawing against `remainingInk`, undo/redo (`inkUsed` refunding), `resetDrawingOrSimulation()` (clears strokes, refills ink to full, and halts active `SIMULATING` phase back to `DRAWING`), `forgetAndResetProgress()` (clears `introSeen`, resets level/score to 1 / 0, and picks a fresh distinct random `levelSeed`), simulation ticking, retry (`retryKeepLines`, `retryClearLines`), and `nextLevel()`.
+#### `WaterCanvasRepository.kt` & `WaterCanvasAudio.kt`
+- `WaterCanvasRepository`: Persists `water_canvas_prefs` DataStore, blocks starting or extending strokes onto the glass cup or level obstacles (`isWaterStrokePointBlocked` / `isWaterStrokeSegmentBlocked` with boundary clamping), refunds `inkUsed` on undo/redo/reset, and re-randomizes `levelSeed` on Easter egg reset.
+- `WaterCanvasAudio`: Zero-permission `AudioTrack` PCM synthesizer producing calm ambient background music (fading in on entering Water Canvas and fading out on exit) alongside distinct synthesized sound effects when Play/Intro, Win, and Loss popups appear.
 
 #### `WaterCanvasHost.kt` & `WaterCanvasSettingsModal.kt`
-- **`WaterCanvasHost`**: Non-scrollable fixed arena (wrapping `WaterCanvasHostBody` with `animateHostVisibility`, `externalTopBarActive`, `introAllowed`, and an interactive pointer-isolation shield; skips redundant nested backdrop capture while `!introAllowed` behind blurred overscroll scrim) rendered with world-aligned `decorationType` strokes, trapezoid `\_/` cup, 80%-opaque layered water particles (`copy(alpha = 0.80f)`), Hybrid Top Bar (Left: `WaterDrop` icon badge + **`"Water Canvas"`** title; Middle: `Level N` & `Score: X`; Right: circular `Settings` gear button + circular `Close` upward-arrow `Icons.Rounded.ArrowUpward` button), floating Bottom Controls (animated `Ink Supply` progress bar above pill ordered left-to-right **`Undo` — `Redo` — `Reset` — `Proceed`**, with `Undo`/`Redo`/`Reset` in muted `surfaceContainerHighest`/`onSurfaceVariant` styling and `Proceed` emphasized in vivid `primary`/`onPrimary` + elevated surface and `PlayArrow` forward-slide click animation), animated `WaterCanvasIntroDialog`, result dialogs (**Win**: single `Next Level` button with `ArrowForward` forward-slide animation; **Loss**: single `Retry` button with `RestartAlt` spin animation, omitting exact required %), and backdrop blur stack.
-- **`WaterCanvasSettingsModal`**: 3-group M3 modal (`Canvas` bg presets + custom picker + page decorations + animated M3E 3-button decoration type selector; `Brush` color-only swatches + custom picker without thickness slider; `Game` `Easy` / `Normal` / `Hard` icon selectors).
+- **`WaterCanvasHost`**: Non-scrollable fixed arena rendered with world-aligned `decorationType` strokes, trapezoid `\_/` cup, animated translucent (`0.56f` alpha) non-round droplet particles without dotted centers, Hybrid Top Bar (`"Water Canvas"`), floating Bottom Controls (`Undo` — `Redo` — `Reset` — `Proceed`), animated `WaterCanvasIntroDialog`, slide-in / slide-down **`WaterCanvasResultDialog`** (Win: `Next Level`; Loss: `Retry`), and backdrop blur stack.
+- **`WaterCanvasSettingsModal`**: 3-group M3 modal (`Canvas`, `Brush`, `Game`).
 
 ---
 
@@ -418,11 +419,8 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 #### `ScreenCanvasScreen.kt`, `EasterEggOverscroll.kt`, `MainMenuSections.kt`, `MainMenuSettingsAndGuides.kt`
 - Main host screen switching/overlaying `FreeCanvasHost` and `WaterCanvasHost` over the Home/Overlay Settings scrollable studio:
   - Header (`StudioHeaderCard`) and pinned top-level `ScrolledTopAppBar` (outside `menuTranslationY` using `bottomCurvedTopBarBorder` with zero top/side borders; smoothly cross-fading icons/title/level/score/buttons in place with `WaterCanvasTopBar` during launch, close, and predictive back transitions).
-  - Hero action card: **Show Overlay / Hide Overlay** primary CTA + secondary **Free Canvas** button + Overlay permission prompt banner.
-  - Quick controls guide (`OverlayGestureGuideCard` / `GuideRow`).
-  - Collapsible Global Settings (`App` [including hidden-until-discovered **`Toggle Easter Egg`** switch ON by default after unlock], `Overlay`, `Brush`, `Highlighter`, `Eraser`, `Tools`) + `Reset Settings` modal + `ForgetEasterEggConfirmModal` (`ConfirmActionModal`) + `GestureConfiguratorModal` and `AnimatedColorPickerModal`.
-  - **`VersionLabelPillButton` (`app_version_text`)**: Centered button-styled pill highlighting on press/click and fading back out in **100ms** right after click. Starts disabled with `Toggle Easter Egg` hidden and bottom overscroll inactive (one-time `pre1_easter_egg_reset_migrated` migration clears legacy beta unlock state on upgrade); tapping 7 consecutive times within 3.5s shows countdown toasts on taps 4–6 (`"You are 3/2/1 step(s) away..."`) and `"Easter egg unlocked."` on tap 7 to reveal the switch and enable overscrolling. While unlocked (`easterEggDiscovered == true`, whether the toggle is ON or OFF), holding (`onLongClick`) opens `ForgetEasterEggConfirmModal` to reset back to the locked initial state (hiding the toggle, disabling overscrolling, resetting tap count, resetting Water Canvas progress, and rotating `levelSeed`); holding before unlocking is a silent no-op.
-  - **`EasterEggOverscrollBay` & Bottom Overscroll Pull (`0.7×` smoother motion)**: Separates the stationary `BoxWithConstraints` (`verticalScroll` + `nestedScroll`) from the translating inner menu `Column` (`545ms` launch/close slide, `WaterBackdropBlurCache` quantized `BlurEffect` avoiding per-frame allocations) so dragging upward from **anywhere** on the main screen triggers overscroll smoothly over a live `WaterCanvasHost` backdrop tinted by `WaterBackdropOverlayScrim` (`40%` desaturated primary opacity + blur fade-out on enter, fade-in on exit). During Water Canvas predictive back (`isWaterPredictiveBacking`), the main menu slides down on top (`55%` slide factor), the 40% scrim & blur fade back in, and by **`40%` back progress** (`waterTopBarMorphBlend`) the topbar items finish morphing back to `Screen Canvas`.
+  - Hero action card, Quick controls guide, Collapsible Global Settings (`App` [including hidden-until-discovered **`Toggle Easter Egg`** switch], `Overlay`, `Brush`, `Highlighter`, `Eraser`, `Tools`), modals, and **`VersionLabelPillButton`** (`app_version_text`).
+  - **`EasterEggOverscrollBay` & Smooth Water Canvas Transitions (`WaterCanvasSlideEasing`)**: Uses `CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)` for graceful non-rigid enter/exit motion over live `WaterCanvasHost` (`40%` desaturated primary scrim + `WaterBackdropBlurCache` blur). During Water Canvas predictive back (`WATER_PREDICTIVE_BACK_SLIDE_FACTOR = 1.0f`), 100% swipe slides the main menu 100% down while fading the scrim/blur and morphing the topbar back to `Screen Canvas` by 40% back progress.
 
 #### `DrawingCanvasView.kt`
 - Shared rendering routines for Overlay, Free Canvas, and cropped text/WaterCanvas previews:
@@ -481,7 +479,7 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 
 ---
 
-## 8. Version History Summary (Beta 5 → 2.0.0-pre3)
+## 8. Version History Summary (Beta 5 → 2.0.0-pre4)
 
 - **2.0.0-beta6**: Unified bordered switch card visuals (`SettingsToggleCard`) across all toggles; added 2-option Export dialog (`Export as image` `.png` vs `Export as file` `.dcf`) with Share popup (`Intent.ACTION_SEND`) and `name (1).ext` duplicate numbering; added floating `Import Canvas` batch `.dcf` picker + external Android Share/Open `.dcf` intent support; blocked rename on empty save slots; structured `.dcf` schema v1 with future multi-page & PDF layout preservation.
 - **2.0.0-beta7**: Implemented functional Free Canvas Text tool (`T` button → bordered editable box with `"Type Anything"`, auto-contrast default color, long-press quick settings popup, Settings `Text` group with size slider, 5-color strip, and 7 bundled fonts, tap to select, double-tap to edit, 2F pinch resize / move / rotate with 4-axis 90° snapping); preserved Free Canvas drawing across close/back without discarding active canvas; added 8-axis 45° straight line snapping.
@@ -510,3 +508,7 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
   - **Improved Procedural Level Generator & Random Seeds**: Prevented stacked/overlapping lines and impossible early levels (`1..2` on L2, `1..3` on L3, `1..5` on L4+) with clear drop/catch zones and per-line `20%` horizontal / `20%` vertical (`40%` slight tilt chance inside each) / `60%` diagonal angle sampling; randomized `water_level_seed` on fresh install and re-randomized it on Easter egg forget/reset.
   - **Predictive Back Navigation (Water Canvas & Free Canvas)**: Implemented predictive back on Water Canvas to slide the main menu down from the top and morph the top bar smoothly back to `Screen Canvas` by 40% back progress, and enabled predictive back during Free Canvas's opening morph animation so swiping back interrupts and reverses the button-enlargement animation instead of exiting the app.
   - **Free Canvas Import Canvas Dialog & Borderless Sticky Topbars**: Replaced direct picker launch with a full-width **Import Canvas** button inside the saves modal opening an options dialog (`Import a PDF File` coming-soon toast & `Import a Drawing Canvas File` `.dcf` picker), and removed top/left/right strokes from all sticky topbars (`ScrolledTopAppBar`, `FreeCanvasTopBar`, and `WaterCanvasTopBar`) leaving only the bottom curved edge border.
+- **2.0.0-pre4** (`versionCode = 47`):
+  - **Water Canvas Win/Loss Slide Animations & Audio Engine**: Added slide-in and button-click slide-down vertical transitions (`WaterCanvasResultDialog`) matching app popups, added synthesized Play/Win/Loss popup sound effects (`WaterCanvasAudio`), and added calm synthesized ambient background music that fades in smoothly on entering Water Canvas and fades out on exiting.
+  - **Water Canvas Physics Safeguards & Organic Fluid Visuals**: Excluded water trapped inside `GlassBody` from counting as captured in `TargetCatchBox`, prevented starting or extending ink strokes across the glass cup or level obstacles, added immediate loss detection on impossible water loss or motionless/stalled glass, removed white particle center dots, lowered particle opacity (`0.56f`), and animated non-round organic fluid droplet shapes.
+  - **100% Predictive Back Slide, Smoother Enter/Exit & Free Canvas Slot Type Badges**: Updated Water Canvas predictive back to slide the main menu 100% down at 100% swipe (`WATER_PREDICTIVE_BACK_SLIDE_FACTOR = 1.0f`) with smoother `WaterCanvasSlideEasing` transitions, and replaced stroke/text counts in `FreeCanvasSaveModal` with tight semi-transparent rounded `MaterialTheme` badges showing a rounded-square Brush icon + **`Canvas`** or `ic_save_load_page` + **`PDF`**.
