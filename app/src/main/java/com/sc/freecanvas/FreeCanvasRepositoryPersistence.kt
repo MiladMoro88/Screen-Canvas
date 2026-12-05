@@ -1,0 +1,226 @@
+package com.sc.freecanvas
+
+import android.content.Context
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.sc.drawing.DrawingStroke
+import com.sc.drawing.DrawingTool
+import com.sc.drawing.GestureAction
+import com.sc.drawing.GestureFingerGroup
+import com.sc.drawing.GestureTrigger
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal val Context.freeCanvasDataStore by preferencesDataStore(name = "free_canvas_prefs")
+
+internal object FreeCanvasPrefKeys {
+  val LIGHT_BG_COLOR = intPreferencesKey("free_canvas_light_bg_color_argb")
+  val DARK_BG_COLOR = intPreferencesKey("free_canvas_dark_bg_color_argb")
+  val BG_OVERRIDE_COLOR = intPreferencesKey("free_canvas_bg_override_color_argb")
+  val PAGE_DECORATION = stringPreferencesKey("free_canvas_page_decoration")
+  val PAGE_DECORATION_TYPE = stringPreferencesKey("free_canvas_page_decoration_type")
+  val BRUSH_THICKNESS = floatPreferencesKey("free_canvas_brush_thickness_px")
+  val HIGHLIGHT_THICKNESS = floatPreferencesKey("free_canvas_highlight_thickness_px")
+  val HIGHLIGHT_OPACITY_PERCENT = intPreferencesKey("free_canvas_highlight_opacity_percent")
+  val ERASER_THICKNESS = floatPreferencesKey("free_canvas_eraser_thickness_px")
+  val RELATIVE_SIZE_SCALING = booleanPreferencesKey("free_canvas_relative_size_scaling")
+  val RELATIVE_BRUSH_SCALING = booleanPreferencesKey("free_canvas_relative_brush_scaling")
+  val RELATIVE_HIGHLIGHT_SCALING =
+    booleanPreferencesKey("free_canvas_relative_highlight_scaling")
+  val RELATIVE_ERASER_SCALING = booleanPreferencesKey("free_canvas_relative_eraser_scaling")
+  val SELECTED_COLOR = intPreferencesKey("free_canvas_selected_color_argb")
+  val SELECTED_HIGHLIGHT_COLOR = intPreferencesKey("free_canvas_selected_highlight_color_argb")
+  val OVERLAY_DIRECTION = stringPreferencesKey("free_canvas_overlay_direction")
+  val HORIZONTAL_LTR = booleanPreferencesKey("free_canvas_horizontal_ltr")
+  val OVERLAY_SIZE = stringPreferencesKey("free_canvas_overlay_size")
+  val OVERLAY_TRANSPARENCY = stringPreferencesKey("free_canvas_overlay_transparency")
+  val STROKE_ERASER = booleanPreferencesKey("free_canvas_stroke_eraser_enabled")
+  val SHAPE_AUTO_CORRECTION = booleanPreferencesKey("free_canvas_shape_auto_correction_enabled")
+  val GESTURE_BINDINGS = stringPreferencesKey("free_canvas_gesture_bindings_v1")
+  val BETA11_GESTURE_DEFAULTS_MIGRATED =
+    booleanPreferencesKey("free_canvas_beta11_gesture_defaults_migrated")
+  val PALETTE_COLORS = stringPreferencesKey("free_canvas_palette_colors_argb")
+  val HIGHLIGHT_PALETTE_COLORS = stringPreferencesKey("free_canvas_highlight_palette_colors_argb")
+  val SAVE_SLOTS_JSON = stringPreferencesKey("free_canvas_save_slots_v1")
+  val LAST_THEME_IS_DARK = booleanPreferencesKey("free_canvas_last_theme_is_dark")
+  val EXPORT_TREE_URI = stringPreferencesKey("free_canvas_export_tree_uri")
+  val EXPORT_LOCATION_DISPLAY = stringPreferencesKey("free_canvas_export_location_display")
+  val PRESERVE_CANVAS_BACKGROUND =
+    booleanPreferencesKey("free_canvas_preserve_canvas_background")
+  val TEXT_FONT_SIZE = floatPreferencesKey("free_canvas_text_font_size_world")
+  val TEXT_COLOR_INDEX = intPreferencesKey("free_canvas_text_color_index")
+  val TEXT_PALETTE_COLORS = stringPreferencesKey("free_canvas_text_palette_colors_argb")
+  val TEXT_FONT_OPTION = stringPreferencesKey("free_canvas_text_font_option")
+  val TEXT_CUSTOM_FONT_ID = stringPreferencesKey("free_canvas_text_custom_font_id")
+  val IMPORTED_FONTS_JSON = stringPreferencesKey("free_canvas_imported_fonts_v1")
+}
+
+internal object FreeCanvasRepositoryPersistence {
+
+  fun parseTextPaletteColors(raw: String?): List<Color?>? {
+    if (raw.isNullOrBlank()) return null
+    val tokens = raw.split(",")
+    if (tokens.size != FreeCanvasTextPalette.defaultPaletteColors.size) return null
+    return tokens.map { token ->
+      val trimmed = token.trim()
+      if (trimmed == "null") null else Color(trimmed.toIntOrNull() ?: return null)
+    }
+  }
+
+  fun serializeTextPaletteColors(colors: List<Color?>): String =
+    colors.joinToString(",") { color -> color?.toArgb()?.toString() ?: "null" }
+
+  fun adaptBrushStrokeColors(
+    strokes: List<DrawingStroke>,
+    fromDark: Boolean,
+    toDark: Boolean,
+  ): List<DrawingStroke> {
+    if (fromDark == toDark || strokes.isEmpty()) return strokes
+    return strokes.map { stroke ->
+      if (stroke.tool == DrawingTool.BRUSH && !stroke.isEraser) {
+        val adapted = adaptStrokeColorForThemeChange(stroke.color, fromDark = fromDark, toDark = toDark)
+        if (adapted != stroke.color) stroke.copy(color = adapted) else stroke
+      } else {
+        stroke
+      }
+    }
+  }
+
+  fun serializeGestureBindings(bindings: Map<GestureTrigger, GestureAction>): String =
+    bindings.entries.joinToString(";") { "${it.key.name}=${it.value.name}" }
+
+  fun parseFreeCanvasGestureBindings(raw: String?): Map<GestureTrigger, GestureAction>? {
+    if (raw.isNullOrBlank()) return null
+    val merged = FreeCanvasGestureDefaults.defaultBindings.toMutableMap()
+    raw.split(";").forEach { entry ->
+      val parts = entry.split("=")
+      if (parts.size == 2) {
+        val trigger = runCatching { GestureTrigger.valueOf(parts[0]) }.getOrNull()
+        val action = runCatching { GestureAction.valueOf(parts[1]) }.getOrNull()
+        if (
+          trigger != null &&
+            action != null &&
+            trigger.group != GestureFingerGroup.TWO_FINGERS &&
+            action != GestureAction.TOGGLE_TOUCH_MODE
+        ) {
+          merged[trigger] = action
+        }
+      }
+    }
+    return merged
+  }
+
+  fun encodeSaveSlotsJson(slots: List<FreeCanvasSaveSlot>): String {
+    val arr = JSONArray()
+    slots.forEach { slot ->
+      val obj = JSONObject()
+      obj.put("schemaVersion", DCF_SCHEMA_VERSION)
+      obj.put("id", slot.id)
+      obj.put("name", slot.name)
+      obj.put("lightBg", slot.lightBackgroundColor.toArgb())
+      obj.put("darkBg", slot.darkBackgroundColor.toArgb())
+      slot.activeBackgroundOverride?.let { obj.put("overrideBg", it.toArgb()) }
+      obj.put("decoration", slot.pageDecoration.name)
+      obj.put("decorationType", slot.pageDecorationType.name)
+      obj.put("hasSavedBg", slot.hasSavedBackground)
+      obj.put("updatedAtMs", slot.updatedAtMs)
+      val strokesArr = JSONArray()
+      slot.strokes.forEach { stroke ->
+        strokesArr.put(FreeCanvasDcfCodec.encodeStrokeToJson(stroke))
+      }
+      obj.put("strokes", strokesArr)
+      val textArr = JSONArray()
+      slot.textItems.forEach { item ->
+        textArr.put(FreeCanvasDcfCodec.encodeTextItemToJson(item))
+      }
+      obj.put("textElements", textArr)
+      slot.schemaMetadataJson?.let { rawMeta ->
+        runCatching { JSONObject(rawMeta) }.getOrNull()?.let { meta ->
+          val keys = meta.keys()
+          while (keys.hasNext()) {
+            val k = keys.next()
+            obj.put(k, meta.get(k))
+          }
+        }
+      }
+      arr.put(obj)
+    }
+    return arr.toString()
+  }
+
+  fun parseSaveSlotsJson(
+    raw: String?,
+    onSlotIdObserved: (Long) -> Unit,
+    onStrokeIdObserved: (Long) -> Unit,
+    onTextIdObserved: (Long) -> Unit,
+    onZOrderSync: (List<DrawingStroke>, List<FreeCanvasTextItem>) -> Unit,
+  ): List<FreeCanvasSaveSlot> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return runCatching {
+      val arr = JSONArray(raw)
+      val result = ArrayList<FreeCanvasSaveSlot>(arr.length())
+      for (i in 0 until arr.length()) {
+        val obj = arr.optJSONObject(i) ?: continue
+        val slotId = obj.optLong("id", (i + 1).toLong())
+        onSlotIdObserved(slotId)
+        val name = obj.optString("name", "Slot ${i + 1}").ifBlank { "Slot ${i + 1}" }
+        val lightBg =
+          if (obj.has("lightBg")) Color(obj.getInt("lightBg"))
+          else FreeCanvasBackgroundPresets.defaultLightColor
+        val darkBg =
+          if (obj.has("darkBg")) Color(obj.getInt("darkBg"))
+          else FreeCanvasBackgroundPresets.defaultDarkColor
+        val overrideBg =
+          if (obj.has("overrideBg") && !obj.isNull("overrideBg")) {
+            Color(obj.getInt("overrideBg"))
+          } else null
+        val decoration =
+          runCatching {
+            FreeCanvasPageDecoration.valueOf(obj.optString("decoration", "BLANK"))
+          }.getOrDefault(FreeCanvasPageDecoration.BLANK)
+        val decorationType =
+          runCatching {
+            FreeCanvasPageDecorationType.valueOf(obj.optString("decorationType", "SOLID"))
+          }.getOrDefault(FreeCanvasPageDecorationType.SOLID)
+        val updatedAtMs = obj.optLong("updatedAtMs", 0L)
+        val hasSavedBg = obj.optBoolean("hasSavedBg", true)
+        val parsedStrokes =
+          FreeCanvasDcfCodec.decodeStrokesArray(obj.optJSONArray("strokes")) { rawStrokeId ->
+            onStrokeIdObserved(rawStrokeId)
+            rawStrokeId
+          }
+        val parsedTextItems =
+          FreeCanvasDcfCodec.decodeTextItemsArray(obj.optJSONArray("textElements")) { rawTextId ->
+            onTextIdObserved(rawTextId)
+            rawTextId
+          }
+        val (normalizedSlotStrokes, normalizedSlotTexts) =
+          FreeCanvasDcfCodec.normalizeInterleavedZOrders(parsedStrokes, parsedTextItems)
+        onZOrderSync(normalizedSlotStrokes, normalizedSlotTexts)
+        val futureMeta = FreeCanvasDcfCodec.extractFutureSchemaMetadata(obj)
+        result.add(
+          FreeCanvasSaveSlot(
+            id = slotId,
+            name = name,
+            strokes = normalizedSlotStrokes,
+            textItems = normalizedSlotTexts,
+            lightBackgroundColor = lightBg,
+            darkBackgroundColor = darkBg,
+            activeBackgroundOverride = overrideBg,
+            pageDecoration = decoration,
+            pageDecorationType = decorationType,
+            hasSavedBackground = hasSavedBg,
+            updatedAtMs = updatedAtMs,
+            schemaMetadataJson = futureMeta,
+          )
+        )
+      }
+      result
+    }.getOrDefault(emptyList())
+  }
+}

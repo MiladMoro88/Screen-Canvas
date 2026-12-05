@@ -1,5 +1,6 @@
 <resources>
     <string name="app_name">Screen Canvas</string>
+    <string name="app_author">MiladMoro88</string>
     <string name="settings_title">Settings</string>
     <string name="studio_subtitle">Expressive On-Screen Drawing Studio</string>
     <string name="launch_overlay">Show Overlay</string>
@@ -124,6 +125,13 @@
     <string name="free_canvas_share_chooser_title">Share Drawing Canvas File</string>
     <string name="free_canvas_share_image_chooser_title">Share Canvas Image</string>
     <string name="free_canvas_import_canvas_button">Import Canvas</string>
+    <string name="free_canvas_import_options_title">Import Canvas</string>
+    <string name="free_canvas_import_options_subtitle">Choose a file type to import into your saved slots</string>
+    <string name="free_canvas_import_pdf_title">Import a PDF File</string>
+    <string name="free_canvas_import_pdf_subtitle">Bring PDF pages onto the canvas for sketching and markup</string>
+    <string name="free_canvas_import_dcf_title">Import a Drawing Canvas File</string>
+    <string name="free_canvas_import_dcf_subtitle">Open or restore saved canvases from a .dcf file</string>
+    <string name="free_canvas_import_pdf_coming_soon">Feature coming soon...</string>
     <string name="free_canvas_imported_single_toast">Imported %1$s</string>
     <string name="free_canvas_imported_multi_toast">Imported %1$d canvases</string>
     <string name="free_canvas_import_failed_toast">No valid .dcf canvas file selected</string>
@@ -180,16 +188,16 @@
     <string name="text_style_italic_unavailable_toast">Italic style is not available for %1$s</string>
     <string name="cd_delete_text_drop_zone">Drop here to delete text</string>
     <string name="toggle_easter_egg_title">Toggle Easter Egg</string>
-    <string name="toggle_easter_egg_subtitle">Enable the hidden bottom pull-up gesture to launch WaterCanvas</string>
+    <string name="toggle_easter_egg_subtitle">Enable the hidden bottom pull-up gesture to launch Water Canvas</string>
     <string name="easter_egg_steps_away_plural">You are %1$d steps away from unlocking something...</string>
     <string name="easter_egg_steps_away_singular">You are 1 step away from unlocking something...</string>
     <string name="easter_egg_unlocked_toast">Easter egg unlocked.</string>
-    <string name="water_canvas_title">WaterCanvas</string>
+    <string name="water_canvas_title">Water Canvas</string>
     <string name="water_canvas_level_label">Level %1$d</string>
     <string name="water_canvas_score_label">Score: %1$d</string>
     <string name="water_canvas_proceed">Proceed</string>
     <string name="water_canvas_ink_supply">Ink Supply</string>
-    <string name="water_canvas_settings_title">WaterCanvas Settings</string>
+    <string name="water_canvas_settings_title">Water Canvas Settings</string>
     <string name="settings_group_game">Game</string>
     <string name="water_canvas_difficulty_title">Difficulty</string>
     <string name="water_canvas_difficulty_easy">Easy</string>
@@ -197,7 +205,7 @@
     <string name="water_canvas_difficulty_hard">Hard</string>
     <string name="water_canvas_brush_color_title">Brush Color</string>
     <string name="water_canvas_brush_color_subtitle">Select or customize the ink color used to draw</string>
-    <string name="water_canvas_intro_title">How to Play WaterCanvas</string>
+    <string name="water_canvas_intro_title">How to Play Water Canvas</string>
     <string name="water_canvas_intro_subtitle">Sketch physics paths to guide falling water into the goal box</string>
     <string name="water_canvas_intro_rule_draw_title">Draw Ink Paths</string>
     <string name="water_canvas_intro_rule_draw_body">Touch and drag to sketch ramps, shields, and funnels while watching your ink supply bar.</string>
@@ -218,10 +226,10 @@
     <string name="page_decoration_type_solid">Solid</string>
     <string name="page_decoration_type_dashed">Dashed</string>
     <string name="page_decoration_type_dotted">Dotted</string>
-    <string name="cd_water_canvas_close">Close WaterCanvas</string>
-    <string name="cd_water_canvas_settings">WaterCanvas settings</string>
+    <string name="cd_water_canvas_close">Close Water Canvas</string>
+    <string name="cd_water_canvas_settings">Water Canvas settings</string>
     <string name="cd_water_canvas_reset">Reset drawing</string>
     <string name="forget_easter_egg_title">Reset Easter Egg?</string>
-    <string name="forget_easter_egg_subtitle">Forget the hidden WaterCanvas unlock, hide its toggle, and reset your level and score progress.</string>
+    <string name="forget_easter_egg_subtitle">Forget the hidden Water Canvas unlock, hide its toggle, and reset your level and score progress.</string>
     <string name="cd_placed_text_preview">Live preview of the held text on canvas background</string>
 </resources>

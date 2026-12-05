@@ -1,0 +1,513 @@
+package com.sc
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.test.core.app.ApplicationProvider
+import com.sc.freecanvas.FreeCanvasPageDecoration
+import com.sc.freecanvas.FreeCanvasPageDecorationType
+import com.sc.freecanvas.FreeCanvasRepository
+import com.sc.ui.theme.ScreenCanvasTheme
+import com.sc.watercanvas.Vec2
+import com.sc.watercanvas.WATER_PARTICLE_COUNT
+import com.sc.watercanvas.WATER_WORLD_HEIGHT
+import com.sc.watercanvas.WaterCanvasDifficulty
+import com.sc.watercanvas.WaterCanvasHost
+import com.sc.watercanvas.WaterCanvasLevelGenerator
+import com.sc.watercanvas.WaterCanvasPhysics
+import com.sc.watercanvas.WaterCanvasRepository
+import com.sc.watercanvas.WaterGamePhase
+import com.sc.watercanvas.WaterParticle
+import com.sc.watercanvas.WaterStroke
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class WaterCanvasRobolectricTest {
+
+  @get:Rule val composeTestRule = createComposeRule()
+
+  private fun segmentDistance(a1: Vec2, b1: Vec2, a2: Vec2, b2: Vec2): Float {
+    fun distPtSeg(p: Vec2, a: Vec2, b: Vec2): Float {
+      val ab = b - a
+      val l2 = ab.lengthSq()
+      if (l2 < 1e-4f) return (p - a).length()
+      val t = ((p - a).dot(ab) / l2).coerceIn(0f, 1f)
+      return (p - (a + ab * t)).length()
+    }
+    return minOf(
+      distPtSeg(a1, a2, b2),
+      distPtSeg(b1, a2, b2),
+      distPtSeg(a2, a1, b1),
+      distPtSeg(b2, a1, b1),
+    )
+  }
+
+  @Test
+  fun `procedural level generation scales algorithmic ink cleanly and avoids overlapping obstacles across levels`() {
+    val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+    assertEquals("Water Canvas", context.getString(R.string.water_canvas_title))
+
+    for (lvl in 1..20) {
+      val easy = WaterCanvasLevelGenerator.generateLevel(lvl, WaterCanvasDifficulty.EASY)
+      val normal = WaterCanvasLevelGenerator.generateLevel(lvl, WaterCanvasDifficulty.NORMAL)
+      val hard = WaterCanvasLevelGenerator.generateLevel(lvl, WaterCanvasDifficulty.HARD)
+
+      assertEquals(62, WATER_PARTICLE_COUNT)
+      assertEquals(WATER_PARTICLE_COUNT, normal.initialParticles.size)
+      assertTrue(
+        "Level $lvl trapezoid cup top width must exceed bottom width",
+        normal.glass.topWidth > normal.glass.bottomWidth,
+      )
+      assertEquals(
+        "Level $lvl Easy ink must be 2x Normal (4x baseline vs 2x baseline)",
+        normal.inkLimit * 2f,
+        easy.inkLimit,
+        2f,
+      )
+      assertTrue("Level $lvl Normal ink must exceed Hard by > 2.5x", normal.inkLimit > hard.inkLimit * 2.5f)
+      assertTrue(
+        "Level $lvl Easy catch box must be wider than Hard",
+        easy.targetBox.width > hard.targetBox.width,
+      )
+      assertTrue("Level $lvl obstacle count should stay 1..5", normal.obstacles.size in 1..5)
+
+      // Ensure no two obstacles in a generated level sit right on top of each other
+      for (i in 0 until normal.obstacles.size) {
+        for (j in i + 1 until normal.obstacles.size) {
+          val o1 = normal.obstacles[i]
+          val o2 = normal.obstacles[j]
+          val d = segmentDistance(o1.a, o1.b, o2.a, o2.b)
+          assertTrue("Level $lvl obstacles $i and $j overlapped (dist=$d)", d >= 10f)
+        }
+      }
+    }
+    assertEquals(0.65f, WaterCanvasDifficulty.EASY.winThreshold, 0.001f)
+    assertEquals(0.75f, WaterCanvasDifficulty.NORMAL.winThreshold, 0.001f)
+    assertEquals(0.85f, WaterCanvasDifficulty.HARD.winThreshold, 0.001f)
+  }
+
+  @Test
+  fun `physics tips glass, pours fluid into box to win, triggers loss when spilled, and rewards lower ink`() {
+    val repo = WaterCanvasRepository.createForTesting()
+    val state = repo.state.value
+    val glass = state.level.glass
+    val box = state.level.targetBox
+
+    val ramp =
+      WaterStroke(
+        id = 1L,
+        points =
+          listOf(
+            Vec2(box.left - 180f, box.top - 140f),
+            Vec2(box.left - 45f, box.top - 40f),
+          ),
+        color = state.activeBrushColor,
+      )
+
+    val pouringParticles =
+      List(WATER_PARTICLE_COUNT) { idx ->
+        val col = idx % 7
+        val row = idx / 7
+        WaterParticle(
+          x = box.centerX - 57f + col * 19f,
+          y = box.top - 16f - row * 20f,
+          vx = 0f,
+          vy = 140f,
+        )
+      }
+    val levelWithEasyCatch = state.level.copy(initialParticles = pouringParticles)
+    var simState =
+      state.copy(
+        level = levelWithEasyCatch,
+        glass = glass.copy(cx = 120f, cy = WATER_WORLD_HEIGHT + 300f, vx = 0f, vy = 0f, angleRad = 1.6f),
+        particles = pouringParticles,
+        strokes = listOf(ramp),
+        phase = WaterGamePhase.SIMULATING,
+      )
+
+    repeat(300) {
+      if (simState.phase != WaterGamePhase.SIMULATING) return@repeat
+      val step = WaterCanvasPhysics.stepSimulation(simState, 1f / 60f)
+      simState =
+        simState.copy(
+          glass = step.glass,
+          particles = step.particles,
+          simulationElapsedSec = step.nextElapsedSec,
+          settledSimFrames = step.nextSettledFrames,
+          impossibleLossFrames = step.nextImpossibleLossFrames,
+          phase = step.nextPhase,
+        )
+    }
+    assertEquals(WaterGamePhase.WON, simState.phase)
+    assertTrue(simState.capturedFraction >= simState.difficulty.winThreshold)
+
+    val lowInkScore =
+      WaterCanvasPhysics.computeScoreEarned(
+        levelNumber = 1,
+        difficulty = WaterCanvasDifficulty.NORMAL,
+        inkUsed = 120f,
+        inkLimit = 800f,
+        capturedFraction = 0.90f,
+      )
+    val highInkScore =
+      WaterCanvasPhysics.computeScoreEarned(
+        levelNumber = 1,
+        difficulty = WaterCanvasDifficulty.NORMAL,
+        inkUsed = 720f,
+        inkLimit = 800f,
+        capturedFraction = 0.90f,
+      )
+    assertTrue("Lower ink must yield higher score ($lowInkScore vs $highInkScore)", lowInkScore > highInkScore)
+
+    val lostParticles =
+      List(WATER_PARTICLE_COUNT) {
+        WaterParticle(x = 950f, y = 1750f, vx = 0f, vy = 200f, isLost = true)
+      }
+    var loseState =
+      state.copy(
+        particles = lostParticles,
+        phase = WaterGamePhase.SIMULATING,
+        strokes = listOf(ramp),
+      )
+    repeat(30) {
+      if (loseState.phase != WaterGamePhase.SIMULATING) return@repeat
+      val step = WaterCanvasPhysics.stepSimulation(loseState, 1f / 60f)
+      loseState =
+        loseState.copy(
+          glass = step.glass,
+          particles = step.particles,
+          simulationElapsedSec = step.nextElapsedSec,
+          settledSimFrames = step.nextSettledFrames,
+          impossibleLossFrames = step.nextImpossibleLossFrames,
+          phase = step.nextPhase,
+        )
+    }
+    assertEquals(WaterGamePhase.LOST, loseState.phase)
+  }
+
+  @Test
+  fun `WaterCanvasHost enforces intro popup, Water Canvas title with space, disabled proceed until stroke, ink limit, undo redo, and 3-group settings`() {
+    val repo = WaterCanvasRepository.createForTesting()
+    var closeCount = 0
+
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        WaterCanvasHost(
+          visible = true,
+          disableBlur = true,
+          repository = repo,
+          onRequestClose = { closeCount++ },
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("water_canvas_intro_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_canvas_intro_ok_button").performClick()
+    composeTestRule.waitForIdle()
+    assertTrue(repo.state.value.introSeen)
+    composeTestRule.onNodeWithTag("water_canvas_intro_dialog").assertDoesNotExist()
+
+    composeTestRule.onNodeWithTag("water_canvas_top_bar").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_canvas_top_bar_icon").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_canvas_top_bar_title").assertIsDisplayed()
+      .assertTextEquals("Water Canvas")
+    composeTestRule.onNodeWithTag("water_canvas_level_label").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_canvas_score_label").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_canvas_close_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_canvas_settings_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_canvas_ink_bar").assertIsDisplayed()
+
+    val undoBounds = composeTestRule.onNodeWithTag("water_canvas_undo_button").getUnclippedBoundsInRoot()
+    val redoBounds = composeTestRule.onNodeWithTag("water_canvas_redo_button").getUnclippedBoundsInRoot()
+    val resetBounds = composeTestRule.onNodeWithTag("water_canvas_reset_button").getUnclippedBoundsInRoot()
+    val proceedBounds = composeTestRule.onNodeWithTag("water_canvas_proceed_button").getUnclippedBoundsInRoot()
+    assertTrue("Undo must sit left of Redo", undoBounds.right <= redoBounds.left)
+    assertTrue("Redo must sit left of Reset", redoBounds.right <= resetBounds.left)
+    assertTrue("Reset must sit left of Proceed", resetBounds.right <= proceedBounds.left)
+
+    composeTestRule.onNodeWithTag("water_canvas_proceed_button").assertIsNotEnabled()
+    composeTestRule.onNodeWithTag("water_canvas_reset_button").assertIsNotEnabled()
+    composeTestRule.onNodeWithTag("water_canvas_undo_button").assertIsNotEnabled()
+
+    val initialInk = repo.state.value.remainingInk
+    composeTestRule.onNodeWithTag("water_canvas_arena").performTouchInput {
+      down(Offset(centerX - 80f, centerY))
+      moveTo(Offset(centerX + 80f, centerY + 30f))
+      up()
+    }
+    composeTestRule.waitForIdle()
+    assertTrue(repo.state.value.strokes.isNotEmpty())
+    assertTrue(repo.state.value.remainingInk < initialInk)
+    composeTestRule.onNodeWithTag("water_canvas_proceed_button").assertIsEnabled()
+    composeTestRule.onNodeWithTag("water_canvas_reset_button").assertIsEnabled()
+    composeTestRule.onNodeWithTag("water_canvas_undo_button").assertIsEnabled()
+
+    composeTestRule.onNodeWithTag("water_canvas_undo_button").performClick()
+    composeTestRule.waitForIdle()
+    assertTrue(repo.state.value.strokes.isEmpty())
+    composeTestRule.onNodeWithTag("water_canvas_proceed_button").assertIsNotEnabled()
+    composeTestRule.onNodeWithTag("water_canvas_redo_button").assertIsEnabled()
+
+    composeTestRule.onNodeWithTag("water_canvas_redo_button").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(1, repo.state.value.strokes.size)
+    composeTestRule.onNodeWithTag("water_canvas_proceed_button").assertIsEnabled()
+
+    composeTestRule.onNodeWithTag("water_canvas_reset_button").performClick()
+    composeTestRule.waitForIdle()
+    assertTrue(repo.state.value.strokes.isEmpty())
+    assertEquals(repo.state.value.level.inkLimit, repo.state.value.remainingInk, 0.01f)
+    assertEquals(WaterGamePhase.DRAWING, repo.state.value.phase)
+    composeTestRule.onNodeWithTag("water_canvas_reset_button").assertIsNotEnabled()
+
+    composeTestRule.onNodeWithTag("water_canvas_arena").performTouchInput {
+      down(Offset(centerX - 80f, centerY))
+      moveTo(Offset(centerX + 80f, centerY + 30f))
+      up()
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.mainClock.autoAdvance = false
+    composeTestRule.onNodeWithTag("water_canvas_proceed_button").performClick()
+    composeTestRule.mainClock.advanceTimeBy(32)
+    assertEquals(WaterGamePhase.SIMULATING, repo.state.value.phase)
+    composeTestRule.onNodeWithTag("water_canvas_reset_button").assertIsEnabled()
+
+    composeTestRule.onNodeWithTag("water_canvas_reset_button").performClick()
+    composeTestRule.mainClock.autoAdvance = true
+    composeTestRule.waitForIdle()
+    assertEquals(WaterGamePhase.DRAWING, repo.state.value.phase)
+    assertTrue(repo.state.value.strokes.isEmpty())
+    assertEquals(repo.state.value.level.inkLimit, repo.state.value.remainingInk, 0.01f)
+
+    composeTestRule.onNodeWithTag("water_canvas_settings_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("water_canvas_settings_popup").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_canvas_settings_group_canvas").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_canvas_settings_group_brush").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_brush_color_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("app_brush_size_slider").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("water_canvas_settings_group_game").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_difficulty_easy").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_difficulty_normal").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_difficulty_hard").performScrollTo().assertIsDisplayed()
+    assertEquals(WaterCanvasDifficulty.NORMAL, repo.state.value.difficulty)
+
+    composeTestRule.onNodeWithTag("water_difficulty_hard").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(WaterCanvasDifficulty.HARD, repo.state.value.difficulty)
+
+    composeTestRule.onNodeWithTag("water_canvas_settings_close_button").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("water_canvas_close_button").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(1, closeCount)
+  }
+
+  @Test
+  fun `beta15 difficulty win thresholds, win next level and loss retry dialogs, strings, and decoration type selector work`() {
+    val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+    val goalBody = context.getString(R.string.water_canvas_intro_rule_goal_body)
+    val lostSub = context.getString(R.string.water_canvas_lost_subtitle, 40)
+    assertFalse("Goal text must not hardcode exact win %", goalBody.contains("%"))
+    assertFalse("Lost text must not name required % threshold", lostSub.contains("needed", ignoreCase = true))
+
+    fun simulateCapture(difficulty: WaterCanvasDifficulty, capturedCount: Int): WaterGamePhase {
+      val repo = WaterCanvasRepository.createForTesting()
+      repo.setDifficulty(difficulty)
+      val base = repo.state.value
+      val box = base.level.targetBox
+      val particles =
+        List(WATER_PARTICLE_COUNT) { idx ->
+          if (idx < capturedCount) {
+            val col = idx % 7
+            val row = idx / 7
+            WaterParticle(
+              x = box.centerX - 54f + col * 18.2f,
+              y = box.bottomY - 22f - row * 18.2f,
+              vx = 0f,
+              vy = 20f,
+            )
+          } else {
+            WaterParticle(x = 940f, y = 1750f, vx = 0f, vy = 100f, isLost = true)
+          }
+        }
+      var st =
+        base.copy(
+          glass = base.glass.copy(cx = 120f, cy = WATER_WORLD_HEIGHT + 300f, vx = 0f, vy = 0f, angleRad = 1.6f),
+          particles = particles,
+          phase = WaterGamePhase.SIMULATING,
+          strokes = listOf(WaterStroke(id = 1L, points = listOf(Vec2(10f, 10f), Vec2(40f, 40f)), color = base.activeBrushColor)),
+        )
+      repeat(460) {
+        if (st.phase != WaterGamePhase.SIMULATING) return@repeat
+        val step = WaterCanvasPhysics.stepSimulation(st, 1f / 60f)
+        st =
+          st.copy(
+            glass = step.glass,
+            particles = step.particles,
+            simulationElapsedSec = step.nextElapsedSec,
+            settledSimFrames = step.nextSettledFrames,
+            impossibleLossFrames = step.nextImpossibleLossFrames,
+            phase = step.nextPhase,
+          )
+      }
+      return st.phase
+    }
+
+    assertEquals(WaterGamePhase.WON, simulateCapture(WaterCanvasDifficulty.EASY, 43))
+    assertEquals(WaterGamePhase.LOST, simulateCapture(WaterCanvasDifficulty.NORMAL, 43))
+    assertEquals(WaterGamePhase.WON, simulateCapture(WaterCanvasDifficulty.NORMAL, 48))
+    assertEquals(WaterGamePhase.LOST, simulateCapture(WaterCanvasDifficulty.HARD, 48))
+    assertEquals(WaterGamePhase.WON, simulateCapture(WaterCanvasDifficulty.HARD, 54))
+
+    val waterRepo = WaterCanvasRepository.createForTesting()
+    val freeRepo = FreeCanvasRepository.createForTesting()
+    waterRepo.markIntroSeen()
+
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        WaterCanvasHost(
+          visible = true,
+          disableBlur = true,
+          repository = waterRepo,
+          onRequestClose = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("water_canvas_settings_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("water_canvas_settings_group_canvas").assertIsDisplayed()
+
+    assertEquals(FreeCanvasPageDecoration.SMALL_GRID, waterRepo.state.value.pageDecoration)
+    composeTestRule.onNodeWithTag("page_decoration_type_selector").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("page_decoration_type_dashed").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(FreeCanvasPageDecorationType.DASHED, waterRepo.state.value.pageDecorationType)
+    assertEquals(FreeCanvasPageDecorationType.SOLID, freeRepo.state.value.pageDecorationType)
+
+    composeTestRule.onNodeWithTag("page_decoration_blank").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(FreeCanvasPageDecoration.BLANK, waterRepo.state.value.pageDecoration)
+    composeTestRule.onNodeWithTag("page_decoration_type_selector").assertDoesNotExist()
+
+    composeTestRule.onNodeWithTag("page_decoration_small_grid").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("page_decoration_type_selector").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_canvas_settings_close_button").performClick()
+    composeTestRule.waitForIdle()
+
+    val levelGlass = waterRepo.state.value.level.glass
+    composeTestRule.runOnUiThread {
+      waterRepo.startStroke(Vec2(levelGlass.cx - 60f, levelGlass.cy + 130f))
+      waterRepo.appendWorldPoint(Vec2(990f, levelGlass.cy + 460f))
+      waterRepo.finishStroke()
+      waterRepo.proceedSimulation()
+    }
+    composeTestRule.mainClock.autoAdvance = false
+    repeat(1200) {
+      if (waterRepo.state.value.phase != WaterGamePhase.SIMULATING) return@repeat
+      composeTestRule.runOnUiThread { waterRepo.tickPhysics(1f / 60f) }
+      composeTestRule.mainClock.advanceTimeByFrame()
+    }
+    composeTestRule.mainClock.autoAdvance = true
+    composeTestRule.waitForIdle()
+
+    if (waterRepo.state.value.phase == WaterGamePhase.LOST) {
+      composeTestRule.onNodeWithTag("water_canvas_lost_dialog").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("water_canvas_retry_button").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("water_canvas_next_level_button").assertDoesNotExist()
+      composeTestRule.onNodeWithTag("water_canvas_retry_button").performClick()
+      composeTestRule.mainClock.advanceTimeBy(260L)
+      composeTestRule.waitForIdle()
+      assertEquals(WaterGamePhase.DRAWING, waterRepo.state.value.phase)
+      assertTrue(waterRepo.state.value.strokes.isEmpty())
+    } else if (waterRepo.state.value.phase == WaterGamePhase.WON) {
+      composeTestRule.onNodeWithTag("water_canvas_won_dialog").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("water_canvas_next_level_button").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("water_canvas_retry_button").assertDoesNotExist()
+      composeTestRule.onNodeWithTag("water_canvas_next_level_button").performClick()
+      composeTestRule.mainClock.advanceTimeBy(220L)
+      composeTestRule.waitForIdle()
+      assertEquals(2, waterRepo.state.value.levelNumber)
+    }
+  }
+
+  @Test
+  fun `pre3 level generator honors 20-20-60 angle distribution and randomizes seed on install and Easter egg reset`() {
+    val rng = kotlin.random.Random(12345L)
+    var exactHoriz = 0
+    var tiltedHoriz = 0
+    var exactVert = 0
+    var tiltedVert = 0
+    var angled = 0
+    val samples = 4000
+    repeat(samples) {
+      val deg = WaterCanvasLevelGenerator.sampleObstacleAngleDegrees(rng)
+      val ad = abs(deg)
+      when {
+        ad == 0f -> exactHoriz++
+        ad in 4f..12.01f -> tiltedHoriz++
+        ad == 90f -> exactVert++
+        ad in 77.99f..86.01f || ad in 93.99f..102.01f -> tiltedVert++
+        else -> angled++
+      }
+    }
+    val horizRatio = (exactHoriz + tiltedHoriz).toFloat() / samples
+    val vertRatio = (exactVert + tiltedVert).toFloat() / samples
+    val angledRatio = angled.toFloat() / samples
+    assertTrue("Horizontal share ~20% (got $horizRatio)", horizRatio in 0.16f..0.24f)
+    assertTrue("Vertical share ~20% (got $vertRatio)", vertRatio in 0.16f..0.24f)
+    assertTrue("Angled share ~60% (got $angledRatio)", angledRatio in 0.55f..0.65f)
+    val tiltedHorizShare = tiltedHoriz.toFloat() / (exactHoriz + tiltedHoriz).coerceAtLeast(1)
+    val tiltedVertShare = tiltedVert.toFloat() / (exactVert + tiltedVert).coerceAtLeast(1)
+    assertTrue("40% tilted within horizontal (got $tiltedHorizShare)", tiltedHorizShare in 0.32f..0.48f)
+    assertTrue("40% tilted within vertical (got $tiltedVertShare)", tiltedVertShare in 0.32f..0.48f)
+
+    // Solvability corridor holds across levels 2..15 on multiple random seeds
+    for (seed in listOf(101L, 9999L, -424242L)) {
+      for (lvl in 2..15) {
+        val level = WaterCanvasLevelGenerator.generateLevel(lvl, WaterCanvasDifficulty.HARD, seed)
+        assertTrue(
+          "Level $lvl (seed=$seed) must have solvable downward corridor",
+          WaterCanvasLevelGenerator.hasSolvableDownwardCorridor(
+            level.glass,
+            level.targetBox,
+            level.obstacles,
+          ),
+        )
+      }
+    }
+
+    val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+    val repo = WaterCanvasRepository.getInstance(context)
+    kotlinx.coroutines.runBlocking { repo.awaitInitialLoad() }
+    val initialSeed = repo.state.value.levelSeed
+    repo.forgetAndResetProgress()
+    val resetSeed = repo.state.value.levelSeed
+    assertTrue("Easter egg reset must generate a fresh random seed", resetSeed != initialSeed)
+    assertEquals(1, repo.state.value.levelNumber)
+  }
+}

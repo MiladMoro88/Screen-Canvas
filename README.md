@@ -9,31 +9,32 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | Property | Value |
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
-| **Version Name** | `2.0.0-pre2` |
-| **Version Code** | `45` |
-| **Application ID** | `com.aistudio.screencanvas.kmpqzx` |
-| **Package / Namespace** | `com.example` |
+| **Author** | `MiladMoro88` |
+| **Version Name** | `2.0.0-pre3` |
+| **Version Code** | `46` |
+| **Application ID** | `com.miladmoro88.screencanvas` |
+| **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.0.0-pre2.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.0.0-pre3.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
 Screen Canvas operates two isolated drawing environments sharing the same rendering primitives (`DrawingStroke`, `ShapeCorrector`, `StrokeEraseHelper`, `drawStrokeList`, Material 3 glassmorphic UI components):
 
-1. **System-Wide Floating Overlay (`com.example.overlay`)**:
+1. **System-Wide Floating Overlay (`com.sc.overlay`)**:
    - Runs inside `OverlayDrawingService` via `WindowManager` (`TYPE_APPLICATION_OVERLAY`), using `OverlayLifecycleOwner` to host a `ComposeView` tree.
    - Supports live screen annotation over other apps, pass-through **Touch Mode** (making the canvas window `FLAG_NOT_TOUCHABLE` while keeping the floating pill interactive), a Quick Settings `TileService` (`ScreenCanvasTileService`), and `QuickTileLaunchActivity` / launcher shortcut (`ACTION_LAUNCH_OVERLAY_SHORTCUT`).
    - Backed by `DrawingRepository` (`screen_canvas_prefs` DataStore).
 
-2. **Free Canvas Infinite-Paper Workspace (`com.example.freecanvas`)**:
+2. **Free Canvas Infinite-Paper Workspace (`com.sc.freecanvas`)**:
    - Full-screen in-app drawing studio launched inside `MainActivity` / `ScreenCanvasScreen` (or via launcher shortcut `ACTION_OPEN_FREE_CANVAS_SHORTCUT` or incoming `.dcf` share/open intent).
    - Fixed **8000 × 8000** world coordinate space with **0.25x – 20.0x** two-finger pinch zoom and pan, paper presets & custom background colors, ruled/grid page decorations, persistent save slots (`n + 1` grid), rich transformable text boxes with bundled/imported fonts and trash-drop deletion, PNG image export, and versioned `.dcf` (Drawing Canvas File) export/import/share.
    - Backed by `FreeCanvasRepository` (`free_canvas_prefs` DataStore).
 
-3. **WaterCanvas Physics Puzzle Game (`com.example.watercanvas`)**:
-   - Hidden Easter-Egg mini-game disabled and hidden by default; unlocked by tapping the pill-styled main-menu version label 7 consecutive times (showing countdown toasts at taps 4–6 and `"Easter egg unlocked."` at tap 7; once discovered, long-pressing resets discovery, toggle visibility, and game progress), and revealed smoothly beneath the main menu when pulled up anywhere on the scrollable screen (guarded by `Toggle Easter Egg` inside `App` settings) while the pinned top bar cross-fades in place and closes with a symmetric reverse slide-down transition.
-   - Fixed non-scrollable **1000 × 1600** world-coordinate physics puzzle where players spend a limited level ink budget drawing slippery paths to guide 62 semi-transparent (`80%` opaque) water particles pouring from a tipping trapezoid (`\_/`) cup around primary-colored obstacles into a bottom catch box (`65%` Easy / `75%` Medium / `85%` Hard fluid capture wins; unused ink awards higher scores).
+3. **Water Canvas Physics Puzzle Game (`com.sc.watercanvas`)**:
+   - Hidden Easter-Egg mini-game disabled and hidden by default; unlocked by tapping the pill-styled main-menu version label 7 consecutive times (showing countdown toasts at taps 4–6 and `"Easter egg unlocked."` at tap 7; once discovered, long-pressing resets discovery, toggle visibility, game progress, and random level seed), and revealed directly as a live backdrop (`40%` desaturated primary scrim + quantized backdrop blur) beneath the rising main menu when pulled up anywhere on the scrollable screen (guarded by `Toggle Easter Egg` inside `App` settings) while the pinned top bar cross-fades in place and supports smooth `0.7×` reverse slide-down & predictive back gestures.
+   - Fixed non-scrollable **1000 × 1600** world-coordinate physics puzzle where players spend a limited level ink budget drawing slippery paths to guide 62 semi-transparent (`80%` opaque) water particles pouring from a tipping trapezoid (`\_/`) cup around non-overlapping `1..5` procedural obstacles into a bottom catch box (`65%` Easy / `75%` Medium / `85%` Hard fluid capture wins; unused ink awards higher scores).
    - Backed by `WaterCanvasRepository` (`water_canvas_prefs` DataStore).
 
 ---
@@ -43,7 +44,7 @@ Screen Canvas operates two isolated drawing environments sharing the same render
 For **every future version/update**, follow this mandatory release pipeline:
 
 1. **Code & Docs**:
-   - Implement code changes and keep tests updated in `app/src/test/java/com/example/`.
+   - Implement code changes and keep tests updated in `app/src/test/java/com/sc/`.
    - Increment `versionCode` and update `versionName` in `app/build.gradle.kts`.
    - Update **`/README.md`** to document any new/changed classes, functions, preferences, DCF fields, permissions, or changelog notes.
 2. **Test & Verify Build**:
@@ -52,7 +53,7 @@ For **every future version/update**, follow this mandatory release pipeline:
    - Verify applet compilation via `compile_applet`.
 3. **Package & Replace APK in `/apk/`**:
    - Remove older APK files in `/apk/`.
-   - Copy the newly compiled APK into `/apk/Screen-Canvas-v<versionName>.apk` (for example `/apk/Screen-Canvas-v2.0.0-pre2.apk`).
+   - Copy the newly compiled APK into `/apk/Screen-Canvas-v<versionName>.apk` (for example `/apk/Screen-Canvas-v2.0.0-pre3.apk`).
    - Optionally verify signature with `apksigner verify --print-certs -v apk/Screen-Canvas-v<versionName>.apk`.
 
 ---
@@ -68,8 +69,8 @@ For **every future version/update**, follow this mandatory release pipeline:
   - Reads `KEYSTORE_PATH` (fallback `my-upload-key.jks`), `KEY_ALIAS` (fallback `my-key-alias`), `STORE_PASSWORD`, `KEY_PASSWORD` from environment variables.
   - Note: Neither `my-upload-key.jks` nor release keystore environment variables exist in the container workspace, so workspace APKs are built from `:app:assembleDebug` using `debugConfig`.
 
-### Active Workspace Signing Certificate (`2.0.0-pre2`)
-Verified directly from `debug.keystore` and `apk/Screen-Canvas-v2.0.0-pre2.apk`:
+### Active Workspace Signing Certificate (`2.0.0-pre3`)
+Verified directly from `debug.keystore` and `apk/Screen-Canvas-v2.0.0-pre3.apk`:
 
 | Field | Value |
 | :--- | :--- |
@@ -86,10 +87,9 @@ Verified directly from `debug.keystore` and `apk/Screen-Canvas-v2.0.0-pre2.apk`:
 | **Public Key SHA-256** | `5c11b7b74ca9d70520bb1f2c628067c2707f7d5d629ba7ccb66cbc3383050787` |
 | **Public Key SHA-1** | `fa8aeb4f8290ec2889079b775ca80e8f785468cb` |
 
-### Why Beta 5 Had a Different Signature
+### Why Beta 5 Had a Different Signature & Package Migration Note
 - Beta 5 was compiled in an earlier ephemeral container environment with a different auto-generated `debug.keystore` that was overwritten when snapshots/environments rotated (`Nov 29 2026` keystore in this workspace).
-- An `.apk` only contains the **public** X.509 certificate, never the private key; Beta 5's private key is not present in the workspace, so subsequent builds cannot be re-signed with Beta 5's old key.
-- Because `applicationId` remains `com.aistudio.screencanvas.kmpqzx` and `debug.keystore` / `debug.keystore.base64` are preserved in this workspace, uninstalling Beta 5 once allows installing Beta 9+ and **all subsequent versions built from this project update in-place** using this same certificate.
+- Starting with `2.0.0-pre3`, `applicationId` transitioned from `com.aistudio.screencanvas.kmpqzx` to **`com.miladmoro88.screencanvas`** (namespace **`com.sc`**) under author **`MiladMoro88`**, while preserving `debug.keystore` / `debug.keystore.base64` so **all subsequent `2.0.0-pre3+` builds update in-place** using this same certificate.
 
 ---
 
@@ -104,12 +104,12 @@ Verified directly from `debug.keystore` and `apk/Screen-Canvas-v2.0.0-pre2.apk`:
 2. **`MainActivity`** (`android:launchMode="singleTop"`, `exported="true"`):
    - Standard `MAIN` / `LAUNCHER` entry point.
    - `android.service.quicksettings.action.QS_TILE_PREFERENCES`: Long-pressing the Quick Settings tile opens Settings/Main UI.
-   - Custom action `com.example.ACTION_OPEN_FREE_CANVAS_SHORTCUT`: Launches directly into Free Canvas (`shortcuts.xml` id `open_free_canvas`).
+   - Custom action `com.sc.ACTION_OPEN_FREE_CANVAS_SHORTCUT`: Launches directly into Free Canvas (`shortcuts.xml` id `open_free_canvas`).
    - `.dcf` File Open / View / Share handling:
      - `ACTION_VIEW` for `file` and `content` URIs (`mimeType="*/*"`, `application/octet-stream`, `application/vnd.screencanvas.dcf`, or `pathPattern=".*\\.dcf"` / `".*\\..*\\.dcf"`).
      - `ACTION_SEND` and `ACTION_SEND_MULTIPLE` for `application/vnd.screencanvas.dcf` and `application/octet-stream`.
 3. **`QuickTileLaunchActivity`** (`exported="true"`, `launchMode="singleInstance"`, `excludeFromRecents="true"`, `noHistory="true"`, `Theme.Translucent.NoTitleBar`):
-   - Triggered by the `launch_overlay` launcher shortcut (`com.example.ACTION_LAUNCH_OVERLAY_SHORTCUT`).
+   - Triggered by the `launch_overlay` launcher shortcut (`com.sc.ACTION_LAUNCH_OVERLAY_SHORTCUT`).
    - Immediately starts/toggles `OverlayDrawingService` if `Settings.canDrawOverlays(this)` is granted, or opens `ACTION_MANAGE_OVERLAY_PERMISSION`, then `finish()`.
 4. **`OverlayDrawingService`** (`exported="false"`): Foreground-less `TYPE_APPLICATION_OVERLAY` dual-window service (`overlayView` + `pillView` + optional gesture popup window).
 5. **`ScreenCanvasTileService`** (`exported="true"`, `BIND_QUICK_SETTINGS_TILE`):
@@ -126,10 +126,10 @@ Verified directly from `debug.keystore` and `apk/Screen-Canvas-v2.0.0-pre2.apk`:
 
 ### 5.1 App Entry & ViewModel
 
-#### `app/src/main/java/com/example/ScreenCanvasApplication.kt`
+#### `app/src/main/java/com/sc/ScreenCanvasApplication.kt`
 - `ScreenCanvasApplication : Application()`: Thin entry class keeping startup lightweight.
 
-#### `app/src/main/java/com/example/MainActivity.kt`
+#### `app/src/main/java/com/sc/MainActivity.kt`
 - `MainActivity : ComponentActivity()`:
   - `onCreate(savedInstanceState)`: Enables edge-to-edge (`enableEdgeToEdge()`), wires `MainViewModel`, requests `OverlayDrawingService.ACTION_START` on overlay permission grant, consumes incoming shortcut/`.dcf` intents, and schedules a `1200ms` post-launch background coroutine (`Dispatchers.Default`) to pre-warm `GestureTrigger.entries` and `ShapeCorrector.refine(...)` classloading.
   - `onNewIntent(intent)`: Handles `singleTop` re-entry from shortcuts or external `.dcf` intents.
@@ -137,12 +137,12 @@ Verified directly from `debug.keystore` and `apk/Screen-Canvas-v2.0.0-pre2.apk`:
   - `handleIncomingDcfUris(uris)`: Reads URIs on `Dispatchers.IO` via `readAndDecodeDcfUri`, filters out non-`.dcf` `SEND` payloads unless `.dcf` JSON decodes cleanly, calls `freeCanvasRepository.importSaveSlots(payloads, openFirst = true)` (creating a new slot and opening it), displays a HUD toast, stops any running overlay, and navigates straight to Free Canvas.
   - `extractIncomingDcfUris(intent)`: Extracts `URI`s from `intent.data`, `EXTRA_STREAM` (single or `ArrayList`), and `ClipData`.
 
-#### `app/src/main/java/com/example/ui/MainViewModel.kt`
+#### `app/src/main/java/com/sc/ui/MainViewModel.kt`
 - `MainViewModel(application)`: Holds `DrawingRepository.getInstance(application)`, `FreeCanvasRepository.getInstance(application)`, and `WaterCanvasRepository.getInstance(application)`. Exposes `uiState: StateFlow<DrawingUiState>`, `freeCanvasState: StateFlow<FreeCanvasUiState>`, and `waterCanvasState: StateFlow<WaterCanvasUiState>` plus pass-through mutators (`updateSystemDarkTheme`, `setDisableBlur`, `unlockEasterEgg`, `setEasterEggEnabled`, `forgetEasterEgg`, `selectBrushColor`, `setAppBrushThickness`, `setAppHighlightThickness`, `setAppHighlightOpacity`, `setAppEraserThickness`, `setStrokeEraserEnabled`, `setShapeAutoCorrectionEnabled`, `setOverlayDirection`, `setHorizontalLeftToRight`, `setOverlaySize`, `setOverlayTransparency`, `setGestureBindings`, `setBrushPaletteColor`, `resetBrushPaletteColor`, `setHighlightPaletteColor`, `resetHighlightPaletteColor`, `resetAllSettings`, etc.).
 
 ---
 
-### 5.2 Core Drawing Engine (`com.example.drawing`)
+### 5.2 Core Drawing Engine (`com.sc.drawing`)
 
 #### `DrawingModels.kt`
 - **Tool & Overlay Enums**:
@@ -193,7 +193,7 @@ Pure-geometry single-stroke and contextual shape recognition triggered after hol
 
 ---
 
-### 5.3 Floating System Overlay (`com.example.overlay`)
+### 5.3 Floating System Overlay (`com.sc.overlay`)
 
 #### `MultiTouchGestureTracker.kt`
 State machine recognizing 2-, 3-, and 4-finger chords without leaking partial strokes:
@@ -201,7 +201,7 @@ State machine recognizing 2-, 3-, and 4-finger chords without leaking partial st
 - Tracks `maxPointerCount`, initial finger positions, hold timer runnable, and tap chain counter (`tapCount = 1..3`, supporting tap-hold combos `DOUBLE_TAP_HOLD` / `TRIPLE_TAP_HOLD`).
 - Disambiguates swipes (exceeding swipe distance threshold along dominant axis), pinches (`detectPinch` enabled in overlay when configured, disabled in Free Canvas so 2F pan/zoom never triggers pinch gestures), taps (emitted synchronously on finger lift or delayed if double/triple tap bindings exist), and holds (emitted asynchronously via `onAsyncAction`).
 
-#### `OverlayDrawingService.kt`
+#### `OverlayDrawingService.kt` (plus modular `OverlayBrushHighlightMenus.kt`, `OverlayCanvasLayer.kt`, `OverlayCanvasTouchContainer.kt`, `OverlayPillCard.kt`, `OverlayPillControls.kt`, `OverlayTextClearMenus.kt`, `OverlayWindowModels.kt`)
 Foregroundless overlay window manager hosting the transparent drawing surface + floating pill:
 - **Position & Bounds Helpers**:
   - `shouldHorizontalOverlayStartCollapsed`, `computePillOpenTranslation`, `computePillWindowBounds` (`PillWindowBounds`), `computeEdgeSnapTarget` (`EdgeSnapTarget`), `overlaySizeSpec` (`OverlaySizeSpec`), `popoverContainerAlpha`, `hudToastContainerAlpha`, `hudToastShadowElevation`.
@@ -224,7 +224,7 @@ Standalone animated popover cards triggered by gesture actions (both in `Overlay
 
 ---
 
-### 5.4 Free Canvas Studio (`com.example.freecanvas`)
+### 5.4 Free Canvas Studio (`com.sc.freecanvas`)
 
 #### `FreeCanvasModels.kt`
 - Constants: `FREE_CANVAS_WORLD_WIDTH = 8000f`, `FREE_CANVAS_WORLD_HEIGHT = 8000f`, `FREE_CANVAS_MIN_ZOOM = 0.25f`, `FREE_CANVAS_MAX_ZOOM = 20.0f`, `DEFAULT_EXPORT_LOCATION_DISPLAY = "Downloads/ScreenCanvas"`.
@@ -297,10 +297,10 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
     2. Otherwise drives silent infinite-canvas pan & pinch-zoom (`applyTwoFingerTransform`).
 
 #### `FreeCanvasHost.kt`
-- `FreeCanvasHost` & `FreeCanvasWorkspace`:
-  - Shared-element container morph animation (`computeFreeCanvasMorphVisualState`, `MORPHING_OPEN` / `MORPHING_CLOSED`) plus Android `PredictiveBackHandler` (and `BackHandler` fallback) reverse-morphing back to the `Free Canvas` card bounds.
+- **`FreeCanvasHost`**:
+  - Shared-element container morph animation (`computeFreeCanvasMorphVisualState`, `MORPHING_OPEN` / `MORPHING_CLOSED`) plus Android `PredictiveBackHandler` and `BackHandler` supporting both settled `OPEN` **and** mid-opening `MORPHING_OPEN` interruption (smoothly reversing enlargement back into the `Free Canvas` button instead of exiting the activity).
   - Hosts multi-tier `BackdropCaptureState` stack (`canvasBackdrop`, `settingsBackdrop`, `topModalBackdrop`) so floating bars, settings, `FreeCanvasPlacedTextModal`, save modal, share popup, color picker, and gesture configurator blur layers beneath them cleanly unless `disableBlur` is set.
-  - Renders `FreeCanvasStrokesCanvas` (with interleaved strokes + committed text items sorted by `zOrder`), `FreeCanvasTextLayer(renderCommittedText = false)`, sparkle/gesture-feedback animations, `FreeCanvasScrollbars`, `FreeCanvasToolOverlay`, `FreeCanvasTopBar`, floating `DeleteOutline` trash drop circle (wrapped in `Modifier.testTag("free_canvas_text_trash_container").padding(16.dp)` inside `AnimatedVisibility` so `1.18x` hover scale-up never clips against container bounds), `FreeCanvasPlacedTextModal` (opened via `onLongPressTextItem` -> `editingPlacedTextId`), and HUD banner toast.
+  - Renders `FreeCanvasStrokesCanvas`, `FreeCanvasTextLayer`, `FreeCanvasScrollbars`, `FreeCanvasToolOverlay`, `FreeCanvasTopBar` (using `bottomCurvedTopBarBorder` with zero top/side borders), floating `DeleteOutline` trash drop circle, `FreeCanvasPlacedTextModal`, and HUD banner toast.
 
 #### `FreeCanvasTextOptionsModal.kt`
 - `fontOptionDisplayLabel`: Shared string resolver for all 7 `FreeCanvasFontOption` entries.
@@ -334,8 +334,9 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
   - Tapping a filled slot loads the slot **directly** (`onLoadSlot(index)`) when `!uiState.hasAnyDrawing` (completely empty canvas); otherwise opens `FreeCanvasOverwriteConfirmDialog`; tapping the trailing empty slot saves directly.
   - `Load` pill button restores strokes, text items, and (if preserved) background/decoration.
   - Long-pressing a **filled** slot opens `FreeCanvasSlotActionsDialog` (`Rename`, `Export`, `Delete`); long-pressing the empty slot is a no-op (`FreeCanvasRenameSlotDialog` cannot target empty slots).
-  - Floating bottom `Import Canvas` pill button (outside the scroll viewport) triggers `OpenMultipleDocuments` for batch `.dcf` import without auto-opening.
+  - Full-width bottom **Import Canvas** button (`free_canvas_import_canvas_button`) opening `FreeCanvasImportOptionsDialog`.
 - **`FreeCanvasSlotDialogs`**:
+  - **`FreeCanvasImportOptionsDialog` (`free_canvas_import_options_dialog`)**: Dedicated import type chooser with multi-line description cards for **`Import a PDF File`** (shows `"Feature coming soon..."` toast) and **`Import a Drawing Canvas File`** (launches Android file picker for batch `.dcf` import without auto-opening).
   - `FreeCanvasSlotPreview`: Live bounding-box-fitted preview thumbnail of each slot's background + chronologically interleaved strokes & text items via `drawInterleavedFreeCanvasContent` (using `textPaletteColors`).
   - `FreeCanvasExportFormatDialog`: Two-option chooser (**Export as image** → `.png`, **Export as file** → `.dcf`).
   - `FreeCanvasExportShareDialog`: Confirmation popup showing filename & folder with **Share** (`Intent.ACTION_SEND` + chooser) and **Done** buttons.
@@ -347,7 +348,7 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
   {
     "format": "screen_canvas_dcf",
     "schemaVersion": 1,
-    "appVersionName": "2.0.0-pre2",
+    "appVersionName": "2.0.0-pre3",
     "exportedAtMs": 1730000000000,
     "slot": {
       "name": "Slot 1",
@@ -383,15 +384,18 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 
 ---
 
-### 5.5 WaterCanvas Physics Game (`com.example.watercanvas`)
+### 5.5 Water Canvas Physics Game (`com.sc.watercanvas`)
 
 #### `WaterCanvasModels.kt`
 - Arena constants: `WATER_WORLD_WIDTH = 1000f`, `WATER_WORLD_HEIGHT = 1600f`, `WATER_STROKE_WIDTH_WORLD = 20f`, `WATER_PARTICLE_RADIUS = 9f`, `WATER_PARTICLE_COUNT = 62` (~1.3× density).
 - `WaterCanvasDifficulty` (with previous Medium `1.22f` as `1×` ink baseline): `EASY` (`inkMultiplier = 4.88f` = `4×` baseline, wider catch box, `0.85x` score, **`0.65f`** win threshold), `NORMAL` (default, `2.44f` = `2×` baseline, `1.0x` box & score, **`0.75f`** win threshold), `HARD` (`0.90f`, narrower catch box, `1.35x` score, **`0.85f`** win threshold).
-- Spatial & body records: `Vec2`, `SegmentObstacle`, `TargetCatchBox` (`height = 148f`, width `132f..244f`), `GlassBody` (rotating trapezoid `\_/` cup `topWidth = 152f`, `bottomWidth = 106f`, transformed via `localToWorld` into 3 rigid walls), `WaterParticle`, `WaterStroke`, `WaterCanvasLevel`, `WaterGamePhase` (`DRAWING`, `SIMULATING`, `WON`, `LOST`), `WaterCanvasBrushPalette` (4 color slots + Custom slot), and `WaterCanvasUiState` (`pageDecorationType`, `canReset`).
+- Spatial & body records: `Vec2`, `SegmentObstacle`, `TargetCatchBox` (`height = 148f`, width `132f..244f`), `GlassBody` (rotating trapezoid `\_/` cup `topWidth = 152f`, `bottomWidth = 106f`, transformed via `localToWorld` into 3 rigid walls), `WaterParticle`, `WaterStroke`, `WaterCanvasLevel`, `WaterGamePhase` (`DRAWING`, `SIMULATING`, `WON`, `LOST`), `WaterCanvasBrushPalette` (4 color slots + Custom slot), and `WaterCanvasUiState` (`levelSeed`, `pageDecorationType`, `canReset`).
 
 #### `WaterCanvasLevelGenerator.kt`
-- `generateLevel(levelNumber, difficulty)`: Deterministic procedural puzzle builder varying glass tilt/position, catch box horizontal placement/width, 1–3 angled primary-colored obstacles, `62` water particles arranged inside the trapezoid cup, and an algorithmic `inkLimit` calibrated from geometric glass-to-box path distance, obstacle complexity, and difficulty multiplier (upper bound `12000f`).
+- `generateLevel(levelNumber, difficulty, levelSeed)`: Procedural puzzle builder seeded by `levelSeed` (randomized on fresh app install and re-randomized on Easter egg forget/reset):
+  - Generates `1..2` obstacles on level 2, `1..3` on level 3, and `1..5` on higher levels (`1` gentle ramp on level 1), enforcing `104f` minimum segment-to-segment clearance so lines never stack or intersect, plus clear corridors beneath the glass and over the catch box mouth.
+  - Per-line angle distribution (`sampleObstacleAngleDegrees`): `20%` horizontal (`60%` exact `0°`, `40%` slightly tilted `±4..12°`), `20%` vertical (`60%` exact `90°`, `40%` slightly tilted `90° ± 4..12°`), and `60%` diagonal (`±16..74°`), preserving exact angles with safe center-point bounds clamping.
+  - Verifies solvability via downward corridor reachability (`hasSolvableDownwardCorridor`) and calibrates algorithmic ink (`estimateRequiredInkAlgorithmic`) cleanly across `Easy`/`Normal`/`Hard`.
 
 #### `WaterCanvasPhysics.kt`
 - `WaterCanvasPhysics.stepSimulation(state, frameDtSec)`: 5-substep/frame 2D rigid-body + fluid particle engine (`GRAVITY = 1040f`, tuned for slippery low-friction flow with `GLASS_FRICTION = 0.12f`, `PARTICLE_FRICTION = 0.008f`, cup-wall tangential damping `0.008f`, and fluid viscosity `0.022f`):
@@ -401,24 +405,24 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - `computeScoreEarned(...)`: Awards bonus points inversely proportional to ink consumed (`inkUsed / inkLimit`), scaled by `difficulty.scoreMultiplier` and capture accuracy.
 
 #### `WaterCanvasRepository.kt`
-- Persists `water_canvas_prefs` DataStore (canvas background, page decoration, page decoration type, 4-slot + custom brush color, difficulty, first-trigger `introSeen`) and manages stroke drawing against `remainingInk`, undo/redo (`inkUsed` refunding), `resetDrawingOrSimulation()` (clears strokes, refills ink to full, and halts active `SIMULATING` phase back to `DRAWING`), `forgetAndResetProgress()` (clears `introSeen` and resets level/score to 1 / 0), simulation ticking, retry (`retryKeepLines`, `retryClearLines`), and `nextLevel()`.
+- Persists `water_canvas_prefs` DataStore (random `water_level_seed` initialized on fresh install, canvas background, page decoration, page decoration type, 4-slot + custom brush color, difficulty, first-trigger `introSeen`) and manages stroke drawing against `remainingInk`, undo/redo (`inkUsed` refunding), `resetDrawingOrSimulation()` (clears strokes, refills ink to full, and halts active `SIMULATING` phase back to `DRAWING`), `forgetAndResetProgress()` (clears `introSeen`, resets level/score to 1 / 0, and picks a fresh distinct random `levelSeed`), simulation ticking, retry (`retryKeepLines`, `retryClearLines`), and `nextLevel()`.
 
 #### `WaterCanvasHost.kt` & `WaterCanvasSettingsModal.kt`
-- **`WaterCanvasHost`**: Non-scrollable fixed arena (wrapping `WaterCanvasHostBody` with `animateHostVisibility`, `externalTopBarActive`, `introAllowed`, and an interactive pointer-isolation shield) rendered with world-aligned `decorationType` strokes, trapezoid `\_/` cup, 80%-opaque layered water particles (`copy(alpha = 0.80f)`), Hybrid Top Bar (Left: `WaterDrop` icon badge + `"WaterCanvas"` title; Middle: `Level N` & `Score: X`; Right: circular `Settings` gear button + circular `Close` upward-arrow `Icons.Rounded.ArrowUpward` button), floating Bottom Controls (animated `Ink Supply` progress bar above pill ordered left-to-right **`Undo` — `Redo` — `Reset` — `Proceed`**, with `Undo`/`Redo`/`Reset` in muted `surfaceContainerHighest`/`onSurfaceVariant` styling and `Proceed` emphasized in vivid `primary`/`onPrimary` + elevated surface and `PlayArrow` forward-slide click animation), animated `WaterCanvasIntroDialog`, result dialogs (**Win**: single `Next Level` button with `ArrowForward` forward-slide animation; **Loss**: single `Retry` button with `RestartAlt` spin animation, omitting exact required %), and backdrop blur stack.
+- **`WaterCanvasHost`**: Non-scrollable fixed arena (wrapping `WaterCanvasHostBody` with `animateHostVisibility`, `externalTopBarActive`, `introAllowed`, and an interactive pointer-isolation shield; skips redundant nested backdrop capture while `!introAllowed` behind blurred overscroll scrim) rendered with world-aligned `decorationType` strokes, trapezoid `\_/` cup, 80%-opaque layered water particles (`copy(alpha = 0.80f)`), Hybrid Top Bar (Left: `WaterDrop` icon badge + **`"Water Canvas"`** title; Middle: `Level N` & `Score: X`; Right: circular `Settings` gear button + circular `Close` upward-arrow `Icons.Rounded.ArrowUpward` button), floating Bottom Controls (animated `Ink Supply` progress bar above pill ordered left-to-right **`Undo` — `Redo` — `Reset` — `Proceed`**, with `Undo`/`Redo`/`Reset` in muted `surfaceContainerHighest`/`onSurfaceVariant` styling and `Proceed` emphasized in vivid `primary`/`onPrimary` + elevated surface and `PlayArrow` forward-slide click animation), animated `WaterCanvasIntroDialog`, result dialogs (**Win**: single `Next Level` button with `ArrowForward` forward-slide animation; **Loss**: single `Retry` button with `RestartAlt` spin animation, omitting exact required %), and backdrop blur stack.
 - **`WaterCanvasSettingsModal`**: 3-group M3 modal (`Canvas` bg presets + custom picker + page decorations + animated M3E 3-button decoration type selector; `Brush` color-only swatches + custom picker without thickness slider; `Game` `Easy` / `Normal` / `Hard` icon selectors).
 
 ---
 
-### 5.6 Main Screen, Shared UI Components & Theme (`com.example.ui.*`)
+### 5.6 Main Screen, Shared UI Components & Theme (`com.sc.ui.*`)
 
-#### `ScreenCanvasScreen.kt`
+#### `ScreenCanvasScreen.kt`, `EasterEggOverscroll.kt`, `MainMenuSections.kt`, `MainMenuSettingsAndGuides.kt`
 - Main host screen switching/overlaying `FreeCanvasHost` and `WaterCanvasHost` over the Home/Overlay Settings scrollable studio:
-  - Header (`StudioHeaderCard`) and pinned top-level `ScrolledTopAppBar` (positioned outside `menuTranslationY` so overscroll never shifts or wobbles it, and smoothly cross-fading icons/title/level/score/buttons in place with `WaterCanvasTopBar` during launch and close transitions).
+  - Header (`StudioHeaderCard`) and pinned top-level `ScrolledTopAppBar` (outside `menuTranslationY` using `bottomCurvedTopBarBorder` with zero top/side borders; smoothly cross-fading icons/title/level/score/buttons in place with `WaterCanvasTopBar` during launch, close, and predictive back transitions).
   - Hero action card: **Show Overlay / Hide Overlay** primary CTA + secondary **Free Canvas** button + Overlay permission prompt banner.
   - Quick controls guide (`OverlayGestureGuideCard` / `GuideRow`).
   - Collapsible Global Settings (`App` [including hidden-until-discovered **`Toggle Easter Egg`** switch ON by default after unlock], `Overlay`, `Brush`, `Highlighter`, `Eraser`, `Tools`) + `Reset Settings` modal + `ForgetEasterEggConfirmModal` (`ConfirmActionModal`) + `GestureConfiguratorModal` and `AnimatedColorPickerModal`.
-  - **`VersionLabelPillButton` (`app_version_text`)**: Centered button-styled pill highlighting on press/click and fading back out in **100ms** right after click. Starts disabled with `Toggle Easter Egg` hidden and bottom overscroll inactive (one-time `pre1_easter_egg_reset_migrated` migration clears legacy beta unlock state on upgrade); tapping 7 consecutive times within 3.5s shows countdown toasts on taps 4–6 (`"You are 3/2/1 step(s) away..."`) and `"Easter egg unlocked."` on tap 7 to reveal the switch and enable overscrolling. While unlocked (`easterEggDiscovered == true`, whether the toggle is ON or OFF), holding (`onLongClick`) opens `ForgetEasterEggConfirmModal` to reset back to the locked initial state (hiding the toggle, disabling overscrolling, resetting tap count, and resetting WaterCanvas level/score/intro progress); holding before unlocking is a silent no-op.
-  - **`EasterEggOverscrollBay` & Bottom Overscroll Pull**: Separates the stationary `BoxWithConstraints` (`verticalScroll` + `nestedScroll`) from the translating inner menu `Column` so dragging upward from **anywhere** on the main screen (groups, cards, or bottom space) triggers overscroll smoothly without pointer coordinate drift, while keeping `BoxWithConstraints` mounted so `SettingsGroupBox` expand/collapse states survive opening and closing WaterCanvas. On release past threshold, `WaterCanvasHost` renders directly underneath as the main menu slides upward (`380ms` launch) and the pinned top bar cross-fades in place; closing WaterCanvas plays the symmetric `380ms` reverse menu slide-down and top-bar morph back to Screen Canvas.
+  - **`VersionLabelPillButton` (`app_version_text`)**: Centered button-styled pill highlighting on press/click and fading back out in **100ms** right after click. Starts disabled with `Toggle Easter Egg` hidden and bottom overscroll inactive (one-time `pre1_easter_egg_reset_migrated` migration clears legacy beta unlock state on upgrade); tapping 7 consecutive times within 3.5s shows countdown toasts on taps 4–6 (`"You are 3/2/1 step(s) away..."`) and `"Easter egg unlocked."` on tap 7 to reveal the switch and enable overscrolling. While unlocked (`easterEggDiscovered == true`, whether the toggle is ON or OFF), holding (`onLongClick`) opens `ForgetEasterEggConfirmModal` to reset back to the locked initial state (hiding the toggle, disabling overscrolling, resetting tap count, resetting Water Canvas progress, and rotating `levelSeed`); holding before unlocking is a silent no-op.
+  - **`EasterEggOverscrollBay` & Bottom Overscroll Pull (`0.7×` smoother motion)**: Separates the stationary `BoxWithConstraints` (`verticalScroll` + `nestedScroll`) from the translating inner menu `Column` (`545ms` launch/close slide, `WaterBackdropBlurCache` quantized `BlurEffect` avoiding per-frame allocations) so dragging upward from **anywhere** on the main screen triggers overscroll smoothly over a live `WaterCanvasHost` backdrop tinted by `WaterBackdropOverlayScrim` (`40%` desaturated primary opacity + blur fade-out on enter, fade-in on exit). During Water Canvas predictive back (`isWaterPredictiveBacking`), the main menu slides down on top (`55%` slide factor), the 40% scrim & blur fade back in, and by **`40%` back progress** (`waterTopBarMorphBlend`) the topbar items finish morphing back to `Screen Canvas`.
 
 #### `DrawingCanvasView.kt`
 - Shared rendering routines for Overlay, Free Canvas, and cropped text/WaterCanvas previews:
@@ -448,10 +452,10 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - `gesture_bindings_v1` (`String`, `"TRIGGER=ACTION;..."`)
 - `palette_colors_argb` (`String`, comma-separated ARGB ints), `highlight_palette_colors_argb` (`String`)
 
-### WaterCanvas Store (`water_canvas_prefs`)
+### Water Canvas Store (`water_canvas_prefs`)
 - `water_bg_color_argb` (`Int`), `water_has_custom_bg` (`Boolean`), `water_page_decoration` (`String`), `water_page_decoration_type` (`String`)
 - `water_brush_palette_argb` (`String`), `water_selected_brush_slot` (`Int`), `water_custom_brush_argb` (`Int`)
-- `water_difficulty` (`String`), `water_intro_seen` (`Boolean`)
+- `water_difficulty` (`String`), `water_intro_seen` (`Boolean`), `water_level_seed` (`Long`, randomized on fresh install and re-randomized on Easter egg forget/reset)
 
 ### Free Canvas Store (`free_canvas_prefs`)
 - `free_canvas_light_bg_color_argb` (`Int`), `free_canvas_dark_bg_color_argb` (`Int`), `free_canvas_bg_override_color_argb` (`Int`), `free_canvas_page_decoration` (`String`), `free_canvas_page_decoration_type` (`String`)
@@ -468,16 +472,16 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 
 ---
 
-## 7. Automated Test Suite (`app/src/test/java/com/example/`)
+## 7. Automated Test Suite (`app/src/test/java/com/sc/`)
 
 - **`ExampleUnitTest.kt`**: Baseline JVM sanity check.
-- **`ExampleRobolectricTest.kt`**: Tests `MainActivity` launch, Material 3 UI, `AppHaptics` & `SliderHapticState`, overlay controls, settings sliders/switches, gestures, `Reset Settings` modal across Overlay & Free Canvas, 7-tap Easter Egg unlock flow with countdown toasts, long-press reset while unlocked returning to Stage 1 + pre1 legacy-state migration, overscroll dragging directly over groups/cards without shifting the pinned top bar + smooth reverse close, and expanded `ShapeCorrector` geometry (`DIAMOND`, `PENTAGON`, `HEXAGON`, `STAR`, `ROUNDED_RECTANGLE`, `ARROW`, `CHECKMARK`, single-stroke fill, and multi-stroke context fill + undo + stroke erase).
-- **`FreeCanvasRobolectricTest.kt`**: Comprehensive Robolectric CUJ tests covering morph enter/exit, Settings isolation, Canvas presets + 6 Page Decoration tiles + animated M3E 3-button Decoration Type selector (`Solid`/`Dashed`/`Dotted`), relative zoom scaling, 1F/2F/3F/4F input, save slots + `.dcf` round-tripping (including `decorationType` and `filled` strokes), rich text boxes + font importer + formatting toggles + cropped preview modal, and PNG export.
-- **`WaterCanvasRobolectricTest.kt`**: Procedural level scaling across `Easy` (`65%` win, `4×` baseline ink) / `Normal` (`75%` win, `2×` baseline ink) / `Hard` (`85%` win), trapezoid cup + 62-particle simulation & ink-efficiency scoring, first-trigger tutorial popup (percentage-free copy), hybrid top bar, left-to-right floating pill button ordering (`Undo -> Redo -> Reset -> Proceed`), `Reset` button (in `DRAWING` & `SIMULATING`), win `Next Level` / loss `Retry` single-button popups, and independent 3-group settings + Decoration Type selector.
+- **`ExampleRobolectricTest.kt`**: Tests `MainActivity` launch, Material 3 UI, `AppHaptics` & `SliderHapticState`, overlay controls, settings sliders/switches, gestures, `Reset Settings` modal across Overlay & Free Canvas, 7-tap Easter Egg unlock flow with countdown toasts, long-press reset while unlocked returning to Stage 1 + pre1 legacy-state migration, overscroll dragging directly over groups/cards without shifting the pinned top bar + smooth reverse close + predictive back sliding menu down & morphing topbar at 40% progress, and expanded `ShapeCorrector` geometry (`DIAMOND`, `PENTAGON`, `HEXAGON`, `STAR`, `ROUNDED_RECTANGLE`, `ARROW`, `CHECKMARK`, single-stroke fill, and multi-stroke context fill + undo + stroke erase).
+- **`FreeCanvasRobolectricTest.kt`**: Comprehensive Robolectric CUJ tests covering morph enter/exit + predictive back interruption during opening morph, Settings isolation, Canvas presets + 6 Page Decoration tiles + animated M3E 3-button Decoration Type selector (`Solid`/`Dashed`/`Dotted`), relative zoom scaling, 1F/2F/3F/4F input, save slots + Import Canvas dialog (`PDF` coming soon + `.dcf` file picker) + `.dcf` round-tripping, rich text boxes + font importer + formatting toggles + cropped preview modal, and PNG export.
+- **`WaterCanvasRobolectricTest.kt`**: Procedural level scaling & non-overlapping `1..5` obstacle generation (`20%` horizontal / `20%` vertical with `40%` tilt chance / `60%` diagonal) + randomized seed on install & Easter egg reset, `Easy` (`65%` win, `4×` baseline ink) / `Normal` (`75%` win, `2×` baseline ink) / `Hard` (`85%` win) calibration, trapezoid cup + 62-particle simulation & ink-efficiency scoring, first-trigger tutorial popup (percentage-free copy), `"Water Canvas"` hybrid top bar, left-to-right floating pill ordering (`Undo -> Redo -> Reset -> Proceed`), `Reset` button (in `DRAWING` & `SIMULATING`), win `Next Level` / loss `Retry` single-button popups, and independent 3-group settings + Decoration Type selector.
 
 ---
 
-## 8. Version History Summary (Beta 5 → 2.0.0-pre2)
+## 8. Version History Summary (Beta 5 → 2.0.0-pre3)
 
 - **2.0.0-beta6**: Unified bordered switch card visuals (`SettingsToggleCard`) across all toggles; added 2-option Export dialog (`Export as image` `.png` vs `Export as file` `.dcf`) with Share popup (`Intent.ACTION_SEND`) and `name (1).ext` duplicate numbering; added floating `Import Canvas` batch `.dcf` picker + external Android Share/Open `.dcf` intent support; blocked rename on empty save slots; structured `.dcf` schema v1 with future multi-page & PDF layout preservation.
 - **2.0.0-beta7**: Implemented functional Free Canvas Text tool (`T` button → bordered editable box with `"Type Anything"`, auto-contrast default color, long-press quick settings popup, Settings `Text` group with size slider, 5-color strip, and 7 bundled fonts, tap to select, double-tap to edit, 2F pinch resize / move / rotate with 4-axis 90° snapping); preserved Free Canvas drawing across close/back without discarding active canvas; added 8-axis 45° straight line snapping.
@@ -500,3 +504,9 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
   - **Slippery WaterCanvas Physics**: Lowered surface/cup/particle friction (`GLASS_FRICTION = 0.12f`, `PARTICLE_FRICTION = 0.008f`, cup wall damping `0.008f`, fluid viscosity `0.022f`) and refined in-box settlement detection (`avgInBoxSpeedSq` + `4.5s` capture stability) so fluid slides smoothly along ramps, obstacles, and cup walls.
   - **Overscroll Anywhere + Live Reveal + Pinned Morphing Top Bar + Symmetric Reverse Close**: Separated the stationary `verticalScroll` + `nestedScroll` viewport from the sliding inner menu column so upward overscroll works over settings groups, cards, and empty space while keeping expanded group state intact; revealed `WaterCanvasHost` directly underneath the rising menu instead of a solid color flash; kept `ScrolledTopAppBar` pinned (`translationY = 0`) and cross-fading in place into the WaterCanvas header; and added a smooth `380ms` reverse slide-down & morph close transition.
   - **WaterCanvas Floating Pill Layout & Proceed Emphasis**: Ordered bottom pill controls left-to-right as **`Undo` — `Redo` — `Reset` — `Proceed`**, with `Undo`, `Redo`, and `Reset` styled in muted neutral (`surfaceContainerHighest` / `onSurfaceVariant`) and `Proceed` highlighted in vivid `primary` / `onPrimary` with elevated depth.
+- **2.0.0-pre3** (`versionCode = 46`):
+  - **Identity & Full Namespace Migration**: Migrated `applicationId` to `com.miladmoro88.screencanvas`, package/namespace to `com.sc`, and `BuildConfig.APP_AUTHOR` to `MiladMoro88`, deleting all legacy `com.example` files and preserving `debug.keystore` signing compatibility.
+  - **Smoother Water Canvas Transitions, Cached Backdrop Blur & `"Water Canvas"` Header**: Slowed overscroll enter/exit animations by `0.7×` (`545ms`) for smoother motion, cached quantized `BlurEffect` instances in `WaterBackdropBlurCache` while skipping redundant nested capture behind the blurred overscroll scrim, rendered the live `Water Canvas` menu as the overscroll backdrop under a `40%` color overlay scrim + blur fade-out/in, and updated the top bar title to **`"Water Canvas"`**.
+  - **Improved Procedural Level Generator & Random Seeds**: Prevented stacked/overlapping lines and impossible early levels (`1..2` on L2, `1..3` on L3, `1..5` on L4+) with clear drop/catch zones and per-line `20%` horizontal / `20%` vertical (`40%` slight tilt chance inside each) / `60%` diagonal angle sampling; randomized `water_level_seed` on fresh install and re-randomized it on Easter egg forget/reset.
+  - **Predictive Back Navigation (Water Canvas & Free Canvas)**: Implemented predictive back on Water Canvas to slide the main menu down from the top and morph the top bar smoothly back to `Screen Canvas` by 40% back progress, and enabled predictive back during Free Canvas's opening morph animation so swiping back interrupts and reverses the button-enlargement animation instead of exiting the app.
+  - **Free Canvas Import Canvas Dialog & Borderless Sticky Topbars**: Replaced direct picker launch with a full-width **Import Canvas** button inside the saves modal opening an options dialog (`Import a PDF File` coming-soon toast & `Import a Drawing Canvas File` `.dcf` picker), and removed top/left/right strokes from all sticky topbars (`ScrolledTopAppBar`, `FreeCanvasTopBar`, and `WaterCanvasTopBar`) leaving only the bottom curved edge border.

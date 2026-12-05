@@ -1,0 +1,294 @@
+package com.sc.watercanvas
+
+import androidx.compose.ui.graphics.Color
+import com.sc.freecanvas.FreeCanvasBackgroundPresets
+import com.sc.freecanvas.FreeCanvasPageDecoration
+import com.sc.freecanvas.FreeCanvasPageDecorationType
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.sin
+
+const val WATER_WORLD_WIDTH = 1000f
+const val WATER_WORLD_HEIGHT = 1600f
+const val WATER_STROKE_WIDTH_WORLD = 20f
+const val WATER_STROKE_HALF_WIDTH = 10f
+const val WATER_OBSTACLE_HALF_WIDTH = 14f
+const val WATER_GLASS_WALL_HALF_T = 7f
+const val WATER_PARTICLE_RADIUS = 9f
+const val WATER_PARTICLE_COUNT = 62
+const val DEFAULT_WATER_LEVEL_SEED = 7919L
+
+enum class WaterCanvasDifficulty(
+  val id: String,
+  val inkMultiplier: Float,
+  val boxWidthScale: Float,
+  val scoreMultiplier: Float,
+  val winThreshold: Float,
+) {
+  EASY(
+    id = "easy",
+    inkMultiplier = 4.88f,
+    boxWidthScale = 1.16f,
+    scoreMultiplier = 0.85f,
+    winThreshold = 0.65f,
+  ),
+  NORMAL(
+    id = "normal",
+    inkMultiplier = 2.44f,
+    boxWidthScale = 1.0f,
+    scoreMultiplier = 1.0f,
+    winThreshold = 0.75f,
+  ),
+  HARD(
+    id = "hard",
+    inkMultiplier = 0.90f,
+    boxWidthScale = 0.84f,
+    scoreMultiplier = 1.35f,
+    winThreshold = 0.85f,
+  );
+
+  companion object {
+    fun fromId(raw: String?): WaterCanvasDifficulty =
+      entries.firstOrNull { it.id.equals(raw, ignoreCase = true) || it.name.equals(raw, ignoreCase = true) }
+        ?: NORMAL
+  }
+}
+
+data class Vec2(val x: Float, val y: Float) {
+  operator fun plus(other: Vec2): Vec2 = Vec2(x + other.x, y + other.y)
+
+  operator fun minus(other: Vec2): Vec2 = Vec2(x - other.x, y - other.y)
+
+  operator fun times(scalar: Float): Vec2 = Vec2(x * scalar, y * scalar)
+
+  fun dot(other: Vec2): Float = x * other.x + y * other.y
+
+  fun cross(other: Vec2): Float = x * other.y - y * other.x
+
+  fun lengthSq(): Float = x * x + y * y
+
+  fun length(): Float = hypot(x, y)
+
+  fun normalized(): Vec2 {
+    val len = length()
+    return if (len > 1e-6f) Vec2(x / len, y / len) else Vec2(0f, -1f)
+  }
+
+  fun distanceTo(other: Vec2): Float = hypot(x - other.x, y - other.y)
+}
+
+data class SegmentObstacle(
+  val a: Vec2,
+  val b: Vec2,
+  val halfWidth: Float = WATER_OBSTACLE_HALF_WIDTH,
+)
+
+data class TargetCatchBox(
+  val centerX: Float,
+  val bottomY: Float,
+  val width: Float,
+  val height: Float = 148f,
+  val wallHalfWidth: Float = 10f,
+) {
+  val left: Float
+    get() = centerX - width * 0.5f
+
+  val right: Float
+    get() = centerX + width * 0.5f
+
+  val top: Float
+    get() = bottomY - height
+
+  fun wallSegments(): List<SegmentObstacle> {
+    val l = left
+    val r = right
+    val t = top
+    val b = bottomY
+    return listOf(
+      SegmentObstacle(Vec2(l, t), Vec2(l, b), wallHalfWidth),
+      SegmentObstacle(Vec2(l, b), Vec2(r, b), wallHalfWidth),
+      SegmentObstacle(Vec2(r, b), Vec2(r, t), wallHalfWidth),
+    )
+  }
+
+  fun containsParticleCenter(x: Float, y: Float): Boolean =
+    x in (left + 2f)..(right - 2f) && y in (top + 4f)..(bottomY - 2f)
+}
+
+data class GlassBody(
+  val cx: Float,
+  val cy: Float,
+  val vx: Float = 0f,
+  val vy: Float = 0f,
+  val angleRad: Float = 0f,
+  val omega: Float = 0f,
+  val topWidth: Float = 152f,
+  val bottomWidth: Float = 106f,
+  val height: Float = 156f,
+) {
+  val width: Float
+    get() = max(topWidth, bottomWidth)
+
+  val topHalfW: Float
+    get() = topWidth * 0.5f
+
+  val bottomHalfW: Float
+    get() = bottomWidth * 0.5f
+
+  val halfW: Float
+    get() = width * 0.5f
+
+  val halfH: Float
+    get() = height * 0.5f
+
+  fun localToWorld(lx: Float, ly: Float): Vec2 {
+    val c = cos(angleRad)
+    val s = sin(angleRad)
+    return Vec2(cx + lx * c - ly * s, cy + lx * s + ly * c)
+  }
+
+  fun worldWallSegments(): List<Pair<Vec2, Vec2>> {
+    val tl = localToWorld(-topHalfW, -halfH)
+    val bl = localToWorld(-bottomHalfW, halfH)
+    val br = localToWorld(bottomHalfW, halfH)
+    val tr = localToWorld(topHalfW, -halfH)
+    return listOf(
+      tl to bl,
+      bl to br,
+      br to tr,
+    )
+  }
+}
+
+data class WaterParticle(
+  val x: Float,
+  val y: Float,
+  val vx: Float = 0f,
+  val vy: Float = 0f,
+  val isLost: Boolean = false,
+)
+
+data class WaterStroke(
+  val id: Long,
+  val points: List<Vec2>,
+  val color: Color,
+  val strokeWidthWorld: Float = WATER_STROKE_WIDTH_WORLD,
+) {
+  val arcLength: Float
+    get() = computePolylineLength(points)
+}
+
+fun computePolylineLength(points: List<Vec2>): Float {
+  if (points.size < 2) return 0f
+  var sum = 0f
+  for (i in 0 until points.lastIndex) {
+    sum += points[i].distanceTo(points[i + 1])
+  }
+  return sum
+}
+
+data class WaterCanvasLevel(
+  val levelNumber: Int,
+  val baseBoxWidth: Float,
+  val glass: GlassBody,
+  val initialParticles: List<WaterParticle>,
+  val obstacles: List<SegmentObstacle>,
+  val targetBox: TargetCatchBox,
+  val algorithmicBaseInk: Float,
+  val inkLimit: Float,
+)
+
+enum class WaterGamePhase {
+  DRAWING,
+  SIMULATING,
+  WON,
+  LOST,
+}
+
+object WaterCanvasBrushPalette {
+  val defaultColors: List<Color> =
+    listOf(
+      Color(0xFF2563EB),
+      Color(0xFF0D9488),
+      Color(0xFFE11D48),
+      Color(0xFFF59E0B),
+      Color(0xFF7C3AED),
+    )
+
+  val defaultColor: Color = defaultColors.first()
+}
+
+data class WaterCanvasUiState(
+  val levelNumber: Int = 1,
+  val levelSeed: Long = DEFAULT_WATER_LEVEL_SEED,
+  val score: Int = 0,
+  val lastLevelScoreEarned: Int = 0,
+  val difficulty: WaterCanvasDifficulty = WaterCanvasDifficulty.NORMAL,
+  val phase: WaterGamePhase = WaterGamePhase.DRAWING,
+  val canvasBackgroundColor: Color = FreeCanvasBackgroundPresets.defaultLightColor,
+  val hasCustomBackgroundColor: Boolean = false,
+  val isDarkTheme: Boolean = false,
+  val pageDecoration: FreeCanvasPageDecoration = FreeCanvasPageDecoration.SMALL_GRID,
+  val pageDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
+  val brushPaletteColors: List<Color> = WaterCanvasBrushPalette.defaultColors,
+  val selectedBrushSlotIndex: Int = 0,
+  val customBrushColor: Color? = null,
+  val introSeen: Boolean = false,
+  val level: WaterCanvasLevel =
+    WaterCanvasLevelGenerator.generateLevel(1, WaterCanvasDifficulty.NORMAL, levelSeed),
+  val glass: GlassBody = level.glass,
+  val particles: List<WaterParticle> = level.initialParticles,
+  val strokes: List<WaterStroke> = emptyList(),
+  val activeStroke: WaterStroke? = null,
+  val undoHistory: List<List<WaterStroke>> = emptyList(),
+  val redoHistory: List<List<WaterStroke>> = emptyList(),
+  val simulationElapsedSec: Float = 0f,
+  val settledSimFrames: Int = 0,
+  val impossibleLossFrames: Int = 0,
+) {
+  val activeBrushColor: Color
+    get() =
+      customBrushColor
+        ?: brushPaletteColors.getOrElse(selectedBrushSlotIndex) { WaterCanvasBrushPalette.defaultColor }
+
+  val committedInkUsed: Float
+    get() = strokes.fold(0f) { acc, s -> acc + s.arcLength }
+
+  val totalInkUsed: Float
+    get() = committedInkUsed + (activeStroke?.arcLength ?: 0f)
+
+  val inkLimit: Float
+    get() = level.inkLimit.coerceAtLeast(1f)
+
+  val remainingInk: Float
+    get() = (inkLimit - totalInkUsed).coerceAtLeast(0f)
+
+  val remainingInkFraction: Float
+    get() = (remainingInk / inkLimit).coerceIn(0f, 1f)
+
+  val canProceed: Boolean
+    get() =
+      phase == WaterGamePhase.DRAWING &&
+        activeStroke == null &&
+        strokes.any { it.points.size >= 2 && it.arcLength >= 8f }
+
+  val canUndo: Boolean
+    get() = phase == WaterGamePhase.DRAWING && undoHistory.isNotEmpty()
+
+  val canRedo: Boolean
+    get() = phase == WaterGamePhase.DRAWING && redoHistory.isNotEmpty()
+
+  val canReset: Boolean
+    get() =
+      phase == WaterGamePhase.SIMULATING ||
+        (phase == WaterGamePhase.DRAWING && (strokes.isNotEmpty() || activeStroke != null))
+
+  val capturedParticleCount: Int
+    get() = particles.count { !it.isLost && level.targetBox.containsParticleCenter(it.x, it.y) }
+
+  val capturedFraction: Float
+    get() =
+      if (particles.isEmpty()) 0f
+      else capturedParticleCount.toFloat() / particles.size.toFloat()
+}

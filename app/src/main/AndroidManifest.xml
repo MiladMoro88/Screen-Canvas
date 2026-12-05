@@ -16,6 +16,9 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.MyApplication">
+        <meta-data
+            android:name="author"
+            android:value="MiladMoro88" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -28,7 +31,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
             <intent-filter>
-                <action android:name="com.example.ACTION_OPEN_FREE_CANVAS_SHORTCUT" />
+                <action android:name="com.sc.ACTION_OPEN_FREE_CANVAS_SHORTCUT" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
             <intent-filter>
@@ -94,7 +97,7 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
-                <action android:name="com.example.ACTION_LAUNCH_OVERLAY_SHORTCUT" />
+                <action android:name="com.sc.ACTION_LAUNCH_OVERLAY_SHORTCUT" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>

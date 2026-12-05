@@ -9,15 +9,16 @@ plugins {
 }
 
 android {
-  namespace = "com.example"
+  namespace = "com.sc"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.screencanvas.kmpqzx"
+    applicationId = "com.miladmoro88.screencanvas"
     minSdk = 24
     targetSdk = 36
-    versionCode = 45
-    versionName = "2.0.0-pre2"
+    versionCode = 46
+    versionName = "2.0.0-pre3"
+    buildConfigField("String", "APP_AUTHOR", "\"MiladMoro88\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

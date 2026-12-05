@@ -1,0 +1,1323 @@
+package com.sc.overlay
+
+import android.animation.ValueAnimator
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.PixelFormat
+import android.os.Build
+import android.os.IBinder
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.provider.Settings
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewTreeObserver
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.view.animation.PathInterpolator
+import android.widget.FrameLayout
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.sc.drawing.DrawingRepository
+import com.sc.drawing.DrawingTool
+import com.sc.drawing.GestureAction
+import com.sc.drawing.GestureFeedbackKind
+import com.sc.drawing.OverlayDirection
+import com.sc.drawing.OverlaySize
+import com.sc.drawing.OverlayTransparency
+import com.sc.ui.components.AppHaptics
+import com.sc.ui.components.GestureConfiguratorModal
+import com.sc.ui.theme.ScreenCanvasTheme
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+
+private val BUTTERY_EASE_OUT = PathInterpolator(0.22f, 1f, 0.36f, 1f)
+
+class OverlayDrawingService : Service() {
+
+  private lateinit var windowManager: WindowManager
+  private lateinit var repository: DrawingRepository
+  private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+  private var lifecycleOwner: OverlayLifecycleOwner? = null
+  private var canvasContainer: OverlayCanvasContainer? = null
+  private var canvasParams: WindowManager.LayoutParams? = null
+
+  private var pillView: ComposeView? = null
+  private var pillParams: WindowManager.LayoutParams? = null
+  private val pillVisibleState = mutableStateOf(false)
+  private val pillReadyToRevealState = mutableStateOf(false)
+  private val pillCollapsedState = mutableStateOf(false)
+  private val pillDraggingState = mutableStateOf(false)
+  private val usableScreenSizeState = mutableStateOf(1080 to 2400)
+  private val isPortraitState = mutableStateOf(true)
+  private val anchoredRightState = mutableStateOf(true)
+  private var anchoredRight: Boolean
+    get() = anchoredRightState.value
+    set(value) {
+      anchoredRightState.value = value
+    }
+  private var edgeSnapAnimator: ValueAnimator? = null
+  private var desiredPillContentSize = IntSize.Zero
+  private var initializedPillPlacement = false
+  private var lastMeasuredPillW = 0
+  private var lastMeasuredPillH = 0
+  private var brushTopOffsetInPillPx: Int? = null
+  private var highlightTopOffsetInPillPx: Int? = null
+  private var eraserTopOffsetInPillPx: Int? = null
+
+  private var popoverView: FrameLayout? = null
+  private var popoverParams: WindowManager.LayoutParams? = null
+  private val popoverVisibleState = mutableStateOf(false)
+  private val openPopoverState = mutableStateOf(OverlayPopover.NONE)
+  private val popoverOriginState = mutableStateOf(TransformOrigin(0f, 0.08f))
+  private var popoverCloseJob: Job? = null
+
+  private var isStopping = false
+
+  internal var gestureHapticCountForTesting: Int = 0
+    private set
+
+  internal var lastGestureHapticConstantForTesting: Int? = null
+    private set
+
+  internal var vibratorFallbackCountForTesting: Int = 0
+    private set
+
+  internal fun getPillWindowParamsForTesting(): WindowManager.LayoutParams? = pillParams
+
+  internal fun getCanvasContainerForTesting(): View? = canvasContainer
+
+  internal fun getOpenPopoverNameForTesting(): String? =
+    openPopoverState.value.takeIf { it != OverlayPopover.NONE }?.name
+
+  internal fun getPopoverViewForTesting(): View? = popoverView
+
+  override fun onBind(intent: Intent?): IBinder? = null
+
+  override fun onCreate() {
+    super.onCreate()
+    windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    repository = DrawingRepository.getInstance(applicationContext)
+  }
+
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    if (intent?.action == ACTION_STOP) {
+      stopOverlayGracefully()
+      return START_NOT_STICKY
+    }
+
+    isStopping = false
+    if (!Settings.canDrawOverlays(this)) {
+      stopSelf()
+      return START_NOT_STICKY
+    }
+
+    if (canvasContainer == null) {
+      attachOverlayWindows()
+    }
+    repository.setOverlayActive(true)
+    serviceScope.launch(Dispatchers.Default) {
+      ScreenCanvasTileService.requestTileSync(applicationContext)
+    }
+    return START_STICKY
+  }
+
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    val newSize = getUsableScreenSize()
+    usableScreenSizeState.value = newSize
+    val newPortrait = isScreenPortrait(newConfig)
+    val portraitChanged = newPortrait != isPortraitState.value
+    isPortraitState.value = newPortrait
+
+    val direction = repository.state.value.overlayDirection
+    if (portraitChanged && direction == OverlayDirection.HORIZONTAL) {
+      pillCollapsedState.value = newPortrait
+    }
+    pillView?.post {
+      syncPillWindowBounds()
+      repositionPopover()
+    }
+  }
+
+  private fun overlayWindowType(): Int =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+    } else {
+      @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+    }
+
+  private fun isScreenPortrait(
+    config: Configuration = resources.configuration,
+    knownSize: Pair<Int, Int>? = null,
+  ): Boolean {
+    return when (config.orientation) {
+      Configuration.ORIENTATION_PORTRAIT -> true
+      Configuration.ORIENTATION_LANDSCAPE -> false
+      else -> {
+        val (w, h) = knownSize ?: getUsableScreenSize()
+        h >= w
+      }
+    }
+  }
+
+  private fun getUsableScreenSize(): Pair<Int, Int> {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      val metrics = windowManager.currentWindowMetrics
+      val insets =
+        metrics.windowInsets.getInsetsIgnoringVisibility(
+          WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+        )
+      val usableW = (metrics.bounds.width() - insets.left - insets.right).coerceAtLeast(1)
+      val usableH = (metrics.bounds.height() - insets.top - insets.bottom).coerceAtLeast(1)
+      return usableW to usableH
+    }
+    val dm = resources.displayMetrics
+    return dm.widthPixels.coerceAtLeast(1) to dm.heightPixels.coerceAtLeast(1)
+  }
+
+  private fun attachOverlayWindows() {
+    val owner =
+      OverlayLifecycleOwner().apply {
+        performRestore(null)
+        handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        handleLifecycleEvent(Lifecycle.Event.ON_START)
+        handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+      }
+    lifecycleOwner = owner
+
+    val overlayType = overlayWindowType()
+
+    // 1. Full-screen drawing canvas overlay window
+    val cParams =
+      WindowManager.LayoutParams(
+          WindowManager.LayoutParams.MATCH_PARENT,
+          WindowManager.LayoutParams.MATCH_PARENT,
+          overlayType,
+          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+          PixelFormat.TRANSLUCENT,
+        )
+        .apply { gravity = Gravity.TOP or Gravity.START }
+    canvasParams = cParams
+
+    val container =
+      OverlayCanvasContainer(
+        context = this,
+        repository = repository,
+        onCanvasTouchDown = {
+          if (openPopoverState.value != OverlayPopover.NONE) {
+            closePopover()
+          }
+        },
+        onGestureAction = { gesture ->
+          handleOverlayGestureAction(gesture)
+        },
+      )
+    val canvasCompose =
+      ComposeView(this).apply {
+        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        setViewTreeLifecycleOwner(owner)
+        setViewTreeViewModelStoreOwner(owner)
+        setViewTreeSavedStateRegistryOwner(owner)
+        setContent {
+          ScreenCanvasTheme {
+            val uiState by repository.state.collectAsStateWithLifecycle()
+            OverlayCanvasLayer(uiState = uiState)
+          }
+        }
+      }
+    container.setViewTreeLifecycleOwner(owner)
+    container.setViewTreeViewModelStoreOwner(owner)
+    container.setViewTreeSavedStateRegistryOwner(owner)
+    canvasContainer = container
+    windowManager.addView(container, cParams)
+    container.post {
+      if (!isStopping && canvasContainer === container && container.isAttachedToWindow && canvasCompose.parent == null) {
+        container.addView(
+          canvasCompose,
+          FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT,
+          ),
+        )
+      }
+    }
+
+    // 2. Draggable Material You overlay pill (Vertical: right edge; Horizontal: top-right edge)
+    val initialScreenSize = getUsableScreenSize()
+    usableScreenSizeState.value = initialScreenSize
+    val initialPortrait = isScreenPortrait(knownSize = initialScreenSize)
+    isPortraitState.value = initialPortrait
+    val initialDirection = repository.state.value.overlayDirection
+    val initialSize = repository.state.value.overlaySize
+    anchoredRight = true
+    val pParams =
+      WindowManager.LayoutParams(
+          WindowManager.LayoutParams.WRAP_CONTENT,
+          WindowManager.LayoutParams.WRAP_CONTENT,
+          overlayType,
+          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+          PixelFormat.TRANSLUCENT,
+        )
+        .apply {
+          gravity = Gravity.TOP or Gravity.START
+          x = EDGE_SNAP_MARGIN_PX
+          y = EDGE_SNAP_MARGIN_PX
+        }
+    pillParams = pParams
+    pillVisibleState.value = true
+    pillReadyToRevealState.value = false
+    pillCollapsedState.value =
+      shouldHorizontalOverlayStartCollapsed(initialDirection, initialPortrait)
+    pillDraggingState.value = false
+    desiredPillContentSize = IntSize.Zero
+    initializedPillPlacement = false
+    lastMeasuredPillW = 0
+    lastMeasuredPillH = 0
+
+    val pView =
+      ComposeView(this).apply {
+        isHapticFeedbackEnabled = true
+        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        setViewTreeLifecycleOwner(owner)
+        setViewTreeViewModelStoreOwner(owner)
+        setViewTreeSavedStateRegistryOwner(owner)
+        setContent {
+          ScreenCanvasTheme {
+            val uiState by repository.state.collectAsStateWithLifecycle()
+            val visible by pillVisibleState
+            val readyToReveal by pillReadyToRevealState
+            val isCollapsed by pillCollapsedState
+            val isDragging by pillDraggingState
+            val screenSize by usableScreenSizeState
+            val composeDensity = LocalDensity.current
+            val maxAllowedWidthDp =
+              with(composeDensity) {
+                (screenSize.first - EDGE_SNAP_MARGIN_PX * 2).coerceAtLeast(100).toDp()
+              }
+            val maxAllowedHeightDp =
+              with(composeDensity) {
+                (screenSize.second - EDGE_SNAP_MARGIN_PX * 2).coerceAtLeast(100).toDp()
+              }
+
+            val enterOffsetFraction = remember { Animatable(1f) }
+            LaunchedEffect(readyToReveal) {
+              if (readyToReveal) {
+                enterOffsetFraction.snapTo(1f)
+                enterOffsetFraction.animateTo(
+                  targetValue = 0f,
+                  animationSpec = tween(durationMillis = 230, easing = OVERLAY_COLLAPSE_EASING),
+                )
+              } else {
+                enterOffsetFraction.snapTo(1f)
+              }
+            }
+
+            val isRightAligned by anchoredRightState
+            Box(
+              contentAlignment =
+                if (isRightAligned) Alignment.TopEnd else Alignment.TopStart,
+              modifier =
+                Modifier.graphicsLayer {
+                  clip = true
+                  val offset =
+                    computePillOpenTranslation(
+                      direction = uiState.overlayDirection,
+                      anchoredRight = isRightAligned,
+                      remainingFraction = enterOffsetFraction.value,
+                      widthPx = size.width,
+                      heightPx = size.height,
+                    )
+                  translationX = offset.x
+                  translationY = offset.y
+                },
+            ) {
+              AnimatedVisibility(
+                visible = visible,
+                enter = EnterTransition.None,
+                exit =
+                  fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                    if (uiState.overlayDirection == OverlayDirection.VERTICAL) {
+                      slideOutHorizontally(
+                        targetOffsetX = { if (isRightAligned) it else -it },
+                        animationSpec = tween(170, easing = FastOutSlowInEasing),
+                      )
+                    } else {
+                      slideOutVertically(
+                        targetOffsetY = { -it },
+                        animationSpec = tween(170, easing = FastOutSlowInEasing),
+                      )
+                    },
+              ) {
+                OverlayPillCard(
+                  uiState = uiState,
+                  isCollapsed = isCollapsed,
+                  isDragging = isDragging,
+                  maxAllowedWidth = maxAllowedWidthDp,
+                  maxAllowedHeight = maxAllowedHeightDp,
+                  onBrushTopYChanged = { topPx -> brushTopOffsetInPillPx = topPx },
+                  onHighlightTopYChanged = { topPx -> highlightTopOffsetInPillPx = topPx },
+                  onEraserTopYChanged = { topPx -> eraserTopOffsetInPillPx = topPx },
+                  onDesiredContentSizeChanged = { contentSize ->
+                    if (contentSize.width > 0 && contentSize.height > 0 && contentSize != desiredPillContentSize) {
+                      desiredPillContentSize = contentSize
+                      if (!initializedPillPlacement) {
+                        syncPillWindowBounds()
+                      } else {
+                        this@apply.post { syncPillWindowBounds() }
+                      }
+                    }
+                  },
+                  onSelectTool = { tool ->
+                    repository.selectTool(tool)
+                    closePopover()
+                  },
+                  onLongPressBrush = {
+                    repository.selectTool(DrawingTool.BRUSH)
+                    togglePopover(owner, OverlayPopover.BRUSH_SETTINGS)
+                  },
+                  onLongPressHighlight = {
+                    repository.selectTool(DrawingTool.HIGHLIGHTER)
+                    togglePopover(owner, OverlayPopover.HIGHLIGHT_SETTINGS)
+                  },
+                  onLongPressEraser = { togglePopover(owner, OverlayPopover.CLEAR_CONFIRM) },
+                  onUndo = { repository.undo() },
+                  onRedo = { repository.redo() },
+                  onToggleTouchMode = {
+                    repository.toggleTouchMode()
+                    closePopover()
+                  },
+                  onToggleCollapse = { pillCollapsedState.value = !isCollapsed },
+                  onDragStart = {
+                    edgeSnapAnimator?.cancel()
+                    pillDraggingState.value = true
+                  },
+                  onDragByRaw = { dx, dy -> movePillBy(dx, dy) },
+                  onDragEnd = {
+                    pillDraggingState.value = false
+                    snapPillToNearestEdge(repository.state.value.overlayDirection)
+                  },
+                  onCloseOverlay = { stopOverlayGracefully() },
+                )
+              }
+            }
+          }
+        }
+      }
+    pView.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+      val measuredW = right - left
+      val measuredH = bottom - top
+      if (measuredW <= 0 || measuredH <= 0) return@addOnLayoutChangeListener
+      if (measuredW != lastMeasuredPillW || measuredH != lastMeasuredPillH) {
+        lastMeasuredPillW = measuredW
+        lastMeasuredPillH = measuredH
+        if (!initializedPillPlacement) {
+          syncPillWindowBounds()
+        } else {
+          pView.post { syncPillWindowBounds() }
+        }
+      }
+    }
+    pView.visibility = View.INVISIBLE
+    pillView = pView
+    windowManager.addView(pView, pParams)
+    pView.viewTreeObserver.addOnPreDrawListener(
+      object : ViewTreeObserver.OnPreDrawListener {
+        override fun onPreDraw(): Boolean {
+          pView.viewTreeObserver.removeOnPreDrawListener(this)
+          syncPillWindowBounds()
+          return true
+        }
+      }
+    )
+
+    serviceScope.launch {
+      repository.state
+        .map { it.isScreenInteractable }
+        .distinctUntilChanged()
+        .collect { interactable -> updateCanvasTouchability(interactable) }
+    }
+
+    serviceScope.launch {
+      var lastDirection = initialDirection
+      var lastSize = initialSize
+      var lastLtr = repository.state.value.horizontalLeftToRight
+      var lastTransparency = repository.state.value.overlayTransparency
+      repository.state
+        .map {
+          PillLayoutConfigKey(
+            direction = it.overlayDirection,
+            size = it.overlaySize,
+            horizontalLeftToRight = it.horizontalLeftToRight,
+            transparency = it.overlayTransparency,
+          )
+        }
+        .distinctUntilChanged()
+        .collect { key ->
+          val directionChanged = key.direction != lastDirection
+          val sizeChanged = key.size != lastSize
+          val ltrChanged = key.horizontalLeftToRight != lastLtr
+          val transparencyChanged = key.transparency != lastTransparency
+          if (directionChanged || sizeChanged || ltrChanged || transparencyChanged) {
+            val previousDirection = lastDirection
+            lastDirection = key.direction
+            lastSize = key.size
+            lastLtr = key.horizontalLeftToRight
+            lastTransparency = key.transparency
+            if (!openPopoverState.value.isCenteredGesturePopup) {
+              closePopover()
+            }
+            edgeSnapAnimator?.cancel()
+            edgeSnapAnimator = null
+            if (directionChanged) {
+              pillCollapsedState.value =
+                shouldHorizontalOverlayStartCollapsed(key.direction, isPortraitState.value)
+              val prevH =
+                desiredPillContentSize.height.takeIf { it > 0 }
+                  ?: pParams.height.takeIf { it > 0 }
+                  ?: pView.height
+              if (
+                previousDirection == OverlayDirection.VERTICAL &&
+                  key.direction == OverlayDirection.HORIZONTAL &&
+                  prevH > 0
+              ) {
+                val (usableW, usableH) = getUsableScreenSize()
+                usableScreenSizeState.value = usableW to usableH
+                pParams.y =
+                  if (pParams.y + prevH / 2 > usableH / 2) {
+                    (usableH - EDGE_SNAP_MARGIN_PX).coerceAtLeast(EDGE_SNAP_MARGIN_PX)
+                  } else {
+                    EDGE_SNAP_MARGIN_PX
+                  }
+              }
+              desiredPillContentSize = IntSize.Zero
+              lastMeasuredPillW = 0
+              lastMeasuredPillH = 0
+              pParams.width = WindowManager.LayoutParams.WRAP_CONTENT
+              pParams.height = WindowManager.LayoutParams.WRAP_CONTENT
+            }
+            pView.post { syncPillWindowBounds() }
+          }
+        }
+    }
+  }
+
+  private fun syncPillWindowBounds() {
+    val pView = pillView ?: return
+    val pParams = pillParams ?: return
+    if (!pView.isAttachedToWindow) return
+
+    val desiredW = desiredPillContentSize.width
+    val desiredH = desiredPillContentSize.height
+    if (desiredW <= 0 || desiredH <= 0) return
+
+    val (curUsableW, curUsableH) = getUsableScreenSize()
+    usableScreenSizeState.value = curUsableW to curUsableH
+
+    if (!initializedPillPlacement) {
+      initializedPillPlacement = true
+      anchoredRight = true
+      val bounds =
+        computePillWindowBounds(
+          desiredW = desiredW,
+          desiredH = desiredH,
+          usableW = curUsableW,
+          usableH = curUsableH,
+          currentX = pParams.x,
+          currentY = pParams.y,
+          direction = repository.state.value.overlayDirection,
+          anchoredRight = true,
+          initialPlacement = true,
+        )
+      pParams.width = bounds.widthParam
+      pParams.height = bounds.heightParam
+      pParams.x = bounds.x
+      pParams.y = bounds.y
+      runCatching { windowManager.updateViewLayout(pView, pParams) }
+      if (pView.visibility != View.VISIBLE) {
+        pView.visibility = View.VISIBLE
+      }
+      pillReadyToRevealState.value = true
+      repositionPopover()
+      return
+    }
+
+    if (pillDraggingState.value || edgeSnapAnimator?.isRunning == true) return
+
+    val bounds =
+      computePillWindowBounds(
+        desiredW = desiredW,
+        desiredH = desiredH,
+        usableW = curUsableW,
+        usableH = curUsableH,
+        currentX = pParams.x,
+        currentY = pParams.y,
+        direction = repository.state.value.overlayDirection,
+        anchoredRight = anchoredRight,
+        initialPlacement = false,
+      )
+    if (
+      pParams.width != bounds.widthParam ||
+        pParams.height != bounds.heightParam ||
+        pParams.x != bounds.x ||
+        pParams.y != bounds.y
+    ) {
+      pParams.width = bounds.widthParam
+      pParams.height = bounds.heightParam
+      pParams.x = bounds.x
+      pParams.y = bounds.y
+      runCatching { windowManager.updateViewLayout(pView, pParams) }
+      repositionPopover()
+    }
+    if (pView.visibility != View.VISIBLE) {
+      pView.visibility = View.VISIBLE
+    }
+    if (!pillReadyToRevealState.value) {
+      pillReadyToRevealState.value = true
+    }
+  }
+
+  private fun togglePopover(owner: OverlayLifecycleOwner, target: OverlayPopover) {
+    val next = if (openPopoverState.value == target) OverlayPopover.NONE else target
+    openPopoverState.value = next
+    if (next == OverlayPopover.NONE) {
+      closePopover()
+    } else {
+      showOrUpdatePopover(owner)
+    }
+  }
+
+  private fun openGestureActionPopup(owner: OverlayLifecycleOwner, action: GestureAction) {
+    val target =
+      when (action) {
+        GestureAction.OPEN_OVERLAY_SIZE_PICKER -> OverlayPopover.GESTURE_OVERLAY_SIZE_PICKER
+        GestureAction.OPEN_OVERLAY_TRANSPARENCY_PICKER ->
+          OverlayPopover.GESTURE_OVERLAY_TRANSPARENCY_PICKER
+        GestureAction.OPEN_BRUSH_SIZE_SLIDER -> OverlayPopover.GESTURE_BRUSH_SIZE_SLIDER
+        GestureAction.OPEN_BRUSH_COLOR_PICKER -> OverlayPopover.GESTURE_BRUSH_COLOR_PICKER
+        GestureAction.OPEN_HIGHLIGHT_SIZE_SLIDER -> OverlayPopover.GESTURE_HIGHLIGHT_SIZE_SLIDER
+        GestureAction.OPEN_HIGHLIGHT_OPACITY_SLIDER ->
+          OverlayPopover.GESTURE_HIGHLIGHT_OPACITY_SLIDER
+        GestureAction.OPEN_HIGHLIGHT_COLOR_PICKER -> OverlayPopover.GESTURE_HIGHLIGHT_COLOR_PICKER
+        GestureAction.OPEN_ERASER_SIZE_SLIDER -> OverlayPopover.GESTURE_ERASER_SIZE_SLIDER
+        GestureAction.OPEN_GESTURE_SETTINGS -> OverlayPopover.GESTURE_SETTINGS
+        else -> return
+      }
+    openPopoverState.value = target
+    showOrUpdatePopover(owner)
+  }
+
+  private fun showOrUpdatePopover(owner: OverlayLifecycleOwner) {
+    popoverCloseJob?.cancel()
+    popoverCloseJob = null
+
+    val targetPopover = openPopoverState.value
+    val isCentered = targetPopover.isCenteredGesturePopup
+    val (posX, posY, origin) = computePopoverPlacement()
+    popoverOriginState.value = origin
+
+    val desiredW =
+      if (isCentered) WindowManager.LayoutParams.MATCH_PARENT
+      else WindowManager.LayoutParams.WRAP_CONTENT
+    val desiredH =
+      if (isCentered) WindowManager.LayoutParams.MATCH_PARENT
+      else WindowManager.LayoutParams.WRAP_CONTENT
+    val desiredFlags =
+      if (isCentered) WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+      else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+        WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+
+    val existingView = popoverView
+    val existingParams = popoverParams
+    if (existingView != null && existingParams != null) {
+      existingParams.width = desiredW
+      existingParams.height = desiredH
+      existingParams.x = if (isCentered) 0 else posX
+      existingParams.y = if (isCentered) 0 else posY
+      existingParams.flags = desiredFlags
+      existingView.getChildAt(0)?.layoutParams =
+        FrameLayout.LayoutParams(desiredW, desiredH)
+      if (existingView.isAttachedToWindow) {
+        runCatching { windowManager.updateViewLayout(existingView, existingParams) }
+      }
+      popoverVisibleState.value = true
+      return
+    }
+
+    val popParams =
+      WindowManager.LayoutParams(
+          desiredW,
+          desiredH,
+          overlayWindowType(),
+          desiredFlags,
+          PixelFormat.TRANSLUCENT,
+        )
+        .apply {
+          gravity = Gravity.TOP or Gravity.START
+          x = if (isCentered) 0 else posX
+          y = if (isCentered) 0 else posY
+        }
+    popoverParams = popParams
+    popoverVisibleState.value = false
+
+    val popCompose =
+      ComposeView(this).apply {
+        isHapticFeedbackEnabled = true
+        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        setViewTreeLifecycleOwner(owner)
+        setViewTreeViewModelStoreOwner(owner)
+        setViewTreeSavedStateRegistryOwner(owner)
+        setContent {
+          ScreenCanvasTheme {
+            val uiState by repository.state.collectAsStateWithLifecycle()
+            val visible by popoverVisibleState
+            val activePopover by openPopoverState
+            var lastActivePopover by remember { mutableStateOf(OverlayPopover.NONE) }
+            if (activePopover != OverlayPopover.NONE) {
+              lastActivePopover = activePopover
+            }
+            val effectivePopover =
+              if (activePopover != OverlayPopover.NONE) activePopover else lastActivePopover
+
+            LaunchedEffect(Unit) { popoverVisibleState.value = true }
+
+            if (effectivePopover.isCenteredGesturePopup) {
+              if (effectivePopover == OverlayPopover.GESTURE_SETTINGS) {
+                GestureConfiguratorModal(
+                  visible = visible && activePopover == OverlayPopover.GESTURE_SETTINGS,
+                  savedBindings = uiState.gestureBindings,
+                  disableBlur = uiState.disableBlur,
+                  overlayTransparency = uiState.overlayTransparency,
+                  onDismiss = { closePopover() },
+                  onSave = { updated -> repository.setGestureBindings(updated) },
+                )
+              } else {
+                Box(modifier = Modifier.fillMaxSize()) {
+                  AnimatedVisibility(
+                    visible = visible && activePopover.isCenteredGesturePopup,
+                    enter = fadeIn(tween(220, easing = LinearOutSlowInEasing)),
+                    exit = fadeOut(tween(190, easing = FastOutSlowInEasing)),
+                  ) {
+                    Box(
+                      modifier =
+                        Modifier.fillMaxSize()
+                          .background(Color.Black.copy(alpha = 0.22f))
+                          .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { closePopover() },
+                          )
+                          .testTag("overlay_gesture_popup_scrim")
+                    )
+                  }
+                  AnimatedVisibility(
+                    visible = visible && activePopover.isCenteredGesturePopup,
+                    enter =
+                      fadeIn(tween(220, easing = LinearOutSlowInEasing)) +
+                        slideInVertically(
+                          initialOffsetY = { it },
+                          animationSpec =
+                            spring(
+                              dampingRatio = Spring.DampingRatioNoBouncy,
+                              stiffness = 320f,
+                              visibilityThreshold = IntOffset.VisibilityThreshold,
+                            ),
+                        ),
+                    exit =
+                      fadeOut(tween(190, easing = POPUP_EXIT_EASING)) +
+                        slideOutVertically(
+                          targetOffsetY = { it },
+                          animationSpec = tween(230, easing = POPUP_EXIT_EASING),
+                        ),
+                    modifier = Modifier.fillMaxSize(),
+                  ) {
+                    Box(
+                      modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
+                      contentAlignment = Alignment.Center,
+                    ) {
+                      AnimatedContent(
+                        targetState = effectivePopover,
+                        contentAlignment = Alignment.Center,
+                        transitionSpec = {
+                          (fadeIn(tween(150, easing = FastOutSlowInEasing)) togetherWith
+                              fadeOut(tween(110, easing = FastOutSlowInEasing)))
+                            .using(SizeTransform(clip = false) { _, _ -> snap() })
+                        },
+                        label = "centeredGesturePopupSwitch",
+                      ) { target ->
+                        when (target) {
+                          OverlayPopover.GESTURE_BRUSH_COLOR_PICKER ->
+                            OverlayGestureColorPickerPopup(
+                              isHighlight = false,
+                              selectedColor = uiState.selectedColor,
+                              paletteColors = uiState.paletteColors,
+                              transparency = uiState.overlayTransparency,
+                              onSelectColor = { color -> repository.selectColor(color) },
+                              onUpdateSlotColor = { idx, color ->
+                                repository.setPaletteColor(idx, color)
+                              },
+                              onResetSlotColor = { idx -> repository.resetPaletteColor(idx) },
+                              onDismiss = { closePopover() },
+                            )
+                          OverlayPopover.GESTURE_HIGHLIGHT_COLOR_PICKER ->
+                            OverlayGestureColorPickerPopup(
+                              isHighlight = true,
+                              selectedColor = uiState.selectedHighlightColor,
+                              paletteColors = uiState.highlightPaletteColors,
+                              transparency = uiState.overlayTransparency,
+                              onSelectColor = { color -> repository.selectHighlightColor(color) },
+                              onUpdateSlotColor = { idx, color ->
+                                repository.setHighlightPaletteColor(idx, color)
+                              },
+                              onResetSlotColor = { idx ->
+                                repository.resetHighlightPaletteColor(idx)
+                              },
+                              onDismiss = { closePopover() },
+                            )
+                          OverlayPopover.GESTURE_BRUSH_SIZE_SLIDER ->
+                            OverlayGestureSliderPopup(
+                              kind = OverlaySliderKind.BRUSH_SIZE,
+                              uiState = uiState,
+                              onValueChange = { px -> repository.setAppBrushThickness(px) },
+                              onDismiss = { closePopover() },
+                            )
+                          OverlayPopover.GESTURE_HIGHLIGHT_SIZE_SLIDER ->
+                            OverlayGestureSliderPopup(
+                              kind = OverlaySliderKind.HIGHLIGHT_SIZE,
+                              uiState = uiState,
+                              onValueChange = { px -> repository.setAppHighlightThickness(px) },
+                              onDismiss = { closePopover() },
+                            )
+                          OverlayPopover.GESTURE_HIGHLIGHT_OPACITY_SLIDER ->
+                            OverlayGestureSliderPopup(
+                              kind = OverlaySliderKind.HIGHLIGHT_OPACITY,
+                              uiState = uiState,
+                              onValueChange = { pct ->
+                                repository.setAppHighlightOpacity(pct.roundToInt())
+                              },
+                              onDismiss = { closePopover() },
+                            )
+                          OverlayPopover.GESTURE_ERASER_SIZE_SLIDER ->
+                            OverlayGestureSliderPopup(
+                              kind = OverlaySliderKind.ERASER_SIZE,
+                              uiState = uiState,
+                              onValueChange = { px -> repository.setAppEraserThickness(px) },
+                              onDismiss = { closePopover() },
+                            )
+                          OverlayPopover.GESTURE_OVERLAY_SIZE_PICKER ->
+                            OverlayGestureSizePickerPopup(
+                              selectedSize = uiState.overlaySize,
+                              transparency = uiState.overlayTransparency,
+                              onSelectSize = { size -> repository.setOverlaySize(size) },
+                              onDismiss = { closePopover() },
+                            )
+                          OverlayPopover.GESTURE_OVERLAY_TRANSPARENCY_PICKER ->
+                            OverlayGestureTransparencyPickerPopup(
+                              selectedTransparency = uiState.overlayTransparency,
+                              onSelectTransparency = { trans ->
+                                repository.setOverlayTransparency(trans)
+                              },
+                              onDismiss = { closePopover() },
+                            )
+                          else -> {}
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            } else {
+              AnimatedVisibility(
+                visible = visible && activePopover != OverlayPopover.NONE,
+                enter =
+                  fadeIn(tween(180, easing = LinearOutSlowInEasing)) +
+                    slideInVertically(
+                      initialOffsetY = { (it * 0.85f).roundToInt() },
+                      animationSpec =
+                        spring(
+                          dampingRatio = Spring.DampingRatioNoBouncy,
+                          stiffness = 400f,
+                          visibilityThreshold = IntOffset.VisibilityThreshold,
+                        ),
+                    ),
+                exit =
+                  fadeOut(tween(160, easing = POPUP_EXIT_EASING)) +
+                    slideOutVertically(
+                      targetOffsetY = { (it * 0.85f).roundToInt() },
+                      animationSpec = tween(190, easing = POPUP_EXIT_EASING),
+                    ),
+              ) {
+                AnimatedContent(
+                  targetState = effectivePopover,
+                  transitionSpec = {
+                    (fadeIn(tween(100, easing = FastOutSlowInEasing)) togetherWith
+                        fadeOut(tween(75, easing = FastOutSlowInEasing)))
+                      .using(SizeTransform(clip = false) { _, _ -> snap() })
+                  },
+                  label = "popoverSwitch",
+                ) { target ->
+                  when (target) {
+                    OverlayPopover.BRUSH_SETTINGS ->
+                      FloatingBrushSettingsMenu(
+                        thicknessPx = uiState.brushThicknessPx,
+                        selectedColor = uiState.selectedColor,
+                        paletteColors = uiState.paletteColors,
+                        transparency = uiState.overlayTransparency,
+                        onThicknessChange = { px -> repository.setOverlayBrushThickness(px) },
+                        onSelectColor = { color -> repository.selectColor(color) },
+                        onDismiss = { closePopover() },
+                      )
+                    OverlayPopover.HIGHLIGHT_SETTINGS ->
+                      FloatingHighlightSettingsMenu(
+                        thicknessPx = uiState.highlightThicknessPx,
+                        opacityAlpha = uiState.highlightOpacityAlpha,
+                        selectedColor = uiState.selectedHighlightColor,
+                        paletteColors = uiState.highlightPaletteColors,
+                        transparency = uiState.overlayTransparency,
+                        onThicknessChange = { px -> repository.setOverlayHighlightThickness(px) },
+                        onSelectColor = { color -> repository.selectHighlightColor(color) },
+                        onDismiss = { closePopover() },
+                      )
+                    OverlayPopover.CLEAR_CONFIRM ->
+                      FloatingClearConfirmMenu(
+                        transparency = uiState.overlayTransparency,
+                        onConfirmClear = {
+                          repository.clearCanvas()
+                          closePopover()
+                        },
+                        onCancel = { closePopover() },
+                      )
+                    else -> {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    val wrapper =
+      PopoverOutsideTouchContainer(this) { closePopover() }.apply {
+        setViewTreeLifecycleOwner(owner)
+        setViewTreeViewModelStoreOwner(owner)
+        setViewTreeSavedStateRegistryOwner(owner)
+        addView(
+          popCompose,
+          FrameLayout.LayoutParams(desiredW, desiredH),
+        )
+      }
+    popoverView = wrapper
+    windowManager.addView(wrapper, popParams)
+  }
+
+  private fun closePopover() {
+    if (openPopoverState.value == OverlayPopover.NONE && !popoverVisibleState.value) return
+    val wasCentered = openPopoverState.value.isCenteredGesturePopup
+    openPopoverState.value = OverlayPopover.NONE
+    popoverVisibleState.value = false
+    val viewToRemove = popoverView ?: return
+    popoverCloseJob?.cancel()
+    popoverCloseJob =
+      serviceScope.launch {
+        delay(if (wasCentered) 260 else 210)
+        if (popoverView === viewToRemove && openPopoverState.value == OverlayPopover.NONE) {
+          removeViewSafely(viewToRemove)
+          popoverView = null
+          popoverParams = null
+        }
+      }
+  }
+
+  private fun computePopoverPlacement(): Triple<Int, Int, TransformOrigin> {
+    val density = resources.displayMetrics.density
+    val (usableW, usableH) = getUsableScreenSize()
+    val direction = repository.state.value.overlayDirection
+    val pParams = pillParams
+    val pX = pParams?.x ?: EDGE_SNAP_MARGIN_PX
+    val pY = pParams?.y ?: EDGE_SNAP_MARGIN_PX
+    val defaultPillW = if (direction == OverlayDirection.HORIZONTAL) 368f else 54f
+    val defaultPillH = if (direction == OverlayDirection.HORIZONTAL) 54f else 410f
+    val pillW = pillView?.width?.takeIf { it > 0 } ?: (defaultPillW * density).roundToInt()
+    val pillH = pillView?.height?.takeIf { it > 0 } ?: (defaultPillH * density).roundToInt()
+    val gapPx = (10f * density).roundToInt()
+
+    val activePopover = openPopoverState.value
+    val isClear = activePopover == OverlayPopover.CLEAR_CONFIRM
+    val isHighlight = activePopover == OverlayPopover.HIGHLIGHT_SETTINGS
+    val popWInt = ((if (isClear) 196f else 220f) * density).roundToInt()
+    val popHInt =
+      (when {
+          isClear -> 104f
+          isHighlight -> 152f
+          else -> 198f
+        } * density)
+        .roundToInt()
+
+    return if (direction == OverlayDirection.HORIZONTAL) {
+      val openAbove = (pY + pillH / 2) > (usableH / 2)
+      val rawY = if (openAbove) pY - popHInt - gapPx else pY + pillH + gapPx
+      val maxY = (usableH - popHInt - EDGE_SNAP_MARGIN_PX).coerceAtLeast(EDGE_SNAP_MARGIN_PX)
+      val y = rawY.coerceIn(EDGE_SNAP_MARGIN_PX, maxY)
+
+      val rawX = pX + (pillW - popWInt) / 2
+      val maxX = (usableW - popWInt - EDGE_SNAP_MARGIN_PX).coerceAtLeast(EDGE_SNAP_MARGIN_PX)
+      val x = rawX.coerceIn(EDGE_SNAP_MARGIN_PX, maxX)
+      Triple(x, y, TransformOrigin(0.5f, if (openAbove) 1f else 0f))
+    } else {
+      val openOnLeft = (pX + pillW / 2) > (usableW / 2)
+      val rawX = if (openOnLeft) pX - popWInt - gapPx else pX + pillW + gapPx
+      val maxX = (usableW - popWInt - EDGE_SNAP_MARGIN_PX).coerceAtLeast(EDGE_SNAP_MARGIN_PX)
+      val x = rawX.coerceIn(EDGE_SNAP_MARGIN_PX, maxX)
+
+      val fallbackAnchorY =
+        when (activePopover) {
+          OverlayPopover.CLEAR_CONFIRM -> (120f * density).roundToInt()
+          OverlayPopover.HIGHLIGHT_SETTINGS -> (74f * density).roundToInt()
+          else -> (28f * density).roundToInt()
+        }
+      val measuredAnchorY =
+        when (activePopover) {
+          OverlayPopover.CLEAR_CONFIRM -> eraserTopOffsetInPillPx
+          OverlayPopover.HIGHLIGHT_SETTINGS -> highlightTopOffsetInPillPx
+          else -> brushTopOffsetInPillPx
+        }
+      val rawY = pY + (measuredAnchorY ?: fallbackAnchorY)
+      val maxY = (usableH - popHInt - EDGE_SNAP_MARGIN_PX).coerceAtLeast(EDGE_SNAP_MARGIN_PX)
+      val y = rawY.coerceIn(EDGE_SNAP_MARGIN_PX, maxY)
+      Triple(x, y, TransformOrigin(if (openOnLeft) 1f else 0f, 0.08f))
+    }
+  }
+
+  private fun repositionPopover() {
+    if (openPopoverState.value.isCenteredGesturePopup) return
+    val popView = popoverView ?: return
+    val popParams = popoverParams ?: return
+    if (!popView.isAttachedToWindow) return
+    val (x, y, origin) = computePopoverPlacement()
+    popoverOriginState.value = origin
+    popParams.x = x
+    popParams.y = y
+    runCatching { windowManager.updateViewLayout(popView, popParams) }
+  }
+
+  private fun updateCanvasTouchability(interactable: Boolean) {
+    val container = canvasContainer ?: return
+    val params = canvasParams ?: return
+    val hasNotTouchable = (params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0
+    if (interactable == hasNotTouchable) return
+
+    params.flags =
+      if (interactable) {
+        params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+      } else {
+        params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+      }
+    if (container.isAttachedToWindow) {
+      runCatching { windowManager.updateViewLayout(container, params) }
+    }
+  }
+
+  private fun movePillBy(dx: Float, dy: Float) {
+    val pView = pillView ?: return
+    val params = pillParams ?: return
+    val (usableW, usableH) = getUsableScreenSize()
+    val maxUsableW = (usableW - EDGE_SNAP_MARGIN_PX * 2).coerceAtLeast(1)
+    val maxUsableH = (usableH - EDGE_SNAP_MARGIN_PX * 2).coerceAtLeast(1)
+    val w = (params.width.takeIf { it > 0 } ?: pView.width).coerceAtLeast(100)
+    val h = (params.height.takeIf { it > 0 } ?: pView.height).coerceAtLeast(100)
+    val maxX =
+      if (w >= maxUsableW) EDGE_SNAP_MARGIN_PX else (usableW - w).coerceAtLeast(0)
+    val minX = if (w >= maxUsableW) EDGE_SNAP_MARGIN_PX else 0
+    val maxY =
+      if (h >= maxUsableH) EDGE_SNAP_MARGIN_PX else (usableH - h).coerceAtLeast(0)
+    val minY = if (h >= maxUsableH) EDGE_SNAP_MARGIN_PX else 0
+    params.x = (params.x + dx.roundToInt()).coerceIn(minX, maxX)
+    params.y = (params.y + dy.roundToInt()).coerceIn(minY, maxY)
+    if (pView.isAttachedToWindow) {
+      runCatching { windowManager.updateViewLayout(pView, params) }
+    }
+    repositionPopover()
+  }
+
+  private fun snapPillToNearestEdge(
+    direction: OverlayDirection,
+    resetToDefaultEdge: Boolean = false,
+  ) {
+    val pView = pillView ?: return
+    val params = pillParams ?: return
+    val density = resources.displayMetrics.density
+    val (usableW, usableH) = getUsableScreenSize()
+    val maxUsableW = (usableW - EDGE_SNAP_MARGIN_PX * 2).coerceAtLeast(1)
+    val maxUsableH = (usableH - EDGE_SNAP_MARGIN_PX * 2).coerceAtLeast(1)
+
+    val w =
+      (desiredPillContentSize.width.takeIf { it > 0 }
+          ?: pView.width.takeIf { it > 0 }
+          ?: ((if (direction == OverlayDirection.HORIZONTAL) 368f else 54f) * density)
+            .roundToInt())
+        .coerceAtMost(maxUsableW)
+    val h =
+      (desiredPillContentSize.height.takeIf { it > 0 }
+          ?: pView.height.takeIf { it > 0 }
+          ?: ((if (direction == OverlayDirection.HORIZONTAL) 54f else 410f) * density)
+            .roundToInt())
+        .coerceAtMost(maxUsableH)
+
+    val snap =
+      computeEdgeSnapTarget(
+        startX = params.x,
+        startY = params.y,
+        w = w,
+        h = h,
+        usableW = usableW,
+        usableH = usableH,
+        direction = direction,
+        previousAnchoredRight = anchoredRight,
+        resetToDefaultEdge = resetToDefaultEdge,
+      )
+    val startX = params.x
+    val startY = params.y
+    val targetX = snap.x
+    val targetY = snap.y
+    anchoredRight = snap.anchoredRight
+
+    if (startX == targetX && startY == targetY) return
+
+    edgeSnapAnimator?.cancel()
+    edgeSnapAnimator =
+      ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = 280L
+        interpolator = BUTTERY_EASE_OUT
+        addUpdateListener { animator ->
+          val fraction = animator.animatedFraction
+          params.x = (startX + (targetX - startX) * fraction).roundToInt()
+          params.y = (startY + (targetY - startY) * fraction).roundToInt()
+          if (pView.isAttachedToWindow) {
+            runCatching { windowManager.updateViewLayout(pView, params) }
+          }
+          repositionPopover()
+        }
+        start()
+      }
+  }
+
+  private fun handleOverlayGestureAction(gesture: MultiTouchAsyncGesture) {
+    val action = gesture.action
+    if (action == GestureAction.NONE) return
+    triggerGestureHaptic(gesture.kind, action)
+    repository.cancelActiveStroke()
+    repository.executeGestureAction(
+      action = action,
+      feedbackPoints = gesture.fingerPositions,
+      feedbackKind = gesture.kind,
+      feedbackTapCount = gesture.tapCount,
+      feedbackSwipeDeltaY = gesture.swipeDeltaY,
+      feedbackSwipeDeltaX = gesture.swipeDeltaX,
+      onToggleOverlayCollapse = {
+        val next = !pillCollapsedState.value
+        pillCollapsedState.value = next
+        next
+      },
+      onCloseOverlay = { stopOverlayGracefully(fromGesture = true) },
+      onOpenGesturePopup = { popupAction ->
+        lifecycleOwner?.let { owner -> openGestureActionPopup(owner, popupAction) }
+      },
+    )
+    updateCanvasTouchability(interactable = repository.state.value.isScreenInteractable)
+    if (action == GestureAction.TOGGLE_TOUCH_MODE) {
+      closePopover()
+    }
+  }
+
+  private fun triggerGestureHaptic(kind: GestureFeedbackKind, action: GestureAction) {
+    val feedbackConstant =
+      when {
+        kind == GestureFeedbackKind.HOLD_CHORD -> HapticFeedbackConstants.LONG_PRESS
+        action == GestureAction.TOGGLE_OVERLAY_COLLAPSE ->
+          AppHaptics.expandCollapseConstant(expanded = pillCollapsedState.value)
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+          (action == GestureAction.CLEAR_CANVAS || action == GestureAction.CLOSE_OVERLAY) ->
+          HapticFeedbackConstants.REJECT
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+          (action == GestureAction.UNDO ||
+            action == GestureAction.REDO ||
+            action == GestureAction.TOGGLE_TOUCH_MODE) ->
+          HapticFeedbackConstants.CONFIRM
+        else -> HapticFeedbackConstants.CONTEXT_CLICK
+      }
+    lastGestureHapticConstantForTesting = feedbackConstant
+    gestureHapticCountForTesting++
+    val handledByView = canvasContainer?.performHapticFeedback(feedbackConstant) == true
+    if (!handledByView) {
+      vibratorFallbackCountForTesting++
+      performVibratorFallback(kind, action)
+    }
+  }
+
+  private fun performVibratorFallback(kind: GestureFeedbackKind, action: GestureAction) {
+    runCatching {
+      @Suppress("DEPRECATION")
+      val vibrator =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+          getSystemService(VibratorManager::class.java)?.defaultVibrator
+        } else {
+          getSystemService(Vibrator::class.java)
+        }
+      if (vibrator == null || !vibrator.hasVibrator()) return
+      vibrateWithFallback(vibrator, kind, action)
+    }
+  }
+
+  private fun stopOverlayGracefully(fromGesture: Boolean = false) {
+    if (isStopping) return
+    isStopping = true
+    edgeSnapAnimator?.cancel()
+    popoverCloseJob?.cancel()
+    openPopoverState.value = OverlayPopover.NONE
+    popoverVisibleState.value = false
+    pillVisibleState.value = false
+    if (fromGesture) {
+      repository.clearCanvas()
+      serviceScope.launch {
+        delay(380)
+        repository.resetOverlaySession()
+        launch(Dispatchers.Default) {
+          ScreenCanvasTileService.requestTileSync(applicationContext)
+        }
+        stopSelf()
+      }
+    } else {
+      repository.resetOverlaySession()
+      serviceScope.launch(Dispatchers.Default) {
+        ScreenCanvasTileService.requestTileSync(applicationContext)
+      }
+      serviceScope.launch {
+        delay(185)
+        stopSelf()
+      }
+    }
+  }
+
+  private fun removeViewSafely(view: View?) {
+    if (view == null) return
+    if (view.isAttachedToWindow) {
+      runCatching { windowManager.removeViewImmediate(view) }
+    }
+  }
+
+  override fun onDestroy() {
+    super.onDestroy()
+    edgeSnapAnimator?.cancel()
+    repository.resetOverlaySession()
+    val appCtx = applicationContext
+    CoroutineScope(Dispatchers.Default).launch {
+      ScreenCanvasTileService.requestTileSync(appCtx)
+    }
+    serviceScope.cancel()
+    removeViewSafely(popoverView)
+    removeViewSafely(pillView)
+    removeViewSafely(canvasContainer)
+    popoverView = null
+    pillView = null
+    canvasContainer = null
+    lifecycleOwner?.destroy()
+    lifecycleOwner = null
+  }
+
+  companion object {
+    const val ACTION_STOP = "com.sc.overlay.ACTION_STOP"
+
+    fun start(context: Context) {
+      context.startService(Intent(context, OverlayDrawingService::class.java))
+    }
+
+    fun stop(context: Context) {
+      val appCtx = context.applicationContext
+      val intent = Intent(appCtx, OverlayDrawingService::class.java).apply { action = ACTION_STOP }
+      val sent = runCatching { appCtx.startService(intent) }.isSuccess
+      if (!sent) {
+        runCatching { appCtx.stopService(Intent(appCtx, OverlayDrawingService::class.java)) }
+        DrawingRepository.getInstance(appCtx).resetOverlaySession()
+        ScreenCanvasTileService.requestTileSync(appCtx)
+      }
+    }
+  }
+}
+
+private class PopoverOutsideTouchContainer(
+  context: Context,
+  private val onOutsideTouch: () -> Unit,
+) : FrameLayout(context) {
+  override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+    if (ev.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+      onOutsideTouch()
+      return false
+    }
+    return super.dispatchTouchEvent(ev)
+  }
+}
+
+private data class PillLayoutConfigKey(
+  val direction: OverlayDirection,
+  val size: OverlaySize,
+  val horizontalLeftToRight: Boolean,
+  val transparency: OverlayTransparency,
+)

@@ -1,0 +1,353 @@
+package com.sc.freecanvas
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.IntSize
+import com.sc.drawing.CanvasHighlightPalette
+import com.sc.drawing.CanvasPalette
+import com.sc.drawing.DrawingStroke
+import com.sc.drawing.DrawingTool
+import com.sc.drawing.GestureAction
+import com.sc.drawing.GestureFeedbackEvent
+import com.sc.drawing.GestureFingerGroup
+import com.sc.drawing.GestureTrigger
+import com.sc.drawing.OverlayDirection
+import com.sc.drawing.OverlaySize
+import com.sc.drawing.OverlayTransparency
+import com.sc.drawing.ShapeCorrectionSparkle
+import com.sc.drawing.SwatchColor
+
+const val FREE_CANVAS_WORLD_WIDTH = 8000f
+const val FREE_CANVAS_WORLD_HEIGHT = 8000f
+const val FREE_CANVAS_MIN_ZOOM = 0.25f
+const val FREE_CANVAS_MAX_ZOOM = 20.0f
+const val DEFAULT_EXPORT_LOCATION_DISPLAY = "Downloads/ScreenCanvas"
+
+enum class FreeCanvasPageDecoration {
+  BLANK,
+  CLOSE_LINES,
+  NORMAL_LINES,
+  FAR_LINES,
+  SMALL_GRID,
+  BIG_GRID,
+}
+
+enum class FreeCanvasPageDecorationType {
+  SOLID,
+  DASHED,
+  DOTTED,
+}
+
+data class FreeCanvasHistorySnapshot(
+  val strokes: List<DrawingStroke>,
+  val textItems: List<FreeCanvasTextItem> = emptyList(),
+)
+
+data class FreeCanvasDeletingText(
+  val animId: Long,
+  val item: FreeCanvasTextItem,
+  val targetWorldPos: Offset? = null,
+)
+
+data class FreeCanvasSaveSlot(
+  val id: Long,
+  val name: String,
+  val strokes: List<DrawingStroke>,
+  val textItems: List<FreeCanvasTextItem> = emptyList(),
+  val lightBackgroundColor: Color = FreeCanvasBackgroundPresets.defaultLightColor,
+  val darkBackgroundColor: Color = FreeCanvasBackgroundPresets.defaultDarkColor,
+  val activeBackgroundOverride: Color? = null,
+  val pageDecoration: FreeCanvasPageDecoration = FreeCanvasPageDecoration.BLANK,
+  val pageDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
+  val hasSavedBackground: Boolean = true,
+  val updatedAtMs: Long = 0L,
+  val schemaMetadataJson: String? = null,
+) {
+  fun resolvedBackgroundColor(isDarkTheme: Boolean): Color =
+    activeBackgroundOverride ?: if (isDarkTheme) darkBackgroundColor else lightBackgroundColor
+}
+
+object FreeCanvasBackgroundPresets {
+  val defaultLightColor: Color = Color(0xFFFBF8FF)
+  val defaultDarkColor: Color = Color(0xFF000000)
+
+  fun isLightColor(color: Color): Boolean = color.luminance() >= 0.5f
+
+  val presets: List<SwatchColor> =
+    listOf(
+      SwatchColor("Almost White", defaultLightColor),
+      SwatchColor("Light Blue", Color(0xFFE9F2FF)),
+      SwatchColor("Light Green", Color(0xFFE9F7EE)),
+      SwatchColor("Light Purple", Color(0xFFF2ECFF)),
+      SwatchColor("Cream", Color(0xFFFAF3DF)),
+      SwatchColor("Gray", Color(0xFF7E848E)),
+      SwatchColor("Dark Gray", Color(0xFF282B30)),
+      SwatchColor("Black", defaultDarkColor),
+    )
+}
+
+object FreeCanvasGestureDefaults {
+  val supportedFingerGroups: List<GestureFingerGroup> =
+    listOf(GestureFingerGroup.THREE_FINGERS, GestureFingerGroup.FOUR_FINGERS)
+
+  val supportedActions: List<GestureAction> =
+    GestureAction.entries.filter { it != GestureAction.TOGGLE_TOUCH_MODE }
+
+  val beta11DefaultMigrations: Map<GestureTrigger, GestureAction> =
+    mapOf(
+      GestureTrigger.THREE_FINGER_SWIPE_UP to GestureAction.SELECT_BRUSH,
+      GestureTrigger.THREE_FINGER_SWIPE_DOWN to GestureAction.SELECT_ERASER,
+      GestureTrigger.THREE_FINGER_SWIPE_LEFT to GestureAction.UNDO,
+      GestureTrigger.THREE_FINGER_SWIPE_RIGHT to GestureAction.REDO,
+      GestureTrigger.THREE_FINGER_TAP to GestureAction.SELECT_HIGHLIGHTER,
+      GestureTrigger.FOUR_FINGER_TAP to GestureAction.OPEN_GESTURE_SETTINGS,
+    )
+
+  val defaultBindings: Map<GestureTrigger, GestureAction> =
+    GestureTrigger.entries
+      .filter { it.group != GestureFingerGroup.TWO_FINGERS }
+      .associateWith { trigger -> beta11DefaultMigrations[trigger] ?: GestureAction.NONE }
+
+  fun sanitizeBindings(
+    raw: Map<GestureTrigger, GestureAction>,
+  ): Map<GestureTrigger, GestureAction> =
+    defaultBindings.keys.associateWith { trigger ->
+      val action = raw[trigger] ?: GestureAction.NONE
+      if (action == GestureAction.TOGGLE_TOUCH_MODE) GestureAction.NONE else action
+    }
+}
+
+data class FreeCanvasUiState(
+  val lightBackgroundColor: Color = FreeCanvasBackgroundPresets.defaultLightColor,
+  val darkBackgroundColor: Color = FreeCanvasBackgroundPresets.defaultDarkColor,
+  val isDarkTheme: Boolean = false,
+  val activeBackgroundOverride: Color? = null,
+  val pageDecoration: FreeCanvasPageDecoration = FreeCanvasPageDecoration.BLANK,
+  val pageDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
+  val strokes: List<DrawingStroke> = emptyList(),
+  val textItems: List<FreeCanvasTextItem> = emptyList(),
+  val selectedTextId: Long? = null,
+  val editingTextId: Long? = null,
+  val isDraggingText: Boolean = false,
+  val isTextOverTrash: Boolean = false,
+  val deletingText: FreeCanvasDeletingText? = null,
+  val textFontSizeWorld: Float = FreeCanvasTextPalette.DEFAULT_FONT_SIZE_WORLD,
+  val selectedTextColorIndex: Int = 0,
+  val textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
+  val defaultTextFont: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+  val defaultCustomFontId: String? = null,
+  val importedFonts: List<ImportedFontFamily> = emptyList(),
+  val undoHistory: List<FreeCanvasHistorySnapshot> = emptyList(),
+  val redoHistory: List<FreeCanvasHistorySnapshot> = emptyList(),
+  val activeStroke: DrawingStroke? = null,
+  val saveSlots: List<FreeCanvasSaveSlot> = emptyList(),
+  val exportTreeUri: String? = null,
+  val exportLocationDisplay: String = DEFAULT_EXPORT_LOCATION_DISPLAY,
+  val preserveCanvasBackground: Boolean = true,
+  val selectedTool: DrawingTool = DrawingTool.BRUSH,
+  val selectedColor: Color = CanvasPalette.defaultColor,
+  val paletteColors: List<Color> = CanvasPalette.defaultColors,
+  val selectedHighlightColor: Color = CanvasHighlightPalette.defaultColor,
+  val highlightPaletteColors: List<Color> = CanvasHighlightPalette.defaultColors,
+  val brushThicknessPx: Float = 15f,
+  val savedBrushThicknessPx: Float = 15f,
+  val highlightThicknessPx: Float = 40f,
+  val savedHighlightThicknessPx: Float = 40f,
+  val highlightOpacityPercent: Int = 50,
+  val eraserThicknessPx: Float = 50f,
+  val relativeSizeScaling: Boolean = true,
+  val overlayDirection: OverlayDirection = OverlayDirection.VERTICAL,
+  val horizontalLeftToRight: Boolean = false,
+  val overlaySize: OverlaySize = OverlaySize.MEDIUM,
+  val overlayTransparency: OverlayTransparency = OverlayTransparency.SEMI_TRANSPARENT,
+  val strokeEraserEnabled: Boolean = true,
+  val shapeAutoCorrectionEnabled: Boolean = true,
+  val gestureBindings: Map<GestureTrigger, GestureAction> = FreeCanvasGestureDefaults.defaultBindings,
+  val panOffset: Offset = Offset.Zero,
+  val zoom: Float = 1f,
+  val viewportSize: IntSize = IntSize.Zero,
+  val viewportCentered: Boolean = false,
+  val panZoomRevision: Long = 0L,
+  val shapeCorrectionSparkle: ShapeCorrectionSparkle? = null,
+  val eraserCursorCanvasPosition: Offset? = null,
+  val gestureFeedback: GestureFeedbackEvent? = null,
+  val gestureHudMessage: String? = null,
+  val gestureHudTimestamp: Long = 0L,
+) {
+  val canvasBackgroundColor: Color
+    get() =
+      activeBackgroundOverride
+        ?: if (isDarkTheme) darkBackgroundColor else lightBackgroundColor
+
+  val highlightOpacityAlpha: Float
+    get() = highlightOpacityPercent.coerceIn(10, 100) / 100f
+
+  val currentThicknessPx: Float
+    get() =
+      when (selectedTool) {
+        DrawingTool.BRUSH -> brushThicknessPx
+        DrawingTool.HIGHLIGHTER -> highlightThicknessPx
+        DrawingTool.ERASER -> eraserThicknessPx
+      }
+
+  val relativeBrushScaling: Boolean
+    get() = relativeSizeScaling
+
+  val relativeHighlightScaling: Boolean
+    get() = relativeSizeScaling
+
+  val relativeEraserScaling: Boolean
+    get() = relativeSizeScaling
+
+  fun isRelativeScalingEnabled(tool: DrawingTool): Boolean = relativeSizeScaling
+
+  fun effectiveToolWorldThicknessPx(tool: DrawingTool = selectedTool): Float {
+    val base =
+      when (tool) {
+        DrawingTool.BRUSH -> brushThicknessPx
+        DrawingTool.HIGHLIGHTER -> highlightThicknessPx
+        DrawingTool.ERASER -> eraserThicknessPx
+      }
+    if (!isRelativeScalingEnabled(tool)) return base
+    val safeZoom =
+      if (zoom.isFinite()) zoom.coerceIn(FREE_CANVAS_MIN_ZOOM, FREE_CANVAS_MAX_ZOOM) else 1f
+    return (base / safeZoom).coerceAtLeast(0.35f)
+  }
+
+  val eraserCursorViewportPosition: Offset?
+    get() =
+      eraserCursorCanvasPosition?.let { pt ->
+        Offset(pt.x * zoom + panOffset.x, pt.y * zoom + panOffset.y)
+      }
+
+  val canUndo: Boolean
+    get() = undoHistory.isNotEmpty()
+
+  val canRedo: Boolean
+    get() = redoHistory.isNotEmpty()
+
+  val hasAnyDrawing: Boolean
+    get() =
+      strokes.isNotEmpty() ||
+        activeStroke != null ||
+        textItems.any { it.text.isNotEmpty() || it.id == selectedTextId || it.id == editingTextId }
+
+  fun viewToCanvas(viewPoint: Offset): Offset {
+    if (!viewPoint.x.isFinite() || !viewPoint.y.isFinite()) {
+      return Offset(FREE_CANVAS_WORLD_WIDTH * 0.5f, FREE_CANVAS_WORLD_HEIGHT * 0.5f)
+    }
+    val safeZoom =
+      if (zoom.isFinite()) zoom.coerceIn(FREE_CANVAS_MIN_ZOOM, FREE_CANVAS_MAX_ZOOM)
+      else FREE_CANVAS_MIN_ZOOM
+    val safePanX = if (panOffset.x.isFinite()) panOffset.x else 0f
+    val safePanY = if (panOffset.y.isFinite()) panOffset.y else 0f
+    return Offset(
+      x = ((viewPoint.x - safePanX) / safeZoom).coerceIn(0f, FREE_CANVAS_WORLD_WIDTH),
+      y = ((viewPoint.y - safePanY) / safeZoom).coerceIn(0f, FREE_CANVAS_WORLD_HEIGHT),
+    )
+  }
+}
+
+internal fun adaptStrokeColorForThemeChange(
+  color: Color,
+  fromDark: Boolean,
+  toDark: Boolean,
+): Color {
+  if (fromDark == toDark) return color
+  val r = color.red.coerceIn(0f, 1f)
+  val g = color.green.coerceIn(0f, 1f)
+  val b = color.blue.coerceIn(0f, 1f)
+  val alpha = color.alpha
+  val max = maxOf(r, g, b)
+  val min = minOf(r, g, b)
+  val delta = max - min
+  val l = (max + min) * 0.5f
+  val s =
+    if (delta < 1e-5f) 0f
+    else delta / (1f - kotlin.math.abs(2f * l - 1f)).coerceAtLeast(1e-5f)
+  val h =
+    when {
+      delta < 1e-5f -> 0f
+      max == r -> 60f * (((g - b) / delta) % 6f)
+      max == g -> 60f * (((b - r) / delta) + 2f)
+      else -> 60f * (((r - g) / delta) + 4f)
+    }.let { raw -> if (raw < 0f) raw + 360f else raw }
+  val lum = color.luminance()
+
+  val targetL: Float? =
+    if (fromDark && !toDark) {
+      when {
+        l >= 0.66f -> (1f - l).coerceIn(0f, 0.34f)
+        lum >= 0.62f -> (0.86f - lum * 0.56f).coerceIn(0.22f, 0.35f)
+        else -> null
+      }
+    } else {
+      when {
+        l <= 0.34f -> (1f - l).coerceIn(0.66f, 1f)
+        lum <= 0.10f && l < 0.50f -> (1f - l).coerceIn(0.66f, 0.90f)
+        else -> null
+      }
+    }
+
+  if (targetL == null) return color
+  return hslToComposeColor(h = h, s = s, l = targetL, alpha = alpha)
+}
+
+private fun hslToComposeColor(h: Float, s: Float, l: Float, alpha: Float): Color {
+  val clampedS = s.coerceIn(0f, 1f)
+  val clampedL = l.coerceIn(0f, 1f)
+  if (clampedS <= 1e-5f) {
+    return Color(red = clampedL, green = clampedL, blue = clampedL, alpha = alpha)
+  }
+  val c = (1f - kotlin.math.abs(2f * clampedL - 1f)) * clampedS
+  val hPrime = ((h % 360f) + 360f) % 360f / 60f
+  val x = c * (1f - kotlin.math.abs(hPrime % 2f - 1f))
+  val (r1, g1, b1) =
+    when {
+      hPrime < 1f -> Triple(c, x, 0f)
+      hPrime < 2f -> Triple(x, c, 0f)
+      hPrime < 3f -> Triple(0f, c, x)
+      hPrime < 4f -> Triple(0f, x, c)
+      hPrime < 5f -> Triple(x, 0f, c)
+      else -> Triple(c, 0f, x)
+    }
+  val m = clampedL - c * 0.5f
+  return Color(
+    red = (r1 + m).coerceIn(0f, 1f),
+    green = (g1 + m).coerceIn(0f, 1f),
+    blue = (b1 + m).coerceIn(0f, 1f),
+    alpha = alpha,
+  )
+}
+
+internal fun clampFreeCanvasPan(
+  pan: Offset,
+  zoom: Float,
+  viewportSize: IntSize,
+  canvasWidth: Float = FREE_CANVAS_WORLD_WIDTH,
+  canvasHeight: Float = FREE_CANVAS_WORLD_HEIGHT,
+): Offset {
+  val safePanX = if (pan.x.isFinite()) pan.x else 0f
+  val safePanY = if (pan.y.isFinite()) pan.y else 0f
+  val safeZoom =
+    if (zoom.isFinite()) zoom.coerceIn(FREE_CANVAS_MIN_ZOOM, FREE_CANVAS_MAX_ZOOM)
+    else FREE_CANVAS_MIN_ZOOM
+  if (viewportSize.width <= 0 || viewportSize.height <= 0) {
+    return Offset(safePanX, safePanY)
+  }
+  val vw = viewportSize.width.toFloat()
+  val vh = viewportSize.height.toFloat()
+  val scaledW = canvasWidth * safeZoom
+  val scaledH = canvasHeight * safeZoom
+  val marginX = (vw * 0.25f).coerceAtMost(220f)
+  val marginY = (vh * 0.25f).coerceAtMost(220f)
+  val minX = vw - scaledW - marginX
+  val maxX = marginX
+  val minY = vh - scaledH - marginY
+  val maxY = marginY
+  return Offset(
+    x = safePanX.coerceIn(minOf(minX, maxX), maxOf(minX, maxX)),
+    y = safePanY.coerceIn(minOf(minY, maxY), maxOf(minY, maxY)),
+  )
+}
