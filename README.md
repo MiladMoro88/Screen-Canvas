@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.0.0-pre4` |
-| **Version Code** | `47` |
+| **Version Name** | `2.0.0-pre5` |
+| **Version Code** | `48` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.0.0-pre4.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.0.0-pre5.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -158,7 +158,7 @@ Verified directly from `debug.keystore` and `apk/Screen-Canvas-v2.0.0-pre3.apk`:
 - **Palettes & Stroke Data**:
   - `CanvasPalette` (10 default swatches), `CanvasHighlightPalette` (4 fluorescent swatches).
   - `DrawingStroke(id, points, color, strokeWidthPx, tool, useSharpSegments, highlightGroupId, zOrder, isFilled)`: Core immutable vector stroke (with chronological `zOrder` for Free Canvas stroke-vs-text layering and `isFilled` for solid shape auto-correction fills). Helper properties `isHighlighter`, `isEraser`, `effectiveAlpha`.
-- `ShapeCorrectionSparkle` & `DrawingUiState`: State model for the system overlay.
+- `ShapeCorrectionSparkle` & `DrawingUiState`: State model for the system overlay (`overlayTransparency` defaults to `OverlayTransparency.SEMI_TRANSPARENT`).
 
 #### `DrawingRepository.kt`
 - Singleton repository backed by `screen_canvas_prefs` DataStore (`Context.drawingDataStore`).
@@ -401,16 +401,16 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - `WaterCanvasPhysics.stepSimulation(state, frameDtSec)`: 5-substep/frame 2D rigid-body + fluid particle engine (`GRAVITY = 1040f`, tuned for slippery low-friction flow with `GLASS_FRICTION = 0.12f`, `PARTICLE_FRICTION = 0.008f`, cup-wall tangential damping `0.008f`, and fluid viscosity `0.022f`):
   - Integrates the tipping/falling trapezoid cup (`GlassBody`) with linear/angular impulse collisions against user strokes, primary obstacles, catch box rims, and arena bounds (freezes once fallen below world so settled wins resolve immediately).
   - Excludes water still inside `GlassBody.containsWorldPoint` from `TargetCatchBox` capture counts so the cup holding water inside the catch box never counts as captured.
-  - Triggers **`WON`** when `>= difficulty.winThreshold` (`65%` Easy / `75%` Normal / `85%` Hard) of poured particles calm inside `TargetCatchBox` and triggers **`LOST`** immediately when spilled loss makes victory impossible (`isImpossible`), when the glass settles motionless (`glassSpeedSq < 65f`) without pouring toward the goal, or once calm fluid settles below threshold.
+  - Triggers **`WON`** when `>= difficulty.winThreshold` (`65%` Easy / `75%` Normal / `85%` Hard) of poured particles calm inside `TargetCatchBox` and triggers **`LOST`** immediately when spilled loss makes victory impossible (`isImpossible`), once calm poured fluid settles outside/short of the goal (`pouredWaterSettledOutside`), or at the simulation timeout—without failing merely because the glass cup stops moving.
 - `computeScoreEarned(...)`: Awards bonus points inversely proportional to ink consumed (`inkUsed / inkLimit`), scaled by `difficulty.scoreMultiplier` and capture accuracy.
 
 #### `WaterCanvasRepository.kt` & `WaterCanvasAudio.kt`
-- `WaterCanvasRepository`: Persists `water_canvas_prefs` DataStore, blocks starting or extending strokes onto the glass cup or level obstacles (`isWaterStrokePointBlocked` / `isWaterStrokeSegmentBlocked` with boundary clamping), refunds `inkUsed` on undo/redo/reset, and re-randomizes `levelSeed` on Easter egg reset.
-- `WaterCanvasAudio`: Zero-permission `AudioTrack` PCM synthesizer producing calm ambient background music (fading in on entering Water Canvas and fading out on exit) alongside distinct synthesized sound effects when Play/Intro, Win, and Loss popups appear.
+- `WaterCanvasRepository`: Persists `water_canvas_prefs` DataStore (including independent `Background Music` & `Sound Effects` `0..100%` levels defaulting to `50%` and pre-mute memory), blocks starting or extending strokes onto the glass cup or level obstacles (`isWaterStrokePointBlocked` / `isWaterStrokeSegmentBlocked` with boundary clamping), refunds `inkUsed` on undo/redo/reset, and re-randomizes `levelSeed` on Easter egg reset.
+- `WaterCanvasAudio`: Zero-permission `AudioTrack` PCM synthesizer producing calm ambient background music (smoothly fading in and out over `~8.0s` when entering/leaving Water Canvas and attenuating continuously from `0%` to `100%` faded during predictive back swipe) alongside boosted Play/Win/Loss popup sound effects controlled by live volume & mute state.
 
 #### `WaterCanvasHost.kt` & `WaterCanvasSettingsModal.kt`
 - **`WaterCanvasHost`**: Non-scrollable fixed arena rendered with world-aligned `decorationType` strokes, trapezoid `\_/` cup, animated translucent (`0.56f` alpha) non-round droplet particles without dotted centers, Hybrid Top Bar (`"Water Canvas"`), floating Bottom Controls (`Undo` — `Redo` — `Reset` — `Proceed`), animated `WaterCanvasIntroDialog`, slide-in / slide-down **`WaterCanvasResultDialog`** (Win: `Next Level`; Loss: `Retry`), and backdrop blur stack.
-- **`WaterCanvasSettingsModal`**: 3-group M3 modal (`Canvas`, `Brush`, `Game`).
+- **`WaterCanvasSettingsModal`**: 4-group M3 modal (`Canvas`, `Brush`, `Game`, and `Sound` containing `Background Music` & `Sound Effects` sliders defaulting to `50%` with inline Mute/Unmute speaker icon buttons).
 
 ---
 
@@ -454,6 +454,7 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - `water_bg_color_argb` (`Int`), `water_has_custom_bg` (`Boolean`), `water_page_decoration` (`String`), `water_page_decoration_type` (`String`)
 - `water_brush_palette_argb` (`String`), `water_selected_brush_slot` (`Int`), `water_custom_brush_argb` (`Int`)
 - `water_difficulty` (`String`), `water_intro_seen` (`Boolean`), `water_level_seed` (`Long`, randomized on fresh install and re-randomized on Easter egg forget/reset)
+- `water_bg_music_percent` (`Int`, default `50`), `water_bg_music_pre_mute_percent` (`Int`, default `50`), `water_sfx_percent` (`Int`, default `50`), `water_sfx_pre_mute_percent` (`Int`, default `50`)
 
 ### Free Canvas Store (`free_canvas_prefs`)
 - `free_canvas_light_bg_color_argb` (`Int`), `free_canvas_dark_bg_color_argb` (`Int`), `free_canvas_bg_override_color_argb` (`Int`), `free_canvas_page_decoration` (`String`), `free_canvas_page_decoration_type` (`String`)
@@ -475,11 +476,11 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - **`ExampleUnitTest.kt`**: Baseline JVM sanity check.
 - **`ExampleRobolectricTest.kt`**: Tests `MainActivity` launch, Material 3 UI, `AppHaptics` & `SliderHapticState`, overlay controls, settings sliders/switches, gestures, `Reset Settings` modal across Overlay & Free Canvas, 7-tap Easter Egg unlock flow with countdown toasts, long-press reset while unlocked returning to Stage 1 + pre1 legacy-state migration, overscroll dragging directly over groups/cards without shifting the pinned top bar + smooth reverse close + predictive back sliding menu down & morphing topbar at 40% progress, and expanded `ShapeCorrector` geometry (`DIAMOND`, `PENTAGON`, `HEXAGON`, `STAR`, `ROUNDED_RECTANGLE`, `ARROW`, `CHECKMARK`, single-stroke fill, and multi-stroke context fill + undo + stroke erase).
 - **`FreeCanvasRobolectricTest.kt`**: Comprehensive Robolectric CUJ tests covering morph enter/exit + predictive back interruption during opening morph, Settings isolation, Canvas presets + 6 Page Decoration tiles + animated M3E 3-button Decoration Type selector (`Solid`/`Dashed`/`Dotted`), relative zoom scaling, 1F/2F/3F/4F input, save slots + Import Canvas dialog (`PDF` coming soon + `.dcf` file picker) + `.dcf` round-tripping, rich text boxes + font importer + formatting toggles + cropped preview modal, and PNG export.
-- **`WaterCanvasRobolectricTest.kt`**: Procedural level scaling & non-overlapping `1..5` obstacle generation (`20%` horizontal / `20%` vertical with `40%` tilt chance / `60%` diagonal) + randomized seed on install & Easter egg reset, `Easy` (`65%` win, `4×` baseline ink) / `Normal` (`75%` win, `2×` baseline ink) / `Hard` (`85%` win) calibration, trapezoid cup + 62-particle simulation & ink-efficiency scoring, first-trigger tutorial popup (percentage-free copy), `"Water Canvas"` hybrid top bar, left-to-right floating pill ordering (`Undo -> Redo -> Reset -> Proceed`), `Reset` button (in `DRAWING` & `SIMULATING`), win `Next Level` / loss `Retry` single-button popups, and independent 3-group settings + Decoration Type selector.
+- **`WaterCanvasRobolectricTest.kt`**: Procedural level scaling & non-overlapping `1..5` obstacle generation (`20%` horizontal / `20%` vertical with `40%` tilt chance / `60%` diagonal) + randomized seed on install & Easter egg reset, `Easy` (`65%` win, `4×` baseline ink) / `Normal` (`75%` win, `2×` baseline ink) / `Hard` (`85%` win) calibration, trapezoid cup + 62-particle simulation & ink-efficiency scoring, stopped-glass non-failure check, 8s music fade + predictive-back audio fade + louder cue amplitudes, first-trigger tutorial popup (percentage-free copy), `"Water Canvas"` hybrid top bar, left-to-right floating pill ordering (`Undo -> Redo -> Reset -> Proceed`), `Reset` button (in `DRAWING` & `SIMULATING`), win `Next Level` / loss `Retry` single-button popups, and independent 4-group settings (`Canvas`, `Brush`, `Game`, `Sound` sliders & mute/unmute buttons + Decoration Type selector).
 
 ---
 
-## 8. Version History Summary (Beta 5 → 2.0.0-pre4)
+## 8. Version History Summary (Beta 5 → 2.0.0-pre5)
 
 - **2.0.0-beta6**: Unified bordered switch card visuals (`SettingsToggleCard`) across all toggles; added 2-option Export dialog (`Export as image` `.png` vs `Export as file` `.dcf`) with Share popup (`Intent.ACTION_SEND`) and `name (1).ext` duplicate numbering; added floating `Import Canvas` batch `.dcf` picker + external Android Share/Open `.dcf` intent support; blocked rename on empty save slots; structured `.dcf` schema v1 with future multi-page & PDF layout preservation.
 - **2.0.0-beta7**: Implemented functional Free Canvas Text tool (`T` button → bordered editable box with `"Type Anything"`, auto-contrast default color, long-press quick settings popup, Settings `Text` group with size slider, 5-color strip, and 7 bundled fonts, tap to select, double-tap to edit, 2F pinch resize / move / rotate with 4-axis 90° snapping); preserved Free Canvas drawing across close/back without discarding active canvas; added 8-axis 45° straight line snapping.
@@ -512,3 +513,8 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
   - **Water Canvas Win/Loss Slide Animations & Audio Engine**: Added slide-in and button-click slide-down vertical transitions (`WaterCanvasResultDialog`) matching app popups, added synthesized Play/Win/Loss popup sound effects (`WaterCanvasAudio`), and added calm synthesized ambient background music that fades in smoothly on entering Water Canvas and fades out on exiting.
   - **Water Canvas Physics Safeguards & Organic Fluid Visuals**: Excluded water trapped inside `GlassBody` from counting as captured in `TargetCatchBox`, prevented starting or extending ink strokes across the glass cup or level obstacles, added immediate loss detection on impossible water loss or motionless/stalled glass, removed white particle center dots, lowered particle opacity (`0.56f`), and animated non-round organic fluid droplet shapes.
   - **100% Predictive Back Slide, Smoother Enter/Exit & Free Canvas Slot Type Badges**: Updated Water Canvas predictive back to slide the main menu 100% down at 100% swipe (`WATER_PREDICTIVE_BACK_SLIDE_FACTOR = 1.0f`) with smoother `WaterCanvasSlideEasing` transitions, and replaced stroke/text counts in `FreeCanvasSaveModal` with tight semi-transparent rounded `MaterialTheme` badges showing a rounded-square Brush icon + **`Canvas`** or `ic_save_load_page` + **`PDF`**.
+- **2.0.0-pre5** (`versionCode = 48`):
+  - **Less Aggressive Water Canvas Failure Detection**: Removed premature loss triggering simply because the glass cup stops moving (`WaterCanvasPhysics`).
+  - **Louder Sound Effects, 8s Slow Music Fade & Predictive Back Audio Fade**: Boosted default Win/Loss cue amplitudes (`MAX_SFX_GAIN = 0.90f`), slowed background music fade-in and fade-out to `~8.0` seconds, and linked Water Canvas predictive back progress (`0% → 100%`) directly to smooth ambient music attenuation (`0% → 100%` faded).
+  - **Water Canvas `Sound` Settings Group**: Added a `Sound` category below `Game` inside `WaterCanvasSettingsModal` with `Background Music` and `Sound Effects` sliders (both defaulting to `50%`) and inline Mute/Unmute speaker icon buttons that remember non-zero volumes, reflect manual `0%` slider drags as muted, and restore `50%` when unmuting from `0%`.
+  - **Semi-Transparent Overlay Default**: Updated the Screen Canvas overlay default transparency (`DrawingUiState.overlayTransparency`) from `Opaque` to `Semi-Transparent`.

@@ -81,6 +81,7 @@ import com.sc.ui.components.GestureConfiguratorModal
 import com.sc.ui.components.PaletteEditTarget
 import com.sc.ui.components.captureBackdrop
 import com.sc.ui.components.rememberBackdropCaptureState
+import com.sc.watercanvas.WaterCanvasAudio
 import com.sc.watercanvas.WaterCanvasHost
 import com.sc.watercanvas.WaterCanvasRepository
 import com.sc.watercanvas.WaterCanvasUiState
@@ -378,6 +379,7 @@ fun ScreenCanvasScreen(
   LaunchedEffect(waterCanvasLaunching) {
     if (waterCanvasLaunching) {
       morphToWaterCanvas = true
+      WaterCanvasAudio.setPredictiveBackProgress(0f)
       overscrollMotion.predictiveBackAnim.snapTo(0f)
       overscrollMotion.topBarWaterBlendAnim.snapTo(0f)
       val barFadeJob = launch {
@@ -552,6 +554,14 @@ fun ScreenCanvasScreen(
                   )
                 },
           ) {
+            val activeWaterBackProgress =
+              if (waterCanvasInteractive) overscrollMotion.predictiveBackAnim.value.coerceIn(0f, 1f)
+              else 0f
+            LaunchedEffect(waterCanvasInteractive, activeWaterBackProgress) {
+              if (waterCanvasInteractive) {
+                WaterCanvasAudio.setPredictiveBackProgress(activeWaterBackProgress)
+              }
+            }
             WaterCanvasHost(
               visible = true,
               disableBlur = uiState.disableBlur,
@@ -566,6 +576,7 @@ fun ScreenCanvasScreen(
                 }
               },
               onPredictiveBackProgress = { p ->
+                WaterCanvasAudio.setPredictiveBackProgress(p)
                 animScope.launch { overscrollMotion.predictiveBackAnim.snapTo(p) }
               },
               onPredictiveBackCancel = {

@@ -246,7 +246,7 @@ data class DrawingUiState(
   val overlayDirection: OverlayDirection = OverlayDirection.VERTICAL,
   val horizontalLeftToRight: Boolean = false,
   val overlaySize: OverlaySize = OverlaySize.MEDIUM,
-  val overlayTransparency: OverlayTransparency = OverlayTransparency.OPAQUE,
+  val overlayTransparency: OverlayTransparency = OverlayTransparency.SEMI_TRANSPARENT,
   val strokeEraserEnabled: Boolean = true,
   val shapeAutoCorrectionEnabled: Boolean = true,
   val easterEggDiscovered: Boolean = false,

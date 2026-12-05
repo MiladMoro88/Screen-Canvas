@@ -44,21 +44,29 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Balance
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.FormatColorFill
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Spa
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -81,6 +89,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -99,6 +108,8 @@ import com.sc.ui.components.SettingsGroupBox
 import com.sc.ui.components.SettingsGroupIconAnim
 import com.sc.ui.components.SingleLineAutoSizeText
 import com.sc.ui.components.liveBackdropBlur
+import com.sc.ui.components.rememberSliderHaptics
+import com.sc.ui.components.rememberSliderTouchMotion
 import com.sc.ui.components.rememberSwipeDownDismissState
 import com.sc.ui.components.rememberSwipeDownNestedScrollConnection
 import com.sc.ui.components.rememberTactileMotion
@@ -106,6 +117,7 @@ import com.sc.ui.components.swipeDownDismissHandle
 import com.sc.ui.components.tactileScale
 import com.sc.ui.components.verticalScrollEdgeFade
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 private val WaterModalDecelerateEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
@@ -126,6 +138,10 @@ internal fun WaterCanvasSettingsModal(
   onSelectBrushSlot: (Int) -> Unit,
   onOpenCustomBrushColorPicker: () -> Unit,
   onSelectDifficulty: (WaterCanvasDifficulty) -> Unit,
+  onBackgroundMusicVolumeChange: (Int) -> Unit = {},
+  onToggleBackgroundMusicMute: () -> Unit = {},
+  onSoundEffectsVolumeChange: (Int) -> Unit = {},
+  onToggleSoundEffectsMute: () -> Unit = {},
 ) {
   val blurEnabled = !disableBlur && canvasBackdrop != null
   val modalShowing = visibleState.currentState || visibleState.targetState
@@ -431,6 +447,45 @@ internal fun WaterCanvasSettingsModal(
                     onSelectDifficulty = onSelectDifficulty,
                   )
                 }
+
+                // Group 4: Sound (Background Music & Sound Effects sliders with mute/unmute buttons)
+                SettingsGroupBox(
+                  title = stringResource(R.string.settings_group_sound),
+                  testTag = "water_canvas_settings_group_sound",
+                  initiallyExpanded = true,
+                  iconAnimKind = SettingsGroupIconAnim.SOUND,
+                  iconContent = {
+                    Icon(
+                      imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                      contentDescription = null,
+                      modifier = Modifier.size(20.dp),
+                    )
+                  },
+                ) {
+                  WaterSoundVolumeControl(
+                    title = stringResource(R.string.water_canvas_sound_bg_music_title),
+                    leadingIcon = Icons.Rounded.MusicNote,
+                    percent = uiState.backgroundMusicVolumePercent,
+                    cardTag = "water_sound_bg_music_card",
+                    muteButtonTag = "water_sound_bg_music_mute_button",
+                    sliderTag = "water_sound_bg_music_slider",
+                    percentBadgeTag = "water_sound_bg_music_percent",
+                    onToggleMute = onToggleBackgroundMusicMute,
+                    onPercentChange = onBackgroundMusicVolumeChange,
+                  )
+                  SettingsDivider()
+                  WaterSoundVolumeControl(
+                    title = stringResource(R.string.water_canvas_sound_sfx_title),
+                    leadingIcon = Icons.Rounded.GraphicEq,
+                    percent = uiState.soundEffectsVolumePercent,
+                    cardTag = "water_sound_sfx_card",
+                    muteButtonTag = "water_sound_sfx_mute_button",
+                    sliderTag = "water_sound_sfx_slider",
+                    percentBadgeTag = "water_sound_sfx_percent",
+                    onToggleMute = onToggleSoundEffectsMute,
+                    onPercentChange = onSoundEffectsVolumeChange,
+                  )
+                }
               }
             }
           }
@@ -677,5 +732,142 @@ private fun WaterDifficultySection(
         }
       }
     }
+  }
+}
+
+@Composable
+private fun WaterSoundVolumeControl(
+  title: String,
+  leadingIcon: androidx.compose.ui.graphics.vector.ImageVector,
+  percent: Int,
+  cardTag: String,
+  muteButtonTag: String,
+  sliderTag: String,
+  percentBadgeTag: String,
+  onToggleMute: () -> Unit,
+  onPercentChange: (Int) -> Unit,
+) {
+  val safePercent = percent.coerceIn(0, 100)
+  val isMuted = safePercent <= 0
+  val sliderInteraction = remember { MutableInteractionSource() }
+  val sliderMotion = rememberSliderTouchMotion(sliderInteraction)
+  val sliderHaptics =
+    rememberSliderHaptics(
+      currentStep = safePercent,
+      isActive = sliderMotion.isActive,
+    )
+  val muteInteraction = remember { MutableInteractionSource() }
+  val muteTactile = rememberTactileMotion(muteInteraction, pressedScale = 0.88f)
+  val muteContentDesc =
+    stringResource(
+      id = if (isMuted) R.string.cd_unmute_sound else R.string.cd_mute_sound,
+      title,
+    )
+
+  Column(
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+    modifier = Modifier.fillMaxWidth().testTag(cardTag),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Row(
+        modifier = Modifier.weight(1f).padding(end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        SettingTitleRow(
+          icon = leadingIcon,
+          title = title,
+        )
+      }
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Surface(
+          shape = CircleShape,
+          color =
+            if (sliderMotion.isActive) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surfaceContainerHigh,
+          modifier =
+            Modifier.graphicsLayer {
+              val s = sliderMotion.badgeScale()
+              scaleX = s
+              scaleY = s
+            }
+              .semantics(mergeDescendants = true) {}
+              .testTag(percentBadgeTag),
+        ) {
+          Text(
+            text = "$safePercent%",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color =
+              if (sliderMotion.isActive) MaterialTheme.colorScheme.onPrimaryContainer
+              else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+          )
+        }
+        FilledTonalIconButton(
+          onClick = {
+            muteTactile.triggerClickBounce()
+            onToggleMute()
+          },
+          interactionSource = muteInteraction,
+          colors =
+            IconButtonDefaults.filledTonalIconButtonColors(
+              containerColor =
+                if (isMuted) MaterialTheme.colorScheme.surfaceContainerHighest
+                else MaterialTheme.colorScheme.primaryContainer,
+              contentColor =
+                if (isMuted) MaterialTheme.colorScheme.onSurfaceVariant
+                else MaterialTheme.colorScheme.onPrimaryContainer,
+            ),
+          modifier =
+            Modifier.size(48.dp)
+              .tactileScale(muteTactile)
+              .semantics {
+                selected = isMuted
+                contentDescription = muteContentDesc
+                stateDescription = if (isMuted) "Muted" else "Unmuted"
+              }
+              .testTag(muteButtonTag),
+        ) {
+          Icon(
+            imageVector =
+              if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff
+              else Icons.AutoMirrored.Rounded.VolumeUp,
+            contentDescription = null,
+            modifier = Modifier.size(20.dp),
+          )
+        }
+      }
+    }
+
+    Slider(
+      value = safePercent.toFloat(),
+      onValueChange = { value ->
+        val next = value.roundToInt().coerceIn(0, 100)
+        sliderHaptics.onStepCandidate(next)
+        onPercentChange(next)
+      },
+      valueRange = 0f..100f,
+      interactionSource = sliderInteraction,
+      colors =
+        SliderDefaults.colors(
+          thumbColor = MaterialTheme.colorScheme.primary,
+          activeTrackColor = MaterialTheme.colorScheme.primary,
+          inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+        ),
+      modifier =
+        Modifier.fillMaxWidth()
+          .graphicsLayer {
+            scaleX = sliderMotion.trackScaleX()
+            scaleY = sliderMotion.trackScaleY()
+          }
+          .testTag(sliderTag),
+    )
   }
 }

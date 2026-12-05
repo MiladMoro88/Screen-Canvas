@@ -24,10 +24,10 @@ internal enum class WaterAudioCue {
 
 internal object WaterCanvasAudio {
   private const val SAMPLE_RATE = 22050
-  private const val MAX_MUSIC_GAIN = 0.16f
-  private const val MAX_SFX_GAIN = 0.28f
-  private const val FADE_IN_SEC = 0.65f
-  private const val FADE_OUT_SEC = 0.45f
+  private const val MAX_MUSIC_GAIN = 0.32f
+  private const val MAX_SFX_GAIN = 0.90f
+  const val MUSIC_FADE_IN_SEC = 8.0f
+  const val MUSIC_FADE_OUT_SEC = 8.0f
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val lock = Any()
@@ -35,20 +35,55 @@ internal object WaterCanvasAudio {
 
   @Volatile private var desiredMusicActive: Boolean = false
   @Volatile private var currentMusicGain: Float = 0f
+  @Volatile private var musicVolumeFraction: Float = DEFAULT_WATER_SOUND_VOLUME_PERCENT / 100f
+  @Volatile private var sfxVolumeFraction: Float = DEFAULT_WATER_SOUND_VOLUME_PERCENT / 100f
+  @Volatile private var predictiveBackProgress: Float = 0f
 
   val lastPlayedCue = AtomicReference<WaterAudioCue?>(null)
   @Volatile var isMusicDesiredActiveForTest: Boolean = false
+    private set
+  @Volatile var lastPredictiveBackProgressForTest: Float = 0f
+    private set
+  @Volatile var lastMusicVolumeForTest: Float = DEFAULT_WATER_SOUND_VOLUME_PERCENT / 100f
+    private set
+  @Volatile var lastSfxVolumeForTest: Float = DEFAULT_WATER_SOUND_VOLUME_PERCENT / 100f
     private set
 
   private fun isHeadlessOrTestRuntime(): Boolean =
     Build.FINGERPRINT.equals("robolectric", ignoreCase = true) ||
       Build.HARDWARE.equals("robolectric", ignoreCase = true)
 
+  fun setVolumes(musicVolume: Float, sfxVolume: Float) {
+    val safeMusic = musicVolume.coerceIn(0f, 1f)
+    val safeSfx = sfxVolume.coerceIn(0f, 1f)
+    musicVolumeFraction = safeMusic
+    sfxVolumeFraction = safeSfx
+    lastMusicVolumeForTest = safeMusic
+    lastSfxVolumeForTest = safeSfx
+  }
+
+  fun setPredictiveBackProgress(progress: Float) {
+    val safe = progress.coerceIn(0f, 1f)
+    predictiveBackProgress = safe
+    lastPredictiveBackProgressForTest = safe
+  }
+
+  fun effectiveMusicGainFractionForTest(): Float =
+    (currentMusicGain * (1f - predictiveBackProgress) * musicVolumeFraction).coerceIn(0f, 1f)
+
   fun setAmbientMusicActive(active: Boolean) {
+    if (active) {
+      predictiveBackProgress = 0f
+      lastPredictiveBackProgressForTest = 0f
+    }
     desiredMusicActive = active
     isMusicDesiredActiveForTest = active
     if (isHeadlessOrTestRuntime()) {
       currentMusicGain = if (active) 1f else 0f
+      if (!active) {
+        predictiveBackProgress = 0f
+        lastPredictiveBackProgressForTest = 0f
+      }
       return
     }
     synchronized(lock) {
@@ -59,15 +94,19 @@ internal object WaterCanvasAudio {
   }
 
   fun playCue(cue: WaterAudioCue) {
+    val activeSfxVol = sfxVolumeFraction
+    if (activeSfxVol <= 0.001f) return
     lastPlayedCue.set(cue)
     if (isHeadlessOrTestRuntime()) return
-    scope.launch { playSynthesizedCue(cue) }
+    scope.launch { playSynthesizedCue(cue, activeSfxVol) }
   }
 
   fun stopAllImmediately() {
     desiredMusicActive = false
     isMusicDesiredActiveForTest = false
     currentMusicGain = 0f
+    predictiveBackProgress = 0f
+    lastPredictiveBackProgressForTest = 0f
     synchronized(lock) {
       musicJob?.cancel()
       musicJob = null
@@ -86,7 +125,7 @@ internal object WaterCanvasAudio {
         .getOrDefault(-1)
     if (minBufBytes <= 0) return
 
-    val chunkSamples = 441 // 20 ms per write for click-free gain fading
+    val chunkSamples = 441 // 20 ms per write for click-free gain & gesture fading
     val bufferBytes = maxOf(minBufBytes, chunkSamples * 2 * 4)
     val track =
       runCatching {
@@ -122,8 +161,11 @@ internal object WaterCanvasAudio {
     var bellPhase = 0.0
     var bellHarmPhase = 0.0
     var gain = currentMusicGain.coerceIn(0f, 1f)
-    val fadeInStep = 1f / (SAMPLE_RATE * FADE_IN_SEC)
-    val fadeOutStep = 1f / (SAMPLE_RATE * FADE_OUT_SEC)
+    var backMul = (1f - predictiveBackProgress).coerceIn(0f, 1f)
+    var volMul = musicVolumeFraction.coerceIn(0f, 1f)
+    var wasDesiredActive = desiredMusicActive
+    val fadeInStep = 1f / (SAMPLE_RATE * MUSIC_FADE_IN_SEC)
+    val fadeOutStep = 1f / (SAMPLE_RATE * MUSIC_FADE_OUT_SEC)
     val bassStepSamples = (SAMPLE_RATE * 3.2f).toInt()
     val bellStepSamples = (SAMPLE_RATE * 0.8f).toInt()
 
@@ -131,9 +173,23 @@ internal object WaterCanvasAudio {
       track.play()
       while (scope.isActive) {
         val targetActive = desiredMusicActive
-        if (!targetActive && gain <= 0.0005f) {
+        if (wasDesiredActive && !targetActive) {
+          // Fold any active predictive-back attenuation directly into fade gain on exit so audio never jumps back up
+          val latchedBackMul = (1f - predictiveBackProgress).coerceIn(0f, 1f)
+          gain = (gain * latchedBackMul).coerceIn(0f, 1f)
+          predictiveBackProgress = 0f
+          lastPredictiveBackProgressForTest = 0f
+          backMul = 1f
+        }
+        wasDesiredActive = targetActive
+
+        if (!targetActive && gain <= 0.0004f) {
           break
         }
+
+        val targetBackMul = if (targetActive) (1f - predictiveBackProgress).coerceIn(0f, 1f) else 1f
+        val targetVolMul = musicVolumeFraction.coerceIn(0f, 1f)
+
         for (i in 0 until chunkSamples) {
           gain =
             if (targetActive) {
@@ -141,6 +197,8 @@ internal object WaterCanvasAudio {
             } else {
               (gain - fadeOutStep).coerceAtLeast(0f)
             }
+          backMul += (targetBackMul - backMul) * 0.008f
+          volMul += (targetVolMul - volMul) * 0.004f
 
           val sIdx = sampleClock++
           val bassIndex = ((sIdx / bassStepSamples) % bassNotesHz.size).toInt()
@@ -170,7 +228,8 @@ internal object WaterCanvasAudio {
             (sin(padPhase).toFloat() * 0.65f + sin(harmPhase).toFloat() * 0.22f) * bassEnv * 0.48f
           val bellSample =
             (sin(bellPhase).toFloat() * 0.80f + sin(bellHarmPhase).toFloat() * 0.16f) * bellEnv * 0.52f
-          val mixed = (padSample + bellSample) * gain * MAX_MUSIC_GAIN
+          val shapedFade = gain * gain * (3f - 2f * gain)
+          val mixed = (padSample + bellSample) * shapedFade * backMul * volMul * MAX_MUSIC_GAIN
           pcmChunk[i] = (mixed.coerceIn(-0.98f, 0.98f) * Short.MAX_VALUE).roundToInt().toShort()
         }
         currentMusicGain = gain
@@ -194,8 +253,8 @@ internal object WaterCanvasAudio {
     }
   }
 
-  private fun playSynthesizedCue(cue: WaterAudioCue) {
-    val samples = buildCueSamples(cue)
+  private fun playSynthesizedCue(cue: WaterAudioCue, sfxVolume: Float) {
+    val samples = buildCueSamples(cue, sfxVolume)
     if (samples.isEmpty()) return
     val byteCount = samples.size * 2
     val track =
@@ -233,29 +292,42 @@ internal object WaterCanvasAudio {
     }
   }
 
-  internal fun buildCueSamples(cue: WaterAudioCue): ShortArray {
-    data class ToneSpec(val startSec: Float, val durSec: Float, val freqHz: Float, val amp: Float)
+  internal fun buildCueSamples(
+    cue: WaterAudioCue,
+    sfxVolume: Float = DEFAULT_WATER_SOUND_VOLUME_PERCENT / 100f,
+  ): ShortArray {
+    val vol = sfxVolume.coerceIn(0f, 1f)
+    data class ToneSpec(
+      val startSec: Float,
+      val durSec: Float,
+      val freqHz: Float,
+      val amp: Float,
+      val harmMix: Float = 0.18f,
+    )
     val tones =
       when (cue) {
         WaterAudioCue.PLAY_POPUP ->
           listOf(
-            ToneSpec(0.00f, 0.14f, 587.33f, 0.72f), // D5
-            ToneSpec(0.08f, 0.22f, 880.00f, 0.85f), // A5
+            ToneSpec(0.00f, 0.14f, 587.33f, 0.62f), // D5
+            ToneSpec(0.08f, 0.22f, 880.00f, 0.72f), // A5
           )
         WaterAudioCue.WIN_POPUP ->
           listOf(
-            ToneSpec(0.00f, 0.15f, 523.25f, 0.72f), // C5
-            ToneSpec(0.08f, 0.16f, 659.25f, 0.78f), // E5
-            ToneSpec(0.16f, 0.18f, 783.99f, 0.84f), // G5
-            ToneSpec(0.24f, 0.30f, 1046.50f, 0.92f), // C6
+            ToneSpec(0.00f, 0.16f, 523.25f, 0.90f, 0.20f), // C5
+            ToneSpec(0.08f, 0.17f, 659.25f, 0.94f, 0.20f), // E5
+            ToneSpec(0.16f, 0.19f, 783.99f, 0.98f, 0.22f), // G5
+            ToneSpec(0.24f, 0.32f, 1046.50f, 1.00f, 0.22f), // C6
           )
         WaterAudioCue.LOSS_POPUP ->
           listOf(
-            ToneSpec(0.00f, 0.20f, 329.63f, 0.78f), // E4
-            ToneSpec(0.14f, 0.28f, 246.94f, 0.72f), // B3
+            ToneSpec(0.00f, 0.24f, 329.63f, 1.00f, 0.28f), // E4
+            ToneSpec(0.14f, 0.32f, 246.94f, 0.98f, 0.30f), // B3
           )
       }
 
+    // Perceptual loudness curve gives default 50% clear audibility while preserving smooth 0%..100% headroom
+    val effectiveVol =
+      if (vol <= 0.001f) 0f else Math.pow(vol.toDouble(), 0.65).toFloat().coerceIn(0f, 1f)
     val totalSec = tones.maxOf { it.startSec + it.durSec }
     val count = (totalSec * SAMPLE_RATE).roundToInt().coerceAtLeast(1)
     val out = ShortArray(count)
@@ -266,15 +338,16 @@ internal object WaterCanvasAudio {
         val local = t - tone.startSec
         if (local in 0f..tone.durSec) {
           val attack = (local / 0.012f).coerceIn(0f, 1f)
-          val decay = exp(-6.5f * (local / tone.durSec))
+          val decay = exp(-5.0f * (local / tone.durSec))
           val tailFade = ((tone.durSec - local) / 0.025f).coerceIn(0f, 1f)
+          val fundMix = 1f - tone.harmMix
           val wave =
-            sin(2.0 * PI * tone.freqHz * local).toFloat() * 0.82f +
-              sin(2.0 * PI * tone.freqHz * 2.0 * local).toFloat() * 0.18f
+            sin(2.0 * PI * tone.freqHz * local).toFloat() * fundMix +
+              sin(2.0 * PI * tone.freqHz * 2.0 * local).toFloat() * tone.harmMix
           sum += wave * attack * decay * tailFade * tone.amp
         }
       }
-      val scaled = (sum * MAX_SFX_GAIN).coerceIn(-0.98f, 0.98f)
+      val scaled = (sum * MAX_SFX_GAIN * effectiveVol).coerceIn(-0.98f, 0.98f)
       out[i] = (scaled * Short.MAX_VALUE).roundToInt().toShort()
     }
     return out

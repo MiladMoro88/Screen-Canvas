@@ -992,7 +992,7 @@ class FreeCanvasRobolectricTest {
     val freeRepo = FreeCanvasRepository.createForTesting()
     freeRepo.updateViewportSize(IntSize(1080, 1920))
 
-    assertEquals(OverlayTransparency.OPAQUE, overlayRepo.state.value.overlayTransparency)
+    assertEquals(OverlayTransparency.SEMI_TRANSPARENT, overlayRepo.state.value.overlayTransparency)
     assertEquals(OverlayTransparency.SEMI_TRANSPARENT, freeRepo.state.value.overlayTransparency)
 
     assertTrue(freeRepo.state.value.relativeBrushScaling)

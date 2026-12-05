@@ -1,6 +1,9 @@
 package com.sc
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -16,9 +19,12 @@ import com.sc.freecanvas.FreeCanvasPageDecoration
 import com.sc.freecanvas.FreeCanvasPageDecorationType
 import com.sc.freecanvas.FreeCanvasRepository
 import com.sc.ui.theme.ScreenCanvasTheme
+import com.sc.watercanvas.DEFAULT_WATER_SOUND_VOLUME_PERCENT
 import com.sc.watercanvas.Vec2
 import com.sc.watercanvas.WATER_PARTICLE_COUNT
 import com.sc.watercanvas.WATER_WORLD_HEIGHT
+import com.sc.watercanvas.WaterAudioCue
+import com.sc.watercanvas.WaterCanvasAudio
 import com.sc.watercanvas.WaterCanvasDifficulty
 import com.sc.watercanvas.WaterCanvasHost
 import com.sc.watercanvas.WaterCanvasLevelGenerator
@@ -583,7 +589,7 @@ class WaterCanvasRobolectricTest {
       )
     assertEquals(WaterGamePhase.LOST, stepImpossible.nextPhase)
 
-    // 4. Flat shelf directly under cup making glass motionless fails promptly (~0.35s, far below 14s)
+    // 4. Resting glass on a flat shelf must NOT prematurely trigger failure
     val cupBottomY = base.level.glass.cy + base.level.glass.halfH
     val flatCatcher =
       WaterStroke(
@@ -609,19 +615,146 @@ class WaterCanvasRobolectricTest {
           phase = step.nextPhase,
         )
     }
-    assertEquals(WaterGamePhase.LOST, frozenGlassState.phase)
-    assertTrue(
-      "Motionless glass must fail immediately (< 1.5s elapsed, was ${frozenGlassState.simulationElapsedSec})",
-      frozenGlassState.simulationElapsedSec < 1.5f,
+    assertEquals(
+      "Stopped glass must not trigger aggressive loss",
+      WaterGamePhase.SIMULATING,
+      frozenGlassState.phase,
     )
 
     // 5. Audio synthesis & host cue triggers
-    assertTrue(com.sc.watercanvas.WaterCanvasAudio.buildCueSamples(com.sc.watercanvas.WaterAudioCue.PLAY_POPUP).isNotEmpty())
-    assertTrue(com.sc.watercanvas.WaterCanvasAudio.buildCueSamples(com.sc.watercanvas.WaterAudioCue.WIN_POPUP).isNotEmpty())
-    assertTrue(com.sc.watercanvas.WaterCanvasAudio.buildCueSamples(com.sc.watercanvas.WaterAudioCue.LOSS_POPUP).isNotEmpty())
-    com.sc.watercanvas.WaterCanvasAudio.setAmbientMusicActive(true)
-    assertTrue(com.sc.watercanvas.WaterCanvasAudio.isMusicDesiredActiveForTest)
-    com.sc.watercanvas.WaterCanvasAudio.setAmbientMusicActive(false)
-    assertFalse(com.sc.watercanvas.WaterCanvasAudio.isMusicDesiredActiveForTest)
+    assertTrue(WaterCanvasAudio.buildCueSamples(WaterAudioCue.PLAY_POPUP).isNotEmpty())
+    assertTrue(WaterCanvasAudio.buildCueSamples(WaterAudioCue.WIN_POPUP).isNotEmpty())
+    assertTrue(WaterCanvasAudio.buildCueSamples(WaterAudioCue.LOSS_POPUP).isNotEmpty())
+    WaterCanvasAudio.setAmbientMusicActive(true)
+    assertTrue(WaterCanvasAudio.isMusicDesiredActiveForTest)
+    WaterCanvasAudio.setAmbientMusicActive(false)
+    assertFalse(WaterCanvasAudio.isMusicDesiredActiveForTest)
+  }
+
+  @Test
+  fun `pre5 keeps stopped glass simulating, fades music over 8s and predictive back, and persists Sound settings`() {
+    // 1. Verify ~8s slow music fade & predictive back 0..1 attenuation
+    assertEquals(8.0f, WaterCanvasAudio.MUSIC_FADE_IN_SEC, 0.01f)
+    assertEquals(8.0f, WaterCanvasAudio.MUSIC_FADE_OUT_SEC, 0.01f)
+
+    WaterCanvasAudio.setVolumes(musicVolume = 0.5f, sfxVolume = 0.5f)
+    WaterCanvasAudio.setAmbientMusicActive(true)
+    assertEquals(0.5f, WaterCanvasAudio.effectiveMusicGainFractionForTest(), 0.01f)
+    WaterCanvasAudio.setPredictiveBackProgress(0.5f)
+    assertEquals(0.25f, WaterCanvasAudio.effectiveMusicGainFractionForTest(), 0.01f)
+    WaterCanvasAudio.setPredictiveBackProgress(1.0f)
+    assertEquals(0.0f, WaterCanvasAudio.effectiveMusicGainFractionForTest(), 0.001f)
+    WaterCanvasAudio.setPredictiveBackProgress(0.0f)
+    assertEquals(0.5f, WaterCanvasAudio.effectiveMusicGainFractionForTest(), 0.01f)
+    WaterCanvasAudio.setAmbientMusicActive(false)
+
+    // 2. Verify louder Win/Loss cues at default 50% volume & full scale at 100%
+    val winDefaultPeak = WaterCanvasAudio.buildCueSamples(WaterAudioCue.WIN_POPUP).maxOf { abs(it.toInt()) }
+    val lossDefaultPeak = WaterCanvasAudio.buildCueSamples(WaterAudioCue.LOSS_POPUP).maxOf { abs(it.toInt()) }
+    assertTrue("Win cue at 50% must be audible and boosted (peak=$winDefaultPeak)", winDefaultPeak > 11_000)
+    assertTrue("Loss cue at 50% must be audible and boosted (peak=$lossDefaultPeak)", lossDefaultPeak > 11_000)
+    assertEquals(0, WaterCanvasAudio.buildCueSamples(WaterAudioCue.WIN_POPUP, sfxVolume = 0f).maxOf { abs(it.toInt()) })
+
+    // 3. Repository volume & mute logic (including mute remembering non-zero level & zero-slider unmuting to 50%)
+    val repo = WaterCanvasRepository.createForTesting()
+    assertEquals(DEFAULT_WATER_SOUND_VOLUME_PERCENT, repo.state.value.backgroundMusicVolumePercent)
+    assertEquals(DEFAULT_WATER_SOUND_VOLUME_PERCENT, repo.state.value.soundEffectsVolumePercent)
+    assertFalse(repo.state.value.isBackgroundMusicMuted)
+    assertFalse(repo.state.value.isSoundEffectsMuted)
+
+    repo.setBackgroundMusicVolumePercent(78)
+    assertEquals(78, repo.state.value.backgroundMusicVolumePercent)
+    repo.toggleBackgroundMusicMute()
+    assertEquals(0, repo.state.value.backgroundMusicVolumePercent)
+    assertTrue(repo.state.value.isBackgroundMusicMuted)
+    repo.toggleBackgroundMusicMute()
+    assertEquals(78, repo.state.value.backgroundMusicVolumePercent)
+    assertFalse(repo.state.value.isBackgroundMusicMuted)
+
+    // Dragging slider to 0 switches icon/status to muted, and unmuting returns to 50% default
+    repo.setBackgroundMusicVolumePercent(0)
+    assertTrue(repo.state.value.isBackgroundMusicMuted)
+    repo.toggleBackgroundMusicMute()
+    assertEquals(50, repo.state.value.backgroundMusicVolumePercent)
+    assertFalse(repo.state.value.isBackgroundMusicMuted)
+
+    repo.setSoundEffectsVolumePercent(84)
+    repo.toggleSoundEffectsMute()
+    assertEquals(0, repo.state.value.soundEffectsVolumePercent)
+    assertTrue(repo.state.value.isSoundEffectsMuted)
+    repo.toggleSoundEffectsMute()
+    assertEquals(84, repo.state.value.soundEffectsVolumePercent)
+    repo.setSoundEffectsVolumePercent(0)
+    assertTrue(repo.state.value.isSoundEffectsMuted)
+    repo.toggleSoundEffectsMute()
+    assertEquals(50, repo.state.value.soundEffectsVolumePercent)
+
+    // Reset Sound controls back to defaults for UI verification
+    repo.setBackgroundMusicVolumePercent(50)
+    repo.setSoundEffectsVolumePercent(50)
+    repo.markIntroSeen()
+
+    // 4. WaterCanvasSettingsModal displays Sound group below Game with working inline mute buttons & sliders
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        WaterCanvasHost(
+          visible = true,
+          disableBlur = true,
+          repository = repo,
+          onRequestClose = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("water_canvas_settings_button").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("water_canvas_settings_group_game").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_canvas_settings_group_sound").performScrollTo().assertIsDisplayed()
+    val gameBounds = composeTestRule.onNodeWithTag("water_canvas_settings_group_game").getUnclippedBoundsInRoot()
+    val soundBounds = composeTestRule.onNodeWithTag("water_canvas_settings_group_sound").getUnclippedBoundsInRoot()
+    assertTrue("Sound category must appear below Game (gameTop=${gameBounds.top}, soundTop=${soundBounds.top})", soundBounds.top > gameBounds.top)
+
+    composeTestRule.onNodeWithTag("water_sound_bg_music_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_sound_bg_music_percent").performScrollTo().assertTextEquals("50%")
+    composeTestRule.onNodeWithTag("water_sound_bg_music_mute_button").performScrollTo()
+      .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Unmuted"))
+    composeTestRule.onNodeWithTag("water_sound_sfx_percent").performScrollTo().assertTextEquals("50%")
+    composeTestRule.onNodeWithTag("water_sound_sfx_mute_button").performScrollTo()
+      .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Unmuted"))
+
+    // Mute Background Music at custom 80% -> goes to 0% & Muted -> Unmute returns to 80%
+    composeTestRule.runOnUiThread { repo.setBackgroundMusicVolumePercent(80) }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("water_sound_bg_music_percent").performScrollTo().assertTextEquals("80%")
+    composeTestRule.onNodeWithTag("water_sound_bg_music_mute_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("water_sound_bg_music_percent").performScrollTo().assertTextEquals("0%")
+    composeTestRule.onNodeWithTag("water_sound_bg_music_mute_button").performScrollTo()
+      .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Muted"))
+    composeTestRule.onNodeWithTag("water_sound_bg_music_mute_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("water_sound_bg_music_percent").performScrollTo().assertTextEquals("80%")
+    composeTestRule.onNodeWithTag("water_sound_bg_music_mute_button").performScrollTo()
+      .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Unmuted"))
+
+    // Setting Sound Effects slider to 0% -> button updates to Muted -> clicking Unmute restores 50%
+    composeTestRule.onNodeWithTag("water_sound_sfx_slider").performScrollTo().performTouchInput {
+      down(center)
+      moveTo(Offset(left - 40f, centerY), delayMillis = 40L)
+      up()
+    }
+    composeTestRule.waitForIdle()
+    assertEquals(0, repo.state.value.soundEffectsVolumePercent)
+    composeTestRule.onNodeWithTag("water_sound_sfx_percent").performScrollTo().assertTextEquals("0%")
+    composeTestRule.onNodeWithTag("water_sound_sfx_mute_button").performScrollTo()
+      .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Muted"))
+    composeTestRule.onNodeWithTag("water_sound_sfx_mute_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(50, repo.state.value.soundEffectsVolumePercent)
+    composeTestRule.onNodeWithTag("water_sound_sfx_percent").performScrollTo().assertTextEquals("50%")
+    composeTestRule.onNodeWithTag("water_sound_sfx_mute_button").performScrollTo()
+      .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Unmuted"))
   }
 }

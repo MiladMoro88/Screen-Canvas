@@ -402,22 +402,19 @@ object WaterCanvasPhysics {
       if (capturedFraction >= winThreshold) {
         avgInBoxSpeedSq < 4800f && maxInBoxSpeedSq < 20000f && isGlassCalm
       } else {
-        maxSpeedSq < 5600f && isGlassCalm
+        maxSpeedSq < 900f && isGlassCalm
       }
 
     val nextSettledFrames = if (isCalmNow) state.settledSimFrames + 1 else 0
     val requiredParticlesToWin = ceil(count * winThreshold).toInt()
     val maxPossibleParticles = count - lostCount
     val isImpossible = maxPossibleParticles < requiredParticlesToWin
-    // Treat a stationary cup in-arena as stalled when water inside is no longer actively pouring toward goal
-    val isGlassMotionlessFail =
-      !glassOffWorld &&
-        elapsed >= 0.22f &&
-        (isGlassStillByDisplacement || (glassSpeedSq < 65f && abs(gOmega) < 0.14f)) &&
+    val nextImpossibleFrames = if (isImpossible) state.impossibleLossFrames + 1 else 0
+    val pouredWaterSettledOutside =
+      outOfGlassActiveCount >= requiredParticlesToWin &&
+        nextSettledFrames >= 45 &&
         capturedFraction < winThreshold &&
-        (maxSpeedSq < 4800f || outOfGlassActiveCount < requiredParticlesToWin)
-    val nextImpossibleFrames =
-      if (isImpossible || isGlassMotionlessFail) state.impossibleLossFrames + 1 else 0
+        elapsed >= 2.0f
 
     val nextPhase =
       when {
@@ -427,11 +424,8 @@ object WaterCanvasPhysics {
         // Immediate fail when remaining water cannot possibly reach target threshold
         isImpossible ->
           WaterGamePhase.LOST
-        // Immediate fail once glass stops moving without pouring / after water settles below threshold
-        isGlassMotionlessFail && nextImpossibleFrames >= 4 ->
-          WaterGamePhase.LOST
-        // Immediate fail once everything has settled below the win threshold
-        nextSettledFrames >= 4 && capturedFraction < winThreshold && elapsed >= 0.22f ->
+        // Fail only after poured water outside the glass settles without reaching threshold
+        pouredWaterSettledOutside ->
           WaterGamePhase.LOST
         // Hard simulation timeout
         elapsed >= MAX_SIMULATION_TIME_SEC ->

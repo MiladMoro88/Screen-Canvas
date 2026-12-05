@@ -278,6 +278,13 @@ private fun WaterCanvasHostBody(
   var showSettingsModal by remember { mutableStateOf(false) }
   var editingPaletteTarget by remember { mutableStateOf<PaletteEditTarget?>(null) }
 
+  LaunchedEffect(uiState.backgroundMusicVolumeFraction, uiState.soundEffectsVolumeFraction) {
+    WaterCanvasAudio.setVolumes(
+      musicVolume = uiState.backgroundMusicVolumeFraction,
+      sfxVolume = uiState.soundEffectsVolumeFraction,
+    )
+  }
+
   val settingsVisibleState = remember { MutableTransitionState(false) }
   val colorPickerVisibleState = remember { MutableTransitionState(false) }
   settingsVisibleState.targetState = showSettingsModal
@@ -646,6 +653,10 @@ private fun WaterCanvasHostBody(
               )
           },
           onSelectDifficulty = repository::setDifficulty,
+          onBackgroundMusicVolumeChange = repository::setBackgroundMusicVolumePercent,
+          onToggleBackgroundMusicMute = repository::toggleBackgroundMusicMute,
+          onSoundEffectsVolumeChange = repository::setSoundEffectsVolumePercent,
+          onToggleSoundEffectsMute = repository::toggleSoundEffectsMute,
         )
       }
     }

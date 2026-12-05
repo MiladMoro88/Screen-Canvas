@@ -103,7 +103,7 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertEquals("Screen Canvas", appName)
-    assertEquals("2.0.0-pre4", BuildConfig.VERSION_NAME)
+    assertEquals("2.0.0-pre5", BuildConfig.VERSION_NAME)
     assertEquals("com.miladmoro88.screencanvas", context.packageName)
   }
 
@@ -206,7 +206,7 @@ class ExampleRobolectricTest {
     assertEquals(OverlayDirection.VERTICAL, repo.state.value.overlayDirection)
     assertFalse(repo.state.value.horizontalLeftToRight)
     assertEquals(OverlaySize.MEDIUM, repo.state.value.overlaySize)
-    assertEquals(OverlayTransparency.OPAQUE, repo.state.value.overlayTransparency)
+    assertEquals(OverlayTransparency.SEMI_TRANSPARENT, repo.state.value.overlayTransparency)
 
     repo.setOverlayDirection(OverlayDirection.HORIZONTAL)
     assertEquals(OverlayDirection.HORIZONTAL, repo.state.value.overlayDirection)
@@ -219,8 +219,8 @@ class ExampleRobolectricTest {
     repo.setOverlaySize(OverlaySize.BIG)
     assertEquals(OverlaySize.BIG, repo.state.value.overlaySize)
 
-    repo.setOverlayTransparency(OverlayTransparency.SEMI_TRANSPARENT)
-    assertEquals(OverlayTransparency.SEMI_TRANSPARENT, repo.state.value.overlayTransparency)
+    repo.setOverlayTransparency(OverlayTransparency.OPAQUE)
+    assertEquals(OverlayTransparency.OPAQUE, repo.state.value.overlayTransparency)
     repo.setOverlayTransparency(OverlayTransparency.TRANSPARENT)
     assertEquals(OverlayTransparency.TRANSPARENT, repo.state.value.overlayTransparency)
   }

@@ -19,6 +19,7 @@ const val WATER_GLASS_WALL_HALF_T = 7f
 const val WATER_PARTICLE_RADIUS = 9f
 const val WATER_PARTICLE_COUNT = 62
 const val DEFAULT_WATER_LEVEL_SEED = 7919L
+const val DEFAULT_WATER_SOUND_VOLUME_PERCENT = 50
 
 enum class WaterCanvasDifficulty(
   val id: String,
@@ -285,7 +286,23 @@ data class WaterCanvasUiState(
   val simulationElapsedSec: Float = 0f,
   val settledSimFrames: Int = 0,
   val impossibleLossFrames: Int = 0,
+  val backgroundMusicVolumePercent: Int = DEFAULT_WATER_SOUND_VOLUME_PERCENT,
+  val backgroundMusicPreMutePercent: Int = DEFAULT_WATER_SOUND_VOLUME_PERCENT,
+  val soundEffectsVolumePercent: Int = DEFAULT_WATER_SOUND_VOLUME_PERCENT,
+  val soundEffectsPreMutePercent: Int = DEFAULT_WATER_SOUND_VOLUME_PERCENT,
 ) {
+  val isBackgroundMusicMuted: Boolean
+    get() = backgroundMusicVolumePercent <= 0
+
+  val isSoundEffectsMuted: Boolean
+    get() = soundEffectsVolumePercent <= 0
+
+  val backgroundMusicVolumeFraction: Float
+    get() = (backgroundMusicVolumePercent.coerceIn(0, 100) / 100f)
+
+  val soundEffectsVolumeFraction: Float
+    get() = (soundEffectsVolumePercent.coerceIn(0, 100) / 100f)
+
   val activeBrushColor: Color
     get() =
       customBrushColor

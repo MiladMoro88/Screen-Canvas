@@ -67,6 +67,21 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
           val customBrushArgb = prefs[KEY_CUSTOM_BRUSH_ARGB]
           val difficulty = WaterCanvasDifficulty.fromId(prefs[KEY_DIFFICULTY])
           val introSeen = prefs[KEY_INTRO_SEEN] ?: false
+          val bgMusicPercent =
+            (prefs[KEY_BG_MUSIC_PERCENT] ?: DEFAULT_WATER_SOUND_VOLUME_PERCENT).coerceIn(0, 100)
+          val bgMusicPreMute =
+            (prefs[KEY_BG_MUSIC_PRE_MUTE_PERCENT] ?: DEFAULT_WATER_SOUND_VOLUME_PERCENT)
+              .coerceIn(1, 100)
+          val sfxPercent =
+            (prefs[KEY_SFX_PERCENT] ?: DEFAULT_WATER_SOUND_VOLUME_PERCENT).coerceIn(0, 100)
+          val sfxPreMute =
+            (prefs[KEY_SFX_PRE_MUTE_PERCENT] ?: DEFAULT_WATER_SOUND_VOLUME_PERCENT)
+              .coerceIn(1, 100)
+
+          WaterCanvasAudio.setVolumes(
+            musicVolume = bgMusicPercent / 100f,
+            sfxVolume = sfxPercent / 100f,
+          )
 
           _state.update { current ->
             val resolvedLevel =
@@ -85,6 +100,10 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
               selectedBrushSlotIndex = selectedSlot ?: current.selectedBrushSlotIndex,
               customBrushColor = customBrushArgb?.let(::Color),
               introSeen = introSeen,
+              backgroundMusicVolumePercent = bgMusicPercent,
+              backgroundMusicPreMutePercent = bgMusicPreMute,
+              soundEffectsVolumePercent = sfxPercent,
+              soundEffectsPreMutePercent = sfxPreMute,
               level = resolvedLevel,
               glass = resolvedLevel.glass,
               particles = resolvedLevel.initialParticles,
@@ -250,6 +269,128 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
     appContext?.let { ctx ->
       scope.launch {
         ctx.waterCanvasDataStore.edit { prefs -> prefs[KEY_DIFFICULTY] = difficulty.id }
+      }
+    }
+  }
+
+  fun setBackgroundMusicVolumePercent(percent: Int) {
+    val clamped = percent.coerceIn(0, 100)
+    val nextPreMute =
+      if (clamped > 0) clamped else DEFAULT_WATER_SOUND_VOLUME_PERCENT
+    _state.update { current ->
+      current.copy(
+        backgroundMusicVolumePercent = clamped,
+        backgroundMusicPreMutePercent = nextPreMute,
+      )
+    }
+    WaterCanvasAudio.setVolumes(
+      musicVolume = clamped / 100f,
+      sfxVolume = _state.value.soundEffectsVolumeFraction,
+    )
+    persistAudioSettings(
+      bgMusicPercent = clamped,
+      bgMusicPreMute = nextPreMute,
+      sfxPercent = null,
+      sfxPreMute = null,
+    )
+  }
+
+  fun toggleBackgroundMusicMute() {
+    var nextVol = 0
+    var nextPreMute = DEFAULT_WATER_SOUND_VOLUME_PERCENT
+    _state.update { current ->
+      if (current.backgroundMusicVolumePercent > 0) {
+        nextVol = 0
+        nextPreMute = current.backgroundMusicVolumePercent
+      } else {
+        nextPreMute =
+          current.backgroundMusicPreMutePercent.takeIf { it > 0 }
+            ?: DEFAULT_WATER_SOUND_VOLUME_PERCENT
+        nextVol = nextPreMute
+      }
+      current.copy(
+        backgroundMusicVolumePercent = nextVol,
+        backgroundMusicPreMutePercent = nextPreMute,
+      )
+    }
+    WaterCanvasAudio.setVolumes(
+      musicVolume = nextVol / 100f,
+      sfxVolume = _state.value.soundEffectsVolumeFraction,
+    )
+    persistAudioSettings(
+      bgMusicPercent = nextVol,
+      bgMusicPreMute = nextPreMute,
+      sfxPercent = null,
+      sfxPreMute = null,
+    )
+  }
+
+  fun setSoundEffectsVolumePercent(percent: Int) {
+    val clamped = percent.coerceIn(0, 100)
+    val nextPreMute =
+      if (clamped > 0) clamped else DEFAULT_WATER_SOUND_VOLUME_PERCENT
+    _state.update { current ->
+      current.copy(
+        soundEffectsVolumePercent = clamped,
+        soundEffectsPreMutePercent = nextPreMute,
+      )
+    }
+    WaterCanvasAudio.setVolumes(
+      musicVolume = _state.value.backgroundMusicVolumeFraction,
+      sfxVolume = clamped / 100f,
+    )
+    persistAudioSettings(
+      bgMusicPercent = null,
+      bgMusicPreMute = null,
+      sfxPercent = clamped,
+      sfxPreMute = nextPreMute,
+    )
+  }
+
+  fun toggleSoundEffectsMute() {
+    var nextVol = 0
+    var nextPreMute = DEFAULT_WATER_SOUND_VOLUME_PERCENT
+    _state.update { current ->
+      if (current.soundEffectsVolumePercent > 0) {
+        nextVol = 0
+        nextPreMute = current.soundEffectsVolumePercent
+      } else {
+        nextPreMute =
+          current.soundEffectsPreMutePercent.takeIf { it > 0 }
+            ?: DEFAULT_WATER_SOUND_VOLUME_PERCENT
+        nextVol = nextPreMute
+      }
+      current.copy(
+        soundEffectsVolumePercent = nextVol,
+        soundEffectsPreMutePercent = nextPreMute,
+      )
+    }
+    WaterCanvasAudio.setVolumes(
+      musicVolume = _state.value.backgroundMusicVolumeFraction,
+      sfxVolume = nextVol / 100f,
+    )
+    persistAudioSettings(
+      bgMusicPercent = null,
+      bgMusicPreMute = null,
+      sfxPercent = nextVol,
+      sfxPreMute = nextPreMute,
+    )
+  }
+
+  private fun persistAudioSettings(
+    bgMusicPercent: Int?,
+    bgMusicPreMute: Int?,
+    sfxPercent: Int?,
+    sfxPreMute: Int?,
+  ) {
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.waterCanvasDataStore.edit { prefs ->
+          if (bgMusicPercent != null) prefs[KEY_BG_MUSIC_PERCENT] = bgMusicPercent
+          if (bgMusicPreMute != null) prefs[KEY_BG_MUSIC_PRE_MUTE_PERCENT] = bgMusicPreMute
+          if (sfxPercent != null) prefs[KEY_SFX_PERCENT] = sfxPercent
+          if (sfxPreMute != null) prefs[KEY_SFX_PRE_MUTE_PERCENT] = sfxPreMute
+        }
       }
     }
   }
@@ -568,6 +709,10 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
     private val KEY_DIFFICULTY = stringPreferencesKey("water_difficulty")
     private val KEY_INTRO_SEEN = booleanPreferencesKey("water_intro_seen")
     private val KEY_LEVEL_SEED = longPreferencesKey("water_level_seed")
+    private val KEY_BG_MUSIC_PERCENT = intPreferencesKey("water_bg_music_percent")
+    private val KEY_BG_MUSIC_PRE_MUTE_PERCENT = intPreferencesKey("water_bg_music_pre_mute_percent")
+    private val KEY_SFX_PERCENT = intPreferencesKey("water_sfx_percent")
+    private val KEY_SFX_PRE_MUTE_PERCENT = intPreferencesKey("water_sfx_pre_mute_percent")
 
     @Volatile private var instance: WaterCanvasRepository? = null
 

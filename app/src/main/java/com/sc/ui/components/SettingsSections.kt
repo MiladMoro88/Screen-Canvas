@@ -120,6 +120,7 @@ internal enum class SettingsGroupIconAnim {
   ERASER,
   SAVES,
   TOOLS,
+  SOUND,
 }
 
 @Composable
@@ -290,6 +291,10 @@ internal fun SettingsGroupBox(
           iconScale.animateTo(1.2f, tween(95, easing = FastOutSlowInEasing))
           iconScale.animateTo(1f, tween(105, easing = FastOutSlowInEasing))
         }
+      }
+      SettingsGroupIconAnim.SOUND -> {
+        iconScale.animateTo(1.20f, tween(90, easing = FastOutSlowInEasing))
+        iconScale.animateTo(1f, tween(110, easing = FastOutSlowInEasing))
       }
     }
   }
