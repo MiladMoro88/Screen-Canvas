@@ -3,6 +3,8 @@ package com.sc.ui
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.widget.Toast
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -85,8 +87,9 @@ import com.sc.watercanvas.WaterCanvasAudio
 import com.sc.watercanvas.WaterCanvasHost
 import com.sc.watercanvas.WaterCanvasRepository
 import com.sc.watercanvas.WaterCanvasUiState
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -151,18 +154,15 @@ fun ScreenCanvasScreen(
   val activeWaterCanvasState =
     if (waterCanvasRepository != null) waterCanvasUiState else collectedWaterCanvasState
   var freeCanvasVisible by rememberSaveable { mutableStateOf(false) }
-  var waterCanvasVisible by rememberSaveable { mutableStateOf(false) }
-  var waterCanvasLaunching by remember { mutableStateOf(false) }
-  var waterCanvasClosing by remember { mutableStateOf(false) }
-  var morphToWaterCanvas by remember { mutableStateOf(false) }
   var freeCanvasOpenDirectToken by rememberSaveable { mutableIntStateOf(0) }
   var handledShortcutTrigger by rememberSaveable { mutableIntStateOf(0) }
   var freeCanvasButtonBounds by remember { mutableStateOf<Rect?>(null) }
+  var waterSubModalBlockingBack by remember { mutableStateOf(false) }
 
   val context = LocalContext.current
   val view = LocalView.current
   val density = LocalDensity.current
-  val animScope = rememberCoroutineScope()
+  val hasBackDispatcher = LocalOnBackPressedDispatcherOwner.current != null
 
   val triggerThresholdPx = with(density) { 92.dp.toPx() }
   val maxRawPullPx = with(density) { 340.dp.toPx() }
@@ -185,14 +185,9 @@ fun ScreenCanvasScreen(
   var lastVersionTapElapsedMs by remember(uiState.easterEggDiscovered) { mutableLongStateOf(0L) }
   var activeEasterEggToast by remember { mutableStateOf<Toast?>(null) }
 
-  val showWaterCanvasLayer =
-    (easterEggActive && overscrollMotion.hasOverscrollPull) ||
-      waterCanvasVisible ||
-      waterCanvasLaunching ||
-      waterCanvasClosing
-  val waterCanvasInteractive = waterCanvasVisible && !waterCanvasLaunching && !waterCanvasClosing
-  val isWaterPredictiveBacking =
-    waterCanvasInteractive && overscrollMotion.predictiveBackAnim.value > 0.001f
+  val showWaterCanvasLayer = easterEggActive && overscrollMotion.isWaterLayerVisible
+  val waterCanvasInteractive = overscrollMotion.isWaterSettledInteractive
+  val isWaterTransitionChrome = overscrollMotion.isTransitionChromeActive
 
   LaunchedEffect(openFreeCanvasShortcutTrigger) {
     if (openFreeCanvasShortcutTrigger > handledShortcutTrigger) {
@@ -242,9 +237,7 @@ fun ScreenCanvasScreen(
         resetConfirmActive ||
         forgetConfirmActive ||
         stickyTopBarActive ||
-        waterCanvasLaunching ||
-        waterCanvasClosing ||
-        isWaterPredictiveBacking)
+        isWaterTransitionChrome)
   var backdropRequested by remember(uiState.disableBlur) { mutableStateOf(false) }
   if (captureScreenForOverlayChrome && !backdropRequested) {
     backdropRequested = true
@@ -281,6 +274,9 @@ fun ScreenCanvasScreen(
       overscrollMotion.isUserDraggingPullFlag = false
       overscrollMotion.isEggReady = false
       overscrollMotion.releaseReturnAnim.snapTo(0f)
+      overscrollMotion.target = WaterCanvasTarget.MENU
+      overscrollMotion.isBackGestureActive = false
+      overscrollMotion.transitionAnim.snapTo(0f)
     }
   }
 
@@ -290,7 +286,7 @@ fun ScreenCanvasScreen(
       if (
         startPull > 0.5f &&
           !overscrollMotion.isUserDraggingPullFlag &&
-          !waterCanvasLaunching
+          overscrollMotion.target == WaterCanvasTarget.MENU
       ) {
         overscrollMotion.releaseReturnAnim.snapTo(startPull)
         overscrollMotion.releaseReturnAnim.animateTo(
@@ -298,12 +294,18 @@ fun ScreenCanvasScreen(
           animationSpec =
             spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
         ) {
-          if (!overscrollMotion.isUserDraggingPullFlag && !waterCanvasLaunching) {
+          if (
+            !overscrollMotion.isUserDraggingPullFlag &&
+              overscrollMotion.target == WaterCanvasTarget.MENU
+          ) {
             overscrollMotion.pullRawPx.floatValue = value.coerceAtLeast(0f)
           }
         }
       }
-      if (!overscrollMotion.isUserDraggingPullFlag && !waterCanvasLaunching) {
+      if (
+        !overscrollMotion.isUserDraggingPullFlag &&
+          overscrollMotion.target == WaterCanvasTarget.MENU
+      ) {
         overscrollMotion.pullRawPx.floatValue = 0f
       }
     }
@@ -315,9 +317,8 @@ fun ScreenCanvasScreen(
       val peekTarget = (velMag * 0.024f).coerceIn(12f, triggerThresholdPx * 0.62f)
       if (
         !overscrollMotion.isUserDraggingPullFlag &&
-          !waterCanvasLaunching &&
-          !waterCanvasClosing &&
-          !waterCanvasVisible &&
+          overscrollMotion.target == WaterCanvasTarget.MENU &&
+          overscrollMotion.transitionAnim.value <= 0.001f &&
           easterEggActive
       ) {
         overscrollMotion.releaseReturnAnim.snapTo(overscrollMotion.pullRawPx.floatValue)
@@ -325,21 +326,33 @@ fun ScreenCanvasScreen(
           targetValue = peekTarget,
           animationSpec = tween(durationMillis = 120, easing = LinearOutSlowInEasing),
         ) {
-          if (!overscrollMotion.isUserDraggingPullFlag && !waterCanvasLaunching) {
+          if (
+            !overscrollMotion.isUserDraggingPullFlag &&
+              overscrollMotion.target == WaterCanvasTarget.MENU
+          ) {
             overscrollMotion.pullRawPx.floatValue = value.coerceAtLeast(0f)
           }
         }
-        if (!overscrollMotion.isUserDraggingPullFlag && !waterCanvasLaunching) {
+        if (
+          !overscrollMotion.isUserDraggingPullFlag &&
+            overscrollMotion.target == WaterCanvasTarget.MENU
+        ) {
           overscrollMotion.releaseReturnAnim.animateTo(
             targetValue = 0f,
             animationSpec =
               spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMedium),
           ) {
-            if (!overscrollMotion.isUserDraggingPullFlag && !waterCanvasLaunching) {
+            if (
+              !overscrollMotion.isUserDraggingPullFlag &&
+                overscrollMotion.target == WaterCanvasTarget.MENU
+            ) {
               overscrollMotion.pullRawPx.floatValue = value.coerceAtLeast(0f)
             }
           }
-          if (!overscrollMotion.isUserDraggingPullFlag && !waterCanvasLaunching) {
+          if (
+            !overscrollMotion.isUserDraggingPullFlag &&
+              overscrollMotion.target == WaterCanvasTarget.MENU
+          ) {
             overscrollMotion.pullRawPx.floatValue = 0f
           }
         }
@@ -353,14 +366,16 @@ fun ScreenCanvasScreen(
     if (
       wasReady &&
         easterEggActive &&
-        !waterCanvasLaunching &&
-        !waterCanvasClosing &&
-        !waterCanvasVisible
+        overscrollMotion.target == WaterCanvasTarget.MENU
     ) {
       overscrollMotion.isUserDraggingPullFlag = false
       onStopActiveOverlay()
-      waterCanvasLaunching = true
-    } else if (overscrollMotion.isUserDraggingPullFlag || (activePull > 0.5f && !overscrollMotion.releaseReturnAnim.isRunning)) {
+      overscrollMotion.target = WaterCanvasTarget.WATER
+      overscrollMotion.animateTargetSeq++
+    } else if (
+      overscrollMotion.isUserDraggingPullFlag ||
+        (activePull > 0.5f && !overscrollMotion.releaseReturnAnim.isRunning)
+    ) {
       overscrollMotion.isUserDraggingPullFlag = false
       overscrollMotion.isEggReady = false
       overscrollMotion.releaseReturnSeq++
@@ -370,104 +385,67 @@ fun ScreenCanvasScreen(
   }
 
   val latestEasterEggActive by rememberUpdatedState(easterEggActive)
-  val latestWaterLaunching by rememberUpdatedState(waterCanvasLaunching)
-  val latestWaterClosing by rememberUpdatedState(waterCanvasClosing)
-  val latestWaterVisible by rememberUpdatedState(waterCanvasVisible)
   val latestHandlePullRelease by rememberUpdatedState(handlePullRelease)
-  val latestShowStickyTopBar by rememberUpdatedState(showStickyTopBar)
 
-  LaunchedEffect(waterCanvasLaunching) {
-    if (waterCanvasLaunching) {
-      morphToWaterCanvas = true
-      WaterCanvasAudio.setPredictiveBackProgress(0f)
-      overscrollMotion.predictiveBackAnim.snapTo(0f)
-      overscrollMotion.topBarWaterBlendAnim.snapTo(0f)
-      val barFadeJob = launch {
-        if (latestShowStickyTopBar) {
-          overscrollMotion.launchBarFadeAnim.snapTo(1f)
-        } else {
-          overscrollMotion.launchBarFadeAnim.snapTo(0f)
-          overscrollMotion.launchBarFadeAnim.animateTo(
-            targetValue = 1f,
-            animationSpec =
-              tween(durationMillis = WATER_LAUNCH_BAR_FADE_MS, easing = LinearOutSlowInEasing),
-          )
-        }
-      }
-      val barMorphJob = launch {
-        overscrollMotion.topBarWaterBlendAnim.animateTo(
-          targetValue = 1f,
-          animationSpec =
-            tween(durationMillis = WATER_LAUNCH_MORPH_MS, easing = FastOutSlowInEasing),
-        )
-      }
-      overscrollMotion.slideUpAnim.animateTo(
-        targetValue = 1f,
-        animationSpec =
-          tween(durationMillis = WATER_LAUNCH_SLIDE_MS, easing = WaterCanvasSlideEasing),
+  LaunchedEffect(overscrollMotion.target, overscrollMotion.animateTargetSeq) {
+    if (overscrollMotion.isBackGestureActive) return@LaunchedEffect
+    val destination = if (overscrollMotion.target == WaterCanvasTarget.WATER) 1f else 0f
+    val current = overscrollMotion.transitionAnim.value.coerceIn(0f, 1f)
+    val delta = abs(destination - current)
+    if (delta > 0.001f) {
+      val baseMs =
+        if (overscrollMotion.target == WaterCanvasTarget.WATER) WATER_LAUNCH_SLIDE_MS
+        else WATER_CLOSE_SLIDE_MS
+      val durationMs = (baseMs * delta).roundToInt().coerceAtLeast(90)
+      overscrollMotion.transitionAnim.animateTo(
+        targetValue = destination,
+        animationSpec = tween(durationMillis = durationMs, easing = WaterCanvasSlideEasing),
       )
-      barFadeJob.join()
-      barMorphJob.join()
-      waterCanvasVisible = true
+    } else {
+      overscrollMotion.transitionAnim.snapTo(destination)
+    }
+    if (
+      overscrollMotion.target == WaterCanvasTarget.WATER &&
+        overscrollMotion.transitionAnim.value >= 0.999f
+    ) {
       overscrollMotion.pullRawPx.floatValue = 0f
       overscrollMotion.isUserDraggingPullFlag = false
       overscrollMotion.releaseReturnAnim.snapTo(0f)
       overscrollMotion.isEggReady = false
-      waterCanvasLaunching = false
-    }
-  }
-
-  LaunchedEffect(waterCanvasClosing) {
-    if (waterCanvasClosing) {
-      val backStart = overscrollMotion.predictiveBackAnim.value.coerceIn(0f, 1f)
-      val initialSlide =
-        if (backStart > 0.001f) (1f - backStart * WATER_PREDICTIVE_BACK_SLIDE_FACTOR).coerceIn(0f, 1f)
-        else 1f
-      val initialBlend =
-        if (backStart > 0.001f) waterTopBarMorphBlend(backStart)
-        else 1f
-      overscrollMotion.predictiveBackAnim.snapTo(0f)
-      overscrollMotion.topBarWaterBlendAnim.snapTo(initialBlend)
-      overscrollMotion.closeBarFadeAnim.snapTo(1f)
-      overscrollMotion.slideUpAnim.snapTo(initialSlide)
-      val remainingMorphMs = (WATER_CLOSE_MORPH_MS * initialBlend).roundToInt().coerceAtLeast(1)
-      val remainingSlideMs =
-        (WATER_CLOSE_SLIDE_MS * initialSlide).roundToInt().coerceAtLeast(
-          if (initialSlide <= 0.02f) 1 else 100
-        )
-      val barMorphJob = launch {
-        if (initialBlend > 0.001f) {
-          overscrollMotion.topBarWaterBlendAnim.animateTo(
-            targetValue = 0f,
-            animationSpec =
-              tween(durationMillis = remainingMorphMs, easing = FastOutSlowInEasing),
-          )
-        }
-      }
-      val barFadeJob = launch {
-        delay((WATER_CLOSE_BAR_FADE_DELAY_MS * initialSlide).toLong())
-        if (!latestShowStickyTopBar) {
-          overscrollMotion.closeBarFadeAnim.animateTo(
-            targetValue = 0f,
-            animationSpec =
-              tween(durationMillis = WATER_CLOSE_BAR_FADE_MS, easing = FastOutSlowInEasing),
-          )
-        }
-      }
-      overscrollMotion.slideUpAnim.animateTo(
-        targetValue = 0f,
-        animationSpec =
-          tween(durationMillis = remainingSlideMs, easing = WaterCanvasSlideEasing),
-      )
-      barMorphJob.join()
-      barFadeJob.join()
-      morphToWaterCanvas = false
-      waterCanvasVisible = false
-      waterCanvasClosing = false
+    } else if (
+      overscrollMotion.target == WaterCanvasTarget.MENU &&
+        overscrollMotion.transitionAnim.value <= 0.001f
+    ) {
       overscrollMotion.pullRawPx.floatValue = 0f
       overscrollMotion.isUserDraggingPullFlag = false
       overscrollMotion.isEggReady = false
-      overscrollMotion.closeBarFadeAnim.snapTo(1f)
+      WaterCanvasAudio.setPredictiveBackProgress(0f)
+    }
+  }
+
+  val outerPredictiveBackEnabled =
+    hasBackDispatcher &&
+      easterEggActive &&
+      !waterSubModalBlockingBack &&
+      (overscrollMotion.target == WaterCanvasTarget.WATER ||
+        overscrollMotion.transitionAnim.value > 0.04f)
+  PredictiveBackHandler(enabled = outerPredictiveBackEnabled) { progress ->
+    overscrollMotion.isBackGestureActive = true
+    val startP = overscrollMotion.transitionAnim.value.coerceIn(0f, 1f)
+    try {
+      progress.collect { backEvent ->
+        val p = backEvent.progress.coerceIn(0f, 1f)
+        val newP = (startP * (1f - p * 0.42f)).coerceIn(0f, 1f)
+        overscrollMotion.transitionAnim.snapTo(newP)
+        WaterCanvasAudio.setPredictiveBackProgress(p)
+      }
+      overscrollMotion.isBackGestureActive = false
+      overscrollMotion.target = WaterCanvasTarget.MENU
+      overscrollMotion.animateTargetSeq++
+    } catch (_: CancellationException) {
+      overscrollMotion.isBackGestureActive = false
+      WaterCanvasAudio.setPredictiveBackProgress(0f)
+      overscrollMotion.animateTargetSeq++
     }
   }
 
@@ -478,9 +456,8 @@ fun ScreenCanvasScreen(
         view = view,
         isEnabledProvider = {
           latestEasterEggActive &&
-            !latestWaterLaunching &&
-            !latestWaterClosing &&
-            !latestWaterVisible
+            overscrollMotion.target == WaterCanvasTarget.MENU &&
+            overscrollMotion.transitionAnim.value <= 0.001f
         },
         onHandleRelease = { latestHandlePullRelease() },
       )
@@ -540,80 +517,52 @@ fun ScreenCanvasScreen(
           Box(
             modifier =
               Modifier.fillMaxSize()
-                .zIndex(if (waterCanvasInteractive && !isWaterPredictiveBacking) 2f else 0f)
+                .zIndex(if (waterCanvasInteractive) 2f else 0f)
                 .graphicsLayer {
-                  val overlayFrac =
-                    overscrollMotion.backdropOverlayFraction(
-                      isLaunching = waterCanvasLaunching,
-                      isClosing = waterCanvasClosing,
-                      isSettledVisible = waterCanvasInteractive,
-                    )
                   applyWaterBackdropBlur(
                     disableBlur = uiState.disableBlur,
-                    backdropFraction = overlayFrac,
+                    backdropFraction = overscrollMotion.backdropOverlayFraction(),
                   )
                 },
           ) {
-            val activeWaterBackProgress =
-              if (waterCanvasInteractive) overscrollMotion.predictiveBackAnim.value.coerceIn(0f, 1f)
-              else 0f
-            LaunchedEffect(waterCanvasInteractive, activeWaterBackProgress) {
-              if (waterCanvasInteractive) {
-                WaterCanvasAudio.setPredictiveBackProgress(activeWaterBackProgress)
-              }
-            }
             WaterCanvasHost(
               visible = true,
               disableBlur = uiState.disableBlur,
               animateHostVisibility = false,
-              externalTopBarActive = !waterCanvasInteractive || isWaterPredictiveBacking,
+              externalTopBarActive = !waterCanvasInteractive,
               introAllowed = waterCanvasInteractive,
-              musicActive = (waterCanvasVisible || waterCanvasLaunching) && !waterCanvasClosing,
+              musicActive = overscrollMotion.target == WaterCanvasTarget.WATER,
+              handleTopLevelBackExternally = hasBackDispatcher && easterEggActive,
+              onOuterBackBlockChanged = { waterSubModalBlockingBack = it },
               repository = effectiveWaterCanvasRepo,
               onRequestClose = {
-                if (!waterCanvasClosing && !waterCanvasLaunching) {
-                  waterCanvasClosing = true
-                }
-              },
-              onPredictiveBackProgress = { p ->
-                WaterCanvasAudio.setPredictiveBackProgress(p)
-                animScope.launch { overscrollMotion.predictiveBackAnim.snapTo(p) }
-              },
-              onPredictiveBackCancel = {
-                animScope.launch {
-                  overscrollMotion.predictiveBackAnim.animateTo(
-                    targetValue = 0f,
-                    animationSpec = tween(durationMillis = 210, easing = WaterCanvasSlideEasing),
-                  )
-                }
+                overscrollMotion.target = WaterCanvasTarget.MENU
+                overscrollMotion.animateTargetSeq++
               },
               modifier = Modifier.fillMaxSize(),
             )
           }
 
-          if (!waterCanvasInteractive || isWaterPredictiveBacking) {
+          if (!waterCanvasInteractive) {
             WaterBackdropOverlayScrim(
               motion = overscrollMotion,
-              fractionProvider = {
-                overscrollMotion.backdropOverlayFraction(
-                  isLaunching = waterCanvasLaunching,
-                  isClosing = waterCanvasClosing,
-                  isSettledVisible = waterCanvasInteractive,
-                )
-              },
+              fractionProvider = { overscrollMotion.backdropOverlayFraction() },
               modifier = Modifier.zIndex(0.25f),
             )
           }
         }
 
         if (
-          !waterCanvasClosing &&
-            !waterCanvasVisible &&
-            ((easterEggActive && overscrollMotion.hasOverscrollPull) || waterCanvasLaunching)
+          easterEggActive &&
+            (overscrollMotion.hasOverscrollPull ||
+              (overscrollMotion.target == WaterCanvasTarget.WATER &&
+                overscrollMotion.transitionAnim.value < 0.85f))
         ) {
           EasterEggOverscrollBay(
             motion = overscrollMotion,
-            eggReady = overscrollMotion.isEggReady || waterCanvasLaunching,
+            eggReady =
+              overscrollMotion.isEggReady ||
+                overscrollMotion.target == WaterCanvasTarget.WATER,
             maxBayHeightDp = maxBayHeightDp,
             modifier = Modifier.align(Alignment.BottomCenter).zIndex(0.5f),
           )
@@ -623,7 +572,10 @@ fun ScreenCanvasScreen(
         // swallows bottom drag deltas/fling velocity or locks scrolling after release.
         val activeOverscrollConfig =
           if (easterEggActive) null else LocalOverscrollConfiguration.current
-        val isWaterTransitionRunning = waterCanvasVisible || waterCanvasLaunching || waterCanvasClosing
+        val menuBottomClipShape =
+          remember(overscrollMotion) {
+            DynamicBottomRoundedShape { overscrollMotion.menuBottomCornerFrac() }
+          }
 
         CompositionLocalProvider(
           LocalBringIntoViewSpec provides stickyTopBringIntoViewSpec,
@@ -632,10 +584,8 @@ fun ScreenCanvasScreen(
           BoxWithConstraints(
             modifier =
               Modifier.fillMaxSize()
-                .zIndex(if (waterCanvasInteractive && !isWaterPredictiveBacking) 0f else 1f)
-                .graphicsLayer {
-                  alpha = if (waterCanvasInteractive && !isWaterPredictiveBacking) 0f else 1f
-                }
+                .zIndex(if (waterCanvasInteractive) 0f else 1f)
+                .graphicsLayer { alpha = if (waterCanvasInteractive) 0f else 1f }
                 .pointerInput(easterEggActive) {
                   if (!easterEggActive) return@pointerInput
                   awaitPointerEventScope {
@@ -652,7 +602,7 @@ fun ScreenCanvasScreen(
                   }
                 }
                 .nestedScroll(easterEggNestedScroll)
-                .verticalScroll(mainScrollState, enabled = !isWaterTransitionRunning),
+                .verticalScroll(mainScrollState, enabled = !overscrollMotion.isTransitionChromeActive && !waterCanvasInteractive),
           ) {
             Column(
               modifier =
@@ -661,6 +611,9 @@ fun ScreenCanvasScreen(
                   .graphicsLayer {
                     val safeRoot = rootHeightPx.takeIf { it > 0 }?.toFloat() ?: 1800f
                     translationY = overscrollMotion.menuTranslationY(safeRoot)
+                    val cornerFrac = overscrollMotion.menuBottomCornerFrac()
+                    shape = menuBottomClipShape
+                    clip = cornerFrac > 0.002f
                   }
                   .background(screenGradientBrush)
                   .statusBarsPadding()
@@ -676,7 +629,7 @@ fun ScreenCanvasScreen(
                 StudioHeaderCard(
                   isOverlayActive = uiState.isOverlayActive,
                   hasOverlayPermission = hasOverlayPermission,
-                  morphToWaterCanvas = morphToWaterCanvas,
+                  morphToWaterCanvas = overscrollMotion.target == WaterCanvasTarget.WATER,
                   onToggleOverlay = onToggleOverlay,
                   onRequestOverlayPermission = onRequestOverlayPermission,
                   onOpenFreeCanvas = {
@@ -772,19 +725,14 @@ fun ScreenCanvasScreen(
         }
       }
 
-      if (!waterCanvasInteractive || isWaterPredictiveBacking) {
-        if (waterCanvasLaunching || waterCanvasClosing || isWaterPredictiveBacking) {
+      if (!waterCanvasInteractive) {
+        if (isWaterTransitionChrome) {
           Box(
             modifier =
               Modifier.align(Alignment.TopCenter)
                 .zIndex(3f)
                 .graphicsLayer {
-                  alpha =
-                    when {
-                      isWaterPredictiveBacking -> 1f
-                      waterCanvasLaunching -> overscrollMotion.launchBarFadeAnim.value
-                      else -> overscrollMotion.closeBarFadeAnim.value
-                    }
+                  alpha = overscrollMotion.transitionTopBarAlpha(showStickyTopBar)
                 },
           ) {
             ScrolledTopAppBar(
@@ -792,13 +740,7 @@ fun ScreenCanvasScreen(
               hasOverlayPermission = hasOverlayPermission,
               disableBlur = uiState.disableBlur,
               waterMorphActive = true,
-              waterBlendProvider = {
-                if (isWaterPredictiveBacking) {
-                  waterTopBarMorphBlend(overscrollMotion.predictiveBackAnim.value)
-                } else {
-                  overscrollMotion.topBarWaterBlendAnim.value
-                }
-              },
+              waterBlendProvider = { overscrollMotion.waterTopBarMorphBlend() },
               waterLevelNumber = activeWaterCanvasState.levelNumber,
               waterScore = activeWaterCanvasState.score,
               screenBackdrop = screenBackdrop,

@@ -335,7 +335,7 @@ internal fun OverlayCanvasLayer(uiState: DrawingUiState) {
               Icon(
                 imageVector = Icons.Rounded.Brush,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = uiState.selectedColor,
                 modifier = Modifier.size(16.dp),
               )
             uiState.selectedTool == DrawingTool.HIGHLIGHTER ->

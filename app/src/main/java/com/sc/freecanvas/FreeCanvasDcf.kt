@@ -10,13 +10,56 @@ import com.sc.BuildConfig
 import com.sc.drawing.CanvasPalette
 import com.sc.drawing.DrawingStroke
 import com.sc.drawing.DrawingTool
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.StringReader
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 import org.json.JSONArray
 import org.json.JSONObject
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
 
 const val DCF_FILE_EXTENSION = "dcf"
 const val DCF_MIME_TYPE = "application/vnd.screencanvas.dcf"
 const val DCF_FORMAT_ID = "screen_canvas_dcf"
 const val DCF_SCHEMA_VERSION = 1
+const val DCF_XML_ENTRY_NAME = "modifications.xml"
+const val DCF_XML_VERSION = 1
+
+data class EmbeddedDcfFontFile(
+  val entryPath: String,
+  val familyFolderName: String,
+  val fileName: String,
+  val bytes: ByteArray,
+  val parsedFamilyId: String? = null,
+  val parsedDisplayName: String? = null,
+  val parsedRoleFileName: String? = null,
+) {
+  override fun equals(other: Any?): Boolean {
+    if (this === other) return true
+    if (other !is EmbeddedDcfFontFile) return false
+    return entryPath == other.entryPath &&
+      familyFolderName == other.familyFolderName &&
+      fileName == other.fileName &&
+      (bytes contentEquals other.bytes) &&
+      parsedFamilyId == other.parsedFamilyId &&
+      parsedDisplayName == other.parsedDisplayName &&
+      parsedRoleFileName == other.parsedRoleFileName
+  }
+
+  override fun hashCode(): Int {
+    var result = entryPath.hashCode()
+    result = 31 * result + familyFolderName.hashCode()
+    result = 31 * result + fileName.hashCode()
+    result = 31 * result + bytes.contentHashCode()
+    result = 31 * result + (parsedFamilyId?.hashCode() ?: 0)
+    result = 31 * result + (parsedDisplayName?.hashCode() ?: 0)
+    result = 31 * result + (parsedRoleFileName?.hashCode() ?: 0)
+    return result
+  }
+}
 
 data class FreeCanvasDcfSlotPayload(
   val name: String,
@@ -30,6 +73,7 @@ data class FreeCanvasDcfSlotPayload(
   val hasSavedBackground: Boolean = true,
   val updatedAtMs: Long = 0L,
   val schemaMetadataJson: String? = null,
+  val embeddedPdfBytes: ByteArray? = null,
 ) {
   fun toSaveSlot(id: Long = 0L): FreeCanvasSaveSlot =
     FreeCanvasSaveSlot(
@@ -46,7 +90,54 @@ data class FreeCanvasDcfSlotPayload(
       updatedAtMs = updatedAtMs,
       schemaMetadataJson = schemaMetadataJson,
     )
+
+  override fun equals(other: Any?): Boolean {
+    if (this === other) return true
+    if (other !is FreeCanvasDcfSlotPayload) return false
+    return name == other.name &&
+      strokes == other.strokes &&
+      textItems == other.textItems &&
+      lightBackgroundColor == other.lightBackgroundColor &&
+      darkBackgroundColor == other.darkBackgroundColor &&
+      activeBackgroundOverride == other.activeBackgroundOverride &&
+      pageDecoration == other.pageDecoration &&
+      pageDecorationType == other.pageDecorationType &&
+      hasSavedBackground == other.hasSavedBackground &&
+      updatedAtMs == other.updatedAtMs &&
+      schemaMetadataJson == other.schemaMetadataJson &&
+      (embeddedPdfBytes contentEquals other.embeddedPdfBytes)
+  }
+
+  override fun hashCode(): Int {
+    var result = name.hashCode()
+    result = 31 * result + strokes.hashCode()
+    result = 31 * result + textItems.hashCode()
+    result = 31 * result + lightBackgroundColor.hashCode()
+    result = 31 * result + darkBackgroundColor.hashCode()
+    result = 31 * result + (activeBackgroundOverride?.hashCode() ?: 0)
+    result = 31 * result + pageDecoration.hashCode()
+    result = 31 * result + pageDecorationType.hashCode()
+    result = 31 * result + hasSavedBackground.hashCode()
+    result = 31 * result + updatedAtMs.hashCode()
+    result = 31 * result + (schemaMetadataJson?.hashCode() ?: 0)
+    result = 31 * result + (embeddedPdfBytes?.contentHashCode() ?: 0)
+    return result
+  }
 }
+
+data class FreeCanvasDcfPackage(
+  val payloads: List<FreeCanvasDcfSlotPayload>,
+  val embeddedFonts: List<EmbeddedDcfFontFile> = emptyList(),
+  val hasUnsupportedImages: Boolean = false,
+)
+
+data class PendingDcfFontImport(
+  val payloads: List<FreeCanvasDcfSlotPayload>,
+  val embeddedFontsToInstall: List<EmbeddedDcfFontFile>,
+  val missingFontNames: List<String>,
+  val hasUnsupportedImages: Boolean,
+  val openFirst: Boolean,
+)
 
 object FreeCanvasDcfCodec {
 
@@ -231,12 +322,17 @@ object FreeCanvasDcfCodec {
   fun encodeDcf(
     slot: FreeCanvasSaveSlot,
     exportedAtMs: Long = System.currentTimeMillis(),
+    pdfBytesProvider: ((pdfFileId: String) -> ByteArray?)? = null,
   ): String {
     val root = JSONObject()
     root.put("format", DCF_FORMAT_ID)
     root.put("schemaVersion", DCF_SCHEMA_VERSION)
     root.put("appVersionName", BuildConfig.VERSION_NAME)
     root.put("exportedAtMs", exportedAtMs)
+
+    val preservedMeta =
+      slot.schemaMetadataJson?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
+    val parsedPdfDoc = FreeCanvasPdfDocument.parseFromSchemaMetadataJson(slot.schemaMetadataJson)
 
     val slotObj = JSONObject()
     slotObj.put("name", slot.name)
@@ -247,16 +343,17 @@ object FreeCanvasDcfCodec {
     slotObj.put("decorationType", slot.pageDecorationType.name)
     slotObj.put("hasSavedBg", slot.hasSavedBackground)
     slotObj.put("updatedAtMs", slot.updatedAtMs)
-    slotObj.put("worldWidth", FREE_CANVAS_WORLD_WIDTH.toDouble())
-    slotObj.put("worldHeight", FREE_CANVAS_WORLD_HEIGHT.toDouble())
-    slotObj.put("layoutMode", "free_canvas")
+    slotObj.put("worldWidth", (parsedPdfDoc?.totalWidth ?: FREE_CANVAS_WORLD_WIDTH).toDouble())
+    slotObj.put("worldHeight", (parsedPdfDoc?.totalHeight ?: FREE_CANVAS_WORLD_HEIGHT).toDouble())
+    val layoutMode =
+      preservedMeta?.optString("layoutMode", "")?.takeIf { it.isNotBlank() }
+        ?: if (parsedPdfDoc != null) "pdf_canvas" else "free_canvas"
+    slotObj.put("layoutMode", layoutMode)
 
     val strokesArr = JSONArray()
     slot.strokes.forEach { stroke -> strokesArr.put(encodeStrokeToJson(stroke)) }
     slotObj.put("strokes", strokesArr)
 
-    val preservedMeta =
-      slot.schemaMetadataJson?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
     val textElements = JSONArray()
     slot.textItems.forEach { item -> textElements.put(encodeTextItemToJson(item)) }
     slotObj.put("textElements", textElements)
@@ -288,6 +385,15 @@ object FreeCanvasDcfCodec {
       slotObj.put("extensions", preservedMeta.get("extensions"))
     }
 
+    val pdfFileId = parsedPdfDoc?.pdfFileId
+    if (pdfFileId != null && pdfBytesProvider != null) {
+      val pdfBytes = pdfBytesProvider(pdfFileId)
+      if (pdfBytes != null && pdfBytes.isNotEmpty()) {
+        val b64 = android.util.Base64.encodeToString(pdfBytes, android.util.Base64.NO_WRAP)
+        slotObj.put("pdfDataBase64", b64)
+      }
+    }
+
     root.put("slot", slotObj)
     return root.toString()
   }
@@ -295,7 +401,12 @@ object FreeCanvasDcfCodec {
   fun decodeDcf(
     rawJson: String,
     fallbackSlotName: String? = null,
-  ): FreeCanvasDcfSlotPayload? {
+  ): FreeCanvasDcfSlotPayload? = decodeJsonPayloadInternal(rawJson, fallbackSlotName)?.first
+
+  private fun decodeJsonPayloadInternal(
+    rawJson: String,
+    fallbackSlotName: String? = null,
+  ): Pair<FreeCanvasDcfSlotPayload, Boolean>? {
     if (rawJson.isBlank()) return null
     return runCatching {
       val root = JSONObject(rawJson)
@@ -354,34 +465,680 @@ object FreeCanvasDcfCodec {
         normalizeInterleavedZOrders(resolvedStrokes, resolvedTextItems)
 
       val futureMeta = extractFutureSchemaMetadata(slotObj)
+      val embeddedPdfBytes =
+        slotObj
+          .optString("pdfDataBase64", "")
+          .trim()
+          .takeIf { it.isNotEmpty() }
+          ?.let { b64 ->
+            runCatching { android.util.Base64.decode(b64, android.util.Base64.DEFAULT) }
+              .getOrNull()
+              ?.takeIf { it.isNotEmpty() }
+          }
 
-      FreeCanvasDcfSlotPayload(
-        name = resolvedName,
-        strokes = normalizedStrokes,
-        textItems = normalizedTexts,
-        lightBackgroundColor = lightBg,
-        darkBackgroundColor = darkBg,
-        activeBackgroundOverride = overrideBg,
-        pageDecoration = decoration,
-        pageDecorationType = decorationType,
-        hasSavedBackground = hasSavedBg,
-        updatedAtMs = updatedAtMs,
-        schemaMetadataJson = futureMeta,
+      val imageElementsCount =
+        (slotObj.optJSONArray("images")?.length() ?: 0) +
+          (slotObj.optJSONArray("imageElements")?.length() ?: 0)
+      val hasUnsupportedImages = schemaVersion >= 2 && imageElementsCount > 0
+
+      val payload =
+        FreeCanvasDcfSlotPayload(
+          name = resolvedName,
+          strokes = normalizedStrokes,
+          textItems = normalizedTexts,
+          lightBackgroundColor = lightBg,
+          darkBackgroundColor = darkBg,
+          activeBackgroundOverride = overrideBg,
+          pageDecoration = decoration,
+          pageDecorationType = decorationType,
+          hasSavedBackground = hasSavedBg,
+          updatedAtMs = updatedAtMs,
+          schemaMetadataJson = futureMeta,
+          embeddedPdfBytes = embeddedPdfBytes,
+        )
+      payload to hasUnsupportedImages
+    }.getOrNull()
+  }
+
+  fun encodeDcfXml(
+    slot: FreeCanvasSaveSlot,
+    exportedAtMs: Long = System.currentTimeMillis(),
+    importedFonts: List<ImportedFontFamily> = emptyList(),
+  ): String {
+    val preservedMeta =
+      slot.schemaMetadataJson?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
+    val parsedPdfDoc = FreeCanvasPdfDocument.parseFromSchemaMetadataJson(slot.schemaMetadataJson)
+    val worldWidth = parsedPdfDoc?.totalWidth ?: FREE_CANVAS_WORLD_WIDTH
+    val worldHeight = parsedPdfDoc?.totalHeight ?: FREE_CANVAS_WORLD_HEIGHT
+    val layoutMode =
+      preservedMeta?.optString("layoutMode", "")?.takeIf { it.isNotBlank() }
+        ?: if (parsedPdfDoc != null) "pdf_canvas" else "free_canvas"
+    val fontLookup = importedFonts.associateBy { it.id }
+
+    return buildString(4096) {
+      append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+      append("<canvas")
+      appendAttr("version", DCF_XML_VERSION.toString())
+      appendAttr("format", DCF_FORMAT_ID)
+      appendAttr("appVersionName", BuildConfig.VERSION_NAME)
+      appendAttr("exportedAtMs", exportedAtMs.toString())
+      append(">\n")
+
+      append("  <slot")
+      appendAttr("name", slot.name)
+      appendAttr("lightBg", slot.lightBackgroundColor.toArgb().toString())
+      appendAttr("darkBg", slot.darkBackgroundColor.toArgb().toString())
+      slot.activeBackgroundOverride?.let { appendAttr("overrideBg", it.toArgb().toString()) }
+      appendAttr("decoration", slot.pageDecoration.name)
+      appendAttr("decorationType", slot.pageDecorationType.name)
+      appendAttr("hasSavedBg", slot.hasSavedBackground.toString())
+      appendAttr("updatedAtMs", slot.updatedAtMs.toString())
+      appendAttr("worldWidth", worldWidth.toString())
+      appendAttr("worldHeight", worldHeight.toString())
+      appendAttr("layoutMode", layoutMode)
+      append(">\n")
+
+      if (parsedPdfDoc != null) {
+        append("    <pdfLayout")
+        appendAttr("pdfFileId", parsedPdfDoc.pdfFileId)
+        parsedPdfDoc.sourceFileName?.let { appendAttr("sourceFileName", it) }
+        appendAttr("pageGap", parsedPdfDoc.pageGap.toString())
+        appendAttr("totalWidth", parsedPdfDoc.totalWidth.toString())
+        appendAttr("totalHeight", parsedPdfDoc.totalHeight.toString())
+        appendAttr("pageCount", parsedPdfDoc.pages.size.toString())
+        append(" />\n")
+
+        append("    <pages>\n")
+        parsedPdfDoc.pages.forEach { page ->
+          append("      <page")
+          appendAttr("pageIndex", page.pageIndex.toString())
+          appendAttr("width", page.width.toString())
+          appendAttr("height", page.height.toString())
+          appendAttr("left", page.left.toString())
+          appendAttr("top", page.top.toString())
+          append(" />\n")
+        }
+        append("    </pages>\n")
+      }
+
+      if (preservedMeta != null && preservedMeta.has("extensions") && !preservedMeta.isNull("extensions")) {
+        append("    <extensions>")
+        append(escapeXmlText(preservedMeta.get("extensions").toString()))
+        append("</extensions>\n")
+      }
+
+      append("    <strokes>\n")
+      slot.strokes.forEach { stroke ->
+        append("      <stroke")
+        appendAttr("id", stroke.id.toString())
+        appendAttr("color", stroke.color.toArgb().toString())
+        appendAttr("width", stroke.strokeWidthPx.toString())
+        appendAttr("tool", stroke.tool.name)
+        appendAttr("sharp", stroke.useSharpSegments.toString())
+        if (stroke.isFilled) appendAttr("filled", "true")
+        appendAttr("hlGroup", stroke.highlightGroupId.toString())
+        if (stroke.zOrder > 0L) appendAttr("zOrder", stroke.zOrder.toString())
+        if (stroke.points.isEmpty()) {
+          append(" />\n")
+        } else {
+          append(">\n")
+          stroke.points.forEach { pt ->
+            append("        <pt")
+            appendAttr("x", pt.x.toString())
+            appendAttr("y", pt.y.toString())
+            append(" />\n")
+          }
+          append("      </stroke>\n")
+        }
+      }
+      append("    </strokes>\n")
+
+      append("    <textElements>\n")
+      slot.textItems.forEach { item ->
+        append("      <textElement")
+        appendAttr("id", item.id.toString())
+        appendAttr("cx", item.centerX.toString())
+        appendAttr("cy", item.centerY.toString())
+        appendAttr("fontSizeWorld", item.fontSizeWorld.toString())
+        appendAttr("colorIndex", item.colorIndex.toString())
+        item.customColorArgb?.let { appendAttr("customColorArgb", it.toString()) }
+        appendAttr("rotationDeg", item.rotationDegrees.toString())
+        appendAttr("fontId", item.effectiveFontId)
+        item.customFontId?.let { cid ->
+          fontLookup[cid]?.displayName?.let { fname -> appendAttr("fontFamilyName", fname) }
+        }
+        if (item.isBold) appendAttr("bold", "true")
+        if (item.isItalic) appendAttr("italic", "true")
+        if (item.isUnderline) appendAttr("underline", "true")
+        if (item.isStrikethrough) appendAttr("strikethrough", "true")
+        if (item.zOrder > 0L) appendAttr("zOrder", item.zOrder.toString())
+        append(">")
+        append(escapeXmlText(item.text))
+        append("</textElement>\n")
+      }
+      append("    </textElements>\n")
+
+      append("  </slot>\n")
+      append("</canvas>\n")
+    }
+  }
+
+  fun encodeDcfZipBytes(
+    slot: FreeCanvasSaveSlot,
+    exportedAtMs: Long = System.currentTimeMillis(),
+    pdfBytesProvider: ((pdfFileId: String) -> ByteArray?)? = null,
+    importedFonts: List<ImportedFontFamily> = emptyList(),
+    fontBytesProvider: ((familyId: String, variantFileName: String) -> ByteArray?)? = null,
+  ): ByteArray {
+    val baos = ByteArrayOutputStream()
+    ZipOutputStream(baos).use { zos ->
+      val xmlBytes =
+        encodeDcfXml(
+          slot = slot,
+          exportedAtMs = exportedAtMs,
+          importedFonts = importedFonts,
+        ).toByteArray(Charsets.UTF_8)
+      zos.putNextEntry(ZipEntry(DCF_XML_ENTRY_NAME))
+      zos.write(xmlBytes)
+      zos.closeEntry()
+
+      val parsedPdfDoc = FreeCanvasPdfDocument.parseFromSchemaMetadataJson(slot.schemaMetadataJson)
+      val pdfFileId = parsedPdfDoc?.pdfFileId
+      if (pdfFileId != null && pdfBytesProvider != null) {
+        val pdfBytes = pdfBytesProvider(pdfFileId)
+        if (pdfBytes != null && pdfBytes.isNotEmpty()) {
+          val safePdfBase =
+            sanitizeExportFileBaseName(
+              rawName = parsedPdfDoc.sourceFileName ?: slot.name,
+              fallback = "document",
+            )
+          zos.putNextEntry(ZipEntry("Assets/PDF/$safePdfBase.pdf"))
+          zos.write(pdfBytes)
+          zos.closeEntry()
+        }
+      }
+
+      if (fontBytesProvider != null && importedFonts.isNotEmpty()) {
+        // Only bundle custom imported fonts actually referenced by text boxes in this slot.
+        // Never bundle built-in / system fonts.
+        val referencedCustomFontIds = slot.textItems.mapNotNull { it.customFontId }.toSet()
+        if (referencedCustomFontIds.isNotEmpty()) {
+          val seenEntries = HashSet<String>()
+          val usedFamilies = importedFonts.filter { it.id in referencedCustomFontIds }
+          usedFamilies.forEach { family ->
+            val familyFolder = sanitizeZipPathSegment(family.displayName, fallback = family.id)
+            val variantNames =
+              listOfNotNull(
+                family.normalFileName,
+                family.boldFileName,
+                family.thinFileName,
+                family.italicFileName,
+                family.boldItalicFileName,
+                family.thinItalicFileName,
+              ).distinct()
+            variantNames.forEach { fileName ->
+              val safeFile = sanitizeZipPathSegment(fileName, fallback = "font.ttf")
+              val entryPath = "Assets/Fonts/$familyFolder/$safeFile"
+              if (entryPath !in seenEntries) {
+                val fontBytes = fontBytesProvider(family.id, fileName)
+                if (fontBytes != null && fontBytes.isNotEmpty()) {
+                  seenEntries.add(entryPath)
+                  zos.putNextEntry(ZipEntry(entryPath))
+                  zos.write(fontBytes)
+                  zos.closeEntry()
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    return baos.toByteArray()
+  }
+
+  private data class XmlDecodeOutput(
+    val payload: FreeCanvasDcfSlotPayload,
+    val version: Int,
+    val xmlImageCount: Int,
+  )
+
+  private fun decodeDcfXml(
+    rawXml: String,
+    fallbackSlotName: String? = null,
+  ): XmlDecodeOutput? {
+    if (rawXml.isBlank()) return null
+    return runCatching {
+      val factory = XmlPullParserFactory.newInstance()
+      factory.isNamespaceAware = false
+      val parser = factory.newPullParser()
+      parser.setInput(StringReader(rawXml))
+
+      var version = 0
+      var format = ""
+      var slotName = ""
+      var lightBg = FreeCanvasBackgroundPresets.defaultLightColor
+      var darkBg = FreeCanvasBackgroundPresets.defaultDarkColor
+      var overrideBg: Color? = null
+      var decoration = FreeCanvasPageDecoration.BLANK
+      var decorationType = FreeCanvasPageDecorationType.SOLID
+      var hasSavedBg = true
+      var updatedAtMs = System.currentTimeMillis()
+      var layoutMode = "free_canvas"
+
+      var pdfFileId: String? = null
+      var pdfSourceFileName: String? = null
+      var pdfPageGap = 24f
+      var pdfTotalWidth = 0f
+      var pdfTotalHeight = 0f
+      val parsedPages = ArrayList<FreeCanvasPdfPage>()
+      var extensionsRaw: String? = null
+
+      val parsedStrokes = ArrayList<DrawingStroke>()
+      var currentStrokeId = 0L
+      var currentStrokeColor = CanvasPalette.defaultColor
+      var currentStrokeWidth = 15f
+      var currentStrokeTool = DrawingTool.BRUSH
+      var currentStrokeSharp = false
+      var currentStrokeFilled = false
+      var currentStrokeHlGroup = 0L
+      var currentStrokeZOrder = 0L
+      var currentStrokePoints: MutableList<Offset>? = null
+
+      val parsedTexts = ArrayList<FreeCanvasTextItem>()
+      var xmlImageCount = 0
+
+      var eventType = parser.eventType
+      while (eventType != XmlPullParser.END_DOCUMENT) {
+        when (eventType) {
+          XmlPullParser.START_TAG -> {
+            when (parser.name) {
+              "canvas" -> {
+                version = parser.getAttributeValue(null, "version")?.toIntOrNull() ?: 0
+                format = parser.getAttributeValue(null, "format").orEmpty()
+                if (format != DCF_FORMAT_ID || version < 1) return null
+              }
+              "slot" -> {
+                slotName = parser.getAttributeValue(null, "name").orEmpty().trim()
+                parser.getAttributeValue(null, "lightBg")?.toIntOrNull()?.let { lightBg = Color(it) }
+                parser.getAttributeValue(null, "darkBg")?.toIntOrNull()?.let { darkBg = Color(it) }
+                overrideBg = parser.getAttributeValue(null, "overrideBg")?.toIntOrNull()?.let { Color(it) }
+                decoration =
+                  runCatching {
+                    FreeCanvasPageDecoration.valueOf(
+                      parser.getAttributeValue(null, "decoration") ?: "BLANK"
+                    )
+                  }.getOrDefault(FreeCanvasPageDecoration.BLANK)
+                decorationType =
+                  runCatching {
+                    FreeCanvasPageDecorationType.valueOf(
+                      parser.getAttributeValue(null, "decorationType") ?: "SOLID"
+                    )
+                  }.getOrDefault(FreeCanvasPageDecorationType.SOLID)
+                hasSavedBg = parser.getAttributeValue(null, "hasSavedBg")?.toBooleanStrictOrNull() ?: true
+                updatedAtMs =
+                  parser.getAttributeValue(null, "updatedAtMs")?.toLongOrNull()
+                    ?: System.currentTimeMillis()
+                layoutMode =
+                  parser.getAttributeValue(null, "layoutMode")?.takeIf { it.isNotBlank() }
+                    ?: "free_canvas"
+              }
+              "pdfLayout" -> {
+                pdfFileId = parser.getAttributeValue(null, "pdfFileId")?.takeIf { it.isNotBlank() }
+                pdfSourceFileName =
+                  parser.getAttributeValue(null, "sourceFileName")?.takeIf { it.isNotBlank() }
+                pdfPageGap =
+                  parser.getAttributeValue(null, "pageGap")?.toFloatOrNull()?.coerceAtLeast(0f) ?: 24f
+                pdfTotalWidth =
+                  parser.getAttributeValue(null, "totalWidth")?.toFloatOrNull()?.coerceAtLeast(0f) ?: 0f
+                pdfTotalHeight =
+                  parser.getAttributeValue(null, "totalHeight")?.toFloatOrNull()?.coerceAtLeast(0f) ?: 0f
+              }
+              "page" -> {
+                val pageIdx =
+                  parser.getAttributeValue(null, "pageIndex")?.toIntOrNull() ?: parsedPages.size
+                val pw = parser.getAttributeValue(null, "width")?.toFloatOrNull()?.coerceAtLeast(32f) ?: 612f
+                val ph = parser.getAttributeValue(null, "height")?.toFloatOrNull()?.coerceAtLeast(32f) ?: 792f
+                val pLeft = parser.getAttributeValue(null, "left")?.toFloatOrNull() ?: 0f
+                val pTop = parser.getAttributeValue(null, "top")?.toFloatOrNull() ?: 0f
+                parsedPages.add(
+                  FreeCanvasPdfPage(
+                    pageIndex = pageIdx,
+                    width = pw,
+                    height = ph,
+                    left = pLeft,
+                    top = pTop,
+                  )
+                )
+              }
+              "extensions" -> {
+                extensionsRaw = parser.nextText()
+              }
+              "stroke" -> {
+                currentStrokeId =
+                  parser.getAttributeValue(null, "id")?.toLongOrNull()
+                    ?: (parsedStrokes.size + 1).toLong()
+                currentStrokeColor =
+                  parser.getAttributeValue(null, "color")?.toIntOrNull()?.let { Color(it) }
+                    ?: CanvasPalette.defaultColor
+                currentStrokeWidth =
+                  parser.getAttributeValue(null, "width")?.toFloatOrNull() ?: 15f
+                currentStrokeTool =
+                  runCatching {
+                    DrawingTool.valueOf(parser.getAttributeValue(null, "tool") ?: "BRUSH")
+                  }.getOrDefault(DrawingTool.BRUSH)
+                currentStrokeSharp =
+                  parser.getAttributeValue(null, "sharp")?.toBooleanStrictOrNull() ?: false
+                currentStrokeFilled =
+                  parser.getAttributeValue(null, "filled")?.toBooleanStrictOrNull() ?: false
+                currentStrokeHlGroup =
+                  parser.getAttributeValue(null, "hlGroup")?.toLongOrNull() ?: 0L
+                currentStrokeZOrder =
+                  (parser.getAttributeValue(null, "zOrder")?.toLongOrNull() ?: 0L).coerceAtLeast(0L)
+                currentStrokePoints = ArrayList()
+              }
+              "pt" -> {
+                val x = parser.getAttributeValue(null, "x")?.toFloatOrNull()
+                val y = parser.getAttributeValue(null, "y")?.toFloatOrNull()
+                if (x != null && y != null && x.isFinite() && y.isFinite()) {
+                  currentStrokePoints?.add(Offset(x, y))
+                }
+              }
+              "textElement" -> {
+                val rawId =
+                  parser.getAttributeValue(null, "id")?.toLongOrNull()
+                    ?: (parsedTexts.size + 1).toLong()
+                val cx =
+                  parser.getAttributeValue(null, "cx")?.toFloatOrNull()
+                    ?: (FREE_CANVAS_WORLD_WIDTH * 0.5f)
+                val cy =
+                  parser.getAttributeValue(null, "cy")?.toFloatOrNull()
+                    ?: (FREE_CANVAS_WORLD_HEIGHT * 0.5f)
+                val fontSizeWorld =
+                  (parser.getAttributeValue(null, "fontSizeWorld")?.toFloatOrNull()
+                    ?: FreeCanvasTextPalette.DEFAULT_FONT_SIZE_WORLD)
+                    .coerceIn(
+                      FreeCanvasTextPalette.MIN_PINCH_FONT_SIZE_WORLD,
+                      FreeCanvasTextPalette.MAX_PINCH_FONT_SIZE_WORLD,
+                    )
+                val colorIndex =
+                  (parser.getAttributeValue(null, "colorIndex")?.toIntOrNull() ?: 0)
+                    .coerceIn(0, FreeCanvasTextPalette.defaultPaletteColors.lastIndex)
+                val customColorArgb =
+                  parser.getAttributeValue(null, "customColorArgb")?.toIntOrNull()
+                val rotationDeg =
+                  parser.getAttributeValue(null, "rotationDeg")?.toFloatOrNull() ?: 0f
+                val rawFontId = parser.getAttributeValue(null, "fontId").orEmpty()
+                val isImportedFont = rawFontId.startsWith(IMPORTED_FONT_ID_PREFIX)
+                val fontOption =
+                  if (isImportedFont) FreeCanvasFontOption.SYSTEM_FONT
+                  else FreeCanvasFontOption.fromId(rawFontId)
+                val customFontId = if (isImportedFont) rawFontId else null
+                val isBold =
+                  parser.getAttributeValue(null, "bold")?.toBooleanStrictOrNull() ?: false
+                val isItalic =
+                  parser.getAttributeValue(null, "italic")?.toBooleanStrictOrNull() ?: false
+                val isUnderline =
+                  parser.getAttributeValue(null, "underline")?.toBooleanStrictOrNull() ?: false
+                val isStrikethrough =
+                  parser.getAttributeValue(null, "strikethrough")?.toBooleanStrictOrNull() ?: false
+                val zOrder =
+                  (parser.getAttributeValue(null, "zOrder")?.toLongOrNull() ?: 0L).coerceAtLeast(0L)
+                val textBody = parser.nextText()
+                if (cx.isFinite() && cy.isFinite() && fontSizeWorld.isFinite()) {
+                  parsedTexts.add(
+                    FreeCanvasTextItem(
+                      id = rawId,
+                      text = textBody,
+                      centerX = cx,
+                      centerY = cy,
+                      fontSizeWorld = fontSizeWorld,
+                      colorIndex = colorIndex,
+                      customColorArgb = customColorArgb,
+                      rotationDegrees = if (rotationDeg.isFinite()) rotationDeg else 0f,
+                      fontOption = fontOption,
+                      customFontId = customFontId,
+                      isBold = isBold,
+                      isItalic = isItalic,
+                      isUnderline = isUnderline,
+                      isStrikethrough = isStrikethrough,
+                      zOrder = zOrder,
+                    )
+                  )
+                }
+              }
+              "image", "imageElement" -> {
+                xmlImageCount++
+              }
+            }
+          }
+          XmlPullParser.END_TAG -> {
+            if (parser.name == "stroke") {
+              val pts = currentStrokePoints
+              if (!pts.isNullOrEmpty()) {
+                parsedStrokes.add(
+                  DrawingStroke(
+                    id = currentStrokeId,
+                    points = pts,
+                    color = currentStrokeColor,
+                    strokeWidthPx = currentStrokeWidth,
+                    tool = currentStrokeTool,
+                    useSharpSegments = currentStrokeSharp,
+                    highlightGroupId = currentStrokeHlGroup,
+                    zOrder = currentStrokeZOrder,
+                    isFilled = currentStrokeFilled,
+                  )
+                )
+              }
+              currentStrokePoints = null
+            }
+          }
+        }
+        eventType = parser.next()
+      }
+
+      if (format != DCF_FORMAT_ID || version < 1) return null
+
+      val (normalizedStrokes, normalizedTexts) =
+        normalizeInterleavedZOrders(parsedStrokes, parsedTexts)
+
+      val schemaMetadataJson =
+        buildSchemaMetadataJsonFromXml(
+          layoutMode = layoutMode,
+          pdfFileId = pdfFileId,
+          pdfSourceFileName = pdfSourceFileName,
+          pdfPageGap = pdfPageGap,
+          pdfTotalWidth = pdfTotalWidth,
+          pdfTotalHeight = pdfTotalHeight,
+          pages = parsedPages,
+          extensionsRaw = extensionsRaw,
+        )
+
+      val preferredFileName = fallbackSlotName?.trim()?.takeIf { it.isNotEmpty() }
+      val resolvedName = preferredFileName ?: slotName.ifBlank { "Canvas" }
+
+      XmlDecodeOutput(
+        payload =
+          FreeCanvasDcfSlotPayload(
+            name = resolvedName,
+            strokes = normalizedStrokes,
+            textItems = normalizedTexts,
+            lightBackgroundColor = lightBg,
+            darkBackgroundColor = darkBg,
+            activeBackgroundOverride = overrideBg,
+            pageDecoration = decoration,
+            pageDecorationType = decorationType,
+            hasSavedBackground = hasSavedBg,
+            updatedAtMs = updatedAtMs,
+            schemaMetadataJson = schemaMetadataJson,
+          ),
+        version = version,
+        xmlImageCount = xmlImageCount,
       )
     }.getOrNull()
+  }
+
+  private fun buildSchemaMetadataJsonFromXml(
+    layoutMode: String,
+    pdfFileId: String?,
+    pdfSourceFileName: String?,
+    pdfPageGap: Float,
+    pdfTotalWidth: Float,
+    pdfTotalHeight: Float,
+    pages: List<FreeCanvasPdfPage>,
+    extensionsRaw: String?,
+  ): String? {
+    val hasPdf = !pdfFileId.isNullOrBlank() || pages.isNotEmpty() || layoutMode.contains("pdf", ignoreCase = true)
+    if (!hasPdf && extensionsRaw.isNullOrBlank() && layoutMode == "free_canvas") return null
+    val meta = JSONObject()
+    if (layoutMode != "free_canvas") {
+      meta.put("layoutMode", layoutMode)
+    }
+    if (pages.isNotEmpty()) {
+      val pagesArr = JSONArray()
+      pages.sortedBy { it.pageIndex }.forEach { page ->
+        pagesArr.put(
+          JSONObject().apply {
+            put("pageIndex", page.pageIndex)
+            put("width", page.width.toDouble())
+            put("height", page.height.toDouble())
+            put("left", page.left.toDouble())
+            put("top", page.top.toDouble())
+          }
+        )
+      }
+      meta.put("pages", pagesArr)
+    }
+    if (!pdfFileId.isNullOrBlank() || pages.isNotEmpty()) {
+      val pdfLayoutObj = JSONObject()
+      pdfLayoutObj.put("pdfFileId", pdfFileId ?: FreeCanvasPdfStorage.allocatePdfFileId())
+      pdfSourceFileName?.let { pdfLayoutObj.put("sourceFileName", it) }
+      pdfLayoutObj.put("pageGap", pdfPageGap.toDouble())
+      if (pdfTotalWidth > 0f) pdfLayoutObj.put("totalWidth", pdfTotalWidth.toDouble())
+      if (pdfTotalHeight > 0f) pdfLayoutObj.put("totalHeight", pdfTotalHeight.toDouble())
+      pdfLayoutObj.put("pageCount", pages.size)
+      meta.put("pdfLayout", pdfLayoutObj)
+    }
+    if (!extensionsRaw.isNullOrBlank()) {
+      val parsedExt = runCatching { JSONObject(extensionsRaw) }.getOrNull()
+      meta.put("extensions", parsedExt ?: extensionsRaw)
+    }
+    return if (meta.length() > 0) meta.toString() else null
+  }
+
+  fun decodeDcfPackage(
+    rawBytes: ByteArray,
+    fallbackSlotName: String? = null,
+  ): FreeCanvasDcfPackage? {
+    if (rawBytes.isEmpty()) return null
+    val isZipArchive =
+      rawBytes.size >= 4 &&
+        rawBytes[0] == 0x50.toByte() &&
+        rawBytes[1] == 0x4B.toByte() &&
+        (rawBytes[2] == 0x03.toByte() || rawBytes[2] == 0x05.toByte())
+
+    if (isZipArchive) {
+      return runCatching {
+        var modificationsXmlText: String? = null
+        var embeddedPdfBytes: ByteArray? = null
+        val embeddedFonts = ArrayList<EmbeddedDcfFontFile>()
+        var imageAssetsCount = 0
+
+        ZipInputStream(ByteArrayInputStream(rawBytes)).use { zis ->
+          var entry = zis.nextEntry
+          while (entry != null) {
+            if (!entry.isDirectory) {
+              val cleanPath = entry.name.replace('\\', '/').trimStart('/')
+              val lowerPath = cleanPath.lowercase()
+              val entryBytes = zis.readBytes()
+              when {
+                lowerPath == DCF_XML_ENTRY_NAME ||
+                  lowerPath.endsWith("/$DCF_XML_ENTRY_NAME") -> {
+                  modificationsXmlText = entryBytes.toString(Charsets.UTF_8)
+                }
+                lowerPath.startsWith("assets/pdf/") && lowerPath.endsWith(".pdf") -> {
+                  if (embeddedPdfBytes == null && entryBytes.isNotEmpty()) {
+                    embeddedPdfBytes = entryBytes
+                  }
+                }
+                lowerPath.endsWith(".pdf") && embeddedPdfBytes == null -> {
+                  if (entryBytes.isNotEmpty()) {
+                    embeddedPdfBytes = entryBytes
+                  }
+                }
+                lowerPath.startsWith("assets/fonts/") -> {
+                  if (entryBytes.isNotEmpty()) {
+                    val rel = cleanPath.substringAfter('/').substringAfter('/') // after Assets/Fonts/
+                    val familyFolder = rel.substringBefore('/', missingDelimiterValue = "")
+                    val fileName = cleanPath.substringAfterLast('/')
+                    val parsedMeta =
+                      SfntFontMetadataParser.parseAndNormalize(entryBytes, fileName)
+                    if (parsedMeta != null) {
+                      val roleFileName = "${parsedMeta.role.fileBaseName}.${parsedMeta.extension}"
+                      embeddedFonts.add(
+                        EmbeddedDcfFontFile(
+                          entryPath = cleanPath,
+                          familyFolderName = familyFolder.ifBlank { parsedMeta.familyName },
+                          fileName = fileName,
+                          bytes = entryBytes,
+                          parsedFamilyId = FreeCanvasFontStorage.familyIdForName(parsedMeta.familyName),
+                          parsedDisplayName = parsedMeta.familyName,
+                          parsedRoleFileName = roleFileName,
+                        )
+                      )
+                    }
+                  }
+                }
+                lowerPath.startsWith("assets/images/") -> {
+                  if (entryBytes.isNotEmpty()) {
+                    imageAssetsCount++
+                  }
+                }
+              }
+            }
+            zis.closeEntry()
+            entry = zis.nextEntry
+          }
+        }
+
+        val xmlText = modificationsXmlText ?: return null
+        val decodedXml = decodeDcfXml(xmlText, fallbackSlotName) ?: return null
+        val payloadWithPdf =
+          if (embeddedPdfBytes != null && embeddedPdfBytes.isNotEmpty()) {
+            decodedXml.payload.copy(embeddedPdfBytes = embeddedPdfBytes)
+          } else {
+            decodedXml.payload
+          }
+        val hasUnsupportedImages =
+          decodedXml.version >= 2 && (decodedXml.xmlImageCount > 0 || imageAssetsCount > 0)
+        FreeCanvasDcfPackage(
+          payloads = listOf(payloadWithPdf),
+          embeddedFonts = embeddedFonts,
+          hasUnsupportedImages = hasUnsupportedImages,
+        )
+      }.getOrNull()
+    }
+
+    val rawJson = rawBytes.toString(Charsets.UTF_8)
+    val decodedJson = decodeJsonPayloadInternal(rawJson, fallbackSlotName) ?: return null
+    return FreeCanvasDcfPackage(
+      payloads = listOf(decodedJson.first),
+      embeddedFonts = emptyList(),
+      hasUnsupportedImages = decodedJson.second,
+    )
   }
 
   internal fun extractFutureSchemaMetadata(slotObj: JSONObject): String? {
     val meta = JSONObject()
     val layoutMode = slotObj.optString("layoutMode", "free_canvas")
+    val hasPdfLayout = slotObj.has("pdfLayout") && !slotObj.isNull("pdfLayout")
     if (layoutMode != "free_canvas") {
       meta.put("layoutMode", layoutMode)
     }
     val pages = slotObj.optJSONArray("pages")
-    if (pages != null && pages.length() > 1) {
+    if (pages != null && (pages.length() > 1 || hasPdfLayout || layoutMode != "free_canvas")) {
       meta.put("pages", pages)
     }
-    if (slotObj.has("pdfLayout") && !slotObj.isNull("pdfLayout")) {
+    if (hasPdfLayout) {
       meta.put("pdfLayout", slotObj.get("pdfLayout"))
     }
     if (slotObj.has("extensions") && !slotObj.isNull("extensions")) {
@@ -389,6 +1146,47 @@ object FreeCanvasDcfCodec {
     }
     return if (meta.length() > 0) meta.toString() else null
   }
+
+  private fun sanitizeZipPathSegment(raw: String, fallback: String): String {
+    val cleaned =
+      raw.trim()
+        .replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_")
+        .replace(Regex("\\.\\."), "_")
+        .trim('.')
+    return cleaned.ifBlank { fallback }
+  }
+
+  private fun StringBuilder.appendAttr(name: String, value: String) {
+    append(' ').append(name).append("=\"").append(escapeXmlAttr(value)).append('"')
+  }
+
+  private fun escapeXmlAttr(value: String): String =
+    buildString(value.length + 8) {
+      for (ch in value) {
+        when (ch) {
+          '&' -> append("&amp;")
+          '<' -> append("&lt;")
+          '>' -> append("&gt;")
+          '"' -> append("&quot;")
+          '\'' -> append("&apos;")
+          '\n' -> append("&#10;")
+          '\r' -> append("&#13;")
+          else -> append(ch)
+        }
+      }
+    }
+
+  private fun escapeXmlText(value: String): String =
+    buildString(value.length + 8) {
+      for (ch in value) {
+        when (ch) {
+          '&' -> append("&amp;")
+          '<' -> append("&lt;")
+          '>' -> append("&gt;")
+          else -> append(ch)
+        }
+      }
+    }
 }
 
 fun sanitizeExportFileBaseName(rawName: String, fallback: String = "Canvas"): String {
@@ -424,13 +1222,14 @@ fun extractUriDisplayBaseName(context: Context, uri: Uri): String? {
   return rawName?.let { stripDcfExtension(it).takeIf { stripped -> stripped.isNotBlank() } }
 }
 
-fun readAndDecodeDcfUri(context: Context, uri: Uri): FreeCanvasDcfSlotPayload? {
+fun readAndDecodeDcfPackageUri(context: Context, uri: Uri): FreeCanvasDcfPackage? {
   val baseName = extractUriDisplayBaseName(context, uri)
-  val rawText =
+  val rawBytes =
     runCatching {
-      context.contentResolver.openInputStream(uri)?.use { stream ->
-        stream.bufferedReader(Charsets.UTF_8).readText()
-      }
+      context.contentResolver.openInputStream(uri)?.use { stream -> stream.readBytes() }
     }.getOrNull() ?: return null
-  return FreeCanvasDcfCodec.decodeDcf(rawText, fallbackSlotName = baseName)
+  return FreeCanvasDcfCodec.decodeDcfPackage(rawBytes, fallbackSlotName = baseName)
 }
+
+fun readAndDecodeDcfUri(context: Context, uri: Uri): FreeCanvasDcfSlotPayload? =
+  readAndDecodeDcfPackageUri(context, uri)?.payloads?.firstOrNull()

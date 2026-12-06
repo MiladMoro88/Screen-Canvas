@@ -103,7 +103,7 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertEquals("Screen Canvas", appName)
-    assertEquals("2.0.0-pre5", BuildConfig.VERSION_NAME)
+    assertEquals("2.0.0-pre6", BuildConfig.VERSION_NAME)
     assertEquals("com.miladmoro88.screencanvas", context.packageName)
   }
 
@@ -5303,10 +5303,15 @@ class ExampleRobolectricTest {
   @Test
   @Config(qualifiers = "w412dp-h915dp")
   fun `pre3 Water Canvas predictive back slides main menu down and morphs topbar at 40 percent progress`() {
-    assertEquals(1f, com.sc.ui.waterTopBarMorphBlend(0f), 0.001f)
-    assertEquals(0.5f, com.sc.ui.waterTopBarMorphBlend(0.20f), 0.001f)
-    assertEquals(0f, com.sc.ui.waterTopBarMorphBlend(0.40f), 0.001f)
-    assertEquals(0f, com.sc.ui.waterTopBarMorphBlend(0.85f), 0.001f)
+    val probeMotion = com.sc.ui.OverscrollMotionState(200f, 360f, 180f, 180f)
+    kotlinx.coroutines.runBlocking { probeMotion.transitionAnim.snapTo(1f) }
+    assertEquals(1f, probeMotion.waterTopBarMorphBlend(), 0.001f)
+    kotlinx.coroutines.runBlocking { probeMotion.transitionAnim.snapTo(0.59f) }
+    assertEquals(0.5f, probeMotion.waterTopBarMorphBlend(), 0.001f)
+    kotlinx.coroutines.runBlocking { probeMotion.transitionAnim.snapTo(0.30f) }
+    assertEquals(0f, probeMotion.waterTopBarMorphBlend(), 0.001f)
+    kotlinx.coroutines.runBlocking { probeMotion.transitionAnim.snapTo(0.10f) }
+    assertEquals(0f, probeMotion.waterTopBarMorphBlend(), 0.001f)
 
     val drawingRepo = DrawingRepository.createForTesting()
     val waterRepo = com.sc.watercanvas.WaterCanvasRepository.createForTesting()
@@ -5381,13 +5386,14 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("water_canvas_root").assertDoesNotExist()
     composeTestRule.onNodeWithTag("scrolled_top_bar").assertIsDisplayed()
 
-    // Verify predictive back slide factor is 1.0 (100% swipe -> 0f menu translation / 100% slid down)
+    // Verify predictive back progress at 0 (menu slid off-screen at 0f -> transitionAnim 1f -> -1800f) vs completed back (transitionAnim 0f -> 0f menu translation)
     val motion = com.sc.ui.OverscrollMotionState(200f, 360f, 180f, 180f)
+    motion.target = com.sc.ui.WaterCanvasTarget.WATER
+    motion.isBackGestureActive = true
     kotlinx.coroutines.runBlocking {
-      motion.slideUpAnim.snapTo(1f)
-      motion.predictiveBackAnim.snapTo(1f)
+      motion.transitionAnim.snapTo(0f)
     }
     assertEquals(0f, motion.menuTranslationY(1800f), 0.01f)
-    assertEquals(1f, motion.backdropOverlayFraction(isLaunching = false, isClosing = false, isSettledVisible = true), 0.01f)
+    assertEquals(1f, motion.backdropOverlayFraction(), 0.01f)
   }
 }

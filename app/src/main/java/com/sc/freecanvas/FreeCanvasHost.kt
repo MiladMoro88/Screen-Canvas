@@ -70,8 +70,10 @@ import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.UnfoldLess
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
@@ -595,6 +597,7 @@ private fun FreeCanvasWorkspace(
   val coroutineScope = rememberCoroutineScope()
   val textSoonText = stringResource(R.string.free_canvas_text_coming_soon)
   val pdfSoonText = stringResource(R.string.free_canvas_import_pdf_coming_soon)
+  val dcfImagesIgnoredText = stringResource(R.string.free_canvas_dcf_images_ignored_toast)
   val savedToastPrefix = stringResource(R.string.free_canvas_saved_toast, "")
   val loadedToastPrefix = stringResource(R.string.free_canvas_loaded_toast, "")
   val deletedToastPrefix = stringResource(R.string.free_canvas_deleted_toast, "")
@@ -614,25 +617,47 @@ private fun FreeCanvasWorkspace(
       }
     }
 
+  var showSaveModal by remember { mutableStateOf(false) }
+  var isImportingPdf by remember { mutableStateOf(false) }
+
+  val importPdfLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+      if (uri != null) {
+        coroutineScope.launch {
+          isImportingPdf = true
+          try {
+            val imported = repository.importPdfFromUri(context, uri)
+            if (imported != null) {
+              showSaveModal = false
+              repository.showHudMessage(
+                context.getString(R.string.free_canvas_imported_single_toast, imported.name)
+              )
+            } else {
+              repository.showHudMessage(
+                context.getString(R.string.free_canvas_import_pdf_failed_toast)
+              )
+            }
+          } finally {
+            isImportingPdf = false
+          }
+        }
+      }
+    }
+
   val importDcfLauncher =
     rememberLauncherForActivityResult(
       contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris: List<Uri> ->
       if (uris.isNotEmpty()) {
         coroutineScope.launch {
-          val payloads =
+          val packages =
             withContext(Dispatchers.IO) {
-              uris.mapNotNull { uri -> readAndDecodeDcfUri(context, uri) }
+              uris.mapNotNull { uri -> readAndDecodeDcfPackageUri(context, uri) }
             }
-          if (payloads.isNotEmpty()) {
-            val imported = repository.importSaveSlots(payloads, openFirst = false)
-            val msg =
-              if (imported.size == 1) {
-                context.getString(R.string.free_canvas_imported_single_toast, imported.first().name)
-              } else {
-                context.getString(R.string.free_canvas_imported_multi_toast, imported.size)
-              }
-            repository.showHudMessage(msg)
+          if (packages.isNotEmpty()) {
+            repository.beginDcfPackageImport(context, packages, openFirst = false)
           } else {
             repository.showHudMessage(context.getString(R.string.free_canvas_import_failed_toast))
           }
@@ -680,7 +705,6 @@ private fun FreeCanvasWorkspace(
   var isPillCollapsed by remember { mutableStateOf(false) }
   var openPopover by remember { mutableStateOf(OverlayPopover.NONE) }
   var showSettingsModal by remember { mutableStateOf(false) }
-  var showSaveModal by remember { mutableStateOf(false) }
   var showGestureConfigurator by remember { mutableStateOf(false) }
   var editingPaletteTarget by remember { mutableStateOf<PaletteEditTarget?>(null) }
   var editingPlacedTextId by remember { mutableStateOf<Long?>(null) }
@@ -697,12 +721,19 @@ private fun FreeCanvasWorkspace(
     }
   }
 
+  var lastPendingDcfFontImport by remember { mutableStateOf<PendingDcfFontImport?>(null) }
+  if (uiState.pendingDcfFontImport != null) {
+    lastPendingDcfFontImport = uiState.pendingDcfFontImport
+  }
+
   val settingsVisibleState = remember { MutableTransitionState(false) }
   settingsVisibleState.targetState = showSettingsModal
   val saveVisibleState = remember { MutableTransitionState(false) }
   saveVisibleState.targetState = showSaveModal
   val shareVisibleState = remember { MutableTransitionState(false) }
   shareVisibleState.targetState = pendingShareResult != null
+  val dcfFontPromptVisibleState = remember { MutableTransitionState(false) }
+  dcfFontPromptVisibleState.targetState = uiState.pendingDcfFontImport != null
   val gestureVisibleState = remember { MutableTransitionState(false) }
   gestureVisibleState.targetState = showGestureConfigurator
   val colorPickerVisibleState = remember { MutableTransitionState(false) }
@@ -716,6 +747,8 @@ private fun FreeCanvasWorkspace(
     saveVisibleState.currentState || saveVisibleState.targetState
   val shareModalActive =
     shareVisibleState.currentState || shareVisibleState.targetState
+  val dcfFontPromptActive =
+    dcfFontPromptVisibleState.currentState || dcfFontPromptVisibleState.targetState
   val colorPickerActive =
     colorPickerVisibleState.currentState || colorPickerVisibleState.targetState
   val gestureModalActive =
@@ -727,11 +760,23 @@ private fun FreeCanvasWorkspace(
     showSettingsModal ||
       showSaveModal ||
       pendingShareResult != null ||
+      uiState.pendingDcfFontImport != null ||
       showGestureConfigurator ||
       editingPaletteTarget != null ||
       editingPlacedTextId != null ||
       openPopover != OverlayPopover.NONE
   LaunchedEffect(hasInnerOverlay) { onInnerOverlayStateChanged(hasInnerOverlay) }
+
+  LaunchedEffect(
+    uiState.autoSaveEnabled,
+    uiState.activeSaveSlotId,
+    uiState.hasUnsavedChanges,
+  ) {
+    if (uiState.autoSaveEnabled && uiState.activeSaveSlotId != null && uiState.hasUnsavedChanges) {
+      delay(30_000L)
+      repository.autoSaveActiveSlotIfNeeded()
+    }
+  }
 
   BackHandler(
     enabled =
@@ -739,6 +784,7 @@ private fun FreeCanvasWorkspace(
         !showSettingsModal &&
         !showSaveModal &&
         pendingShareResult == null &&
+        uiState.pendingDcfFontImport == null &&
         !showGestureConfigurator &&
         editingPaletteTarget == null &&
         editingPlacedTextId == null
@@ -767,6 +813,12 @@ private fun FreeCanvasWorkspace(
       shareBackProgress.snapTo(0f)
     }
   }
+  val dcfFontPromptBackProgress = remember { Animatable(0f) }
+  LaunchedEffect(dcfFontPromptActive) {
+    if (!dcfFontPromptActive) {
+      dcfFontPromptBackProgress.snapTo(0f)
+    }
+  }
   if (LocalOnBackPressedDispatcherOwner.current != null) {
     PredictiveBackHandler(enabled = pendingShareResult != null) { progress ->
       try {
@@ -791,9 +843,40 @@ private fun FreeCanvasWorkspace(
         throw e
       }
     }
+
+    PredictiveBackHandler(enabled = uiState.pendingDcfFontImport != null) { progress ->
+      try {
+        progress.collect { backEvent ->
+          dcfFontPromptBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+          settingsBackdrop?.invalidateConsumers()
+        }
+        coroutineScope.launch {
+          dcfFontPromptBackProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+          )
+        }
+        coroutineScope.launch {
+          repository.resolvePendingDcfFontImport(context, installFonts = false)
+        }
+      } catch (e: CancellationException) {
+        coroutineScope.launch {
+          dcfFontPromptBackProgress.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 150, easing = TopBarDecelerateEasing),
+          )
+        }
+        throw e
+      }
+    }
   } else {
     BackHandler(enabled = pendingShareResult != null) {
       pendingShareResult = null
+    }
+    BackHandler(enabled = uiState.pendingDcfFontImport != null) {
+      coroutineScope.launch {
+        repository.resolvePendingDcfFontImport(context, installFonts = false)
+      }
     }
   }
 
@@ -818,7 +901,9 @@ private fun FreeCanvasWorkspace(
     (settingsVisibleState.currentState != settingsVisibleState.targetState) ||
       (saveVisibleState.currentState != saveVisibleState.targetState) ||
       (shareVisibleState.currentState != shareVisibleState.targetState) ||
+      (dcfFontPromptVisibleState.currentState != dcfFontPromptVisibleState.targetState) ||
       shareBackProgress.isRunning ||
+      dcfFontPromptBackProgress.isRunning ||
       (colorPickerVisibleState.currentState != colorPickerVisibleState.targetState) ||
       (gestureVisibleState.currentState != gestureVisibleState.targetState) ||
       (placedTextVisibleState.currentState != placedTextVisibleState.targetState)
@@ -941,13 +1026,14 @@ private fun FreeCanvasWorkspace(
                   (settingsModalActive ||
                     saveModalActive ||
                     shareModalActive ||
+                    dcfFontPromptActive ||
                     placedTextModalActive ||
                     colorPickerActive ||
                     gestureModalActive),
               scrollOffsetProvider = { uiState.panZoomRevision.toInt() },
             )
       ) {
-        // Tier 0 captured canvas layer (pure Compose: Paper + Strokes + Sparkles + Gesture Animations)
+        // Tier 0 captured canvas layer (pure Compose: Paper/PDF + Strokes + Sparkles + Gesture Animations)
         Box(
           modifier =
             Modifier.fillMaxSize()
@@ -972,12 +1058,15 @@ private fun FreeCanvasWorkspace(
             eraserCursorViewportPosition = uiState.eraserCursorViewportPosition,
             eraserCursorViewportDiameterPx =
               uiState.effectiveToolWorldThicknessPx(DrawingTool.ERASER) * uiState.zoom,
+            activePdfDocument = uiState.activePdfDocument,
+            minZoom = uiState.minZoom,
           )
 
           FreeCanvasTextLayer(
             textItems = uiState.textItems,
             selectedTextId = uiState.selectedTextId,
             editingTextId = uiState.editingTextId,
+            focusRequestToken = uiState.textFocusRequestToken,
             deletingText = uiState.deletingText,
             canvasBackgroundColor = uiState.canvasBackgroundColor,
             textPaletteColors = uiState.textPaletteColors,
@@ -1140,7 +1229,27 @@ private fun FreeCanvasWorkspace(
           panZoomRevision = uiState.panZoomRevision,
           topBarBottomPx = topBarHeightPx,
           canvasBackgroundColor = uiState.canvasBackgroundColor,
+          worldWidth = uiState.worldWidth,
+          worldHeight = uiState.worldHeight,
+          hideVerticalScrollbar = uiState.isViewingPdf,
         )
+
+        uiState.activePdfDocument?.let { pdfDoc ->
+          FreeCanvasPdfScrollbar(
+            pdfDocument = pdfDoc,
+            panOffset = uiState.panOffset,
+            zoom = uiState.zoom,
+            viewportSize = uiState.viewportSize,
+            viewportCentered = uiState.viewportCentered,
+            panZoomRevision = uiState.panZoomRevision,
+            topBarBottomPx = topBarHeightPx,
+            canvasBackgroundColor = uiState.canvasBackgroundColor,
+            minZoom = uiState.minZoom,
+            maxZoom = uiState.maxZoom,
+            onGrabStart = repository::cancelActiveStroke,
+            onScrollFractionChange = repository::setPdfVerticalScrollFraction,
+          )
+        }
 
         // Floating tool overlay (live-blurred unless disableBlur is enabled)
         FreeCanvasToolOverlay(
@@ -1444,6 +1553,7 @@ private fun FreeCanvasWorkspace(
             exportFolderLauncher.launch(initialUri)
           },
           onResetExportLocation = { repository.setExportLocation(null, null) },
+          onToggleAutoSave = repository::setAutoSaveEnabled,
           onTogglePreserveCanvasBackground = repository::setPreserveCanvasBackground,
           onOpenGestureConfigurator = { showGestureConfigurator = true },
           onToggleShapeAutoCorrection = repository::setShapeAutoCorrectionEnabled,
@@ -1495,9 +1605,10 @@ private fun FreeCanvasWorkspace(
           visible = showSaveModal,
           visibleState = saveVisibleState,
           uiState = uiState,
+          isImportingPdf = isImportingPdf,
           disableBlur = disableBlur,
           canvasBackdrop = settingsBackdrop,
-          onDismiss = { showSaveModal = false },
+          onDismiss = { if (!isImportingPdf) showSaveModal = false },
           onSaveToSlot = { slotIndex, customName ->
             val saved = repository.saveToSlot(slotIndex, customName)
             showSaveModal = false
@@ -1570,12 +1681,14 @@ private fun FreeCanvasWorkspace(
             }
           },
           onImportPdfClick = {
-            repository.showHudMessage(
-              context.getString(R.string.free_canvas_import_pdf_coming_soon)
-            )
+            if (!isImportingPdf) {
+              importPdfLauncher.launch(arrayOf("application/pdf"))
+            }
           },
           onImportDcfClick = {
-            importDcfLauncher.launch(arrayOf("*/*"))
+            if (!isImportingPdf) {
+              importDcfLauncher.launch(arrayOf("*/*"))
+            }
           },
           onDeleteSlot = { slotIndex ->
             val deleted = repository.deleteSaveSlot(slotIndex)
@@ -1666,6 +1779,106 @@ private fun FreeCanvasWorkspace(
         }
       }
 
+      if (dcfFontPromptActive) {
+        val activeFontImport = uiState.pendingDcfFontImport ?: lastPendingDcfFontImport
+        if (activeFontImport != null) {
+          AnimatedVisibility(
+            visibleState = dcfFontPromptVisibleState,
+            enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+            exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
+          ) {
+            val backVal = dcfFontPromptBackProgress.value.coerceIn(0f, 1f)
+            Box(
+              modifier =
+                Modifier.fillMaxSize()
+                  .background(
+                    Color.Black.copy(alpha = (0.40f * (1f - 0.72f * backVal)).coerceIn(0f, 0.40f))
+                  )
+                  .pointerInput(Unit) {
+                    detectTapGestures {
+                      coroutineScope.launch {
+                        repository.resolvePendingDcfFontImport(context, installFonts = false)
+                      }
+                    }
+                  }
+            )
+          }
+
+          AnimatedVisibility(
+            visibleState = dcfFontPromptVisibleState,
+            enter =
+              slideInVertically(
+                initialOffsetY = { it },
+                animationSpec =
+                  spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = 400f,
+                    visibilityThreshold = IntOffset.VisibilityThreshold,
+                  ),
+              ),
+            exit =
+              slideOutVertically(
+                targetOffsetY = { it },
+                animationSpec = tween(180, easing = FastOutSlowInEasing),
+              ),
+            modifier = Modifier.fillMaxSize(),
+          ) {
+            FreeCanvasDcfFontPromptDialog(
+              fontNames = activeFontImport.missingFontNames,
+              disableBlur = disableBlur,
+              backdrop = settingsBackdrop,
+              backProgress = dcfFontPromptBackProgress.value.coerceIn(0f, 1f),
+              onFallbackDefault = {
+                coroutineScope.launch {
+                  repository.resolvePendingDcfFontImport(context, installFonts = false)
+                }
+              },
+              onInstallFonts = {
+                coroutineScope.launch {
+                  repository.resolvePendingDcfFontImport(context, installFonts = true)
+                }
+              },
+            )
+          }
+        }
+      }
+
+      AnimatedVisibility(
+        visible = uiState.isExternalImportLoading,
+        enter =
+          fadeIn(tween(160, easing = FastOutSlowInEasing)) +
+            scaleIn(initialScale = 0.92f, animationSpec = tween(160, easing = FastOutSlowInEasing)),
+        exit =
+          fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+            scaleOut(targetScale = 0.92f, animationSpec = tween(140, easing = FastOutSlowInEasing)),
+        modifier = Modifier.align(Alignment.Center),
+      ) {
+        Surface(
+          shape = CircleShape,
+          color = MaterialTheme.colorScheme.surfaceContainerHigh,
+          contentColor = MaterialTheme.colorScheme.onSurface,
+          shadowElevation = 8.dp,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.testTag("free_canvas_external_import_loading"),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            CircularProgressIndicator(
+              modifier = Modifier.size(20.dp),
+              strokeWidth = 2.5.dp,
+            )
+            Text(
+              text = stringResource(R.string.free_canvas_importing_pdf),
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        }
+      }
+
       // HUD Toast rendered above workspace modals so Save/Load/Export/Delete/Import toasts are always visible
       AnimatedVisibility(
         visible = showHudBanner && uiState.gestureHudMessage != null,
@@ -1710,12 +1923,35 @@ private fun FreeCanvasWorkspace(
           ) {
             val msg = uiState.gestureHudMessage.orEmpty()
             val iconTint =
-              if (msg == "Canvas Cleared" || msg.startsWith(deletedToastPrefix)) {
-                MaterialTheme.colorScheme.error
-              } else {
-                MaterialTheme.colorScheme.primary
+              when {
+                msg == "Brush Selected" -> uiState.selectedColor
+                msg == "Highlighter Selected" -> uiState.selectedHighlightColor
+                msg == "Eraser Selected" -> MaterialTheme.colorScheme.tertiary
+                msg == "Canvas Cleared" ||
+                  msg.startsWith(deletedToastPrefix) ||
+                  msg == dcfImagesIgnoredText ->
+                  MaterialTheme.colorScheme.error
+                else -> MaterialTheme.colorScheme.primary
               }
             when {
+              msg == "Brush Selected" ->
+                Icon(Icons.Rounded.Brush, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+              msg == "Highlighter Selected" ->
+                Icon(
+                  painter = painterResource(id = R.drawable.ic_highlighter_tool),
+                  contentDescription = null,
+                  tint = iconTint,
+                  modifier = Modifier.size(16.dp),
+                )
+              msg == "Eraser Selected" ->
+                Icon(
+                  painter = painterResource(id = R.drawable.ic_eraser_tool),
+                  contentDescription = null,
+                  tint = iconTint,
+                  modifier = Modifier.size(16.dp),
+                )
+              msg == dcfImagesIgnoredText ->
+                Icon(Icons.Rounded.Warning, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
               msg.startsWith(savedToastPrefix) ->
                 Icon(Icons.Rounded.Save, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
               msg.startsWith(loadedToastPrefix) ->

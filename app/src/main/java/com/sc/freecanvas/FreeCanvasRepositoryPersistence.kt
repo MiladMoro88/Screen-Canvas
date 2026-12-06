@@ -58,6 +58,7 @@ internal object FreeCanvasPrefKeys {
   val TEXT_FONT_OPTION = stringPreferencesKey("free_canvas_text_font_option")
   val TEXT_CUSTOM_FONT_ID = stringPreferencesKey("free_canvas_text_custom_font_id")
   val IMPORTED_FONTS_JSON = stringPreferencesKey("free_canvas_imported_fonts_v1")
+  val AUTO_SAVE_ENABLED = booleanPreferencesKey("free_canvas_auto_save_enabled")
 }
 
 internal object FreeCanvasRepositoryPersistence {

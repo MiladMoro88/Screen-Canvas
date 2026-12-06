@@ -121,6 +121,7 @@ internal fun FreeCanvasSaveModal(
   visible: Boolean,
   visibleState: MutableTransitionState<Boolean>,
   uiState: FreeCanvasUiState,
+  isImportingPdf: Boolean = false,
   disableBlur: Boolean,
   canvasBackdrop: BackdropCaptureState?,
   onDismiss: () -> Unit,
@@ -475,7 +476,7 @@ internal fun FreeCanvasSaveModal(
       }
     }
 
-    PredictiveBackHandler(enabled = visible && showImportOptions) { progress ->
+    PredictiveBackHandler(enabled = visible && showImportOptions && !isImportingPdf) { progress ->
       try {
         progress.collect { backEvent ->
           importOptionsBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
@@ -1284,7 +1285,7 @@ internal fun FreeCanvasSaveModal(
             .clickable(
               interactionSource = remember { MutableInteractionSource() },
               indication = null,
-              onClick = { showImportOptions = false },
+              onClick = { if (!isImportingPdf) showImportOptions = false },
             )
       )
     }
@@ -1310,17 +1311,21 @@ internal fun FreeCanvasSaveModal(
     ) {
       FreeCanvasImportOptionsDialog(
         resetKey = showImportOptions,
+        isImportingPdf = isImportingPdf,
         disableBlur = disableBlur,
         backdrop = saveNestedBackdrop,
         backProgress = importOptionsBackProgress.value.coerceIn(0f, 1f),
-        onDismiss = { showImportOptions = false },
+        onDismiss = { if (!isImportingPdf) showImportOptions = false },
         onImportPdf = {
-          showImportOptions = false
-          onImportPdfClick()
+          if (!isImportingPdf) {
+            onImportPdfClick()
+          }
         },
         onImportDcf = {
-          showImportOptions = false
-          onImportDcfClick()
+          if (!isImportingPdf) {
+            showImportOptions = false
+            onImportDcfClick()
+          }
         },
       )
     }

@@ -32,13 +32,21 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
@@ -77,6 +85,56 @@ internal fun hudToastContainerAlpha(transparency: OverlayTransparency): Float =
 internal fun hudToastShadowElevation(transparency: OverlayTransparency): Dp =
   if (transparency == OverlayTransparency.OPAQUE) 6.dp else 0.dp
 
+internal fun Modifier.overlayPopupBottomFade(
+  enabled: Boolean,
+  swipeOffsetPx: Float,
+  fadeHeight: Dp = 28.dp,
+): Modifier {
+  if (!enabled) return this
+  return this.composed {
+    val entryStrength = remember { androidx.compose.animation.core.Animatable(1f) }
+    LaunchedEffect(Unit) {
+      entryStrength.snapTo(1f)
+      entryStrength.animateTo(
+        targetValue = 0f,
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+      )
+    }
+    this.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+      .drawWithContent {
+        drawContent()
+        val swipeStrength = (swipeOffsetPx / 16f).coerceIn(0f, 1f)
+        val strength = maxOf(entryStrength.value.coerceIn(0f, 1f), swipeStrength)
+        if (strength > 0.005f && size.height > 1f) {
+          val fadePx = fadeHeight.toPx().coerceIn(1f, size.height * 0.45f)
+          val bottomEdgeY = (size.height - swipeOffsetPx.coerceAtLeast(0f)).coerceIn(0f, size.height)
+          val startY = (bottomEdgeY - fadePx).coerceAtLeast(0f)
+          if (bottomEdgeY < size.height - 0.5f) {
+            drawRect(
+              color = Color.Transparent,
+              topLeft = Offset(0f, bottomEdgeY),
+              size = Size(size.width, size.height - bottomEdgeY),
+              blendMode = BlendMode.Clear,
+            )
+          }
+          if (bottomEdgeY > startY + 0.5f) {
+            drawRect(
+              brush =
+                Brush.verticalGradient(
+                  colors = listOf(Color.Black, Color.Black.copy(alpha = 1f - strength)),
+                  startY = startY,
+                  endY = bottomEdgeY,
+                ),
+              topLeft = Offset(0f, startY),
+              size = Size(size.width, bottomEdgeY - startY),
+              blendMode = BlendMode.DstIn,
+            )
+          }
+        }
+      }
+  }
+}
+
 @Composable
 internal fun FloatingBrushSettingsMenu(
   thicknessPx: Float,
@@ -85,6 +143,7 @@ internal fun FloatingBrushSettingsMenu(
   transparency: OverlayTransparency = OverlayTransparency.OPAQUE,
   backdrop: BackdropCaptureState? = null,
   blurEnabled: Boolean = false,
+  enableEdgeFadeout: Boolean = false,
   onThicknessChange: (Float) -> Unit,
   onSelectColor: (Color) -> Unit,
   onDismiss: () -> Unit,
@@ -111,6 +170,7 @@ internal fun FloatingBrushSettingsMenu(
     modifier =
       Modifier.width(220.dp)
         .applySwipeDownDismiss(swipeState)
+        .overlayPopupBottomFade(enabled = enableEdgeFadeout, swipeOffsetPx = swipeState.offsetPx)
         .testTag("overlay_brush_settings_menu"),
   ) {
     Column(
@@ -318,6 +378,7 @@ internal fun FloatingHighlightSettingsMenu(
   transparency: OverlayTransparency = OverlayTransparency.OPAQUE,
   backdrop: BackdropCaptureState? = null,
   blurEnabled: Boolean = false,
+  enableEdgeFadeout: Boolean = false,
   onThicknessChange: (Float) -> Unit,
   onSelectColor: (Color) -> Unit,
   onDismiss: () -> Unit,
@@ -344,6 +405,7 @@ internal fun FloatingHighlightSettingsMenu(
     modifier =
       Modifier.width(220.dp)
         .applySwipeDownDismiss(swipeState)
+        .overlayPopupBottomFade(enabled = enableEdgeFadeout, swipeOffsetPx = swipeState.offsetPx)
         .testTag("overlay_highlight_settings_menu"),
   ) {
     Column(

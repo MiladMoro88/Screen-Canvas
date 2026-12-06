@@ -3,6 +3,7 @@ package com.sc
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -30,7 +31,7 @@ import com.sc.drawing.DrawingRepository
 import com.sc.drawing.GestureFingerGroup
 import com.sc.drawing.GestureTrigger
 import com.sc.drawing.ShapeCorrector
-import com.sc.freecanvas.readAndDecodeDcfUri
+import com.sc.freecanvas.readAndDecodeDcfPackageUri
 import com.sc.overlay.OverlayDrawingService
 import com.sc.ui.MainViewModel
 import com.sc.ui.ScreenCanvasScreen
@@ -53,37 +54,88 @@ class MainActivity : ComponentActivity() {
       return
     }
 
-    val dcfUris = extractIncomingDcfUris(incoming)
-    if (dcfUris.isNotEmpty()) {
+    val incomingType = incoming.type
+    val incomingUris = extractIncomingDcfUris(incoming)
+    if (incomingUris.isNotEmpty()) {
       incoming.action = Intent.ACTION_MAIN
-      handleIncomingDcfUris(dcfUris)
+      handleIncomingDocumentUris(incomingUris, incomingType)
     }
   }
 
-  private fun handleIncomingDcfUris(uris: List<Uri>) {
-    lifecycleScope.launch {
-      val repo = viewModel.freeCanvasRepository
-      val payloads =
-        withContext(Dispatchers.IO) {
-          repo.awaitInitialLoad()
-          uris.mapNotNull { uri -> readAndDecodeDcfUri(applicationContext, uri) }
+  private fun isPdfUri(uri: Uri, intentMimeType: String?): Boolean {
+    val resolverType = runCatching { contentResolver.getType(uri) }.getOrNull()
+    if (
+      resolverType.equals("application/pdf", ignoreCase = true) ||
+        intentMimeType.equals("application/pdf", ignoreCase = true)
+    ) {
+      return true
+    }
+    val displayName =
+      runCatching {
+        contentResolver
+          .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+          ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+      }.getOrNull()
+    val nameCandidate = displayName ?: uri.lastPathSegment.orEmpty()
+    if (nameCandidate.lowercase().endsWith(".pdf")) return true
+    val magic =
+      runCatching {
+        contentResolver.openInputStream(uri)?.use { stream ->
+          val header = ByteArray(4)
+          val count = stream.read(header)
+          if (count == 4) String(header, Charsets.ISO_8859_1) else null
         }
-      if (payloads.isNotEmpty()) {
-        val imported = repo.importSaveSlots(payloads, openFirst = true)
-        openFreeCanvasShortcutTrigger++
-        val toastText =
-          if (imported.size == 1) {
-            getString(R.string.free_canvas_imported_single_toast, imported.first().name)
-          } else {
-            getString(R.string.free_canvas_imported_multi_toast, imported.size)
+      }.getOrNull()
+    return magic == "%PDF"
+  }
+
+  private fun handleIncomingDocumentUris(uris: List<Uri>, intentMimeType: String?) {
+    val repo = viewModel.freeCanvasRepository
+    openFreeCanvasShortcutTrigger++
+    repo.setExternalImportLoading(true)
+    lifecycleScope.launch {
+      try {
+        val (pdfUris, dcfUris) =
+          withContext(Dispatchers.IO) {
+            repo.awaitInitialLoad()
+            uris.partition { uri -> isPdfUri(uri, intentMimeType) }
           }
-        repo.showHudMessage(toastText)
-      } else {
-        Toast.makeText(
-          applicationContext,
-          R.string.free_canvas_import_failed_toast,
-          Toast.LENGTH_SHORT,
-        ).show()
+
+        val importedPdfSlots =
+          pdfUris.mapNotNull { uri -> repo.importPdfFromUri(applicationContext, uri) }
+
+        val dcfPackages =
+          if (dcfUris.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+              dcfUris.mapNotNull { uri -> readAndDecodeDcfPackageUri(applicationContext, uri) }
+            }
+          } else {
+            emptyList()
+          }
+
+        if (dcfPackages.isNotEmpty()) {
+          repo.beginDcfPackageImport(
+            context = applicationContext,
+            packages = dcfPackages,
+            openFirst = importedPdfSlots.isEmpty(),
+          )
+        } else if (importedPdfSlots.isNotEmpty()) {
+          val msg =
+            if (importedPdfSlots.size == 1) {
+              getString(R.string.free_canvas_imported_single_toast, importedPdfSlots.first().name)
+            } else {
+              getString(R.string.free_canvas_imported_multi_toast, importedPdfSlots.size)
+            }
+          repo.showHudMessage(msg)
+        } else {
+          val errRes =
+            if (pdfUris.isNotEmpty() && dcfUris.isEmpty()) R.string.free_canvas_import_pdf_failed_toast
+            else R.string.free_canvas_import_failed_toast
+          repo.showHudMessage(getString(errRes))
+          Toast.makeText(applicationContext, errRes, Toast.LENGTH_SHORT).show()
+        }
+      } finally {
+        repo.setExternalImportLoading(false)
       }
     }
   }

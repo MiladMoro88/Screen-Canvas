@@ -196,12 +196,20 @@ internal fun SettingsGroupBox(
   title: String,
   testTag: String,
   initiallyExpanded: Boolean = false,
+  enabled: Boolean = true,
+  forceCollapsed: Boolean = false,
   containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
   iconAnimKind: SettingsGroupIconAnim = SettingsGroupIconAnim.NONE,
   iconContent: @Composable () -> Unit,
   content: @Composable () -> Unit,
 ) {
   var expanded by rememberSaveable(testTag) { mutableStateOf(initiallyExpanded) }
+  LaunchedEffect(enabled, forceCollapsed) {
+    if (!enabled || forceCollapsed) {
+      expanded = false
+    }
+  }
+  val effectiveExpanded = expanded && enabled && !forceCollapsed
   var animTriggerCount by remember { mutableIntStateOf(0) }
   val iconRot = remember { Animatable(0f) }
   val iconScale = remember { Animatable(1f) }
@@ -304,7 +312,7 @@ internal fun SettingsGroupBox(
   val headerTactile = rememberTactileMotion(headerInteraction, pressedScale = 0.97f)
   val chevronRotation =
     animateFloatAsState(
-      targetValue = if (expanded) 180f else 0f,
+      targetValue = if (effectiveExpanded) 180f else 0f,
       animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
       label = "settingsGroupChevron",
     )
@@ -313,7 +321,10 @@ internal fun SettingsGroupBox(
     shape = RoundedCornerShape(24.dp),
     color = containerColor,
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-    modifier = Modifier.fillMaxWidth().testTag(testTag),
+    modifier =
+      Modifier.fillMaxWidth()
+        .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
+        .testTag(testTag),
   ) {
     Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
       Row(
@@ -324,6 +335,7 @@ internal fun SettingsGroupBox(
             .tactileScale(headerTactile)
             .clip(RoundedCornerShape(16.dp))
             .clickable(
+              enabled = enabled && !forceCollapsed,
               interactionSource = headerInteraction,
               indication = LocalIndication.current,
               role = Role.Button,
@@ -335,7 +347,7 @@ internal fun SettingsGroupBox(
                 expanded = nextExpanded
               },
             )
-            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+            .semantics { stateDescription = if (effectiveExpanded) "Expanded" else "Collapsed" }
             .heightIn(min = 48.dp)
             .padding(horizontal = 4.dp, vertical = 4.dp)
             .testTag("${testTag}_header"),
@@ -383,7 +395,7 @@ internal fun SettingsGroupBox(
       }
 
       AnimatedVisibility(
-        visible = expanded,
+        visible = effectiveExpanded,
         enter =
           expandVertically(
             animationSpec = tween(durationMillis = 220, easing = SectionExpandEasing),

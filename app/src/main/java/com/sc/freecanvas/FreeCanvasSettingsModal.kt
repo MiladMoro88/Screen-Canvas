@@ -64,6 +64,7 @@ import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Title
@@ -186,6 +187,7 @@ internal fun FreeCanvasSettingsModal(
   onBrowseExportLocation: () -> Unit = {},
   onResetExportLocation: () -> Unit = {},
   onTogglePreserveCanvasBackground: (Boolean) -> Unit = {},
+  onToggleAutoSave: (Boolean) -> Unit = {},
   onOpenGestureConfigurator: () -> Unit,
   onToggleShapeAutoCorrection: (Boolean) -> Unit,
 ) {
@@ -430,11 +432,13 @@ internal fun FreeCanvasSettingsModal(
                     .testTag("free_canvas_settings_list"),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
               ) {
-                // Group 0 (Free Canvas only): Canvas Background Color & Page Decoration (collapsed by default)
+                // Group 0 (Free Canvas only): Canvas Background Color & Page Decoration (collapsed & locked while viewing PDF)
                 SettingsGroupBox(
                   title = stringResource(R.string.settings_group_canvas),
                   testTag = "free_canvas_settings_group_canvas",
                   initiallyExpanded = false,
+                  enabled = !uiState.isViewingPdf,
+                  forceCollapsed = uiState.isViewingPdf,
                   iconAnimKind = SettingsGroupIconAnim.CANVAS,
                   iconContent = {
                     Icon(
@@ -616,6 +620,23 @@ internal fun FreeCanvasSettingsModal(
                     )
                   },
                 ) {
+                  SettingsToggleCard(
+                    title = stringResource(R.string.auto_save_title),
+                    subtitle = stringResource(R.string.auto_save_subtitle),
+                    checked = uiState.autoSaveEnabled,
+                    cardTag = "auto_save_card",
+                    switchTag = "auto_save_switch",
+                    onToggle = onToggleAutoSave,
+                    iconContent = {
+                      Icon(
+                        imageVector = Icons.Rounded.Save,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                      )
+                    },
+                  )
+                  SettingsDivider()
                   SaveExportLocationSection(
                     exportLocationDisplay = uiState.exportLocationDisplay,
                     hasCustomLocation = uiState.exportTreeUri != null,

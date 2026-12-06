@@ -3433,6 +3433,8 @@ class FreeCanvasRobolectricTest {
     var pdfClicks = 0
     var dcfClicks = 0
 
+    var isImportingPdf by mutableStateOf(false)
+
     composeTestRule.setContent {
       ScreenCanvasTheme {
         val freeState by freeRepo.state.collectAsStateWithLifecycle()
@@ -3442,6 +3444,7 @@ class FreeCanvasRobolectricTest {
           visible = true,
           visibleState = visibleState,
           uiState = freeState,
+          isImportingPdf = isImportingPdf,
           disableBlur = true,
           canvasBackdrop = null,
           onDismiss = {},
@@ -3451,7 +3454,7 @@ class FreeCanvasRobolectricTest {
           onExportSlotAsFile = {},
           onImportPdfClick = {
             pdfClicks++
-            freeRepo.showHudMessage(context.getString(R.string.free_canvas_import_pdf_coming_soon))
+            isImportingPdf = true
           },
           onImportDcfClick = { dcfClicks++ },
           onDeleteSlot = {},
@@ -3478,19 +3481,19 @@ class FreeCanvasRobolectricTest {
     composeTestRule.onNodeWithTag("free_canvas_import_pdf_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("free_canvas_import_dcf_button").assertIsDisplayed()
 
-    // Clicking Import PDF closes import options dialog and invokes PDF callback / HUD coming-soon message
+    // Clicking Import PDF triggers PDF import and shows active Importing... state inside the dialog
     composeTestRule.onNodeWithTag("free_canvas_import_pdf_button").performClick()
     composeTestRule.waitForIdle()
     assertEquals(1, pdfClicks)
-    assertEquals(
-      context.getString(R.string.free_canvas_import_pdf_coming_soon),
-      freeRepo.state.value.gestureHudMessage,
-    )
-    composeTestRule.onNodeWithTag("free_canvas_import_options_dialog").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("free_canvas_import_options_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("free_canvas_import_pdf_button")
+      .assertIsDisplayed()
+      .assert(hasText(context.getString(R.string.free_canvas_importing_pdf)))
 
-    // Re-open Import options and verify DCF triggers onImportDcfClick and closes dialog
-    composeTestRule.onNodeWithTag("free_canvas_import_canvas_button").performClick()
+    isImportingPdf = false
     composeTestRule.waitForIdle()
+
+    // Verify DCF triggers onImportDcfClick and closes dialog
     composeTestRule.onNodeWithTag("free_canvas_import_dcf_button").performClick()
     composeTestRule.waitForIdle()
     assertEquals(1, dcfClicks)
@@ -3655,5 +3658,355 @@ class FreeCanvasRobolectricTest {
       .assertIsDisplayed()
       .assert(hasAnyDescendant(hasText("PDF")))
     composeTestRule.onNodeWithText("1 stroke", substring = true).assertDoesNotExist()
+  }
+
+  @Test
+  fun `pre6 PDF import preserves mixed page sizes, locks Canvas settings, preserves PDF on clear, and drives left scrollbar`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val freeRepo = FreeCanvasRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking { freeRepo.awaitInitialLoad() }
+    freeRepo.updateViewportSize(IntSize(1080, 1920))
+
+    val pageSizes = listOf(400 to 600, 800 to 500, 500 to 900)
+    val pdfBytes = com.sc.freecanvas.FreeCanvasPdfStorage.createTestPdfBytes(pageSizes)
+    val pdfFile = File(context.cacheDir, "mixed_lecture_notes.pdf").apply { writeBytes(pdfBytes) }
+    val pdfUri = android.net.Uri.fromFile(pdfFile)
+
+    val importedSlot =
+      kotlinx.coroutines.runBlocking {
+        freeRepo.importPdfFromUri(context, pdfUri)
+      }
+    assertNotNull("PDF import must return newly created save slot", importedSlot)
+    assertTrue(importedSlot!!.isPdfDocument)
+    assertEquals("mixed_lecture_notes", importedSlot.name)
+    assertTrue(freeRepo.state.value.isViewingPdf)
+
+    val activeDoc = freeRepo.state.value.activePdfDocument!!
+    assertEquals(3, activeDoc.pageCount)
+    assertEquals(800f, activeDoc.totalWidth, 0.5f)
+    assertEquals(400f, activeDoc.pages[0].width, 0.5f)
+    assertEquals(600f, activeDoc.pages[0].height, 0.5f)
+    assertEquals(800f, activeDoc.pages[1].width, 0.5f)
+    assertEquals(500f, activeDoc.pages[1].height, 0.5f)
+    assertEquals(500f, activeDoc.pages[2].width, 0.5f)
+    assertEquals(900f, activeDoc.pages[2].height, 0.5f)
+    assertEquals(200f, activeDoc.pages[0].left, 0.5f)
+
+    // Drawing over the PDF works, and clearCanvas wipes ink/text without removing the PDF document
+    freeRepo.startStrokeAtCanvasPoint(Offset(350f, 200f))
+    freeRepo.appendCanvasPoints(listOf(Offset(500f, 350f)))
+    freeRepo.finishStroke()
+    assertEquals(1, freeRepo.state.value.strokes.size)
+
+    freeRepo.clearCanvas()
+    assertTrue(freeRepo.state.value.strokes.isEmpty())
+    assertNotNull("Clear Canvas must preserve the loaded PDF document", freeRepo.state.value.activePdfDocument)
+
+    // Scroll metrics & left scrollbar update current page cleanly across zoom and fraction changes
+    val initialMetrics =
+      com.sc.freecanvas.computePdfScrollMetrics(
+        doc = activeDoc,
+        panOffset = freeRepo.state.value.panOffset,
+        zoom = freeRepo.state.value.zoom,
+        viewportSize = freeRepo.state.value.viewportSize,
+        minZoom = freeRepo.state.value.minZoom,
+        maxZoom = freeRepo.state.value.maxZoom,
+      )
+    assertEquals(3, initialMetrics.pageCount)
+
+    freeRepo.setPdfVerticalScrollFraction(1.0f)
+    val bottomMetrics =
+      com.sc.freecanvas.computePdfScrollMetrics(
+        doc = activeDoc,
+        panOffset = freeRepo.state.value.panOffset,
+        zoom = freeRepo.state.value.zoom,
+        viewportSize = freeRepo.state.value.viewportSize,
+        minZoom = freeRepo.state.value.minZoom,
+        maxZoom = freeRepo.state.value.maxZoom,
+      )
+    assertEquals(3, bottomMetrics.currentPage)
+
+    // Verify Settings modal locks/disables Canvas settings while viewing a PDF and shows Auto Save in Saves group
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        val st by freeRepo.state.collectAsStateWithLifecycle()
+        val vis = remember { androidx.compose.animation.core.MutableTransitionState(true) }
+        vis.targetState = true
+        com.sc.freecanvas.FreeCanvasSettingsModal(
+          visible = true,
+          visibleState = vis,
+          uiState = st,
+          disableBlur = true,
+          canvasBackdrop = null,
+          onDismiss = {},
+          onSelectCanvasBackground = {},
+          onOpenCustomBackgroundPicker = {},
+          onSelectPageDecoration = {},
+          onSelectDirection = {},
+          onToggleHorizontalLtr = {},
+          onSelectSize = {},
+          onSelectTransparency = {},
+          onBrushSizeChange = {},
+          onClickBrushPaletteSlot = {},
+          onHighlightSizeChange = {},
+          onHighlightOpacityChange = {},
+          onClickHighlightPaletteSlot = {},
+          onEraserSizeChange = {},
+          onToggleStrokeEraser = {},
+          onToggleRelativeSizeScaling = {},
+          onToggleAutoSave = freeRepo::setAutoSaveEnabled,
+          onOpenGestureConfigurator = {},
+          onToggleShapeAutoCorrection = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("free_canvas_settings_group_canvas_header")
+      .performScrollTo()
+      .performClick()
+    composeTestRule.waitForIdle()
+    // Locked Canvas group remains collapsed -> page decoration card must stay unexpanded
+    composeTestRule.onNodeWithTag("page_decoration_card").assertDoesNotExist()
+
+    composeTestRule.onNodeWithTag("free_canvas_settings_group_saves_header")
+      .performScrollTo()
+      .performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("auto_save_card").performScrollTo().assertIsDisplayed()
+    assertTrue(freeRepo.state.value.autoSaveEnabled)
+    composeTestRule.onNodeWithTag("auto_save_switch").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertFalse(freeRepo.state.value.autoSaveEnabled)
+  }
+
+  @Test
+  fun `pre6 Auto Save persists active slot changes without interrupting active text editing`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val freeRepo = FreeCanvasRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking { freeRepo.awaitInitialLoad() }
+    freeRepo.updateViewportSize(IntSize(1080, 1920))
+
+    assertTrue("Auto Save must default to ON", freeRepo.state.value.autoSaveEnabled)
+
+    // Create initial slot and activate it
+    freeRepo.startStrokeAtCanvasPoint(Offset(1000f, 1000f))
+    freeRepo.appendCanvasPoints(listOf(Offset(1200f, 1100f)))
+    freeRepo.finishStroke()
+    val savedSlot = freeRepo.saveToSlot(0, customName = "Notes Slot")!!
+    assertEquals(savedSlot.id, freeRepo.state.value.activeSaveSlotId)
+    assertFalse(freeRepo.state.value.hasUnsavedChanges)
+
+    // Open live text editor (simulating user actively typing with keyboard open) and draw another stroke
+    freeRepo.placeNewTextAtViewportCenter()
+    val editingId = freeRepo.state.value.editingTextId!!
+    freeRepo.updateEditingText(editingId, "Live Draft")
+    freeRepo.startStrokeAtCanvasPoint(Offset(1400f, 1400f))
+    freeRepo.appendCanvasPoints(listOf(Offset(1600f, 1500f)))
+    freeRepo.finishStroke()
+    assertTrue(freeRepo.state.value.hasUnsavedChanges)
+
+    assertTrue(freeRepo.autoSaveActiveSlotIfNeeded())
+    assertFalse(freeRepo.state.value.hasUnsavedChanges)
+    assertEquals("Auto Save must NOT close active text focus", editingId, freeRepo.state.value.editingTextId)
+
+    val updatedSlot = freeRepo.state.value.saveSlots.single()
+    assertEquals(2, updatedSlot.strokes.size)
+    assertEquals("Live Draft", updatedSlot.textItems.single().text)
+  }
+
+  @Test
+  fun `pre6 ZIP DCF exports XML v1 with PDF and only used custom fonts, prompts Install vs Default, and flags v2 images accurately`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val freeRepo = FreeCanvasRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking { freeRepo.awaitInitialLoad() }
+    freeRepo.updateViewportSize(IntSize(1080, 1920))
+
+    // Install two custom fonts: one referenced on canvas, one unused
+    val usedFontBytes = buildSyntheticTtf("Brand Display", "Regular", weightClass = 400, fsSelection = 0x40)
+    val unusedFontBytes = buildSyntheticTtf("Unused Serif", "Regular", weightClass = 400, fsSelection = 0x40)
+    val fontResult =
+      freeRepo.importFontPayloads(
+        filesDir = context.filesDir,
+        payloads =
+          listOf(
+            "BrandDisplay-Regular.ttf" to usedFontBytes,
+            "UnusedSerif-Regular.ttf" to unusedFontBytes,
+          ),
+      )
+    val brandFamily = fontResult.newlyVisibleFamilies.first { it.displayName == "Brand Display" }
+
+    // Import a 2-page PDF, add a stroke + built-in font text + custom font text, then save
+    val pdfBytes = com.sc.freecanvas.FreeCanvasPdfStorage.createTestPdfBytes(listOf(420 to 620, 500 to 700))
+    val pdfFile = File(context.cacheDir, "worksheet.pdf").apply { writeBytes(pdfBytes) }
+    freeRepo.let { repo ->
+      kotlinx.coroutines.runBlocking { repo.importPdfFromUri(context, android.net.Uri.fromFile(pdfFile)) }
+    }
+    freeRepo.startStrokeAtCanvasPoint(Offset(150f, 200f))
+    freeRepo.appendCanvasPoints(listOf(Offset(260f, 320f)))
+    freeRepo.finishStroke()
+
+    freeRepo.placeNewTextAtViewportCenter()
+    val builtinId = freeRepo.state.value.editingTextId!!
+    freeRepo.updateEditingText(builtinId, "BuiltIn Note")
+    freeRepo.commitOrClearTextFocus()
+    freeRepo.updatePlacedTextFontSelection(builtinId, FreeCanvasFontOption.LOBSTER_TWO, null)
+
+    freeRepo.placeNewTextAtViewportCenter()
+    val customId = freeRepo.state.value.editingTextId!!
+    freeRepo.updateEditingText(customId, "Brand Headline")
+    freeRepo.commitOrClearTextFocus()
+    freeRepo.updatePlacedTextFontSelection(customId, FreeCanvasFontOption.SYSTEM_FONT, brandFamily.id)
+
+    val savedSlot = freeRepo.saveToSlot(0, customName = "WorksheetAnnotated")!!
+
+    val zipBytes =
+      FreeCanvasDcfCodec.encodeDcfZipBytes(
+        slot = savedSlot,
+        importedFonts = freeRepo.state.value.importedFonts,
+        pdfBytesProvider = { pdfId -> com.sc.freecanvas.FreeCanvasPdfStorage.readPdfBytes(context, pdfId) },
+        fontBytesProvider = { famId, variantFile ->
+          com.sc.freecanvas.FreeCanvasFontStorage.variantFile(context.filesDir, famId, variantFile)
+            .takeIf { it.isFile }
+            ?.readBytes()
+        },
+      )
+
+    // Inspect ZIP archive structure
+    val entryNames = mutableListOf<String>()
+    java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(zipBytes)).use { zis ->
+      var e = zis.nextEntry
+      while (e != null) {
+        entryNames += e.name
+        e = zis.nextEntry
+      }
+    }
+    assertTrue("ZIP must include modifications.xml", entryNames.contains("modifications.xml"))
+    assertTrue("ZIP must include embedded PDF under Assets/PDF/", entryNames.any { it.startsWith("Assets/PDF/") && it.endsWith(".pdf") })
+    assertTrue(
+      "ZIP must include used custom font under Assets/Fonts/",
+      entryNames.any { it.startsWith("Assets/Fonts/Brand Display/") },
+    )
+    assertFalse(
+      "ZIP must NOT include unused custom fonts",
+      entryNames.any { it.contains("Unused Serif", ignoreCase = true) },
+    )
+    assertFalse(
+      "ZIP must NEVER include built-in/system fonts",
+      entryNames.any { it.contains("lobster", ignoreCase = true) || it.contains("system_font", ignoreCase = true) },
+    )
+
+    // Decode into a clean repository where Brand Display is not yet installed -> prompts Install vs Default
+    val decodedPkg = FreeCanvasDcfCodec.decodeDcfPackage(zipBytes, fallbackSlotName = "WorksheetAnnotated")!!
+    assertFalse(decodedPkg.hasUnsupportedImages)
+    assertEquals(1, decodedPkg.payloads.single().strokes.size)
+    assertEquals(2, decodedPkg.payloads.single().textItems.size)
+    assertNotNull(decodedPkg.payloads.single().embeddedPdfBytes)
+    assertEquals(1, decodedPkg.embeddedFonts.size)
+
+    val cleanDir = File(context.filesDir, "clean_import_test_${System.nanoTime()}").apply { mkdirs() }
+    val cleanCtx =
+      object : android.content.ContextWrapper(context) {
+        override fun getFilesDir(): File = cleanDir
+      }
+    val receiverRepo = FreeCanvasRepository.createForTesting()
+    val prompted = receiverRepo.beginDcfPackageImport(cleanCtx, listOf(decodedPkg), openFirst = true)
+    assertTrue("Missing embedded custom font should trigger Install vs Default prompt", prompted)
+    val pending = receiverRepo.state.value.pendingDcfFontImport!!
+    assertTrue(pending.missingFontNames.contains("Brand Display"))
+
+    // Verify UI dialog displays missing font names and Install / Use Default Font buttons
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        com.sc.freecanvas.FreeCanvasDcfFontPromptDialog(
+          fontNames = pending.missingFontNames,
+          disableBlur = true,
+          backdrop = null,
+          backProgress = 0f,
+          onFallbackDefault = {},
+          onInstallFonts = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("free_canvas_dcf_font_prompt_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("free_canvas_dcf_font_fallback_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("free_canvas_dcf_font_install_button").assertIsDisplayed()
+
+    // Test 1: Resolving with installFonts = false falls back custom font text to SYSTEM_FONT without installing
+    kotlinx.coroutines.runBlocking { receiverRepo.resolvePendingDcfFontImport(cleanCtx, installFonts = false) }
+    assertTrue(receiverRepo.state.value.importedFonts.isEmpty())
+    val fallbackSlot = receiverRepo.state.value.saveSlots.single()
+    assertTrue(fallbackSlot.isPdfDocument)
+    assertTrue(fallbackSlot.textItems.all { it.customFontId == null })
+
+    // Test 2: Resolving with installFonts = true installs the font and preserves customFontId
+    val installRepo = FreeCanvasRepository.createForTesting()
+    installRepo.beginDcfPackageImport(cleanCtx, listOf(decodedPkg), openFirst = true)
+    kotlinx.coroutines.runBlocking { installRepo.resolvePendingDcfFontImport(cleanCtx, installFonts = true) }
+    assertTrue(installRepo.state.value.importedFonts.any { it.id == brandFamily.id })
+    assertTrue(installRepo.state.value.saveSlots.single().textItems.any { it.customFontId == brandFamily.id })
+
+    // Verify XML version=2 image rule: no images -> false; actual <image/> -> true
+    val v2NoImagesXml =
+      """<?xml version="1.0" encoding="UTF-8"?><canvas version="2" format="$DCF_FORMAT_ID"><slot name="Clean"></slot></canvas>"""
+    val v2NoImgZip =
+      ByteArrayOutputStream().also { baos ->
+        java.util.zip.ZipOutputStream(baos).use { z ->
+          z.putNextEntry(java.util.zip.ZipEntry("modifications.xml"))
+          z.write(v2NoImagesXml.toByteArray(Charsets.UTF_8))
+          z.closeEntry()
+        }
+      }.toByteArray()
+    assertFalse(FreeCanvasDcfCodec.decodeDcfPackage(v2NoImgZip)!!.hasUnsupportedImages)
+
+    val v2WithImageXml =
+      """<?xml version="1.0" encoding="UTF-8"?><canvas version="2" format="$DCF_FORMAT_ID"><slot name="Imgs"><image id="1" /></slot></canvas>"""
+    val v2WithImgZip =
+      ByteArrayOutputStream().also { baos ->
+        java.util.zip.ZipOutputStream(baos).use { z ->
+          z.putNextEntry(java.util.zip.ZipEntry("modifications.xml"))
+          z.write(v2WithImageXml.toByteArray(Charsets.UTF_8))
+          z.closeEntry()
+        }
+      }.toByteArray()
+    assertTrue(FreeCanvasDcfCodec.decodeDcfPackage(v2WithImgZip)!!.hasUnsupportedImages)
+  }
+
+  @Test
+  fun `pre6 MainActivity resolves application_pdf VIEW intent and opens PDF in Free Canvas`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val pdfBytes = com.sc.freecanvas.FreeCanvasPdfStorage.createTestPdfBytes(listOf(420 to 600))
+    val pdfFile = File(context.cacheDir, "shared_doc.pdf").apply { writeBytes(pdfBytes) }
+    val pdfUri = android.net.Uri.fromFile(pdfFile)
+
+    val viewPdfIntent =
+      Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(pdfUri, "application/pdf")
+        setPackage(context.packageName)
+      }
+    val resolved = context.packageManager.queryIntentActivities(viewPdfIntent, 0)
+    assertTrue(
+      "MainActivity must resolve application/pdf VIEW intent",
+      resolved.any { it.activityInfo.name == MainActivity::class.java.name },
+    )
+
+    val repo = FreeCanvasRepository.getInstance(context)
+    val controller = Robolectric.buildActivity(MainActivity::class.java, viewPdfIntent).setup()
+    try {
+      val deadlineMs = System.currentTimeMillis() + 3000L
+      while (
+        repo.state.value.saveSlots.none { it.name == "shared_doc" && it.isPdfDocument } &&
+          System.currentTimeMillis() < deadlineMs
+      ) {
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(50L, TimeUnit.MILLISECONDS)
+        Thread.sleep(20L)
+      }
+      assertNotEquals(Intent.ACTION_VIEW, controller.get().intent?.action)
+      assertTrue(repo.state.value.saveSlots.any { it.name == "shared_doc" && it.isPdfDocument })
+    } finally {
+      controller.pause().stop().destroy()
+      Shadows.shadowOf(Looper.getMainLooper()).idle()
+    }
   }
 }

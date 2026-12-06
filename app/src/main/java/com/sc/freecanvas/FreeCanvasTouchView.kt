@@ -474,14 +474,20 @@ internal class FreeCanvasTouchContainer(
             lastTappedTextId == tappedTextId &&
               (now - lastTappedTextTimeMs) <= doubleTapWindowMs &&
               (downViewPt - lastTappedTextViewPt).getDistance() <= touchSlopPx * 4f
+          val currentState = repository.state.value
+          val tappedItem = currentState.textItems.firstOrNull { it.id == tappedTextId }
           if (isDoubleTap) {
             lastTappedTextId = null
             lastTappedTextTimeMs = 0L
-            repository.startEditingText(tappedTextId)
-          } else if (repository.state.value.editingTextId == tappedTextId) {
+            repository.requestTextFocus(tappedTextId)
+          } else if (
+            currentState.editingTextId == tappedTextId ||
+              (tappedItem != null && tappedItem.text.isBlank())
+          ) {
             lastTappedTextId = tappedTextId
             lastTappedTextTimeMs = now
             lastTappedTextViewPt = downViewPt
+            repository.requestTextFocus(tappedTextId)
           } else {
             lastTappedTextId = tappedTextId
             lastTappedTextTimeMs = now

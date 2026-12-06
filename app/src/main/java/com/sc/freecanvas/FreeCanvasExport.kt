@@ -103,6 +103,10 @@ internal fun renderSlotToBitmap(
   val decoration = if (useSavedBg) slot.pageDecoration else fallbackDecoration
   val decorationType = if (useSavedBg) slot.pageDecorationType else fallbackDecorationType
 
+  val pdfDoc = FreeCanvasPdfDocument.parseFromSchemaMetadataJson(slot.schemaMetadataJson)
+  val worldW = pdfDoc?.totalWidth ?: FREE_CANVAS_WORLD_WIDTH
+  val worldH = pdfDoc?.totalHeight ?: FREE_CANVAS_WORLD_HEIGHT
+
   val defaultSize = 1200f
   var minX = Float.POSITIVE_INFINITY
   var minY = Float.POSITIVE_INFINITY
@@ -140,31 +144,39 @@ internal fun renderSlotToBitmap(
   val cropRight: Float
   val cropBottom: Float
 
-  if (!hasPoint) {
-    val cx = FREE_CANVAS_WORLD_WIDTH * 0.5f
-    val cy = FREE_CANVAS_WORLD_HEIGHT * 0.5f
-    cropLeft = (cx - defaultSize * 0.5f).coerceIn(0f, FREE_CANVAS_WORLD_WIDTH)
-    cropTop = (cy - defaultSize * 0.5f).coerceIn(0f, FREE_CANVAS_WORLD_HEIGHT)
-    cropRight = (cropLeft + defaultSize).coerceAtMost(FREE_CANVAS_WORLD_WIDTH)
-    cropBottom = (cropTop + defaultSize).coerceAtMost(FREE_CANVAS_WORLD_HEIGHT)
+  if (pdfDoc != null) {
+    cropLeft = 0f
+    cropTop = 0f
+    cropRight = worldW
+    val maxAspectHeight = if (hasPoint) maxOf(maxY, pdfDoc.pages.first().bottom) else minOf(worldH, worldW * 3.5f)
+    cropBottom =
+      if (worldH <= worldW * 3.5f) worldH
+      else maxAspectHeight.coerceIn(pdfDoc.pages.first().bottom.coerceAtMost(worldH), worldH)
+  } else if (!hasPoint) {
+    val cx = worldW * 0.5f
+    val cy = worldH * 0.5f
+    cropLeft = (cx - defaultSize * 0.5f).coerceIn(0f, worldW)
+    cropTop = (cy - defaultSize * 0.5f).coerceIn(0f, worldH)
+    cropRight = (cropLeft + defaultSize).coerceAtMost(worldW)
+    cropBottom = (cropTop + defaultSize).coerceAtMost(worldH)
   } else {
     val rawW = (maxX - minX).coerceAtLeast(defaultSize)
     val rawH = (maxY - minY).coerceAtLeast(defaultSize)
     val cx = (minX + maxX) * 0.5f
     val cy = (minY + maxY) * 0.5f
     val targetLeft =
-      (cx - rawW * 0.5f).coerceIn(0f, (FREE_CANVAS_WORLD_WIDTH - rawW).coerceAtLeast(0f))
+      (cx - rawW * 0.5f).coerceIn(0f, (worldW - rawW).coerceAtLeast(0f))
     val targetTop =
-      (cy - rawH * 0.5f).coerceIn(0f, (FREE_CANVAS_WORLD_HEIGHT - rawH).coerceAtLeast(0f))
+      (cy - rawH * 0.5f).coerceIn(0f, (worldH - rawH).coerceAtLeast(0f))
     cropLeft = targetLeft
     cropTop = targetTop
-    cropRight = (targetLeft + rawW).coerceAtMost(FREE_CANVAS_WORLD_WIDTH)
-    cropBottom = (targetTop + rawH).coerceAtMost(FREE_CANVAS_WORLD_HEIGHT)
+    cropRight = (targetLeft + rawW).coerceAtMost(worldW)
+    cropBottom = (targetTop + rawH).coerceAtMost(worldH)
   }
 
   val cropW = (cropRight - cropLeft).coerceAtLeast(1f)
   val cropH = (cropBottom - cropTop).coerceAtLeast(1f)
-  val scale = minOf(1f, 2048f / maxOf(cropW, cropH))
+  val scale = minOf(if (pdfDoc != null) 2.5f else 1f, 2048f / maxOf(cropW, cropH))
   val outW = (cropW * scale).roundToInt().coerceIn(256, 2048)
   val outH = (cropH * scale).roundToInt().coerceIn(256, 2048)
 
@@ -189,7 +201,7 @@ internal fun renderSlotToBitmap(
     size = size,
   ) {
     drawRect(color = bgColor, size = size)
-    if (decoration != FreeCanvasPageDecoration.BLANK) {
+    if (pdfDoc == null && decoration != FreeCanvasPageDecoration.BLANK) {
       val lineStroke = (2.2f / scale).coerceIn(1.5f, 4f)
       withTransform({
         scale(scaleX = scale, scaleY = scale, pivot = Offset.Zero)
@@ -206,6 +218,39 @@ internal fun renderSlotToBitmap(
           clampToFreeCanvasSheet = true,
           decorationType = decorationType,
         )
+      }
+    }
+  }
+
+  if (pdfDoc != null && context != null) {
+    val pdfFile = FreeCanvasPdfStorage.pdfFileForId(context, pdfDoc.pdfFileId)
+    val androidCanvas = AndroidCanvas(outBitmap)
+    for (page in pdfDoc.pages) {
+      if (page.bottom < cropTop || page.top > cropBottom) continue
+      val dstLeft = ((page.left - cropLeft) * scale).roundToInt()
+      val dstTop = ((page.top - cropTop) * scale).roundToInt()
+      val dstRight = ((page.right - cropLeft) * scale).roundToInt()
+      val dstBottom = ((page.bottom - cropTop) * scale).roundToInt()
+      val dstRect = android.graphics.Rect(dstLeft, dstTop, dstRight, dstBottom)
+      val renderedPage =
+        FreeCanvasPdfStorage.renderPdfPageToBitmapSync(
+          file = pdfFile,
+          pageIndex = page.pageIndex,
+          targetWidthPx = (dstRight - dstLeft).coerceIn(64, 1600),
+          targetHeightPx = (dstBottom - dstTop).coerceIn(64, 2200),
+        )
+      if (renderedPage != null) {
+        try {
+          androidCanvas.drawBitmap(renderedPage, null, dstRect, null)
+        } finally {
+          renderedPage.recycle()
+        }
+      } else {
+        val fallbackPaint =
+          android.graphics.Paint().apply {
+            color = android.graphics.Color.WHITE
+          }
+        androidCanvas.drawRect(dstRect, fallbackPaint)
       }
     }
   }
@@ -235,6 +280,8 @@ internal fun renderSlotToBitmap(
             importedFonts = importedFonts,
             pathCache = null,
             cullBounds = null,
+            worldWidth = worldW,
+            worldHeight = worldH,
           )
         }
       }
@@ -292,8 +339,18 @@ internal fun exportFreeCanvasSlotToDcf(
   timestampMs: Long = System.currentTimeMillis(),
 ): FreeCanvasExportResult {
   val baseName = sanitizeExportFileBaseName(slot.name, fallback = "Canvas")
-  val encodedJson = FreeCanvasDcfCodec.encodeDcf(slot = slot, exportedAtMs = timestampMs)
-  val bytes = encodedJson.toByteArray(Charsets.UTF_8)
+  val bytes =
+    FreeCanvasDcfCodec.encodeDcfZipBytes(
+      slot = slot,
+      exportedAtMs = timestampMs,
+      pdfBytesProvider = { pdfFileId -> FreeCanvasPdfStorage.readPdfBytes(context, pdfFileId) },
+      importedFonts = uiState.importedFonts,
+      fontBytesProvider = { familyId, variantFileName ->
+        FreeCanvasFontStorage.variantFile(context.filesDir, familyId, variantFileName)
+          .takeIf { it.isFile && it.canRead() }
+          ?.let { file -> runCatching { file.readBytes() }.getOrNull() }
+      },
+    )
   return exportBytesToDestination(
     context = context,
     uiState = uiState,

@@ -20,6 +20,7 @@ const val WATER_PARTICLE_RADIUS = 9f
 const val WATER_PARTICLE_COUNT = 62
 const val DEFAULT_WATER_LEVEL_SEED = 7919L
 const val DEFAULT_WATER_SOUND_VOLUME_PERCENT = 50
+const val BASE_FIXED_WATER_INK = 550f
 
 enum class WaterCanvasDifficulty(
   val id: String,
@@ -27,27 +28,44 @@ enum class WaterCanvasDifficulty(
   val boxWidthScale: Float,
   val scoreMultiplier: Float,
   val winThreshold: Float,
+  val glassDisappearsOnProceed: Boolean,
+  val excludeGlassParticles: Boolean,
 ) {
   EASY(
     id = "easy",
-    inkMultiplier = 4.88f,
+    inkMultiplier = 4.0f,
     boxWidthScale = 1.16f,
     scoreMultiplier = 0.85f,
     winThreshold = 0.65f,
+    glassDisappearsOnProceed = true,
+    excludeGlassParticles = false,
   ),
   NORMAL(
     id = "normal",
-    inkMultiplier = 2.44f,
+    inkMultiplier = 2.0f,
     boxWidthScale = 1.0f,
     scoreMultiplier = 1.0f,
     winThreshold = 0.75f,
+    glassDisappearsOnProceed = true,
+    excludeGlassParticles = false,
   ),
   HARD(
     id = "hard",
-    inkMultiplier = 0.90f,
+    inkMultiplier = 1.0f,
     boxWidthScale = 0.84f,
     scoreMultiplier = 1.35f,
     winThreshold = 0.85f,
+    glassDisappearsOnProceed = false,
+    excludeGlassParticles = false,
+  ),
+  EXTREME(
+    id = "extreme",
+    inkMultiplier = 1.0f,
+    boxWidthScale = 0.80f,
+    scoreMultiplier = 1.65f,
+    winThreshold = 0.90f,
+    glassDisappearsOnProceed = false,
+    excludeGlassParticles = true,
   );
 
   companion object {
@@ -286,6 +304,7 @@ data class WaterCanvasUiState(
   val simulationElapsedSec: Float = 0f,
   val settledSimFrames: Int = 0,
   val impossibleLossFrames: Int = 0,
+  val glassRemovedFromPhysics: Boolean = false,
   val backgroundMusicVolumePercent: Int = DEFAULT_WATER_SOUND_VOLUME_PERCENT,
   val backgroundMusicPreMutePercent: Int = DEFAULT_WATER_SOUND_VOLUME_PERCENT,
   val soundEffectsVolumePercent: Int = DEFAULT_WATER_SOUND_VOLUME_PERCENT,
@@ -343,15 +362,34 @@ data class WaterCanvasUiState(
   val capturedParticleCount: Int
     get() =
       particles.count {
-        !it.isLost &&
-          level.targetBox.containsParticleCenter(it.x, it.y) &&
-          !glass.containsWorldPoint(it.x, it.y)
+        isParticleCaptured(
+          wp = it,
+          glass = glass,
+          targetBox = level.targetBox,
+          difficulty = difficulty,
+          glassRemovedFromPhysics = glassRemovedFromPhysics,
+        )
       }
 
   val capturedFraction: Float
     get() =
       if (particles.isEmpty()) 0f
       else capturedParticleCount.toFloat() / particles.size.toFloat()
+}
+
+internal fun isParticleCaptured(
+  wp: WaterParticle,
+  glass: GlassBody,
+  targetBox: TargetCatchBox,
+  difficulty: WaterCanvasDifficulty,
+  glassRemovedFromPhysics: Boolean,
+): Boolean {
+  if (wp.isLost) return false
+  if (!targetBox.containsParticleCenter(wp.x, wp.y)) return false
+  if (difficulty.excludeGlassParticles && !glassRemovedFromPhysics && glass.containsWorldPoint(wp.x, wp.y)) {
+    return false
+  }
+  return true
 }
 
 internal fun isWaterStrokePointBlocked(

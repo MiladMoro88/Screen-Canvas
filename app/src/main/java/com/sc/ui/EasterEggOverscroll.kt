@@ -32,11 +32,14 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TileMode
@@ -49,7 +52,9 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.sc.ui.components.POPUP_BLUR_ACTIVE_ALPHA
@@ -64,23 +69,16 @@ internal val StickyBarDecelerateEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f
 internal val StickyBarAccelerateEasing = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
 internal val WaterCanvasSlideEasing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
 
-// Smooth, graceful Water Canvas enter & exit morph curves and durations
 internal const val WATER_LAUNCH_SLIDE_MS = 520
-internal const val WATER_LAUNCH_MORPH_MS = 460
-internal const val WATER_LAUNCH_BAR_FADE_MS = 315
 internal const val WATER_CLOSE_SLIDE_MS = 520
-internal const val WATER_CLOSE_MORPH_MS = 440
-internal const val WATER_CLOSE_BAR_FADE_DELAY_MS = 180L
-internal const val WATER_CLOSE_BAR_FADE_MS = 315
 internal const val WATER_BACKDROP_MAX_BLUR_PX = 14f
 internal const val WATER_BACKDROP_OVERLAY_ALPHA = 0.40f
+internal val WATER_MENU_MAX_BOTTOM_CORNER_DP = 28.dp
 
-internal const val WATER_PREDICTIVE_BACK_SLIDE_FACTOR = 1.0f
-internal const val WATER_PREDICTIVE_BACK_TOPBAR_MORPH_AT = 0.40f
-
-internal fun waterTopBarMorphBlend(predictiveBackProgress: Float): Float =
-  (1f - (predictiveBackProgress.coerceIn(0f, 1f) / WATER_PREDICTIVE_BACK_TOPBAR_MORPH_AT))
-    .coerceIn(0f, 1f)
+internal enum class WaterCanvasTarget {
+  MENU,
+  WATER,
+}
 
 @Stable
 internal class OverscrollMotionState(
@@ -96,14 +94,29 @@ internal class OverscrollMotionState(
   var pendingFlingPeekVelocityY by mutableFloatStateOf(0f)
   var flingPeekSeq by mutableIntStateOf(0)
 
+  var target by mutableStateOf(WaterCanvasTarget.MENU)
+  var isBackGestureActive by mutableStateOf(false)
+  var animateTargetSeq by mutableIntStateOf(0)
+
   val releaseReturnAnim = Animatable(0f)
-  val slideUpAnim = Animatable(0f)
-  val topBarWaterBlendAnim = Animatable(0f)
-  val launchBarFadeAnim = Animatable(1f)
-  val closeBarFadeAnim = Animatable(1f)
-  val predictiveBackAnim = Animatable(0f)
+  val transitionAnim = Animatable(0f)
 
   val hasOverscrollPull by derivedStateOf { pullRawPx.floatValue > 0.5f }
+  val isWaterLayerVisible by derivedStateOf {
+    hasOverscrollPull ||
+      target == WaterCanvasTarget.WATER ||
+      transitionAnim.value > 0.001f ||
+      isBackGestureActive
+  }
+  val isWaterSettledInteractive by derivedStateOf {
+    target == WaterCanvasTarget.WATER &&
+      transitionAnim.value >= 0.999f &&
+      !isBackGestureActive
+  }
+  val isTransitionChromeActive by derivedStateOf {
+    (target == WaterCanvasTarget.WATER || transitionAnim.value > 0.001f || isBackGestureActive) &&
+      !isWaterSettledInteractive
+  }
 
   fun visualBayHeightPx(): Float {
     val raw = pullRawPx.floatValue.coerceAtLeast(0f)
@@ -111,26 +124,61 @@ internal class OverscrollMotionState(
   }
 
   fun menuTranslationY(rootHeightPx: Float): Float {
-    val slideUp = slideUpAnim.value.coerceIn(0f, 1f)
-    val backPeek = predictiveBackAnim.value.coerceIn(0f, 1f)
-    val effectiveSlide =
-      (slideUp - backPeek * WATER_PREDICTIVE_BACK_SLIDE_FACTOR).coerceIn(0f, 1f)
-    val remainingPull = visualBayHeightPx() * (1f - slideUp)
-    return -remainingPull - (effectiveSlide * rootHeightPx)
+    val p = transitionAnim.value.coerceIn(0f, 1f)
+    val remainingPull = visualBayHeightPx() * (1f - p)
+    return -remainingPull - (p * rootHeightPx)
   }
 
-  fun backdropOverlayFraction(
-    isLaunching: Boolean,
-    isClosing: Boolean,
-    isSettledVisible: Boolean,
-  ): Float =
+  /**
+   * 0dp -> 28dp over 0%..20% when opening; holds 28dp through 80% when closing;
+   * unrounds 28dp -> 0dp over final 20% of closing.
+   */
+  fun menuBottomCornerFrac(): Float = (transitionAnim.value.coerceIn(0f, 1f) / 0.20f).coerceIn(0f, 1f)
+
+  fun waterTopBarMorphBlend(): Float =
+    ((transitionAnim.value.coerceIn(0f, 1f) - 0.30f) / 0.58f).coerceIn(0f, 1f)
+
+  fun transitionTopBarAlpha(showStickyTopBar: Boolean): Float =
+    if (showStickyTopBar) 1f else (transitionAnim.value.coerceIn(0f, 1f) / 0.32f).coerceIn(0f, 1f)
+
+  fun backdropOverlayFraction(): Float =
     when {
-      isLaunching || isClosing -> (1f - slideUpAnim.value.coerceIn(0f, 1f))
-      isSettledVisible ->
-        (predictiveBackAnim.value.coerceIn(0f, 1f) * WATER_PREDICTIVE_BACK_SLIDE_FACTOR)
-          .coerceIn(0f, 1f)
-      else -> if (pullRawPx.floatValue > 0.5f) 1f else 0f
+      isWaterSettledInteractive -> 0f
+      target == WaterCanvasTarget.WATER || transitionAnim.value > 0.001f || isBackGestureActive ->
+        (1f - transitionAnim.value.coerceIn(0f, 1f))
+      pullRawPx.floatValue > 0.5f -> 1f
+      else -> 0f
     }
+}
+
+internal class DynamicBottomRoundedShape(
+  private val maxCornerDp: Dp = WATER_MENU_MAX_BOTTOM_CORNER_DP,
+  private val cornerFractionProvider: () -> Float,
+) : Shape {
+  override fun createOutline(
+    size: Size,
+    layoutDirection: LayoutDirection,
+    density: Density,
+  ): Outline {
+    val frac = cornerFractionProvider().coerceIn(0f, 1f)
+    if (frac <= 0.002f) {
+      return Outline.Rectangle(Rect(0f, 0f, size.width, size.height))
+    }
+    val radiusPx = with(density) { maxCornerDp.toPx() } * frac
+    val cr = CornerRadius(radiusPx, radiusPx)
+    return Outline.Rounded(
+      RoundRect(
+        left = 0f,
+        top = 0f,
+        right = size.width,
+        bottom = size.height,
+        topLeftCornerRadius = CornerRadius.Zero,
+        topRightCornerRadius = CornerRadius.Zero,
+        bottomLeftCornerRadius = cr,
+        bottomRightCornerRadius = cr,
+      )
+    )
+  }
 }
 
 private object WaterBackdropBlurCache {
@@ -306,7 +354,7 @@ internal fun EasterEggOverscrollBay(
         .fillMaxWidth()
         .height(maxBayHeightDp)
         .graphicsLayer {
-          val slide = motion.slideUpAnim.value.coerceIn(0f, 1f)
+          val slide = motion.transitionAnim.value.coerceIn(0f, 1f)
           alpha = (1f - slide * 1.55f).coerceIn(0f, 1f)
         }
         .testTag("easter_egg_overscroll_bay"),
@@ -314,7 +362,7 @@ internal fun EasterEggOverscrollBay(
     Canvas(modifier = Modifier.fillMaxSize()) {
       val bayH = motion.visualBayHeightPx()
       if (bayH <= 0.5f) return@Canvas
-      val slide = motion.slideUpAnim.value.coerceIn(0f, 1f)
+      val slide = motion.transitionAnim.value.coerceIn(0f, 1f)
       val eggOpacity = (1f - slide * 1.25f).coerceIn(0f, 1f)
       if (eggOpacity <= 0.01f) return@Canvas
 

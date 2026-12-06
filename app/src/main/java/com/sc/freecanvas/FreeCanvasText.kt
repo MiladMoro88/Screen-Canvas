@@ -512,6 +512,7 @@ internal fun FreeCanvasTextLayer(
   textItems: List<FreeCanvasTextItem>,
   selectedTextId: Long?,
   editingTextId: Long?,
+  focusRequestToken: Long = 0L,
   deletingText: FreeCanvasDeletingText? = null,
   canvasBackgroundColor: Color,
   textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
@@ -684,7 +685,7 @@ internal fun FreeCanvasTextLayer(
             )
         }
       }
-      LaunchedEffect(editingItem.id) {
+      LaunchedEffect(editingItem.id, focusRequestToken) {
         focusRequester.requestFocus()
         keyboardController?.show()
       }

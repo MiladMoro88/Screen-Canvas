@@ -1,5 +1,6 @@
 package com.sc.watercanvas
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -14,6 +15,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
@@ -47,18 +50,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Balance
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.FormatColorFill
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Spa
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -71,8 +77,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -151,6 +160,11 @@ internal fun WaterCanvasSettingsModal(
   val listScrollState = rememberScrollState()
   val swipeState = rememberSwipeDownDismissState(resetKey = visible, onDismiss = onDismiss)
   val swipeNestedScroll = rememberSwipeDownNestedScrollConnection(swipeState)
+  var showDifficultyInfoDialog by remember(visible) { mutableStateOf(false) }
+  val difficultyInfoVisibleState = remember { MutableTransitionState(false) }
+  difficultyInfoVisibleState.targetState = showDifficultyInfoDialog && visible
+  val difficultyInfoActive =
+    difficultyInfoVisibleState.currentState || difficultyInfoVisibleState.targetState
 
   LaunchedEffect(visible) {
     if (visible) backProgress.snapTo(0f)
@@ -167,6 +181,7 @@ internal fun WaterCanvasSettingsModal(
     swipeState.isDragging,
     swipeState.offsetPx > 0.5f,
     listScrollState.isScrollInProgress,
+    difficultyInfoActive,
   ) {
     if (
       blurEnabled &&
@@ -175,7 +190,8 @@ internal fun WaterCanvasSettingsModal(
           backProgress.isRunning ||
           swipeState.isDragging ||
           swipeState.offsetPx > 0.5f ||
-          listScrollState.isScrollInProgress)
+          listScrollState.isScrollInProgress ||
+          difficultyInfoActive)
     ) {
       while (true) {
         withFrameNanos { canvasBackdrop.invalidateConsumers() }
@@ -184,7 +200,7 @@ internal fun WaterCanvasSettingsModal(
   }
 
   if (LocalOnBackPressedDispatcherOwner.current != null) {
-    PredictiveBackHandler(enabled = visible) { progress ->
+    PredictiveBackHandler(enabled = visible && !showDifficultyInfoDialog) { progress ->
       try {
         progress.collect { backEvent ->
           backProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
@@ -207,6 +223,10 @@ internal fun WaterCanvasSettingsModal(
         throw e
       }
     }
+  }
+
+  BackHandler(enabled = visible && showDifficultyInfoDialog) {
+    showDifficultyInfoDialog = false
   }
 
   Box(modifier = Modifier.fillMaxSize()) {
@@ -380,7 +400,7 @@ internal fun WaterCanvasSettingsModal(
                 SettingsGroupBox(
                   title = stringResource(R.string.settings_group_canvas),
                   testTag = "water_canvas_settings_group_canvas",
-                  initiallyExpanded = true,
+                  initiallyExpanded = false,
                   iconAnimKind = SettingsGroupIconAnim.CANVAS,
                   iconContent = {
                     Icon(
@@ -409,7 +429,7 @@ internal fun WaterCanvasSettingsModal(
                 SettingsGroupBox(
                   title = stringResource(R.string.settings_group_brush),
                   testTag = "water_canvas_settings_group_brush",
-                  initiallyExpanded = true,
+                  initiallyExpanded = false,
                   iconAnimKind = SettingsGroupIconAnim.BRUSH,
                   iconContent = {
                     Icon(
@@ -428,11 +448,11 @@ internal fun WaterCanvasSettingsModal(
                   )
                 }
 
-                // Group 3: Game (Difficulty: Easy, Normal default, Hard — each with icon)
+                // Group 3: Game (Difficulty: Easy, Normal default, Hard, Extreme — each with icon)
                 SettingsGroupBox(
                   title = stringResource(R.string.settings_group_game),
                   testTag = "water_canvas_settings_group_game",
-                  initiallyExpanded = true,
+                  initiallyExpanded = false,
                   iconAnimKind = SettingsGroupIconAnim.TOOLS,
                   iconContent = {
                     Icon(
@@ -445,6 +465,7 @@ internal fun WaterCanvasSettingsModal(
                   WaterDifficultySection(
                     selectedDifficulty = uiState.difficulty,
                     onSelectDifficulty = onSelectDifficulty,
+                    onOpenLearnMore = { showDifficultyInfoDialog = true },
                   )
                 }
 
@@ -452,7 +473,7 @@ internal fun WaterCanvasSettingsModal(
                 SettingsGroupBox(
                   title = stringResource(R.string.settings_group_sound),
                   testTag = "water_canvas_settings_group_sound",
-                  initiallyExpanded = true,
+                  initiallyExpanded = false,
                   iconAnimKind = SettingsGroupIconAnim.SOUND,
                   iconContent = {
                     Icon(
@@ -491,6 +512,15 @@ internal fun WaterCanvasSettingsModal(
           }
         }
       }
+    }
+
+    if (difficultyInfoActive) {
+      WaterDifficultyInfoDialog(
+        visibleState = difficultyInfoVisibleState,
+        disableBlur = disableBlur,
+        backdrop = canvasBackdrop,
+        onDismiss = { showDifficultyInfoDialog = false },
+      )
     }
   }
 }
@@ -650,19 +680,58 @@ private fun WaterBrushColorOnlySection(
 private fun WaterDifficultySection(
   selectedDifficulty: WaterCanvasDifficulty,
   onSelectDifficulty: (WaterCanvasDifficulty) -> Unit,
+  onOpenLearnMore: () -> Unit,
 ) {
   Column(
     verticalArrangement = Arrangement.spacedBy(10.dp),
     modifier = Modifier.fillMaxWidth().testTag("water_difficulty_card"),
   ) {
-    SettingTitleRow(
-      icon = Icons.Rounded.Balance,
-      title = stringResource(R.string.water_canvas_difficulty_title),
-    )
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Box(modifier = Modifier.weight(1f)) {
+        SettingTitleRow(
+          icon = Icons.Rounded.Balance,
+          title = stringResource(R.string.water_canvas_difficulty_title),
+        )
+      }
+      val infoInteraction = remember { MutableInteractionSource() }
+      val infoTactile = rememberTactileMotion(infoInteraction, pressedScale = 0.88f)
+      val learnMoreDesc = stringResource(R.string.cd_water_difficulty_learn_more)
+      IconButton(
+        onClick = {
+          infoTactile.triggerClickBounce()
+          onOpenLearnMore()
+        },
+        interactionSource = infoInteraction,
+        modifier =
+          Modifier.size(48.dp)
+            .tactileScale(infoTactile)
+            .semantics { contentDescription = learnMoreDesc }
+            .testTag("water_difficulty_learn_more_button"),
+      ) {
+        Surface(
+          shape = CircleShape,
+          color = MaterialTheme.colorScheme.secondaryContainer,
+          contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+          modifier = Modifier.size(30.dp),
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = Icons.Rounded.Info,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = 180f },
+            )
+          }
+        }
+      }
+    }
 
     Row(
       modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
       WaterCanvasDifficulty.entries.forEach { diff ->
         val selected = diff == selectedDifficulty
@@ -671,12 +740,14 @@ private fun WaterDifficultySection(
             WaterCanvasDifficulty.EASY -> stringResource(R.string.water_canvas_difficulty_easy)
             WaterCanvasDifficulty.NORMAL -> stringResource(R.string.water_canvas_difficulty_normal)
             WaterCanvasDifficulty.HARD -> stringResource(R.string.water_canvas_difficulty_hard)
+            WaterCanvasDifficulty.EXTREME -> stringResource(R.string.water_canvas_difficulty_extreme)
           }
         val icon =
           when (diff) {
             WaterCanvasDifficulty.EASY -> Icons.Rounded.Spa
             WaterCanvasDifficulty.NORMAL -> Icons.Rounded.Balance
             WaterCanvasDifficulty.HARD -> Icons.Rounded.LocalFireDepartment
+            WaterCanvasDifficulty.EXTREME -> Icons.Rounded.Bolt
           }
         val interaction = remember { MutableInteractionSource() }
         val tactile = rememberTactileMotion(interaction, pressedScale = 0.94f)
@@ -702,7 +773,7 @@ private fun WaterDifficultySection(
           border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
           modifier =
             Modifier.weight(1f)
-              .heightIn(min = 52.dp)
+              .heightIn(min = 58.dp)
               .tactileScale(tactile)
               .semantics {
                 this.selected = selected
@@ -710,10 +781,10 @@ private fun WaterDifficultySection(
               }
               .testTag("water_difficulty_${diff.id}"),
         ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
+          Column(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
           ) {
             Icon(
               imageVector = icon,
@@ -721,16 +792,222 @@ private fun WaterDifficultySection(
               tint = contentColor,
               modifier = Modifier.size(18.dp),
             )
-            Spacer(modifier = Modifier.width(6.dp))
             SingleLineAutoSizeText(
               text = label,
-              style = MaterialTheme.typography.labelLarge,
+              style = MaterialTheme.typography.labelMedium,
               fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+              minVisualFontSizeSp = 9f,
               textAlign = TextAlign.Center,
             )
           }
         }
       }
+    }
+  }
+}
+
+@Composable
+private fun WaterDifficultyInfoDialog(
+  visibleState: MutableTransitionState<Boolean>,
+  disableBlur: Boolean,
+  backdrop: BackdropCaptureState?,
+  onDismiss: () -> Unit,
+) {
+  val blurEnabled = !disableBlur && backdrop != null
+  val popupShape = RoundedCornerShape(28.dp)
+  val popupTint =
+    MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+      alpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 1f
+    )
+  val infoScrollState = rememberScrollState()
+
+  Box(modifier = Modifier.fillMaxSize()) {
+    AnimatedVisibility(
+      visibleState = visibleState,
+      enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+      exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
+    ) {
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.42f))
+            .clickable(
+              interactionSource = remember { MutableInteractionSource() },
+              indication = null,
+              onClick = onDismiss,
+            )
+      )
+    }
+
+    AnimatedVisibility(
+      visibleState = visibleState,
+      enter =
+        slideInVertically(
+          initialOffsetY = { it / 2 },
+          animationSpec =
+            spring(
+              dampingRatio = Spring.DampingRatioNoBouncy,
+              stiffness = 400f,
+              visibilityThreshold = IntOffset.VisibilityThreshold,
+            ),
+        ) + scaleIn(initialScale = 0.94f, animationSpec = tween(180, easing = LinearOutSlowInEasing)),
+      exit =
+        slideOutVertically(
+          targetOffsetY = { it / 2 },
+          animationSpec = tween(170, easing = WaterModalAccelerateEasing),
+        ) + fadeOut(tween(140, easing = FastOutSlowInEasing)),
+      modifier = Modifier.fillMaxSize(),
+    ) {
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 24.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        Surface(
+          shape = popupShape,
+          color = Color.Transparent,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+          tonalElevation = if (blurEnabled) 0.dp else 8.dp,
+          shadowElevation = if (blurEnabled) 0.dp else 12.dp,
+          modifier =
+            Modifier.widthIn(max = 520.dp)
+              .fillMaxWidth()
+              .heightIn(max = 560.dp)
+              .pointerInput(Unit) { detectTapGestures {} }
+              .testTag("water_difficulty_info_dialog"),
+        ) {
+          Column(
+            modifier =
+              Modifier.fillMaxWidth()
+                .liveBackdropBlur(backdrop = backdrop, enabled = blurEnabled, shape = popupShape)
+                .background(popupTint)
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(40.dp),
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  Icon(
+                    imageVector = Icons.Rounded.Info,
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp).graphicsLayer { rotationZ = 180f },
+                  )
+                }
+              }
+              Text(
+                text = stringResource(R.string.water_difficulty_info_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+            }
+
+            HorizontalDivider(
+              color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+              thickness = 1.dp,
+            )
+
+            Column(
+              modifier =
+                Modifier.weight(1f, fill = false)
+                  .fillMaxWidth()
+                  .verticalScroll(infoScrollState),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              WaterDifficultyInfoRow(
+                icon = Icons.Rounded.Spa,
+                title = stringResource(R.string.water_canvas_difficulty_easy),
+                body = stringResource(R.string.water_difficulty_info_easy_body),
+              )
+              WaterDifficultyInfoRow(
+                icon = Icons.Rounded.Balance,
+                title = stringResource(R.string.water_canvas_difficulty_normal),
+                body = stringResource(R.string.water_difficulty_info_normal_body),
+              )
+              WaterDifficultyInfoRow(
+                icon = Icons.Rounded.LocalFireDepartment,
+                title = stringResource(R.string.water_canvas_difficulty_hard),
+                body = stringResource(R.string.water_difficulty_info_hard_body),
+              )
+              WaterDifficultyInfoRow(
+                icon = Icons.Rounded.Bolt,
+                title = stringResource(R.string.water_canvas_difficulty_extreme),
+                body = stringResource(R.string.water_difficulty_info_extreme_body),
+              )
+            }
+
+            val okInteraction = remember { MutableInteractionSource() }
+            val okTactile = rememberTactileMotion(okInteraction, pressedScale = 0.95f)
+            Button(
+              onClick = {
+                okTactile.triggerClickBounce()
+                onDismiss()
+              },
+              interactionSource = okInteraction,
+              shape = CircleShape,
+              modifier =
+                Modifier.fillMaxWidth()
+                  .heightIn(min = 48.dp)
+                  .tactileScale(okTactile)
+                  .testTag("water_difficulty_info_ok_button"),
+            ) {
+              Text(
+                text = stringResource(R.string.water_canvas_intro_ok),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun WaterDifficultyInfoRow(
+  icon: androidx.compose.ui.graphics.vector.ImageVector,
+  title: String,
+  body: String,
+) {
+  Row(
+    verticalAlignment = Alignment.Top,
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Surface(
+      shape = CircleShape,
+      color = MaterialTheme.colorScheme.secondaryContainer,
+      contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+      modifier = Modifier.size(34.dp),
+    ) {
+      Box(contentAlignment = Alignment.Center) {
+        Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(18.dp))
+      }
+    }
+    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurface,
+      )
+      Text(
+        text = body,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
     }
   }
 }

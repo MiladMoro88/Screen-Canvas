@@ -51,7 +51,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.ComposeView
@@ -886,67 +892,101 @@ class OverlayDrawingService : Service() {
                 }
               }
             } else {
-              AnimatedVisibility(
-                visible = visible && activePopover != OverlayPopover.NONE,
-                enter =
-                  fadeIn(tween(180, easing = LinearOutSlowInEasing)) +
-                    slideInVertically(
-                      initialOffsetY = { (it * 0.85f).roundToInt() },
-                      animationSpec =
-                        spring(
-                          dampingRatio = Spring.DampingRatioNoBouncy,
-                          stiffness = 400f,
-                          visibilityThreshold = IntOffset.VisibilityThreshold,
-                        ),
-                    ),
-                exit =
-                  fadeOut(tween(160, easing = POPUP_EXIT_EASING)) +
-                    slideOutVertically(
-                      targetOffsetY = { (it * 0.85f).roundToInt() },
-                      animationSpec = tween(190, easing = POPUP_EXIT_EASING),
-                    ),
+              val isAnchoredTransitioning = !visible || activePopover == OverlayPopover.NONE
+              val edgeFadeAlpha by
+                androidx.compose.animation.core.animateFloatAsState(
+                  targetValue = if (isAnchoredTransitioning) 1f else 0f,
+                  animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+                  label = "overlayAnchoredEdgeFade",
+                )
+              Box(
+                modifier =
+                  Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                      drawContent()
+                      val strength = edgeFadeAlpha.coerceIn(0f, 1f)
+                      if (strength > 0.005f && size.height > 1f) {
+                        val fadePx = 28.dp.toPx().coerceIn(1f, size.height * 0.45f)
+                        val startY = (size.height - fadePx).coerceAtLeast(0f)
+                        drawRect(
+                          brush =
+                            Brush.verticalGradient(
+                              colors = listOf(Color.Black, Color.Black.copy(alpha = 1f - strength)),
+                              startY = startY,
+                              endY = size.height,
+                            ),
+                          topLeft = Offset(0f, startY),
+                          size = Size(size.width, size.height - startY),
+                          blendMode = BlendMode.DstIn,
+                        )
+                      }
+                    }
               ) {
-                AnimatedContent(
-                  targetState = effectivePopover,
-                  transitionSpec = {
-                    (fadeIn(tween(100, easing = FastOutSlowInEasing)) togetherWith
-                        fadeOut(tween(75, easing = FastOutSlowInEasing)))
-                      .using(SizeTransform(clip = false) { _, _ -> snap() })
-                  },
-                  label = "popoverSwitch",
-                ) { target ->
-                  when (target) {
-                    OverlayPopover.BRUSH_SETTINGS ->
-                      FloatingBrushSettingsMenu(
-                        thicknessPx = uiState.brushThicknessPx,
-                        selectedColor = uiState.selectedColor,
-                        paletteColors = uiState.paletteColors,
-                        transparency = uiState.overlayTransparency,
-                        onThicknessChange = { px -> repository.setOverlayBrushThickness(px) },
-                        onSelectColor = { color -> repository.selectColor(color) },
-                        onDismiss = { closePopover() },
-                      )
-                    OverlayPopover.HIGHLIGHT_SETTINGS ->
-                      FloatingHighlightSettingsMenu(
-                        thicknessPx = uiState.highlightThicknessPx,
-                        opacityAlpha = uiState.highlightOpacityAlpha,
-                        selectedColor = uiState.selectedHighlightColor,
-                        paletteColors = uiState.highlightPaletteColors,
-                        transparency = uiState.overlayTransparency,
-                        onThicknessChange = { px -> repository.setOverlayHighlightThickness(px) },
-                        onSelectColor = { color -> repository.selectHighlightColor(color) },
-                        onDismiss = { closePopover() },
-                      )
-                    OverlayPopover.CLEAR_CONFIRM ->
-                      FloatingClearConfirmMenu(
-                        transparency = uiState.overlayTransparency,
-                        onConfirmClear = {
-                          repository.clearCanvas()
-                          closePopover()
-                        },
-                        onCancel = { closePopover() },
-                      )
-                    else -> {}
+                AnimatedVisibility(
+                  visible = visible && activePopover != OverlayPopover.NONE,
+                  enter =
+                    fadeIn(tween(180, easing = LinearOutSlowInEasing)) +
+                      slideInVertically(
+                        initialOffsetY = { (it * 0.85f).roundToInt() },
+                        animationSpec =
+                          spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = 400f,
+                            visibilityThreshold = IntOffset.VisibilityThreshold,
+                          ),
+                      ),
+                  exit =
+                    fadeOut(tween(160, easing = POPUP_EXIT_EASING)) +
+                      slideOutVertically(
+                        targetOffsetY = { (it * 0.85f).roundToInt() },
+                        animationSpec = tween(190, easing = POPUP_EXIT_EASING),
+                      ),
+                ) {
+                  AnimatedContent(
+                    targetState = effectivePopover,
+                    transitionSpec = {
+                      (fadeIn(tween(100, easing = FastOutSlowInEasing)) togetherWith
+                          fadeOut(tween(75, easing = FastOutSlowInEasing)))
+                        .using(SizeTransform(clip = false) { _, _ -> snap() })
+                    },
+                    label = "popoverSwitch",
+                  ) { target ->
+                    when (target) {
+                      OverlayPopover.BRUSH_SETTINGS ->
+                        FloatingBrushSettingsMenu(
+                          thicknessPx = uiState.brushThicknessPx,
+                          selectedColor = uiState.selectedColor,
+                          paletteColors = uiState.paletteColors,
+                          transparency = uiState.overlayTransparency,
+                          enableEdgeFadeout = true,
+                          onThicknessChange = { px -> repository.setOverlayBrushThickness(px) },
+                          onSelectColor = { color -> repository.selectColor(color) },
+                          onDismiss = { closePopover() },
+                        )
+                      OverlayPopover.HIGHLIGHT_SETTINGS ->
+                        FloatingHighlightSettingsMenu(
+                          thicknessPx = uiState.highlightThicknessPx,
+                          opacityAlpha = uiState.highlightOpacityAlpha,
+                          selectedColor = uiState.selectedHighlightColor,
+                          paletteColors = uiState.highlightPaletteColors,
+                          transparency = uiState.overlayTransparency,
+                          enableEdgeFadeout = true,
+                          onThicknessChange = { px -> repository.setOverlayHighlightThickness(px) },
+                          onSelectColor = { color -> repository.selectHighlightColor(color) },
+                          onDismiss = { closePopover() },
+                        )
+                      OverlayPopover.CLEAR_CONFIRM ->
+                        FloatingClearConfirmMenu(
+                          transparency = uiState.overlayTransparency,
+                          enableEdgeFadeout = true,
+                          onConfirmClear = {
+                            repository.clearCanvas()
+                            closePopover()
+                          },
+                          onCancel = { closePopover() },
+                        )
+                      else -> {}
+                    }
                   }
                 }
               }

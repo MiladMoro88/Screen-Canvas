@@ -6,6 +6,7 @@ import android.media.AudioTrack
 import android.os.Build
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -22,12 +23,30 @@ internal enum class WaterAudioCue {
   LOSS_POPUP,
 }
 
+internal enum class AmbientVoiceTimbre {
+  WARM_PAD,
+  SOFT_EP,
+  HARP_PLUCK,
+  GLASS_CHIME,
+}
+
+internal data class AmbientNoteEvent(
+  val startSec: Float,
+  val durationSec: Float,
+  val freqHz: Float,
+  val amplitude: Float,
+  val timbre: AmbientVoiceTimbre,
+  val sectionIndex: Int,
+)
+
 internal object WaterCanvasAudio {
   private const val SAMPLE_RATE = 22050
-  private const val MAX_MUSIC_GAIN = 0.32f
+  private const val MAX_MUSIC_GAIN = 0.34f
   private const val MAX_SFX_GAIN = 0.90f
   const val MUSIC_FADE_IN_SEC = 8.0f
-  const val MUSIC_FADE_OUT_SEC = 8.0f
+  const val MUSIC_FADE_OUT_SEC = 2.0f
+  const val MUSIC_LIFECYCLE_FADE_SEC = 1.0f
+  const val AMBIENT_SONG_DURATION_SEC = 180.0f
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val lock = Any()
@@ -35,6 +54,8 @@ internal object WaterCanvasAudio {
 
   @Volatile private var desiredMusicActive: Boolean = false
   @Volatile private var currentMusicGain: Float = 0f
+  @Volatile private var currentFadeInSec: Float = MUSIC_FADE_IN_SEC
+  @Volatile private var currentFadeOutSec: Float = MUSIC_FADE_OUT_SEC
   @Volatile private var musicVolumeFraction: Float = DEFAULT_WATER_SOUND_VOLUME_PERCENT / 100f
   @Volatile private var sfxVolumeFraction: Float = DEFAULT_WATER_SOUND_VOLUME_PERCENT / 100f
   @Volatile private var predictiveBackProgress: Float = 0f
@@ -42,12 +63,16 @@ internal object WaterCanvasAudio {
   val lastPlayedCue = AtomicReference<WaterAudioCue?>(null)
   @Volatile var isMusicDesiredActiveForTest: Boolean = false
     private set
+  @Volatile var lastRequestedFadeDurationSecForTest: Float = MUSIC_FADE_IN_SEC
+    private set
   @Volatile var lastPredictiveBackProgressForTest: Float = 0f
     private set
   @Volatile var lastMusicVolumeForTest: Float = DEFAULT_WATER_SOUND_VOLUME_PERCENT / 100f
     private set
   @Volatile var lastSfxVolumeForTest: Float = DEFAULT_WATER_SOUND_VOLUME_PERCENT / 100f
     private set
+
+  private val ambientTimeline: List<AmbientNoteEvent> by lazy { buildAmbientTimelineEvents() }
 
   private fun isHeadlessOrTestRuntime(): Boolean =
     Build.FINGERPRINT.equals("robolectric", ignoreCase = true) ||
@@ -71,10 +96,16 @@ internal object WaterCanvasAudio {
   fun effectiveMusicGainFractionForTest(): Float =
     (currentMusicGain * (1f - predictiveBackProgress) * musicVolumeFraction).coerceIn(0f, 1f)
 
-  fun setAmbientMusicActive(active: Boolean) {
+  fun setAmbientMusicActive(active: Boolean, fadeDurationSec: Float? = null) {
+    val resolvedFade =
+      (fadeDurationSec ?: if (active) MUSIC_FADE_IN_SEC else MUSIC_FADE_OUT_SEC).coerceAtLeast(0.05f)
+    lastRequestedFadeDurationSecForTest = resolvedFade
     if (active) {
+      currentFadeInSec = resolvedFade
       predictiveBackProgress = 0f
       lastPredictiveBackProgressForTest = 0f
+    } else {
+      currentFadeOutSec = resolvedFade
     }
     desiredMusicActive = active
     isMusicDesiredActiveForTest = active
@@ -113,6 +144,528 @@ internal object WaterCanvasAudio {
     }
   }
 
+  /**
+   * Builds a curated 180-second (3-minute) ambient composition divided into 6 evolving 30-second
+   * movements with varied harmonic keys, chord voicings, timbres, phrasing, and breathing rests.
+   */
+  internal fun buildAmbientTimelineEvents(): List<AmbientNoteEvent> {
+    val events = ArrayList<AmbientNoteEvent>(380)
+
+    data class ChordMeasure(
+      val durationSec: Float,
+      val rootHz: Float,
+      val padToneHz: Float,
+      val arpNotesHz: FloatArray,
+      val leadPhrase: List<Pair<Float, Float>>, // offsetFraction within bar -> freqHz (0f = rest)
+    )
+
+    data class MovementSpec(
+      val sectionIndex: Int,
+      val startSec: Float,
+      val padGain: Float,
+      val epGain: Float,
+      val harpGain: Float,
+      val chimeGain: Float,
+      val harmonicShimmer: Boolean,
+      val bars: List<ChordMeasure>,
+    )
+
+    // Note frequencies (Hz)
+    val C2 = 65.41f
+    val D2 = 73.42f
+    val Eb2 = 77.78f
+    val F2 = 87.31f
+    val G2 = 98.00f
+    val Ab2 = 103.83f
+    val A2 = 110.00f
+    val Bb2 = 116.54f
+    val C3 = 130.81f
+    val D3 = 146.83f
+    val Eb3 = 155.56f
+    val E3 = 164.81f
+    val F3 = 174.61f
+    val G3 = 196.00f
+    val Ab3 = 207.65f
+    val A3 = 220.00f
+    val Bb3 = 233.08f
+    val B3 = 246.94f
+    val C4 = 261.63f
+    val D4 = 293.66f
+    val Eb4 = 311.13f
+    val E4 = 329.63f
+    val F4 = 349.23f
+    val G4 = 392.00f
+    val Ab4 = 415.30f
+    val A4 = 440.00f
+    val Bb4 = 466.16f
+    val B4 = 493.88f
+    val C5 = 523.25f
+    val D5 = 587.33f
+    val Eb5 = 622.25f
+    val E5 = 659.25f
+    val F5 = 698.46f
+    val G5 = 783.99f
+    val Ab5 = 830.61f
+    val A5 = 880.00f
+    val Bb5 = 932.33f
+    val B5 = 987.77f
+    val C6 = 1046.50f
+
+    val movements =
+      listOf(
+        // Section 0 (0s - 30s): Dawn Mist in C Major (gentle open voicings, slow spacious bells)
+        MovementSpec(
+          sectionIndex = 0,
+          startSec = 0f,
+          padGain = 0.42f,
+          epGain = 0.36f,
+          harpGain = 0.0f,
+          chimeGain = 0.24f,
+          harmonicShimmer = false,
+          bars =
+            listOf(
+              ChordMeasure(
+                7.5f,
+                C3,
+                G3,
+                floatArrayOf(E4, G4, B4, D5),
+                listOf(0.08f to E4, 0.36f to G4, 0.64f to D5),
+              ),
+              ChordMeasure(
+                7.5f,
+                A2,
+                E3,
+                floatArrayOf(C4, E4, G4, B4),
+                listOf(0.10f to C5, 0.42f to B4, 0.72f to G4),
+              ),
+              ChordMeasure(
+                7.5f,
+                F2,
+                C3,
+                floatArrayOf(A3, E4, G4, C5),
+                listOf(0.12f to A4, 0.48f to E4, 0.76f to G4),
+              ),
+              ChordMeasure(
+                7.5f,
+                G2,
+                D3,
+                floatArrayOf(B3, D4, G4, A4),
+                listOf(0.08f to B4, 0.40f to A4, 0.74f to D4),
+              ),
+            ),
+        ),
+        // Section 1 (30s - 60s): Driftwood Currents (warm Rhodes EP + gentle harp ripples)
+        MovementSpec(
+          sectionIndex = 1,
+          startSec = 30f,
+          padGain = 0.38f,
+          epGain = 0.34f,
+          harpGain = 0.28f,
+          chimeGain = 0.20f,
+          harmonicShimmer = false,
+          bars =
+            listOf(
+              ChordMeasure(
+                6.0f,
+                D3,
+                A3,
+                floatArrayOf(F4, A4, C5, E5),
+                listOf(0.06f to F4, 0.28f to A4, 0.54f to C5, 0.78f to A4),
+              ),
+              ChordMeasure(
+                6.0f,
+                G2,
+                D3,
+                floatArrayOf(F4, B4, D5, E5),
+                listOf(0.10f to G4, 0.38f to B4, 0.66f to D5),
+              ),
+              ChordMeasure(
+                6.0f,
+                E3,
+                B3,
+                floatArrayOf(G4, B4, D5, G5),
+                listOf(0.08f to E5, 0.34f to D5, 0.62f to B4),
+              ),
+              ChordMeasure(
+                6.0f,
+                A2,
+                E3,
+                floatArrayOf(C4, G4, B4, E5),
+                listOf(0.12f to C5, 0.46f to B4, 0.78f to G4),
+              ),
+              ChordMeasure(
+                6.0f,
+                F2,
+                C3,
+                floatArrayOf(A3, E4, A4, C5),
+                listOf(0.10f to E5, 0.52f to C5),
+              ),
+            ),
+        ),
+        // Section 2 (60s - 90s): Warm Key Shift to Eb Major (rich new tonal palette)
+        MovementSpec(
+          sectionIndex = 2,
+          startSec = 60f,
+          padGain = 0.46f,
+          epGain = 0.34f,
+          harpGain = 0.32f,
+          chimeGain = 0.26f,
+          harmonicShimmer = true,
+          bars =
+            listOf(
+              ChordMeasure(
+                7.5f,
+                Eb2,
+                Bb3,
+                floatArrayOf(G4, Bb4, D5, G5),
+                listOf(0.06f to Bb4, 0.30f to D5, 0.56f to Eb5, 0.80f to Bb4),
+              ),
+              ChordMeasure(
+                7.5f,
+                C3,
+                G3,
+                floatArrayOf(Eb4, G4, Bb4, D5),
+                listOf(0.10f to G5, 0.42f to F5, 0.72f to D5),
+              ),
+              ChordMeasure(
+                7.5f,
+                Ab2,
+                Eb3,
+                floatArrayOf(C4, Eb4, G4, C5),
+                listOf(0.08f to Eb5, 0.38f to C5, 0.68f to G4),
+              ),
+              ChordMeasure(
+                7.5f,
+                Bb2,
+                F3,
+                floatArrayOf(D4, F4, Bb4, C5),
+                listOf(0.12f to F5, 0.46f to D5, 0.78f to Bb4),
+              ),
+            ),
+        ),
+        // Section 3 (90s - 120s): Deep Pool Reflection (airy crystalline upper chimes & rest space)
+        MovementSpec(
+          sectionIndex = 3,
+          startSec = 90f,
+          padGain = 0.32f,
+          epGain = 0.24f,
+          harpGain = 0.22f,
+          chimeGain = 0.36f,
+          harmonicShimmer = true,
+          bars =
+            listOf(
+              ChordMeasure(
+                7.5f,
+                F2,
+                C4,
+                floatArrayOf(Ab4, C5, Eb5, G5),
+                listOf(0.10f to Ab5, 0.44f to G5, 0.78f to Eb5),
+              ),
+              ChordMeasure(
+                7.5f,
+                Bb2,
+                F3,
+                floatArrayOf(Ab4, D5, F5, Ab5),
+                listOf(0.14f to F5, 0.52f to D5, 0.82f to C5),
+              ),
+              ChordMeasure(
+                7.5f,
+                Eb3,
+                Bb3,
+                floatArrayOf(G4, Bb4, D5, F5),
+                listOf(0.08f to G5, 0.36f to Bb5, 0.72f to G5),
+              ),
+              ChordMeasure(
+                7.5f,
+                G2,
+                D3,
+                floatArrayOf(F4, B4, D5, G5),
+                listOf(0.16f to F5, 0.56f to D5),
+              ),
+            ),
+        ),
+        // Section 4 (120s - 150s): Sunlit Ripples back to C Major (expressive melodic lift)
+        MovementSpec(
+          sectionIndex = 4,
+          startSec = 120f,
+          padGain = 0.44f,
+          epGain = 0.38f,
+          harpGain = 0.34f,
+          chimeGain = 0.28f,
+          harmonicShimmer = true,
+          bars =
+            listOf(
+              ChordMeasure(
+                5.0f,
+                F2,
+                C4,
+                floatArrayOf(A4, C5, E5, G5),
+                listOf(0.06f to A4, 0.28f to C5, 0.52f to E5, 0.76f to G5),
+              ),
+              ChordMeasure(
+                5.0f,
+                G2,
+                D4,
+                floatArrayOf(B4, D5, F5, A5),
+                listOf(0.08f to D5, 0.36f to G5, 0.68f to E5),
+              ),
+              ChordMeasure(
+                5.0f,
+                E3,
+                B3,
+                floatArrayOf(G4, B4, D5, A5),
+                listOf(0.10f to A5, 0.40f to G5, 0.72f to D5),
+              ),
+              ChordMeasure(
+                5.0f,
+                A2,
+                E4,
+                floatArrayOf(C5, E5, G5, B5),
+                listOf(0.08f to E5, 0.34f to C6, 0.66f to B5),
+              ),
+              ChordMeasure(
+                5.0f,
+                D2,
+                A3,
+                floatArrayOf(F4, A4, C5, E5),
+                listOf(0.12f to A5, 0.48f to E5, 0.78f to C5),
+              ),
+              ChordMeasure(
+                5.0f,
+                G2,
+                D4,
+                floatArrayOf(C5, D5, G5, A5),
+                listOf(0.10f to D5, 0.54f to B4),
+              ),
+            ),
+        ),
+        // Section 5 (150s - 180s): Evening Calm (thinning voices toward peaceful tonic rest before loop wrap)
+        MovementSpec(
+          sectionIndex = 5,
+          startSec = 150f,
+          padGain = 0.36f,
+          epGain = 0.28f,
+          harpGain = 0.16f,
+          chimeGain = 0.22f,
+          harmonicShimmer = false,
+          bars =
+            listOf(
+              ChordMeasure(
+                6.0f,
+                C2,
+                G3,
+                floatArrayOf(E4, G4, B4, D5),
+                listOf(0.08f to G5, 0.42f to E5, 0.74f to D5),
+              ),
+              ChordMeasure(
+                6.0f,
+                F2,
+                C3,
+                floatArrayOf(A3, E4, G4, C5),
+                listOf(0.12f to C5, 0.50f to A4),
+              ),
+              ChordMeasure(
+                6.0f,
+                A2,
+                E3,
+                floatArrayOf(C4, E4, G4, B4),
+                listOf(0.14f to B4, 0.56f to G4),
+              ),
+              ChordMeasure(
+                6.0f,
+                G2,
+                D3,
+                floatArrayOf(C4, D4, G4, A4),
+                listOf(0.16f to E4, 0.58f to D4),
+              ),
+              ChordMeasure(
+                6.0f,
+                C3,
+                G3,
+                floatArrayOf(E4, B4),
+                // Last 2.5s gently breathes in quiet stillness for seamless loop transition
+                listOf(0.10f to G4, 0.38f to E4),
+              ),
+            ),
+        ),
+      )
+
+    for (movement in movements) {
+      var barCursor = movement.startSec
+      for ((barIdx, bar) in movement.bars.withIndex()) {
+        val barStart = barCursor
+        val barDur = bar.durationSec
+        barCursor += barDur
+
+        // Warm deep pad root & soft fifth tone
+        val fadePadDur = if (movement.sectionIndex == 5 && barIdx == movement.bars.lastIndex) {
+          (barDur - 1.4f).coerceAtLeast(2.0f)
+        } else {
+          barDur + 0.35f
+        }
+        if (movement.padGain > 0.01f) {
+          events.add(
+            AmbientNoteEvent(
+              startSec = barStart,
+              durationSec = fadePadDur,
+              freqHz = bar.rootHz,
+              amplitude = movement.padGain,
+              timbre = AmbientVoiceTimbre.WARM_PAD,
+              sectionIndex = movement.sectionIndex,
+            )
+          )
+          events.add(
+            AmbientNoteEvent(
+              startSec = barStart + 0.15f,
+              durationSec = (fadePadDur - 0.3f).coerceAtLeast(1.5f),
+              freqHz = bar.padToneHz,
+              amplitude = movement.padGain * 0.55f,
+              timbre = AmbientVoiceTimbre.WARM_PAD,
+              sectionIndex = movement.sectionIndex,
+            )
+          )
+        }
+
+        // Electric-piano expressive melody tones
+        if (movement.epGain > 0.01f) {
+          for ((frac, freq) in bar.leadPhrase) {
+            if (freq <= 0f) continue
+            val noteStart = barStart + barDur * frac
+            val noteDur = (barDur * 0.36f).coerceIn(1.4f, 3.2f)
+            events.add(
+              AmbientNoteEvent(
+                startSec = noteStart,
+                durationSec = noteDur,
+                freqHz = freq,
+                amplitude = movement.epGain,
+                timbre = AmbientVoiceTimbre.SOFT_EP,
+                sectionIndex = movement.sectionIndex,
+              )
+            )
+          }
+        }
+
+        // Harp/kalimba gentle arpeggio ripples (varied pattern per bar to prevent robotic repetition)
+        if (movement.harpGain > 0.01f && bar.arpNotesHz.isNotEmpty()) {
+          val stepCount = if (movement.sectionIndex == 5) 3 else 4
+          for (step in 0 until stepCount) {
+            val offsetFrac = 0.16f + step * 0.19f
+            val noteIndex =
+              if (barIdx % 2 == 0) step % bar.arpNotesHz.size
+              else (bar.arpNotesHz.size - 1 - step).coerceIn(0, bar.arpNotesHz.lastIndex)
+            val harpFreq = bar.arpNotesHz[noteIndex]
+            events.add(
+              AmbientNoteEvent(
+                startSec = barStart + barDur * offsetFrac,
+                durationSec = 1.65f,
+                freqHz = harpFreq,
+                amplitude = movement.harpGain * (0.85f + 0.15f * ((step + barIdx) % 2)),
+                timbre = AmbientVoiceTimbre.HARP_PLUCK,
+                sectionIndex = movement.sectionIndex,
+              )
+            )
+          }
+        }
+
+        // Delicate crystalline harmonic chime accents placed sparingly for texture
+        if (movement.chimeGain > 0.01f && bar.arpNotesHz.isNotEmpty()) {
+          val accentFreq =
+            if (movement.harmonicShimmer) {
+              bar.arpNotesHz.last()
+            } else {
+              bar.arpNotesHz[barIdx % bar.arpNotesHz.size] * 2f
+            }
+          val chimeFrac = if (barIdx % 2 == 0) 0.24f else 0.58f
+          if (!(movement.sectionIndex == 5 && barIdx == movement.bars.lastIndex)) {
+            events.add(
+              AmbientNoteEvent(
+                startSec = barStart + barDur * chimeFrac,
+                durationSec = 2.8f,
+                freqHz = accentFreq.coerceAtMost(1320f),
+                amplitude = movement.chimeGain,
+                timbre = AmbientVoiceTimbre.GLASS_CHIME,
+                sectionIndex = movement.sectionIndex,
+              )
+            )
+          }
+        }
+      }
+    }
+
+    events.sortBy { it.startSec }
+    return events
+  }
+
+  private fun evaluateTimbreSample(
+    timbre: AmbientVoiceTimbre,
+    freqHz: Float,
+    localSec: Float,
+    durSec: Float,
+  ): Float {
+    if (localSec < 0f || localSec >= durSec || freqHz <= 0f) return 0f
+    val twoPiF = 2.0 * PI * freqHz
+    return when (timbre) {
+      AmbientVoiceTimbre.WARM_PAD -> {
+        val attack = (localSec / 0.85f).coerceIn(0f, 1f)
+        val release = ((durSec - localSec) / 0.95f).coerceIn(0f, 1f)
+        val env = attack * release
+        val fund = sin(twoPiF * localSec).toFloat()
+        val octave = sin(twoPiF * 2.0 * localSec + 0.4).toFloat()
+        (fund * 0.78f + octave * 0.14f) * env
+      }
+      AmbientVoiceTimbre.SOFT_EP -> {
+        val attack = (localSec / 0.032f).coerceIn(0f, 1f)
+        val decay = exp(-1.65f * localSec)
+        val release = ((durSec - localSec) / 0.22f).coerceIn(0f, 1f)
+        val env = attack * decay * release
+        val fund = sin(twoPiF * localSec).toFloat()
+        val bellOver = sin(twoPiF * 2.0 * localSec).toFloat() * exp(-4.5f * localSec)
+        val warmth = sin(twoPiF * 3.0 * localSec).toFloat() * exp(-6.0f * localSec)
+        (fund * 0.72f + bellOver * 0.22f + warmth * 0.08f) * env
+      }
+      AmbientVoiceTimbre.HARP_PLUCK -> {
+        val attack = (localSec / 0.012f).coerceIn(0f, 1f)
+        val decay = exp(-3.4f * localSec)
+        val release = ((durSec - localSec) / 0.12f).coerceIn(0f, 1f)
+        val env = attack * decay * release
+        val fund = sin(twoPiF * localSec).toFloat()
+        val over2 = sin(twoPiF * 2.0 * localSec).toFloat() * exp(-5.2f * localSec)
+        val over3 = sin(twoPiF * 3.0 * localSec).toFloat() * exp(-8.5f * localSec)
+        (fund * 0.68f + over2 * 0.24f + over3 * 0.10f) * env
+      }
+      AmbientVoiceTimbre.GLASS_CHIME -> {
+        val attack = (localSec / 0.045f).coerceIn(0f, 1f)
+        val decay = exp(-1.9f * localSec)
+        val release = ((durSec - localSec) / 0.25f).coerceIn(0f, 1f)
+        val trem = 0.88f + 0.12f * cos(2.0 * PI * 3.2 * localSec).toFloat()
+        val env = attack * decay * release * trem
+        val fund = sin(twoPiF * localSec).toFloat()
+        val harmonic = sin(twoPiF * 2.0 * localSec).toFloat() * 0.22f
+        (fund * 0.80f + harmonic) * env
+      }
+    }
+  }
+
+  /**
+   * Evaluates one normalized audio sample [-1f..1f] at song position [songTimeSec] (0..180s)
+   * using active events near that timestamp. Used both by the real-time synthesizer loop and tests.
+   */
+  internal fun sampleAmbientMixAt(songTimeSec: Float): Float {
+    val wrapped = ((songTimeSec % AMBIENT_SONG_DURATION_SEC) + AMBIENT_SONG_DURATION_SEC) %
+      AMBIENT_SONG_DURATION_SEC
+    val events = ambientTimeline
+    var mix = 0f
+    for (idx in events.indices) {
+      val ev = events[idx]
+      if (ev.startSec > wrapped) break
+      val local = wrapped - ev.startSec
+      if (local < ev.durationSec) {
+        mix += evaluateTimbreSample(ev.timbre, ev.freqHz, local, ev.durationSec) * ev.amplitude
+      }
+    }
+    return mix.coerceIn(-0.95f, 0.95f)
+  }
+
   private fun runAmbientMusicLoop() {
     val minBufBytes =
       runCatching {
@@ -149,32 +702,25 @@ internal object WaterCanvasAudio {
         }
         .getOrNull() ?: return
 
+    val events = ambientTimeline
+    val songSamplesCount = (AMBIENT_SONG_DURATION_SEC * SAMPLE_RATE).roundToInt().coerceAtLeast(1)
     val pcmChunk = ShortArray(chunkSamples)
-    // Calm pentatonic chord tones & gentle water-bell notes (Hz)
-    val bassNotesHz = floatArrayOf(130.81f, 110.00f, 87.31f, 98.00f) // C3, A2, F2, G2
-    val melodyNotesHz =
-      floatArrayOf(329.63f, 392.00f, 440.00f, 523.25f, 392.00f, 329.63f, 293.66f, 392.00f)
+    val activeIndices = ArrayList<Int>(24)
 
     var sampleClock = 0L
-    var padPhase = 0.0
-    var harmPhase = 0.0
-    var bellPhase = 0.0
-    var bellHarmPhase = 0.0
+    var nextEventScanIdx = 0
+    var prevSongSample = 0
     var gain = currentMusicGain.coerceIn(0f, 1f)
     var backMul = (1f - predictiveBackProgress).coerceIn(0f, 1f)
     var volMul = musicVolumeFraction.coerceIn(0f, 1f)
     var wasDesiredActive = desiredMusicActive
-    val fadeInStep = 1f / (SAMPLE_RATE * MUSIC_FADE_IN_SEC)
-    val fadeOutStep = 1f / (SAMPLE_RATE * MUSIC_FADE_OUT_SEC)
-    val bassStepSamples = (SAMPLE_RATE * 3.2f).toInt()
-    val bellStepSamples = (SAMPLE_RATE * 0.8f).toInt()
 
     try {
       track.play()
       while (scope.isActive) {
         val targetActive = desiredMusicActive
         if (wasDesiredActive && !targetActive) {
-          // Fold any active predictive-back attenuation directly into fade gain on exit so audio never jumps back up
+          // Fold active predictive-back attenuation directly into fade gain on exit so audio never jumps back up
           val latchedBackMul = (1f - predictiveBackProgress).coerceIn(0f, 1f)
           gain = (gain * latchedBackMul).coerceIn(0f, 1f)
           predictiveBackProgress = 0f
@@ -190,6 +736,41 @@ internal object WaterCanvasAudio {
         val targetBackMul = if (targetActive) (1f - predictiveBackProgress).coerceIn(0f, 1f) else 1f
         val targetVolMul = musicVolumeFraction.coerceIn(0f, 1f)
 
+        val chunkStartSongSample = (sampleClock % songSamplesCount).toInt()
+        if (chunkStartSongSample < prevSongSample) {
+          // Seamless wrap around 180s boundary
+          nextEventScanIdx = 0
+          activeIndices.clear()
+        }
+        prevSongSample = chunkStartSongSample
+
+        val chunkStartSec = chunkStartSongSample.toFloat() / SAMPLE_RATE.toFloat()
+        val chunkEndSec =
+          chunkStartSec + (chunkSamples.toFloat() / SAMPLE_RATE.toFloat())
+
+        // Activate events whose start time falls before the end of this 20ms chunk
+        while (nextEventScanIdx < events.size && events[nextEventScanIdx].startSec <= chunkEndSec) {
+          val ev = events[nextEventScanIdx]
+          if (ev.startSec + ev.durationSec > chunkStartSec) {
+            activeIndices.add(nextEventScanIdx)
+          }
+          nextEventScanIdx++
+        }
+        // Drop events that finished before this chunk began
+        var writePtr = 0
+        for (k in 0 until activeIndices.size) {
+          val evIdx = activeIndices[k]
+          val ev = events[evIdx]
+          if (ev.startSec + ev.durationSec > chunkStartSec) {
+            activeIndices[writePtr++] = evIdx
+          }
+        }
+        while (activeIndices.size > writePtr) {
+          activeIndices.removeAt(activeIndices.lastIndex)
+        }
+
+        val fadeInStep = 1f / (SAMPLE_RATE * currentFadeInSec.coerceAtLeast(0.05f))
+        val fadeOutStep = 1f / (SAMPLE_RATE * currentFadeOutSec.coerceAtLeast(0.05f))
         for (i in 0 until chunkSamples) {
           gain =
             if (targetActive) {
@@ -201,36 +782,22 @@ internal object WaterCanvasAudio {
           volMul += (targetVolMul - volMul) * 0.004f
 
           val sIdx = sampleClock++
-          val bassIndex = ((sIdx / bassStepSamples) % bassNotesHz.size).toInt()
-          val bassLocalSec = (sIdx % bassStepSamples).toFloat() / SAMPLE_RATE.toFloat()
-          val bassFreq = bassNotesHz[bassIndex]
-          val bassEnv =
-            (bassLocalSec / 0.35f).coerceIn(0f, 1f) *
-              ((3.2f - bassLocalSec) / 0.45f).coerceIn(0f, 1f)
+          val songSec = (sIdx % songSamplesCount).toFloat() / SAMPLE_RATE.toFloat()
+          var mix = 0f
+          for (k in 0 until activeIndices.size) {
+            val ev = events[activeIndices[k]]
+            val local = songSec - ev.startSec
+            if (local >= 0f && local < ev.durationSec) {
+              mix +=
+                evaluateTimbreSample(ev.timbre, ev.freqHz, local, ev.durationSec) * ev.amplitude
+            }
+          }
 
-          padPhase += 2.0 * PI * bassFreq / SAMPLE_RATE
-          harmPhase += 2.0 * PI * (bassFreq * 1.5) / SAMPLE_RATE
-          if (padPhase > 2.0 * PI) padPhase -= 2.0 * PI
-          if (harmPhase > 2.0 * PI) harmPhase -= 2.0 * PI
-
-          val bellIndex = ((sIdx / bellStepSamples) % melodyNotesHz.size).toInt()
-          val bellLocalSec = (sIdx % bellStepSamples).toFloat() / SAMPLE_RATE.toFloat()
-          val bellFreq = melodyNotesHz[bellIndex]
-          val bellAttack = (bellLocalSec / 0.025f).coerceIn(0f, 1f)
-          val bellEnv = bellAttack * exp(-4.2f * bellLocalSec)
-
-          bellPhase += 2.0 * PI * bellFreq / SAMPLE_RATE
-          bellHarmPhase += 2.0 * PI * (bellFreq * 2.0) / SAMPLE_RATE
-          if (bellPhase > 2.0 * PI) bellPhase -= 2.0 * PI
-          if (bellHarmPhase > 2.0 * PI) bellHarmPhase -= 2.0 * PI
-
-          val padSample =
-            (sin(padPhase).toFloat() * 0.65f + sin(harmPhase).toFloat() * 0.22f) * bassEnv * 0.48f
-          val bellSample =
-            (sin(bellPhase).toFloat() * 0.80f + sin(bellHarmPhase).toFloat() * 0.16f) * bellEnv * 0.52f
           val shapedFade = gain * gain * (3f - 2f * gain)
-          val mixed = (padSample + bellSample) * shapedFade * backMul * volMul * MAX_MUSIC_GAIN
-          pcmChunk[i] = (mixed.coerceIn(-0.98f, 0.98f) * Short.MAX_VALUE).roundToInt().toShort()
+          val scaled =
+            (mix.coerceIn(-0.98f, 0.98f) * shapedFade * backMul * volMul * MAX_MUSIC_GAIN)
+              .coerceIn(-0.98f, 0.98f)
+          pcmChunk[i] = (scaled * Short.MAX_VALUE).roundToInt().toShort()
         }
         currentMusicGain = gain
         val written = runCatching { track.write(pcmChunk, 0, chunkSamples) }.getOrDefault(-1)

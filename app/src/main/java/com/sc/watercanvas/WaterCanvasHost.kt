@@ -122,6 +122,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sc.R
 import com.sc.freecanvas.FreeCanvasBackgroundPresets
@@ -198,6 +201,8 @@ internal fun WaterCanvasHost(
   externalTopBarActive: Boolean = false,
   introAllowed: Boolean = true,
   musicActive: Boolean = visible,
+  handleTopLevelBackExternally: Boolean = false,
+  onOuterBackBlockChanged: (Boolean) -> Unit = {},
   repository: WaterCanvasRepository,
   onRequestClose: () -> Unit,
   onPredictiveBackProgress: (Float) -> Unit = {},
@@ -205,15 +210,67 @@ internal fun WaterCanvasHost(
   modifier: Modifier = Modifier,
 ) {
   val systemDark = isSystemInDarkTheme()
+  val lifecycleOwner = LocalLifecycleOwner.current
+  var isAppInForeground by remember { mutableStateOf(true) }
+  var prevMusicActive by remember { mutableStateOf<Boolean?>(null) }
+
   LaunchedEffect(systemDark, repository) {
     repository.updateSystemDarkTheme(systemDark)
   }
-  LaunchedEffect(musicActive) {
-    WaterCanvasAudio.setAmbientMusicActive(musicActive)
+
+  DisposableEffect(lifecycleOwner, musicActive) {
+    val observer = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_STOP -> {
+          isAppInForeground = false
+          if (musicActive) {
+            WaterCanvasAudio.setAmbientMusicActive(
+              active = false,
+              fadeDurationSec = WaterCanvasAudio.MUSIC_LIFECYCLE_FADE_SEC,
+            )
+          }
+        }
+        Lifecycle.Event.ON_START -> {
+          isAppInForeground = true
+          if (musicActive) {
+            WaterCanvasAudio.setAmbientMusicActive(
+              active = true,
+              fadeDurationSec = WaterCanvasAudio.MUSIC_LIFECYCLE_FADE_SEC,
+            )
+          }
+        }
+        else -> Unit
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
   }
+
+  LaunchedEffect(musicActive) {
+    val previous = prevMusicActive
+    prevMusicActive = musicActive
+    if (musicActive) {
+      if (isAppInForeground) {
+        WaterCanvasAudio.setAmbientMusicActive(
+          active = true,
+          fadeDurationSec = WaterCanvasAudio.MUSIC_FADE_IN_SEC,
+        )
+      }
+    } else if (previous == true) {
+      WaterCanvasAudio.setAmbientMusicActive(
+        active = false,
+        fadeDurationSec = WaterCanvasAudio.MUSIC_FADE_OUT_SEC,
+      )
+    }
+  }
+
   DisposableEffect(Unit) {
     onDispose {
-      WaterCanvasAudio.setAmbientMusicActive(false)
+      onOuterBackBlockChanged(false)
+      WaterCanvasAudio.setAmbientMusicActive(
+        active = false,
+        fadeDurationSec = WaterCanvasAudio.MUSIC_FADE_OUT_SEC,
+      )
     }
   }
 
@@ -238,6 +295,8 @@ internal fun WaterCanvasHost(
         disableBlur = disableBlur,
         externalTopBarActive = externalTopBarActive,
         introAllowed = introAllowed,
+        handleTopLevelBackExternally = handleTopLevelBackExternally,
+        onOuterBackBlockChanged = onOuterBackBlockChanged,
         repository = repository,
         onRequestClose = onRequestClose,
         onPredictiveBackProgress = onPredictiveBackProgress,
@@ -251,6 +310,8 @@ internal fun WaterCanvasHost(
       disableBlur = disableBlur,
       externalTopBarActive = externalTopBarActive,
       introAllowed = introAllowed,
+      handleTopLevelBackExternally = handleTopLevelBackExternally,
+      onOuterBackBlockChanged = onOuterBackBlockChanged,
       repository = repository,
       onRequestClose = onRequestClose,
       onPredictiveBackProgress = onPredictiveBackProgress,
@@ -266,6 +327,8 @@ private fun WaterCanvasHostBody(
   disableBlur: Boolean,
   externalTopBarActive: Boolean,
   introAllowed: Boolean,
+  handleTopLevelBackExternally: Boolean,
+  onOuterBackBlockChanged: (Boolean) -> Unit,
   repository: WaterCanvasRepository,
   onRequestClose: () -> Unit,
   onPredictiveBackProgress: (Float) -> Unit,
@@ -375,8 +438,17 @@ private fun WaterCanvasHostBody(
   }
 
   val hasBackDispatcher = LocalOnBackPressedDispatcherOwner.current != null
+  val subOverlayOpen =
+    colorPickerTargetIsOpen(editingPaletteTarget) ||
+      showSettingsModal ||
+      (!uiState.introSeen && introAllowed)
+  LaunchedEffect(subOverlayOpen) {
+    onOuterBackBlockChanged(subOverlayOpen)
+  }
+
   val topLevelBackEnabled =
-    visible &&
+    !handleTopLevelBackExternally &&
+      visible &&
       introAllowed &&
       !colorPickerTargetIsOpen(editingPaletteTarget) &&
       !showSettingsModal &&
@@ -400,13 +472,13 @@ private fun WaterCanvasHostBody(
     enabled =
       visible &&
         introAllowed &&
-        (!hasBackDispatcher || !topLevelBackEnabled)
+        (subOverlayOpen || (!handleTopLevelBackExternally && !hasBackDispatcher))
   ) {
     when {
       colorPickerTargetIsOpen(editingPaletteTarget) -> editingPaletteTarget = null
       showSettingsModal -> showSettingsModal = false
       !uiState.introSeen -> repository.markIntroSeen()
-      else -> onRequestClose()
+      !handleTopLevelBackExternally -> onRequestClose()
     }
   }
 
@@ -489,6 +561,22 @@ private fun WaterCanvasHostBody(
             label = "waterDropWobblePhase",
           )
 
+        val glassVanishAnim = remember { Animatable(0f) }
+        LaunchedEffect(uiState.glassRemovedFromPhysics) {
+          if (uiState.glassRemovedFromPhysics) {
+            glassVanishAnim.snapTo(0f)
+            glassVanishAnim.animateTo(
+              targetValue = 1f,
+              animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+            )
+          } else {
+            glassVanishAnim.snapTo(0f)
+          }
+        }
+        val glassVanishProgress =
+          if (uiState.glassRemovedFromPhysics) glassVanishAnim.value.coerceIn(0f, 1f)
+          else 0f
+
         Canvas(
           modifier =
             Modifier.fillMaxSize()
@@ -544,6 +632,7 @@ private fun WaterCanvasHostBody(
             uiState = uiState,
             transform = worldTransform,
             wobblePhaseRad = wobblePhaseRad,
+            glassVanishProgress = glassVanishProgress,
             primaryObstacleColor = primaryColor,
             boxWallColor = onSurfaceColor.copy(alpha = 0.85f),
             glassWallColor = glassStrokeColor,
@@ -695,6 +784,7 @@ private fun DrawScope.drawWaterArenaWorld(
   uiState: WaterCanvasUiState,
   transform: WaterWorldTransform,
   wobblePhaseRad: Float,
+  glassVanishProgress: Float,
   primaryObstacleColor: Color,
   boxWallColor: Color,
   glassWallColor: Color,
@@ -823,37 +913,50 @@ private fun DrawScope.drawWaterArenaWorld(
     }
   }
 
-  val glass = uiState.glass
-  val gTl = transform.toView(glass.localToWorld(-glass.topHalfW, -glass.halfH))
-  val gBl = transform.toView(glass.localToWorld(-glass.bottomHalfW, glass.halfH))
-  val gBr = transform.toView(glass.localToWorld(glass.bottomHalfW, glass.halfH))
-  val gTr = transform.toView(glass.localToWorld(glass.topHalfW, -glass.halfH))
-  val glassInterior =
-    Path().apply {
-      moveTo(gTl.x, gTl.y)
-      lineTo(gBl.x, gBl.y)
-      lineTo(gBr.x, gBr.y)
-      lineTo(gTr.x, gTr.y)
-      close()
+  val glassOpacity = (1f - glassVanishProgress).coerceIn(0f, 1f)
+  if (glassOpacity > 0.01f) {
+    val glass = uiState.glass
+    val glassPivot = transform.toView(Vec2(glass.cx, glass.cy))
+    val gTl = transform.toView(glass.localToWorld(-glass.topHalfW, -glass.halfH))
+    val gBl = transform.toView(glass.localToWorld(-glass.bottomHalfW, glass.halfH))
+    val gBr = transform.toView(glass.localToWorld(glass.bottomHalfW, glass.halfH))
+    val gTr = transform.toView(glass.localToWorld(glass.topHalfW, -glass.halfH))
+    val glassInterior =
+      Path().apply {
+        moveTo(gTl.x, gTl.y)
+        lineTo(gBl.x, gBl.y)
+        lineTo(gBr.x, gBr.y)
+        lineTo(gTr.x, gTr.y)
+        close()
+      }
+    val glassPath =
+      Path().apply {
+        moveTo(gTl.x, gTl.y)
+        lineTo(gBl.x, gBl.y)
+        lineTo(gBr.x, gBr.y)
+        lineTo(gTr.x, gTr.y)
+      }
+    withTransform({
+      if (glassVanishProgress > 0.001f) {
+        rotate(degrees = 180f * glassVanishProgress, pivot = glassPivot)
+      }
+    }) {
+      drawPath(
+        path = glassInterior,
+        color = glassFillTint.copy(alpha = glassFillTint.alpha * glassOpacity),
+      )
+      drawPath(
+        path = glassPath,
+        color = glassWallColor.copy(alpha = glassWallColor.alpha * glassOpacity),
+        style =
+          Stroke(
+            width = (WATER_GLASS_WALL_HALF_T * 2f * scale).coerceAtLeast(4f),
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round,
+          ),
+      )
     }
-  drawPath(path = glassInterior, color = glassFillTint)
-  val glassPath =
-    Path().apply {
-      moveTo(gTl.x, gTl.y)
-      lineTo(gBl.x, gBl.y)
-      lineTo(gBr.x, gBr.y)
-      lineTo(gTr.x, gTr.y)
-    }
-  drawPath(
-    path = glassPath,
-    color = glassWallColor,
-    style =
-      Stroke(
-        width = (WATER_GLASS_WALL_HALF_T * 2f * scale).coerceAtLeast(4f),
-        cap = StrokeCap.Round,
-        join = StrokeJoin.Round,
-      ),
-  )
+  }
 }
 
 @Composable

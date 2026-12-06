@@ -77,6 +77,8 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
           val sfxPreMute =
             (prefs[KEY_SFX_PRE_MUTE_PERCENT] ?: DEFAULT_WATER_SOUND_VOLUME_PERCENT)
               .coerceIn(1, 100)
+          val savedLevelNumber = (prefs[KEY_LEVEL_NUMBER] ?: 1).coerceAtLeast(1)
+          val savedScore = (prefs[KEY_SCORE] ?: 0).coerceAtLeast(0)
 
           WaterCanvasAudio.setVolumes(
             musicVolume = bgMusicPercent / 100f,
@@ -85,11 +87,13 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
 
           _state.update { current ->
             val resolvedLevel =
-              WaterCanvasLevelGenerator.generateLevel(current.levelNumber, difficulty, resolvedSeed)
+              WaterCanvasLevelGenerator.generateLevel(savedLevelNumber, difficulty, resolvedSeed)
             val resolvedBg =
               if (bgArgb != null) Color(bgArgb)
               else current.canvasBackgroundColor
             current.copy(
+              levelNumber = savedLevelNumber,
+              score = savedScore,
               levelSeed = resolvedSeed,
               difficulty = difficulty,
               canvasBackgroundColor = resolvedBg,
@@ -261,6 +265,7 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
           level = updatedLevel,
           glass = updatedLevel.glass,
           particles = updatedLevel.initialParticles,
+          glassRemovedFromPhysics = false,
         )
       } else {
         current.copy(difficulty = difficulty, level = updatedLevel)
@@ -523,11 +528,14 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
         simulationElapsedSec = 0f,
         settledSimFrames = 0,
         impossibleLossFrames = 0,
+        glassRemovedFromPhysics = current.difficulty.glassDisappearsOnProceed,
       )
     }
   }
 
   fun tickPhysics(dtSec: Float) {
+    var earnedScoreToPersist: Int? = null
+    var levelToPersist: Int? = null
     _state.update { current ->
       if (current.phase != WaterGamePhase.SIMULATING) return@update current
       val stepped = WaterCanvasPhysics.stepSimulation(current, dtSec)
@@ -535,9 +543,13 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
         if (stepped.nextPhase == WaterGamePhase.WON) {
           val captured =
             stepped.particles.count {
-              !it.isLost &&
-                current.level.targetBox.containsParticleCenter(it.x, it.y) &&
-                !stepped.glass.containsWorldPoint(it.x, it.y)
+              isParticleCaptured(
+                wp = it,
+                glass = stepped.glass,
+                targetBox = current.level.targetBox,
+                difficulty = current.difficulty,
+                glassRemovedFromPhysics = current.glassRemovedFromPhysics,
+              )
             }
           val frac =
             if (stepped.particles.isEmpty()) 0f
@@ -552,6 +564,13 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
         } else {
           current.lastLevelScoreEarned
         }
+      val updatedScore =
+        if (stepped.nextPhase == WaterGamePhase.WON) current.score + nextScoreEarned
+        else current.score
+      if (stepped.nextPhase == WaterGamePhase.WON) {
+        earnedScoreToPersist = updatedScore
+        levelToPersist = current.levelNumber
+      }
       current.copy(
         glass = stepped.glass,
         particles = stepped.particles,
@@ -560,10 +579,13 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
         impossibleLossFrames = stepped.nextImpossibleLossFrames,
         phase = stepped.nextPhase,
         lastLevelScoreEarned = nextScoreEarned,
-        score =
-          if (stepped.nextPhase == WaterGamePhase.WON) current.score + nextScoreEarned
-          else current.score,
+        score = updatedScore,
       )
+    }
+    val persistedScore = earnedScoreToPersist
+    val persistedLevel = levelToPersist
+    if (persistedScore != null && persistedLevel != null) {
+      persistProgress(levelNumber = persistedLevel, score = persistedScore)
     }
   }
 
@@ -577,6 +599,7 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
         simulationElapsedSec = 0f,
         settledSimFrames = 0,
         impossibleLossFrames = 0,
+        glassRemovedFromPhysics = false,
       )
     }
   }
@@ -594,13 +617,18 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
         simulationElapsedSec = 0f,
         settledSimFrames = 0,
         impossibleLossFrames = 0,
+        glassRemovedFromPhysics = false,
       )
     }
   }
 
   fun nextLevel() {
+    var persistedLevel = 1
+    var persistedScore = 0
     _state.update { current ->
       val nextNum = current.levelNumber + 1
+      persistedLevel = nextNum
+      persistedScore = current.score
       val generated =
         WaterCanvasLevelGenerator.generateLevel(nextNum, current.difficulty, current.levelSeed)
       current.copy(
@@ -617,8 +645,10 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
         simulationElapsedSec = 0f,
         settledSimFrames = 0,
         impossibleLossFrames = 0,
+        glassRemovedFromPhysics = false,
       )
     }
+    persistProgress(levelNumber = persistedLevel, score = persistedScore)
   }
 
   fun resetDrawingOrSimulation() {
@@ -650,6 +680,7 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
         simulationElapsedSec = 0f,
         settledSimFrames = 0,
         impossibleLossFrames = 0,
+        glassRemovedFromPhysics = false,
       )
     }
     appContext?.let { ctx ->
@@ -657,6 +688,8 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
         ctx.waterCanvasDataStore.edit { prefs ->
           prefs.remove(KEY_INTRO_SEEN)
           prefs[KEY_LEVEL_SEED] = nextSeed
+          prefs[KEY_LEVEL_NUMBER] = 1
+          prefs[KEY_SCORE] = 0
         }
       }
     }
@@ -681,7 +714,20 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
         simulationElapsedSec = 0f,
         settledSimFrames = 0,
         impossibleLossFrames = 0,
+        glassRemovedFromPhysics = false,
       )
+    }
+    persistProgress(levelNumber = 1, score = 0)
+  }
+
+  private fun persistProgress(levelNumber: Int, score: Int) {
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.waterCanvasDataStore.edit { prefs ->
+          prefs[KEY_LEVEL_NUMBER] = levelNumber.coerceAtLeast(1)
+          prefs[KEY_SCORE] = score.coerceAtLeast(0)
+        }
+      }
     }
   }
 
@@ -709,6 +755,8 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
     private val KEY_DIFFICULTY = stringPreferencesKey("water_difficulty")
     private val KEY_INTRO_SEEN = booleanPreferencesKey("water_intro_seen")
     private val KEY_LEVEL_SEED = longPreferencesKey("water_level_seed")
+    private val KEY_LEVEL_NUMBER = intPreferencesKey("water_level_number")
+    private val KEY_SCORE = intPreferencesKey("water_score")
     private val KEY_BG_MUSIC_PERCENT = intPreferencesKey("water_bg_music_percent")
     private val KEY_BG_MUSIC_PRE_MUTE_PERCENT = intPreferencesKey("water_bg_music_pre_mute_percent")
     private val KEY_SFX_PERCENT = intPreferencesKey("water_sfx_percent")

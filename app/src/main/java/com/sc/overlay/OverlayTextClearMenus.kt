@@ -319,6 +319,7 @@ internal fun FloatingClearConfirmMenu(
   transparency: OverlayTransparency = OverlayTransparency.OPAQUE,
   backdrop: BackdropCaptureState? = null,
   blurEnabled: Boolean = false,
+  enableEdgeFadeout: Boolean = false,
   onConfirmClear: () -> Unit,
   onCancel: () -> Unit,
 ) {
@@ -343,6 +344,7 @@ internal fun FloatingClearConfirmMenu(
     modifier =
       Modifier.width(196.dp)
         .applySwipeDownDismiss(swipeState)
+        .overlayPopupBottomFade(enabled = enableEdgeFadeout, swipeOffsetPx = swipeState.offsetPx)
         .testTag("overlay_clear_confirm_menu"),
   ) {
     Column(

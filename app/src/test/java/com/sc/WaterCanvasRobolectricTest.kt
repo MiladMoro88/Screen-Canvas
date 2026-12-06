@@ -89,12 +89,20 @@ class WaterCanvasRobolectricTest {
         easy.inkLimit,
         2f,
       )
-      assertTrue("Level $lvl Normal ink must exceed Hard by > 2.5x", normal.inkLimit > hard.inkLimit * 2.5f)
+      assertEquals(
+        "Level $lvl Normal ink must be 2x Hard (1100 vs 550)",
+        hard.inkLimit * 2f,
+        normal.inkLimit,
+        2f,
+      )
       assertTrue(
         "Level $lvl Easy catch box must be wider than Hard",
         easy.targetBox.width > hard.targetBox.width,
       )
-      assertTrue("Level $lvl obstacle count should stay 1..5", normal.obstacles.size in 1..5)
+      assertTrue("Level $lvl Normal obstacle count should stay 1..3", normal.obstacles.size in 1..3)
+      if (lvl >= 2) {
+        assertTrue("Level $lvl Hard obstacle count should stay 4..6", hard.obstacles.size in 4..6)
+      }
 
       // Ensure no two obstacles in a generated level sit right on top of each other
       for (i in 0 until normal.obstacles.size) {
@@ -109,6 +117,7 @@ class WaterCanvasRobolectricTest {
     assertEquals(0.65f, WaterCanvasDifficulty.EASY.winThreshold, 0.001f)
     assertEquals(0.75f, WaterCanvasDifficulty.NORMAL.winThreshold, 0.001f)
     assertEquals(0.85f, WaterCanvasDifficulty.HARD.winThreshold, 0.001f)
+    assertEquals(0.90f, WaterCanvasDifficulty.EXTREME.winThreshold, 0.001f)
   }
 
   @Test
@@ -309,13 +318,16 @@ class WaterCanvasRobolectricTest {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("water_canvas_settings_popup").assertIsDisplayed()
     composeTestRule.onNodeWithTag("water_canvas_settings_group_canvas").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("water_canvas_settings_group_brush").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_canvas_settings_group_brush_header").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("water_brush_color_card").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("app_brush_size_slider").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("water_canvas_settings_group_game").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_canvas_settings_group_game_header").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("water_difficulty_easy").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("water_difficulty_normal").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("water_difficulty_hard").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_difficulty_extreme").performScrollTo().assertIsDisplayed()
     assertEquals(WaterCanvasDifficulty.NORMAL, repo.state.value.difficulty)
 
     composeTestRule.onNodeWithTag("water_difficulty_hard").performScrollTo().performClick()
@@ -405,7 +417,8 @@ class WaterCanvasRobolectricTest {
 
     composeTestRule.onNodeWithTag("water_canvas_settings_button").performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("water_canvas_settings_group_canvas").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_canvas_settings_group_canvas_header").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
 
     assertEquals(FreeCanvasPageDecoration.SMALL_GRID, waterRepo.state.value.pageDecoration)
     composeTestRule.onNodeWithTag("page_decoration_type_selector").performScrollTo().assertIsDisplayed()
@@ -518,25 +531,32 @@ class WaterCanvasRobolectricTest {
   }
 
   @Test
-  fun `pre4 excludes in-glass water from catch box, blocks drawing on glass or obstacles, triggers immediate fail, and tracks audio cues`() {
+  fun `pre4 and pre6 in-glass water counts on Normal-Hard, excluded on Extreme, blocks drawing on glass or obstacles, and tracks audio cues`() {
     val repo = WaterCanvasRepository.createForTesting()
     val base = repo.state.value
     val box = base.level.targetBox
 
-    // 1. Place the glass cup directly inside the catch box with particles still inside the cup -> must NOT count
+    // 1. Place the glass cup directly inside the catch box with particles still inside the cup:
+    // Normal counts in-glass water (pre6 undo), while Extreme strictly excludes water inside the glass.
     val trappedGlass =
       base.glass.copy(cx = box.centerX, cy = box.bottomY - 82f, vx = 0f, vy = 0f, angleRad = 0f)
     val insideCupParticles = WaterCanvasLevelGenerator.buildParticlesInsideGlass(trappedGlass, WATER_PARTICLE_COUNT)
-    val trappedState = base.copy(glass = trappedGlass, particles = insideCupParticles)
+    val normalTrapped = base.copy(difficulty = WaterCanvasDifficulty.NORMAL, glass = trappedGlass, particles = insideCupParticles)
     assertEquals(
-      "Water still inside the glass must NOT count as captured in target box",
+      "On Normal/Easy/Hard, water in the cup inside catch box counts toward capture",
+      WATER_PARTICLE_COUNT,
+      normalTrapped.capturedParticleCount,
+    )
+    val extremeTrapped = base.copy(difficulty = WaterCanvasDifficulty.EXTREME, glass = trappedGlass, particles = insideCupParticles)
+    assertEquals(
+      "On Extreme, water still inside the glass must NOT count as captured in target box",
       0,
-      trappedState.capturedParticleCount,
+      extremeTrapped.capturedParticleCount,
     )
 
-    // Stepping simulation while glass rests inside target box with water inside it must NOT win
+    // Stepping simulation on Extreme while glass rests inside target box with water inside it must NOT win
     var simTrapped =
-      trappedState.copy(
+      extremeTrapped.copy(
         phase = WaterGamePhase.SIMULATING,
         strokes = listOf(WaterStroke(1L, listOf(Vec2(10f, 10f), Vec2(40f, 40f)), base.activeBrushColor)),
       )
@@ -553,7 +573,7 @@ class WaterCanvasRobolectricTest {
           phase = step.nextPhase,
         )
     }
-    assertTrue("Trapped water inside glass must not produce WON", simTrapped.phase != WaterGamePhase.WON)
+    assertTrue("Trapped water inside glass on Extreme must not produce WON", simTrapped.phase != WaterGamePhase.WON)
 
     // 2. Starting a stroke on the glass or on a level obstacle is blocked
     repo.startStroke(Vec2(base.level.glass.cx, base.level.glass.cy))
@@ -632,10 +652,15 @@ class WaterCanvasRobolectricTest {
   }
 
   @Test
-  fun `pre5 keeps stopped glass simulating, fades music over 8s and predictive back, and persists Sound settings`() {
-    // 1. Verify ~8s slow music fade & predictive back 0..1 attenuation
+  fun `pre5 and pre6 keep stopped glass simulating, fade music cleanly, persist Sound settings, and compose 3-minute song`() {
+    // 1. Verify 8s slow fade-in, 2s exit fade-out & predictive back 0..1 attenuation
     assertEquals(8.0f, WaterCanvasAudio.MUSIC_FADE_IN_SEC, 0.01f)
-    assertEquals(8.0f, WaterCanvasAudio.MUSIC_FADE_OUT_SEC, 0.01f)
+    assertEquals(2.0f, WaterCanvasAudio.MUSIC_FADE_OUT_SEC, 0.01f)
+    assertEquals(180.0f, WaterCanvasAudio.AMBIENT_SONG_DURATION_SEC, 0.01f)
+    val timeline = WaterCanvasAudio.buildAmbientTimelineEvents()
+    assertTrue("3-minute composition must span all 6 sections", timeline.map { it.sectionIndex }.distinct().size == 6)
+    assertTrue("Timeline should contain varied timbres", timeline.map { it.timbre }.distinct().size >= 3)
+    assertTrue("Timeline events should extend into final 30s movement", timeline.maxOf { it.startSec } >= 160f)
 
     WaterCanvasAudio.setVolumes(musicVolume = 0.5f, sfxVolume = 0.5f)
     WaterCanvasAudio.setAmbientMusicActive(true)
@@ -711,7 +736,8 @@ class WaterCanvasRobolectricTest {
     composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithTag("water_canvas_settings_group_game").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("water_canvas_settings_group_sound").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_canvas_settings_group_sound_header").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
     val gameBounds = composeTestRule.onNodeWithTag("water_canvas_settings_group_game").getUnclippedBoundsInRoot()
     val soundBounds = composeTestRule.onNodeWithTag("water_canvas_settings_group_sound").getUnclippedBoundsInRoot()
     assertTrue("Sound category must appear below Game (gameTop=${gameBounds.top}, soundTop=${soundBounds.top})", soundBounds.top > gameBounds.top)

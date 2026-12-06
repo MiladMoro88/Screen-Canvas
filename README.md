@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.0.0-pre5` |
-| **Version Code** | `48` |
+| **Version Name** | `2.0.0-pre6` |
+| **Version Code** | `49` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.0.0-pre5.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.0.0-pre6.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -28,13 +28,13 @@ Screen Canvas operates two isolated drawing environments sharing the same render
    - Backed by `DrawingRepository` (`screen_canvas_prefs` DataStore).
 
 2. **Free Canvas Infinite-Paper Workspace (`com.sc.freecanvas`)**:
-   - Full-screen in-app drawing studio launched inside `MainActivity` / `ScreenCanvasScreen` (or via launcher shortcut `ACTION_OPEN_FREE_CANVAS_SHORTCUT` or incoming `.dcf` share/open intent).
-   - Fixed **8000 × 8000** world coordinate space with **0.25x – 20.0x** two-finger pinch zoom and pan, paper presets & custom background colors, ruled/grid page decorations, persistent save slots (`n + 1` grid), rich transformable text boxes with bundled/imported fonts and trash-drop deletion, PNG image export, and versioned `.dcf` (Drawing Canvas File) export/import/share.
+   - Full-screen in-app drawing studio launched inside `MainActivity` / `ScreenCanvasScreen` (or via launcher shortcut `ACTION_OPEN_FREE_CANVAS_SHORTCUT` or incoming `.dcf` / `.pdf` share/open intent).
+   - Fixed **8000 × 8000** world coordinate space (or exact multi-page **PDF Canvas** geometry matching each imported PDF page's native width/height with left-edge interactive scrollbar) with **0.25x – 20.0x** two-finger pinch zoom and pan, paper presets & custom background colors, ruled/grid page decorations, persistent save slots (`n + 1` grid) with **30-second Auto Save**, rich transformable text boxes with bundled/imported fonts and trash-drop deletion, PNG image export, and ZIP-packaged `.dcf` (`modifications.xml` v1 + embedded PDF + used custom fonts) export/import/share.
    - Backed by `FreeCanvasRepository` (`free_canvas_prefs` DataStore).
 
 3. **Water Canvas Physics Puzzle Game (`com.sc.watercanvas`)**:
    - Hidden Easter-Egg mini-game disabled and hidden by default; unlocked by tapping the pill-styled main-menu version label 7 consecutive times (showing countdown toasts at taps 4–6 and `"Easter egg unlocked."` at tap 7; once discovered, long-pressing resets discovery, toggle visibility, game progress, and random level seed), and revealed directly as a live backdrop (`40%` desaturated primary scrim + quantized backdrop blur) beneath the rising main menu when pulled up anywhere on the scrollable screen (guarded by `Toggle Easter Egg` inside `App` settings) while the pinned top bar cross-fades in place and supports smooth `0.7×` reverse slide-down & predictive back gestures.
-   - Fixed non-scrollable **1000 × 1600** world-coordinate physics puzzle where players spend a limited level ink budget drawing slippery paths to guide 62 semi-transparent (`80%` opaque) water particles pouring from a tipping trapezoid (`\_/`) cup around non-overlapping `1..5` procedural obstacles into a bottom catch box (`65%` Easy / `75%` Medium / `85%` Hard fluid capture wins; unused ink awards higher scores).
+   - Fixed non-scrollable **1000 × 1600** world-coordinate physics puzzle where players spend a limited fixed-base (`550f`) level ink budget drawing slippery paths to guide 62 semi-transparent (`80%` opaque) water particles from a trapezoid (`\_/`) cup around non-overlapping obstacles (`1..3` Easy/Normal/Hard on early–mid levels, `4..6` on Extreme) into a bottom catch box (`65%` Easy / `75%` Normal / `85%` Hard / `90%` Extreme capture thresholds, with the cup disappearing on `Proceed` for Easy/Normal and remaining solid + excluding in-glass fluid only on Extreme).
    - Backed by `WaterCanvasRepository` (`water_canvas_prefs` DataStore).
 
 ---
@@ -105,9 +105,9 @@ Verified directly from `debug.keystore` and `apk/Screen-Canvas-v2.0.0-pre3.apk`:
    - Standard `MAIN` / `LAUNCHER` entry point.
    - `android.service.quicksettings.action.QS_TILE_PREFERENCES`: Long-pressing the Quick Settings tile opens Settings/Main UI.
    - Custom action `com.sc.ACTION_OPEN_FREE_CANVAS_SHORTCUT`: Launches directly into Free Canvas (`shortcuts.xml` id `open_free_canvas`).
-   - `.dcf` File Open / View / Share handling:
-     - `ACTION_VIEW` for `file` and `content` URIs (`mimeType="*/*"`, `application/octet-stream`, `application/vnd.screencanvas.dcf`, or `pathPattern=".*\\.dcf"` / `".*\\..*\\.dcf"`).
-     - `ACTION_SEND` and `ACTION_SEND_MULTIPLE` for `application/vnd.screencanvas.dcf` and `application/octet-stream`.
+   - `.dcf` & `.pdf` File Open / View / Share handling:
+     - `ACTION_VIEW` for `file` and `content` URIs (`application/vnd.screencanvas.dcf`, `application/pdf`, or `*/*` with `pathPattern=".*\\.dcf"`, `".*\\..*\\.dcf"`, `".*\\.pdf"`, `".*\\..*\\.pdf"`).
+     - `ACTION_SEND` and `ACTION_SEND_MULTIPLE` for `application/vnd.screencanvas.dcf`, `application/pdf`, `application/octet-stream`, `application/json`, and `application/x-dcf`.
 3. **`QuickTileLaunchActivity`** (`exported="true"`, `launchMode="singleInstance"`, `excludeFromRecents="true"`, `noHistory="true"`, `Theme.Translucent.NoTitleBar`):
    - Triggered by the `launch_overlay` launcher shortcut (`com.sc.ACTION_LAUNCH_OVERLAY_SHORTCUT`).
    - Immediately starts/toggles `OverlayDrawingService` if `Settings.canDrawOverlays(this)` is granted, or opens `ACTION_MANAGE_OVERLAY_PERMISSION`, then `finish()`.
@@ -133,8 +133,8 @@ Verified directly from `debug.keystore` and `apk/Screen-Canvas-v2.0.0-pre3.apk`:
 - `MainActivity : ComponentActivity()`:
   - `onCreate(savedInstanceState)`: Enables edge-to-edge (`enableEdgeToEdge()`), wires `MainViewModel`, requests `OverlayDrawingService.ACTION_START` on overlay permission grant, consumes incoming shortcut/`.dcf` intents, and schedules a `1200ms` post-launch background coroutine (`Dispatchers.Default`) to pre-warm `GestureTrigger.entries` and `ShapeCorrector.refine(...)` classloading.
   - `onNewIntent(intent)`: Handles `singleTop` re-entry from shortcuts or external `.dcf` intents.
-  - `consumeIncomingIntent(intent)`: Dispatches `ACTION_OPEN_FREE_CANVAS_SHORTCUT` (stops overlay service if active, opens Free Canvas directly without morph delay via `openFreeCanvasDirectlyToken`) or delegates `.dcf` URIs.
-  - `handleIncomingDcfUris(uris)`: Reads URIs on `Dispatchers.IO` via `readAndDecodeDcfUri`, filters out non-`.dcf` `SEND` payloads unless `.dcf` JSON decodes cleanly, calls `freeCanvasRepository.importSaveSlots(payloads, openFirst = true)` (creating a new slot and opening it), displays a HUD toast, stops any running overlay, and navigates straight to Free Canvas.
+  - `consumeIncomingIntent(intent)`: Dispatches `ACTION_OPEN_FREE_CANVAS_SHORTCUT` (stops overlay service if active, opens Free Canvas directly without morph delay via `openFreeCanvasDirectlyToken`) or delegates `.dcf` / `.pdf` URIs.
+  - `handleIncomingDocumentUris(uris, intentMimeType)`: Partitions URIs into PDFs (`isPdfUri` checking MIME, `.pdf` filename, and `%PDF` magic bytes) and `.dcf` packages on `Dispatchers.IO`, imports PDFs into dedicated PDF save slots via `freeCanvasRepository.importPdfFromUri`, decodes `.dcf` ZIP/legacy packages via `readAndDecodeDcfPackageUri` and `beginDcfPackageImport` (prompting `Install` vs `Use Default Font` if embedded custom fonts are missing), opens Free Canvas immediately, and displays HUD/toast status while tracking `isImportingExternalDocument`.
   - `extractIncomingDcfUris(intent)`: Extracts `URI`s from `intent.data`, `EXTRA_STREAM` (single or `ArrayList`), and `ClipData`.
 
 #### `app/src/main/java/com/sc/ui/MainViewModel.kt`
@@ -247,11 +247,12 @@ Standalone animated popover cards triggered by gesture actions (both in `Overlay
 
 #### `FreeCanvasRepository.kt`
 Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanvasDataStore`).
-- **Session, Chronological Z-Order & Navigation**:
+- **Session, Chronological Z-Order, Auto Save & Navigation**:
   - `nextZOrder` / `allocateNextZOrderLocked` / `syncNextZOrderFromContent`: Assigns strictly increasing `zOrder` timestamps/indices across `DrawingStroke` and `FreeCanvasTextItem` so brush/highlighter strokes drawn after a placed text item render **over** that text while earlier strokes stay underneath.
-  - `updateViewportSize(IntSize)`: Centers camera at `(4000, 4000)` on initial layout and shifts pan smoothly on resize/rotation.
-  - `applyTwoFingerTransform(panDelta, zoomFactor, focalViewPoint)`: Updates pan and zoom around focal centroid (`0.25x..20.0x`).
-  - `resetCanvasSession()`: Resets transient canvas state when explicitly requested (note: closing Free Canvas does **not** wipe strokes/text—only runs `commitOrClearTextFocus()`, `cancelOrRollbackRecentEdgeStroke()`, and `clearHudMessage()` so drawings stay intact across close/reopen without replaying old HUD toasts).
+  - `updateViewportSize(IntSize)`: Centers camera at `(4000, 4000)` on standard canvas (or fits multi-page `activePdfDocument` width with top clearance on PDF import/load) and shifts pan smoothly on resize/rotation.
+  - `applyTwoFingerTransform(panDelta, zoomFactor, focalViewPoint)` & `setPdfVerticalScrollFraction(fraction)`: Updates pan and pinch zoom around focal centroid (`minZoom..maxZoom`) and lets the left PDF scrollbar scrub vertically without clipping page panning.
+  - `activeSaveSlotId` / `autoSaveEnabled` (default `true` via `KEY_AUTO_SAVE_ENABLED`): Automatically saves unsaved changes on an open slot (`autoSaveActiveSlotIfNeeded()`) every 30 seconds inside `FreeCanvasHost` without disturbing keyboard/text editing focus (`editingTextId` stays live), resetting `hasUnsavedChanges` once persisted.
+  - `resetCanvasSession()`: Resets transient canvas state without clearing an active `activePdfDocument` on `clearCanvas()` (which clears only ink & text overlays over the PDF). Closing Free Canvas keeps drawings intact and only commits text focus / rolls back accidental edge strokes / clears transient HUD toasts.
   - `cancelOrRollbackRecentEdgeStroke(nowMs)`: Removes an accidental edge stroke started within 48dp of left/right screen edge within 750ms of predictive back gesture start so Android's back swipe never leaves stray marks along screen borders.
 - **Text Box Operations & Per-Item Options**:
   - `placeNewTextAtViewportCenter()`: Creates a new `FreeCanvasTextItem` at the current viewport center in `editingTextId` mode with placeholder `"Type Anything"` and the next chronological `zOrder`.
@@ -260,10 +261,11 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
   - `updateTextTrashBounds` / `updateDefaultTextTrashBounds` / `computeIsTextOverTrash`: Evaluates overlap between the dragged text center/rotated bounding box and the bottom-center circular trash target (`1.48x` generous hit radius).
   - Default tool mutators: `setTextFontSize`, `setTextColorIndex`, `setDefaultTextFont` / `setDefaultFontSelection`, `importFonts` / `importFontPayloads`, `setTextPaletteColor`, `resetTextPaletteColor` (`KEY_TEXT_PALETTE_COLORS`), `setRelativeSizeScaling` (`KEY_RELATIVE_SIZE_SCALING`).
   - **Isolated Per-Item Placed Text Mutators**: `beginPlacedTextSliderEdit`, `updatePlacedTextFontSize`, `commitPlacedTextSliderEdit`, `updatePlacedTextFont` / `updatePlacedTextFontSelection` (auto-clearing `isBold`/`isItalic` when switching to an imported font lacking that style), `togglePlacedTextBold`, `togglePlacedTextItalic`, `togglePlacedTextUnderline`, `togglePlacedTextStrikethrough`, `updatePlacedTextPaletteColor`, `updatePlacedTextCustomColor`, `deletePlacedTextItem` — mutate only the targeted placed text item (without changing global defaults or sibling items) and record unified undo/redo snapshots.
-- **Save Slots, DCF Import & Settings**:
-  - `saveToSlot(slotIndex, customName)` / `loadFromSlot(slotIndex)` / `deleteSaveSlot(slotIndex)` / `renameSaveSlot(slotIndex, newName)`.
-  - `importSaveSlots(payloads, openFirst)`: Resolves naming collisions cleanly (`rawName` if unused, else `Slot N`), remaps stroke & text IDs, normalizes legacy `zOrder` values, persists slots JSON, and loads slot 0 only when `openFirst = true` (external `SEND`/`VIEW` intents pass `true`; in-app batch `Import Canvas` passes `false`).
-  - `setExportLocation(treeUri, displayPath)`, `setPreserveCanvasBackground(enabled)`, `showHudMessage(msg)`, `clearHudMessage(expectedTimestamp)`, `clearTransientEffects()`, `resetAllSettings()` (preserves `saveSlots`, `importedFonts`, and `lastThemeIsDark` while resetting all tool/UI preferences, including `textPaletteColors` and `relativeSizeScaling = true`).
+- **Save Slots, PDF Import, ZIP DCF Import & Settings**:
+  - `saveToSlot(slotIndex, customName)` / `loadFromSlot(slotIndex)` / `deleteSaveSlot(slotIndex)` / `renameSaveSlot(slotIndex, newName)`. Deleting a PDF slot unlinks its private `pdf_slots/<pdfFileId>.pdf` once unreferenced by any remaining slot.
+  - `importPdfFromUri(context, uri)`: Copies the selected PDF to internal storage (`pdf_slots/`), parses exact per-page dimensions (`FreeCanvasPdfStorage`), creates a new slot named after the document (`schemaMetadataJson` storing `pdfLayout` + mixed `pages`), and automatically loads it with fitted camera framing.
+  - `beginDcfPackageImport(context, packages, openFirst)` & `resolvePendingDcfFontImport(context, installFonts)`: Imports ZIP/JSON `.dcf` packages (restoring embedded PDF files into `pdf_slots/` cleanly), prompts with `FreeCanvasDcfFontPromptDialog` (`Install` vs `Use Default Font`) whenever an archive embeds missing custom font families, optionally warns if XML `version >= 2` contains `<image>` elements, and loads the first imported slot when `openFirst = true`.
+  - `setAutoSaveEnabled(enabled)`, `setExportLocation(treeUri, displayPath)`, `setPreserveCanvasBackground(enabled)`, `showHudMessage(msg)`, `clearHudMessage(expectedTimestamp)`, `clearTransientEffects()`, `resetAllSettings()` (preserves `saveSlots`, `importedFonts`, and `lastThemeIsDark`).
 
 #### `FreeCanvasFontStorage.kt`
 - `SfntFontMetadataParser`: Parses SFNT (`.ttf`, `.otf`, `.ttc`) and unwraps compressed WOFF1 (`.woff`) streams (`name`, `OS/2`, `head`, and OpenType variable `fvar` tables) to extract normalized family display names, classify variant roles (`NORMAL`, `BOLD`, `THIN`, `ITALIC`, `BOLD_ITALIC`, `THIN_ITALIC`), and detect variable-axis Bold/Thin/Italic support (`wght`, `ital`, `slnt`).
@@ -296,9 +298,14 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
     1. If engaged near `selectedTextId` (`shouldEngageSelectedText`)—including seamless transition from a 1F text drag—transforms the text box (drag + pinch resize + 2F twist rotation with 90° snapping).
     2. Otherwise drives silent infinite-canvas pan & pinch-zoom (`applyTwoFingerTransform`).
 
+#### `FreeCanvasPdf.kt` & `FreeCanvasPdfScrollbar.kt`
+- **`FreeCanvasPdfDocument` & `FreeCanvasPdfStorage`**: Multi-page PDF geometry model (`FreeCanvasPdfPage(pageIndex, width, height, left, top)`) preserving exact native dimensions per page centered vertically with proportional page gaps; copies imported PDFs under `filesDir/pdf_slots/<pdfFileId>.pdf`, extracts mixed page sizes via Android `PdfRenderer` (with pure-PDF `/MediaBox` fallback), renders quantized cached page bitmaps in `FreeCanvasPdfBitmapCache` (20 MB LRU cache with async background rasterization + fallback blur/placeholder reuse while zooming), and computes initial camera fit (`computePdfInitialPanAndZoom`) plus vertical scroll metrics (`computePdfScrollMetrics`).
+- **`FreeCanvasPdfScrollbar`**: Auto-hiding left-edge interactive scrollbar shown whenever a PDF document is active (`isViewingPdf`), displaying live `"Page X / Y"` bubble feedback on pan/scroll or direct thumb drag scrubbing.
+
 #### `FreeCanvasHost.kt`
 - **`FreeCanvasHost`**:
   - Shared-element container morph animation (`computeFreeCanvasMorphVisualState`, `MORPHING_OPEN` / `MORPHING_CLOSED`) plus Android `PredictiveBackHandler` and `BackHandler` supporting both settled `OPEN` **and** mid-opening `MORPHING_OPEN` interruption (smoothly reversing enlargement back into the `Free Canvas` button instead of exiting the activity).
+  - Runs the `30s` periodic **Auto Save** ticker cleanly in place while any named/active save slot has `hasUnsavedChanges`, hosts the PDF backdrop page renderer + `FreeCanvasPdfScrollbar`, and hosts `FreeCanvasDcfFontPromptDialog` when imported archives carry uninstalled custom fonts.
   - Hosts multi-tier `BackdropCaptureState` stack (`canvasBackdrop`, `settingsBackdrop`, `topModalBackdrop`) so floating bars, settings, `FreeCanvasPlacedTextModal`, save modal, share popup, color picker, and gesture configurator blur layers beneath them cleanly unless `disableBlur` is set.
   - Renders `FreeCanvasStrokesCanvas`, `FreeCanvasTextLayer`, `FreeCanvasScrollbars`, `FreeCanvasToolOverlay`, `FreeCanvasTopBar` (using `bottomCurvedTopBarBorder` with zero top/side borders), floating `DeleteOutline` trash drop circle, `FreeCanvasPlacedTextModal`, and HUD banner toast.
 
@@ -318,67 +325,43 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 
 #### `FreeCanvasSettingsModal.kt`
 - Bottom-sheet / card modal with 8 collapsible M3 groups:
-  1. **Canvas**: `CanvasBackgroundSection` (8 presets + Custom swatch picker) & `PageDecorationSection` (6 visual pattern tiles + animated M3E 3-button `Canvas Decoration Type` selector [`Solid`, `Dashed`, `Dotted`] that smoothly slides in/out when switching away from or back to `Blank`).
+  1. **Canvas** (`initiallyExpanded = false`, locked & collapsed when viewing an imported PDF `uiState.isViewingPdf` with hint note): `CanvasBackgroundSection` (8 presets + Custom swatch picker) & `PageDecorationSection` (6 visual pattern tiles + animated M3E 3-button `Canvas Decoration Type` selector [`Solid`, `Dashed`, `Dotted`] that smoothly slides in/out when switching away from or back to `Blank`).
   2. **Overlay**: Direction, Horizontal LTR switch, Size, Transparency.
   3. **Brush**: Size slider, Palette circles.
   4. **Highlighter**: Size slider, Opacity slider, Palette circles.
   5. **Text**: `TextSizeSettingsSection` (`16..120`), `TextPaletteSection` (5 customizable palette circles opening `AnimatedColorPickerModal`), `TextDefaultFontSection` (collapsible `FreeCanvasFontDropdown` + animated `Import Font` button `text_import_font_button` opening Android's document picker for `.ttf`/`.otf`/`.ttc`/`.woff`).
   6. **Eraser**: Size slider, Stroke Eraser toggle.
-  7. **Saves**: `SaveExportLocationSection` (SAF folder picker via `OpenDocumentTree` + Reset to `Downloads/ScreenCanvas`) & `PreserveCanvasBackgroundSection` toggle.
+  7. **Saves**: **`Auto Save`** toggle (`auto_save_switch`, default `ON`) above `SaveExportLocationSection` (SAF folder picker via `OpenDocumentTree` + Reset to `Downloads/ScreenCanvas`) & `PreserveCanvasBackgroundSection` toggle.
   8. **Tools**: Unified `Relative Size Scaling` toggle (governs Brush, Highlighter & Eraser), `GesturesSection` (3F/4F configurator), & `ShapeAutoCorrectionSection` toggle.
 - Note: All boolean switches use unified bordered `SettingsToggleCard` styling matching Stroke Eraser.
 
 #### `FreeCanvasSaveModal.kt` & `FreeCanvasSlotDialogs.kt`
 - **`FreeCanvasSaveModal`**:
-  - Lists `n + 1` slots (existing saves + 1 trailing empty slot).
+  - Lists `n + 1` slots (existing saves + 1 trailing empty slot), each showing a compact rounded `MaterialTheme` badge (`Canvas` with brush icon or `PDF` with `ic_save_load_page`) and live thumbnail preview (`FreeCanvasSlotPreview` rendering white PDF page silhouettes/cached page bitmaps + ink/text overlays for PDF slots).
   - Tapping a filled slot loads the slot **directly** (`onLoadSlot(index)`) when `!uiState.hasAnyDrawing` (completely empty canvas); otherwise opens `FreeCanvasOverwriteConfirmDialog`; tapping the trailing empty slot saves directly.
-  - `Load` pill button restores strokes, text items, and (if preserved) background/decoration.
+  - `Load` pill button restores strokes, text items, PDF layout, and (if preserved) background/decoration.
   - Long-pressing a **filled** slot opens `FreeCanvasSlotActionsDialog` (`Rename`, `Export`, `Delete`); long-pressing the empty slot is a no-op (`FreeCanvasRenameSlotDialog` cannot target empty slots).
   - Full-width bottom **Import Canvas** button (`free_canvas_import_canvas_button`) opening `FreeCanvasImportOptionsDialog`.
 - **`FreeCanvasSlotDialogs`**:
-  - **`FreeCanvasImportOptionsDialog` (`free_canvas_import_options_dialog`)**: Dedicated import type chooser with multi-line description cards for **`Import a PDF File`** (shows `"Feature coming soon..."` toast) and **`Import a Drawing Canvas File`** (launches Android file picker for batch `.dcf` import without auto-opening).
-  - `FreeCanvasSlotPreview`: Live bounding-box-fitted preview thumbnail of each slot's background + chronologically interleaved strokes & text items via `drawInterleavedFreeCanvasContent` (using `textPaletteColors`).
+  - **`FreeCanvasImportOptionsDialog` (`free_canvas_import_options_dialog`)**: Dedicated import type chooser with **`Import a PDF File`** (shows inline `CircularProgressIndicator` + **`Importing...`** label while large PDFs copy and parse, locking dismiss until finished) and **`Import a Drawing Canvas File`** (launches Android file picker for batch `.dcf` import without auto-opening).
+  - **`FreeCanvasDcfFontPromptDialog` (`free_canvas_dcf_font_prompt_dialog`)**: Displayed when an imported ZIP `.dcf` embeds custom font families missing from the device (`Install` installs embedded variants locally and preserves custom styling vs `Use Default Font` maps them to `System Font`).
+  - `FreeCanvasSlotPreview`: Live bounding-box-fitted preview thumbnail of each slot's background/PDF pages + chronologically interleaved strokes & text items via `drawInterleavedFreeCanvasContent` (using `textPaletteColors`).
   - `FreeCanvasExportFormatDialog`: Two-option chooser (**Export as image** → `.png`, **Export as file** → `.dcf`).
   - `FreeCanvasExportShareDialog`: Confirmation popup showing filename & folder with **Share** (`Intent.ACTION_SEND` + chooser) and **Done** buttons.
   - `FreeCanvasDeleteConfirmDialog`: Destructive confirmation before slot deletion.
 
 #### `FreeCanvasDcf.kt` & `FreeCanvasExport.kt`
-- **`.dcf` Schema v1 (`FreeCanvasDcfCodec`)**:
-  ```json
-  {
-    "format": "screen_canvas_dcf",
-    "schemaVersion": 1,
-    "appVersionName": "2.0.0-pre3",
-    "exportedAtMs": 1730000000000,
-    "slot": {
-      "name": "Slot 1",
-      "lightBg": -264193,
-      "darkBg": -16777216,
-      "overrideBg": null,
-      "decoration": "BLANK",
-      "decorationType": "SOLID",
-      "hasSavedBg": true,
-      "updatedAtMs": 1730000000000,
-      "worldWidth": 8000.0,
-      "worldHeight": 8000.0,
-      "layoutMode": "free_canvas",
-      "strokes": [
-        { "id": 1, "color": -16777216, "width": 15.0, "tool": "BRUSH", "sharp": false, "filled": false, "hlGroup": 0, "zOrder": 1, "points": [[4000.0, 4000.0]] }
-      ],
-      "textElements": [
-        { "id": 1, "text": "Hello", "cx": 4000.0, "cy": 4000.0, "fontSizeWorld": 44.0, "colorIndex": 0, "rotationDeg": 0.0, "fontId": "system_font", "bold": false, "italic": false, "underline": false, "strikethrough": false, "zOrder": 2 }
-      ],
-      "pages": [
-        { "pageIndex": 0, "width": 8000.0, "height": 8000.0, "decoration": "BLANK", "decorationType": "SOLID", "lightBg": -264193, "darkBg": -16777216, "strokes": [...], "textElements": [...] }
-      ]
-    }
-  }
-  ```
+- **ZIP `.dcf` Container & `modifications.xml` Schema (`DCF_XML_VERSION = 1`)**:
+  - `.dcf` files are exported as ZIP archives containing:
+    - `modifications.xml` (`<canvas version="1" format="screen_canvas_dcf" appVersionName="...">` encoding slot metadata, `<pdfLayout>`, mixed `<pages>`, `<strokes>`, and `<textElements>`)
+    - `Assets/PDF/<pdfId>.pdf` (when exporting a PDF-backed slot)
+    - `Assets/Fonts/<Family Display Name>/<variant.ttf>` (silently bundling **only** imported custom font families actually referenced by text elements on the canvas; never bundles built-in/system fonts)
+  - Decodes both ZIP `.dcf` archives (reading `modifications.xml`, embedded PDFs, and `Assets/Fonts/`, and flagging `<image>` nodes when XML `version >= 2` to warn users about unsupported image content) and legacy raw XML/JSON `.dcf` payloads cleanly.
   - **Backward & Forward Compatibility**: Legacy `.dcf` files or save slots missing `zOrder` normalize cleanly via `normalizeInterleavedZOrders(strokes, textItems)` so existing strokes preserve insertion order and render cleanly behind any newly placed text/strokes; multi-page `pages`, non-default `layoutMode`, `pdfLayout`, and `extensions` metadata blocks (`extractFutureSchemaMetadata` / `schemaMetadataJson`) remain preserved across load/save/re-export cycles.
-  - **URI Name Resolution**: `readAndDecodeDcfUri` queries `OpenableColumns.DISPLAY_NAME`, strips `.dcf`, and uses it as preferred slot name.
+  - **URI Name Resolution**: `readAndDecodeDcfPackageUri` queries `OpenableColumns.DISPLAY_NAME`, strips `.dcf`, and uses it as preferred slot name.
 - **Export Pipeline (`FreeCanvasExport`)**:
-  - **PNG Export (`exportFreeCanvasSlotToPng`)**: Computes union bounding box of strokes + rotated text (`computeTextItemsWorldBounds`) clamped cleanly up to `2048px` max edge, renders background + page decoration + chronologically interleaved strokes & text via `drawInterleavedFreeCanvasContent`, names with date `yyyy-MM-dd.png`.
-  - **DCF Export (`exportFreeCanvasSlotToDcf`)**: Serializes slot UTF-8 JSON to `<sanitizedSlotName>.dcf`.
+  - **PNG Export (`exportFreeCanvasSlotToPng`)**: Renders full multi-page PDF bitmaps + annotations (or union bounding box of strokes + rotated text `computeTextItemsWorldBounds`) clamped cleanly up to `2048px` max edge, renders background + page decoration + chronologically interleaved strokes & text via `drawInterleavedFreeCanvasContent`, names with date `yyyy-MM-dd.png`.
+  - **DCF Export (`exportFreeCanvasSlotToDcf`)**: Serializes slot as a ZIP `.dcf` archive (with `modifications.xml`, optional PDF asset, and only used custom font files) to `<sanitizedSlotName>.dcf`.
   - **Duplicate Collision Resolution (`resolveUniqueExportFileName`)**: Case-insensitively appends ` (1)`, ` (2)`, ... before the extension (`file.dcf` → `file (1).dcf`).
   - **Destinations**: SAF user-picked tree (`exportToSafTree`) → Android Q+ `MediaStore.Downloads` (`Download/ScreenCanvas`, `exportToMediaStoreDownloads`) → legacy/FileProvider fallback (`exportToLegacyDownloads`).
 
@@ -387,30 +370,34 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 ### 5.5 Water Canvas Physics Game (`com.sc.watercanvas`)
 
 #### `WaterCanvasModels.kt`
-- Arena constants: `WATER_WORLD_WIDTH = 1000f`, `WATER_WORLD_HEIGHT = 1600f`, `WATER_STROKE_WIDTH_WORLD = 20f`, `WATER_PARTICLE_RADIUS = 9f`, `WATER_PARTICLE_COUNT = 62` (~1.3× density).
-- `WaterCanvasDifficulty` (with previous Medium `1.22f` as `1×` ink baseline): `EASY` (`inkMultiplier = 4.88f` = `4×` baseline, wider catch box, `0.85x` score, **`0.65f`** win threshold), `NORMAL` (default, `2.44f` = `2×` baseline, `1.0x` box & score, **`0.75f`** win threshold), `HARD` (`0.90f`, narrower catch box, `1.35x` score, **`0.85f`** win threshold).
-- Spatial & body records: `Vec2`, `SegmentObstacle`, `TargetCatchBox` (`height = 148f`, width `132f..244f`), `GlassBody` (rotating trapezoid `\_/` cup `topWidth = 152f`, `bottomWidth = 106f`, transformed via `localToWorld` into 3 rigid walls), `WaterParticle`, `WaterStroke`, `WaterCanvasLevel`, `WaterGamePhase` (`DRAWING`, `SIMULATING`, `WON`, `LOST`), `WaterCanvasBrushPalette` (4 color slots + Custom slot), and `WaterCanvasUiState` (`levelSeed`, `pageDecorationType`, `canReset`).
+- Arena constants: `WATER_WORLD_WIDTH = 1000f`, `WATER_WORLD_HEIGHT = 1600f`, `WATER_STROKE_WIDTH_WORLD = 20f`, `WATER_PARTICLE_RADIUS = 9f`, `WATER_PARTICLE_COUNT = 62` (~1.3× density), `BASE_FIXED_WATER_INK = 550f`.
+- `WaterCanvasDifficulty` (4 tiers):
+  - `EASY`: `inkMultiplier = 4.0f` (`2200f`), wider catch box (`1.16x`), `0.85x` score, **`0.65f`** win threshold, cup disappears on `Proceed`, counts in-glass capture (`excludeGlassParticles = false`).
+  - `NORMAL` (default): `inkMultiplier = 2.0f` (`1100f`), `1.0x` box & score, **`0.75f`** win threshold, cup disappears on `Proceed`, counts in-glass capture (`excludeGlassParticles = false`).
+  - `HARD`: `inkMultiplier = 1.0f` (`550f`), `0.84x` box, `1.35x` score, **`0.85f`** win threshold, cup stays solid on `Proceed` (`glassDisappearsOnProceed = false`), counts in-glass capture (`excludeGlassParticles = false`).
+  - `EXTREME`: `inkMultiplier = 1.0f` (`550f`), `0.80x` box, `1.65x` score, **`0.90f`** win threshold, cup stays solid on `Proceed`, and excludes fluid trapped inside `GlassBody` from box counts (`excludeGlassParticles = true`).
+- Spatial & body records: `Vec2`, `SegmentObstacle`, `TargetCatchBox` (`height = 148f`, width `132f..244f`), `GlassBody` (trapezoid `\_/` cup `topWidth = 152f`, `bottomWidth = 106f`, transformed via `localToWorld` into 3 rigid walls), `WaterParticle`, `WaterStroke`, `WaterCanvasLevel`, `WaterGamePhase` (`DRAWING`, `SIMULATING`, `WON`, `LOST`), `WaterCanvasBrushPalette` (4 color slots + Custom slot), and `WaterCanvasUiState` (`levelSeed`, `pageDecorationType`, `canReset`).
 
 #### `WaterCanvasLevelGenerator.kt`
 - `generateLevel(levelNumber, difficulty, levelSeed)`: Procedural puzzle builder seeded by `levelSeed` (randomized on fresh app install and re-randomized on Easter egg forget/reset):
-  - Generates `1..2` obstacles on level 2, `1..3` on level 3, and `1..5` on higher levels (`1` gentle ramp on level 1), enforcing `104f` minimum segment-to-segment clearance so lines never stack or intersect, plus clear corridors beneath the glass and over the catch box mouth.
+  - Generates `1` gentle ramp on level 1, **`1..3`** obstacles across Easy/Normal/Hard on subsequent levels, and **`4..6`** obstacles on **`EXTREME`**, enforcing `104f` minimum segment-to-segment clearance so lines never stack or intersect, plus clear corridors beneath the glass and over the catch box mouth.
   - Per-line angle distribution (`sampleObstacleAngleDegrees`): `20%` horizontal (`60%` exact `0°`, `40%` slightly tilted `±4..12°`), `20%` vertical (`60%` exact `90°`, `40%` slightly tilted `90° ± 4..12°`), and `60%` diagonal (`±16..74°`), preserving exact angles with safe center-point bounds clamping.
-  - Verifies solvability via downward corridor reachability (`hasSolvableDownwardCorridor`) and calibrates algorithmic ink (`estimateRequiredInkAlgorithmic`) cleanly across `Easy`/`Normal`/`Hard`.
+  - Verifies solvability via downward corridor reachability (`hasSolvableDownwardCorridor`) and calibrates fixed base ink (`BASE_FIXED_WATER_INK = 550f * difficulty.inkMultiplier`) cleanly across all 4 tiers.
 
 #### `WaterCanvasPhysics.kt`
 - `WaterCanvasPhysics.stepSimulation(state, frameDtSec)`: 5-substep/frame 2D rigid-body + fluid particle engine (`GRAVITY = 1040f`, tuned for slippery low-friction flow with `GLASS_FRICTION = 0.12f`, `PARTICLE_FRICTION = 0.008f`, cup-wall tangential damping `0.008f`, and fluid viscosity `0.022f`):
-  - Integrates the tipping/falling trapezoid cup (`GlassBody`) with linear/angular impulse collisions against user strokes, primary obstacles, catch box rims, and arena bounds (freezes once fallen below world so settled wins resolve immediately).
-  - Excludes water still inside `GlassBody.containsWorldPoint` from `TargetCatchBox` capture counts so the cup holding water inside the catch box never counts as captured.
-  - Triggers **`WON`** when `>= difficulty.winThreshold` (`65%` Easy / `75%` Normal / `85%` Hard) of poured particles calm inside `TargetCatchBox` and triggers **`LOST`** immediately when spilled loss makes victory impossible (`isImpossible`), once calm poured fluid settles outside/short of the goal (`pouredWaterSettledOutside`), or at the simulation timeout—without failing merely because the glass cup stops moving.
+  - Releases particles immediately when `difficulty.glassDisappearsOnProceed` is true (`Easy`/`Normal`, setting `glassRemovedFromPhysics = true`), or integrates the tipping/falling trapezoid cup (`GlassBody`) when `Hard`/`Extreme`.
+  - Counts fluid inside `GlassBody.containsWorldPoint` normally for `Easy`/`Normal`/`Hard` and excludes in-glass water from capture counts strictly when `difficulty.excludeGlassParticles` (`EXTREME`) is enabled.
+  - Triggers **`WON`** when `>= difficulty.winThreshold` (`65%` / `75%` / `85%` / `90%`) of poured particles calm inside `TargetCatchBox` and triggers **`LOST`** immediately when spilled loss makes victory impossible (`isImpossible`), once calm poured fluid settles outside/short of the goal (`pouredWaterSettledOutside`), or at the simulation timeout—without failing merely because the glass cup stops moving.
 - `computeScoreEarned(...)`: Awards bonus points inversely proportional to ink consumed (`inkUsed / inkLimit`), scaled by `difficulty.scoreMultiplier` and capture accuracy.
 
 #### `WaterCanvasRepository.kt` & `WaterCanvasAudio.kt`
 - `WaterCanvasRepository`: Persists `water_canvas_prefs` DataStore (including independent `Background Music` & `Sound Effects` `0..100%` levels defaulting to `50%` and pre-mute memory), blocks starting or extending strokes onto the glass cup or level obstacles (`isWaterStrokePointBlocked` / `isWaterStrokeSegmentBlocked` with boundary clamping), refunds `inkUsed` on undo/redo/reset, and re-randomizes `levelSeed` on Easter egg reset.
-- `WaterCanvasAudio`: Zero-permission `AudioTrack` PCM synthesizer producing calm ambient background music (smoothly fading in and out over `~8.0s` when entering/leaving Water Canvas and attenuating continuously from `0%` to `100%` faded during predictive back swipe) alongside boosted Play/Win/Loss popup sound effects controlled by live volume & mute state.
+- `WaterCanvasAudio`: Zero-permission `AudioTrack` PCM synthesizer playing a 180-second (3-minute) 6-movement multi-timbre (`WARM_PAD`, `SOFT_EP`, `HARP_PLUCK`, `GLASS_CHIME`) ambient soundtrack (`AMBIENT_SONG_DURATION_SEC = 180.0f`, `buildAmbientTimelineEvents()`) that fades in smoothly over `8.0s`, fades out cleanly over `2.0s` (or `1.0s` on app lifecycle pause) and attenuates continuously `0% → 100%` during predictive back swipe alongside Play/Win/Loss popup sound effects controlled by live volume & mute state.
 
 #### `WaterCanvasHost.kt` & `WaterCanvasSettingsModal.kt`
-- **`WaterCanvasHost`**: Non-scrollable fixed arena rendered with world-aligned `decorationType` strokes, trapezoid `\_/` cup, animated translucent (`0.56f` alpha) non-round droplet particles without dotted centers, Hybrid Top Bar (`"Water Canvas"`), floating Bottom Controls (`Undo` — `Redo` — `Reset` — `Proceed`), animated `WaterCanvasIntroDialog`, slide-in / slide-down **`WaterCanvasResultDialog`** (Win: `Next Level`; Loss: `Retry`), and backdrop blur stack.
-- **`WaterCanvasSettingsModal`**: 4-group M3 modal (`Canvas`, `Brush`, `Game`, and `Sound` containing `Background Music` & `Sound Effects` sliders defaulting to `50%` with inline Mute/Unmute speaker icon buttons).
+- **`WaterCanvasHost`**: Non-scrollable fixed arena rendered with world-aligned `decorationType` strokes, trapezoid `\_/` cup (fading out when Easy/Normal starts), animated translucent (`0.56f` alpha) non-round droplet particles without dotted centers, Hybrid Top Bar (`"Water Canvas"`), floating Bottom Controls (`Undo` — `Redo` — `Reset` — `Proceed`), animated `WaterCanvasIntroDialog`, slide-in / slide-down **`WaterCanvasResultDialog`** (Win: `Next Level`; Loss: `Retry`), and backdrop blur stack.
+- **`WaterCanvasSettingsModal`**: 4-group M3 modal with all groups (`Canvas`, `Brush`, `Game`, and `Sound`) collapsed by default (`initiallyExpanded = false`), featuring the 4 difficulty tiers (`Easy`, `Normal`, `Hard`, `Extreme`), the **`Learn more`** (`WaterDifficultyInfoDialog`) tier explainer modal inside `Game`, and `Background Music` & `Sound Effects` sliders + inline Mute/Unmute speaker buttons inside `Sound`.
 
 ---
 
@@ -467,7 +454,8 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - `free_canvas_palette_colors_argb` (`String`), `free_canvas_highlight_palette_colors_argb` (`String`), `free_canvas_text_palette_colors_argb` (`String`)
 - `free_canvas_save_slots_v1` (`String` JSON array), `free_canvas_last_theme_is_dark` (`Boolean`)
 - `free_canvas_export_tree_uri` (`String`), `free_canvas_export_location_display` (`String`), `free_canvas_preserve_canvas_background` (`Boolean`)
-- `free_canvas_text_font_size_world` (`Float`), `free_canvas_text_color_index` (`Int`), `free_canvas_text_font_option` (`String`), `free_canvas_text_custom_font_id` (`String`), `free_canvas_imported_fonts_json` (`String`)
+- `free_canvas_text_font_size_world` (`Float`), `free_canvas_text_color_index` (`Int`), `free_canvas_text_font_option` (`String`), `free_canvas_text_custom_font_id` (`String`), `free_canvas_imported_fonts_v1` (`String`)
+- `free_canvas_auto_save_enabled` (`Boolean`, default `true`)
 
 ---
 
@@ -475,12 +463,12 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 
 - **`ExampleUnitTest.kt`**: Baseline JVM sanity check.
 - **`ExampleRobolectricTest.kt`**: Tests `MainActivity` launch, Material 3 UI, `AppHaptics` & `SliderHapticState`, overlay controls, settings sliders/switches, gestures, `Reset Settings` modal across Overlay & Free Canvas, 7-tap Easter Egg unlock flow with countdown toasts, long-press reset while unlocked returning to Stage 1 + pre1 legacy-state migration, overscroll dragging directly over groups/cards without shifting the pinned top bar + smooth reverse close + predictive back sliding menu down & morphing topbar at 40% progress, and expanded `ShapeCorrector` geometry (`DIAMOND`, `PENTAGON`, `HEXAGON`, `STAR`, `ROUNDED_RECTANGLE`, `ARROW`, `CHECKMARK`, single-stroke fill, and multi-stroke context fill + undo + stroke erase).
-- **`FreeCanvasRobolectricTest.kt`**: Comprehensive Robolectric CUJ tests covering morph enter/exit + predictive back interruption during opening morph, Settings isolation, Canvas presets + 6 Page Decoration tiles + animated M3E 3-button Decoration Type selector (`Solid`/`Dashed`/`Dotted`), relative zoom scaling, 1F/2F/3F/4F input, save slots + Import Canvas dialog (`PDF` coming soon + `.dcf` file picker) + `.dcf` round-tripping, rich text boxes + font importer + formatting toggles + cropped preview modal, and PNG export.
-- **`WaterCanvasRobolectricTest.kt`**: Procedural level scaling & non-overlapping `1..5` obstacle generation (`20%` horizontal / `20%` vertical with `40%` tilt chance / `60%` diagonal) + randomized seed on install & Easter egg reset, `Easy` (`65%` win, `4×` baseline ink) / `Normal` (`75%` win, `2×` baseline ink) / `Hard` (`85%` win) calibration, trapezoid cup + 62-particle simulation & ink-efficiency scoring, stopped-glass non-failure check, 8s music fade + predictive-back audio fade + louder cue amplitudes, first-trigger tutorial popup (percentage-free copy), `"Water Canvas"` hybrid top bar, left-to-right floating pill ordering (`Undo -> Redo -> Reset -> Proceed`), `Reset` button (in `DRAWING` & `SIMULATING`), win `Next Level` / loss `Retry` single-button popups, and independent 4-group settings (`Canvas`, `Brush`, `Game`, `Sound` sliders & mute/unmute buttons + Decoration Type selector).
+- **`FreeCanvasRobolectricTest.kt`**: Comprehensive Robolectric CUJ tests covering morph enter/exit + predictive back interruption during opening morph, Settings isolation (including collapsed `Canvas` lock while viewing PDFs & `Auto Save` switch under `Saves`), Canvas presets + 6 Page Decoration tiles + animated M3E 3-button Decoration Type selector (`Solid`/`Dashed`/`Dotted`), relative zoom scaling, 1F/2F/3F/4F input, save slots + Auto Save preserving active text focus + multi-page PDF import preserving per-page sizes & clearing annotations without removing the PDF + left interactive scrollbar + Import Options `Importing...` spinner state, ZIP `.dcf` (`modifications.xml` v1 + embedded PDF + used-only `Assets/Fonts/`) round-tripping with `Install` vs `Use Default Font` prompt + XML `v2` `<image>` warning, `ACTION_VIEW` `application/pdf` & `.dcf` intent ingestion, rich text boxes + font importer + formatting toggles + cropped preview modal, and PNG export.
+- **`WaterCanvasRobolectricTest.kt`**: Procedural level scaling & non-overlapping obstacle generation (`1..3` Normal vs `4..6` Extreme, `20%` horizontal / `20%` vertical with `40%` tilt chance / `60%` diagonal) + randomized seed on install & Easter egg reset, fixed `550f` base ink multipliers (`Easy` `4×` / `65%`, `Normal` `2×` / `75%`, `Hard` `1×` / `85%`, `Extreme` `1×` / `90%`), cup disappearing on Easy/Normal vs solid cup + strict in-glass exclusion on `Extreme`, trapezoid cup + 62-particle simulation & ink-efficiency scoring, stopped-glass non-failure check, 180s 6-movement ambient music timeline + `8.0s` fade-in / `2.0s` fade-out + predictive-back audio fade + louder cue amplitudes, first-trigger tutorial popup (percentage-free copy), `"Water Canvas"` hybrid top bar, left-to-right floating pill ordering (`Undo -> Redo -> Reset -> Proceed`), `Reset` button (in `DRAWING` & `SIMULATING`), win `Next Level` / loss `Retry` single-button popups, and collapsed-by-default 4-group settings (`Canvas`, `Brush`, `Game` with `Extreme` + `Learn more` explainer dialog, and `Sound` sliders & mute/unmute buttons).
 
 ---
 
-## 8. Version History Summary (Beta 5 → 2.0.0-pre5)
+## 8. Version History Summary (Beta 5 → 2.0.0-pre6)
 
 - **2.0.0-beta6**: Unified bordered switch card visuals (`SettingsToggleCard`) across all toggles; added 2-option Export dialog (`Export as image` `.png` vs `Export as file` `.dcf`) with Share popup (`Intent.ACTION_SEND`) and `name (1).ext` duplicate numbering; added floating `Import Canvas` batch `.dcf` picker + external Android Share/Open `.dcf` intent support; blocked rename on empty save slots; structured `.dcf` schema v1 with future multi-page & PDF layout preservation.
 - **2.0.0-beta7**: Implemented functional Free Canvas Text tool (`T` button → bordered editable box with `"Type Anything"`, auto-contrast default color, long-press quick settings popup, Settings `Text` group with size slider, 5-color strip, and 7 bundled fonts, tap to select, double-tap to edit, 2F pinch resize / move / rotate with 4-axis 90° snapping); preserved Free Canvas drawing across close/back without discarding active canvas; added 8-axis 45° straight line snapping.
@@ -518,3 +506,8 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
   - **Louder Sound Effects, 8s Slow Music Fade & Predictive Back Audio Fade**: Boosted default Win/Loss cue amplitudes (`MAX_SFX_GAIN = 0.90f`), slowed background music fade-in and fade-out to `~8.0` seconds, and linked Water Canvas predictive back progress (`0% → 100%`) directly to smooth ambient music attenuation (`0% → 100%` faded).
   - **Water Canvas `Sound` Settings Group**: Added a `Sound` category below `Game` inside `WaterCanvasSettingsModal` with `Background Music` and `Sound Effects` sliders (both defaulting to `50%`) and inline Mute/Unmute speaker icon buttons that remember non-zero volumes, reflect manual `0%` slider drags as muted, and restore `50%` when unmuting from `0%`.
   - **Semi-Transparent Overlay Default**: Updated the Screen Canvas overlay default transparency (`DrawingUiState.overlayTransparency`) from `Opaque` to `Semi-Transparent`.
+- **2.0.0-pre6** (`versionCode = 49`):
+  - **Free Canvas Full PDF Import, Mixed Page Geometry & Interactive Left Scrollbar**: Added real Android PDF importing via `FreeCanvasPdfStorage` / `FreeCanvasPdfBitmapCache` (`Import a PDF File` spinner with **`Importing...`**, external `application/pdf` `ACTION_VIEW` / `ACTION_SEND` / `%PDF` magic intent handling), preserving every PDF page's exact native dimensions in a centered multi-page workspace + interactive `FreeCanvasPdfScrollbar` on the left edge, locking `Canvas` settings cleanly when viewing a PDF, and preserving the PDF backdrop on `Clear Canvas`.
+  - **ZIP `.dcf` Container (`modifications.xml` v1 + `Assets/PDF/` + Used-Only `Assets/Fonts/`) & Font Prompt**: Upgraded `.dcf` export/import to ZIP archives bundling `modifications.xml` (`version="1"`), embedded PDF files for PDF slots, and **only** imported custom font families actually referenced on the canvas; displays `FreeCanvasDcfFontPromptDialog` (**Install** vs **Use Default Font**) when missing custom fonts arrive and warns if `version >= 2` `.dcf` files contain `<image>` elements.
+  - **Free Canvas 30-Second Auto Save & Collapsed Canvas Settings**: Added `Auto Save` (default `ON`, toggleable in Settings → `Saves`) that persists unsaved active-slot changes every 30s without interrupting live text keyboard focus, and collapsed `Canvas` settings by default.
+  - **Water Canvas `Extreme` Tier, Cup Behavior, Fixed Ink & 3-Minute Ambient Music**: Restored counting water in the glass on `Easy`/`Normal`/`Hard` while introducing **`Extreme`** (`90%` win threshold, `4..6` obstacles, solid cup on `Proceed`, and in-glass fluid excluded; `Easy`/`Normal` disappear the cup cleanly on `Proceed`), switched to fixed `550f` base ink scaling with `1..3` obstacles on regular difficulties, added a `Learn more` (`WaterDifficultyInfoDialog`) explainer under `Game`, collapsed all 4 `WaterCanvasSettingsModal` groups by default, and replaced the loop with a curated 3-minute (`180s`) 6-movement multi-timbre ambient soundtrack (`2.0s` fade-out).

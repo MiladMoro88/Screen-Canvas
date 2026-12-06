@@ -77,6 +77,9 @@ data class FreeCanvasSaveSlot(
         hasPdfLayout || layoutMode.contains("pdf", ignoreCase = true)
       }.getOrDefault(false)
     }
+
+  val pdfFileId: String?
+    get() = FreeCanvasPdfDocument.parseFromSchemaMetadataJson(schemaMetadataJson)?.pdfFileId
 }
 
 object FreeCanvasBackgroundPresets {
@@ -140,6 +143,7 @@ data class FreeCanvasUiState(
   val textItems: List<FreeCanvasTextItem> = emptyList(),
   val selectedTextId: Long? = null,
   val editingTextId: Long? = null,
+  val textFocusRequestToken: Long = 0L,
   val isDraggingText: Boolean = false,
   val isTextOverTrash: Boolean = false,
   val deletingText: FreeCanvasDeletingText? = null,
@@ -153,6 +157,10 @@ data class FreeCanvasUiState(
   val redoHistory: List<FreeCanvasHistorySnapshot> = emptyList(),
   val activeStroke: DrawingStroke? = null,
   val saveSlots: List<FreeCanvasSaveSlot> = emptyList(),
+  val activeSaveSlotId: Long? = null,
+  val hasUnsavedChanges: Boolean = false,
+  val autoSaveEnabled: Boolean = true,
+  val activePdfDocument: FreeCanvasPdfDocument? = null,
   val exportTreeUri: String? = null,
   val exportLocationDisplay: String = DEFAULT_EXPORT_LOCATION_DISPLAY,
   val preserveCanvasBackground: Boolean = true,
@@ -185,6 +193,8 @@ data class FreeCanvasUiState(
   val gestureFeedback: GestureFeedbackEvent? = null,
   val gestureHudMessage: String? = null,
   val gestureHudTimestamp: Long = 0L,
+  val isExternalImportLoading: Boolean = false,
+  val pendingDcfFontImport: PendingDcfFontImport? = null,
 ) {
   val canvasBackgroundColor: Color
     get() =
@@ -211,6 +221,35 @@ data class FreeCanvasUiState(
   val relativeEraserScaling: Boolean
     get() = relativeSizeScaling
 
+  val isViewingPdf: Boolean
+    get() = activePdfDocument != null
+
+  val worldWidth: Float
+    get() = activePdfDocument?.totalWidth ?: FREE_CANVAS_WORLD_WIDTH
+
+  val worldHeight: Float
+    get() = activePdfDocument?.totalHeight ?: FREE_CANVAS_WORLD_HEIGHT
+
+  val minZoom: Float
+    get() {
+      val pdfDoc = activePdfDocument ?: return FREE_CANVAS_MIN_ZOOM
+      if (viewportSize.width <= 0) return 0.03f
+      val fitZoom =
+        ((viewportSize.width.toFloat() * 0.94f) / pdfDoc.totalWidth.coerceAtLeast(1f))
+          .coerceAtLeast(0.03f)
+      return minOf(FREE_CANVAS_MIN_ZOOM, fitZoom * 0.5f).coerceAtLeast(0.02f)
+    }
+
+  val maxZoom: Float
+    get() {
+      val pdfDoc = activePdfDocument ?: return FREE_CANVAS_MAX_ZOOM
+      if (viewportSize.width <= 0) return FREE_CANVAS_MAX_ZOOM
+      val fitZoom =
+        ((viewportSize.width.toFloat() * 0.94f) / pdfDoc.totalWidth.coerceAtLeast(1f))
+          .coerceAtLeast(0.03f)
+      return maxOf(FREE_CANVAS_MAX_ZOOM, fitZoom * 10f)
+    }
+
   fun isRelativeScalingEnabled(tool: DrawingTool): Boolean = relativeSizeScaling
 
   fun effectiveToolWorldThicknessPx(tool: DrawingTool = selectedTool): Float {
@@ -222,7 +261,7 @@ data class FreeCanvasUiState(
       }
     if (!isRelativeScalingEnabled(tool)) return base
     val safeZoom =
-      if (zoom.isFinite()) zoom.coerceIn(FREE_CANVAS_MIN_ZOOM, FREE_CANVAS_MAX_ZOOM) else 1f
+      if (zoom.isFinite()) zoom.coerceIn(minZoom, maxZoom) else 1f
     return (base / safeZoom).coerceAtLeast(0.35f)
   }
 
@@ -245,17 +284,19 @@ data class FreeCanvasUiState(
         textItems.any { it.text.isNotEmpty() || it.id == selectedTextId || it.id == editingTextId }
 
   fun viewToCanvas(viewPoint: Offset): Offset {
+    val w = worldWidth
+    val h = worldHeight
     if (!viewPoint.x.isFinite() || !viewPoint.y.isFinite()) {
-      return Offset(FREE_CANVAS_WORLD_WIDTH * 0.5f, FREE_CANVAS_WORLD_HEIGHT * 0.5f)
+      return Offset(w * 0.5f, h * 0.5f)
     }
     val safeZoom =
-      if (zoom.isFinite()) zoom.coerceIn(FREE_CANVAS_MIN_ZOOM, FREE_CANVAS_MAX_ZOOM)
-      else FREE_CANVAS_MIN_ZOOM
+      if (zoom.isFinite()) zoom.coerceIn(minZoom, maxZoom)
+      else minZoom
     val safePanX = if (panOffset.x.isFinite()) panOffset.x else 0f
     val safePanY = if (panOffset.y.isFinite()) panOffset.y else 0f
     return Offset(
-      x = ((viewPoint.x - safePanX) / safeZoom).coerceIn(0f, FREE_CANVAS_WORLD_WIDTH),
-      y = ((viewPoint.y - safePanY) / safeZoom).coerceIn(0f, FREE_CANVAS_WORLD_HEIGHT),
+      x = ((viewPoint.x - safePanX) / safeZoom).coerceIn(0f, w),
+      y = ((viewPoint.y - safePanY) / safeZoom).coerceIn(0f, h),
     )
   }
 }
@@ -338,12 +379,14 @@ internal fun clampFreeCanvasPan(
   viewportSize: IntSize,
   canvasWidth: Float = FREE_CANVAS_WORLD_WIDTH,
   canvasHeight: Float = FREE_CANVAS_WORLD_HEIGHT,
+  minZoom: Float = FREE_CANVAS_MIN_ZOOM,
+  maxZoom: Float = FREE_CANVAS_MAX_ZOOM,
 ): Offset {
   val safePanX = if (pan.x.isFinite()) pan.x else 0f
   val safePanY = if (pan.y.isFinite()) pan.y else 0f
   val safeZoom =
-    if (zoom.isFinite()) zoom.coerceIn(FREE_CANVAS_MIN_ZOOM, FREE_CANVAS_MAX_ZOOM)
-    else FREE_CANVAS_MIN_ZOOM
+    if (zoom.isFinite()) zoom.coerceIn(minZoom, maxZoom)
+    else minZoom
   if (viewportSize.width <= 0 || viewportSize.height <= 0) {
     return Offset(safePanX, safePanY)
   }

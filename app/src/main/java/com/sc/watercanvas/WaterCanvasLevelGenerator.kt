@@ -73,6 +73,7 @@ object WaterCanvasLevelGenerator {
     val obstacles =
       buildProceduralObstacles(
         levelNumber = safeLevel,
+        difficulty = difficulty,
         rng = rng,
         glass = glass,
         targetBox = targetBox,
@@ -80,14 +81,8 @@ object WaterCanvasLevelGenerator {
 
     val particles = buildParticlesInsideGlass(glass, WATER_PARTICLE_COUNT)
 
-    val baseInk =
-      estimateRequiredInkAlgorithmic(
-        glass = glass,
-        targetBox = targetBox,
-        obstacles = obstacles,
-        levelNumber = safeLevel,
-      )
-    val finalInkLimit = (baseInk * difficulty.inkMultiplier).coerceIn(220f, 12000f)
+    val baseInk = BASE_FIXED_WATER_INK
+    val finalInkLimit = BASE_FIXED_WATER_INK * difficulty.inkMultiplier
 
     return WaterCanvasLevel(
       levelNumber = safeLevel,
@@ -105,15 +100,31 @@ object WaterCanvasLevelGenerator {
     level: WaterCanvasLevel,
     difficulty: WaterCanvasDifficulty,
   ): WaterCanvasLevel {
+    val safeSeed =
+      DEFAULT_WATER_LEVEL_SEED xor (level.levelNumber.toLong() * 31L)
+    val base = level.targetBox
     val newBoxWidth = (level.baseBoxWidth * difficulty.boxWidthScale).coerceIn(132f, 244f)
     val safeCenterX =
-      level.targetBox.centerX.coerceIn(
+      base.centerX.coerceIn(
         newBoxWidth * 0.5f + 36f,
         WATER_WORLD_WIDTH - newBoxWidth * 0.5f - 36f,
       )
-    val newBox = level.targetBox.copy(centerX = safeCenterX, width = newBoxWidth)
-    val newInkLimit = (level.algorithmicBaseInk * difficulty.inkMultiplier).coerceIn(220f, 12000f)
-    return level.copy(targetBox = newBox, inkLimit = newInkLimit)
+    val newBox = base.copy(centerX = safeCenterX, width = newBoxWidth)
+    val newObstacles =
+      buildProceduralObstacles(
+        levelNumber = level.levelNumber,
+        difficulty = difficulty,
+        rng = Random((safeSeed * 6364136223846793005L) xor (level.levelNumber.toLong() * 1009L + 7919L)),
+        glass = level.glass,
+        targetBox = newBox,
+      )
+    val newInkLimit = BASE_FIXED_WATER_INK * difficulty.inkMultiplier
+    return level.copy(
+      obstacles = newObstacles,
+      targetBox = newBox,
+      algorithmicBaseInk = BASE_FIXED_WATER_INK,
+      inkLimit = newInkLimit,
+    )
   }
 
   internal fun sampleObstacleAngleDegrees(rng: Random): Float {
@@ -147,14 +158,18 @@ object WaterCanvasLevelGenerator {
 
   private fun buildProceduralObstacles(
     levelNumber: Int,
+    difficulty: WaterCanvasDifficulty,
     rng: Random,
     glass: GlassBody,
     targetBox: TargetCatchBox,
   ): List<SegmentObstacle> {
     val result = mutableListOf<SegmentObstacle>()
 
-    if (levelNumber == 1) {
-      // Gentle introductory angled shelf well below the glass
+    val isHighDifficulty =
+      difficulty == WaterCanvasDifficulty.HARD || difficulty == WaterCanvasDifficulty.EXTREME
+
+    if (levelNumber == 1 && !isHighDifficulty) {
+      // Gentle introductory angled shelf well below the glass for Easy / Normal
       val dir = if (targetBox.centerX >= glass.cx) 1f else -1f
       val shelfCx = (glass.cx + targetBox.centerX) * 0.5f - dir * 40f
       val shelfCy = 760f
@@ -168,24 +183,26 @@ object WaterCanvasLevelGenerator {
     }
 
     val obstacleTargetCount =
-      when {
-        levelNumber <= 2 -> rng.nextInt(1, 3)
-        levelNumber <= 3 -> rng.nextInt(1, 4)
-        else -> rng.nextInt(1, 6)
+      if (isHighDifficulty) {
+        rng.nextInt(4, 7) // 4 to 6 obstacles on Hard and Extreme
+      } else {
+        rng.nextInt(1, 4) // 1 to 3 obstacles on Easy and Normal (Level 2+)
       }
+
+    val minExistingSegDistance = if (obstacleTargetCount >= 4) 76f else 98f
 
     // Reserve clearance around the glass spawn, catch box mouth, and existing obstacles so lines never stack/cross
     fun clearsReservedZones(seg: SegmentObstacle): Boolean {
       val distGlass = pointToSegmentDistance(Vec2(glass.cx, glass.cy), seg.a, seg.b)
-      if (distGlass < max(glass.width, glass.height) * 0.92f + seg.halfWidth + 32f) return false
+      if (distGlass < max(glass.width, glass.height) * 0.90f + seg.halfWidth + 28f) return false
 
       val boxCenter = Vec2(targetBox.centerX, targetBox.bottomY - targetBox.height * 0.5f)
       val distBox = pointToSegmentDistance(boxCenter, seg.a, seg.b)
-      if (distBox < max(targetBox.width, targetBox.height) * 0.88f + seg.halfWidth + 34f) return false
+      if (distBox < max(targetBox.width, targetBox.height) * 0.85f + seg.halfWidth + 28f) return false
 
       // Keep vertical funnel corridor above the box mouth clear so obstacles never cap the catch box
-      val mouthPt = Vec2(targetBox.centerX, targetBox.top - 72f)
-      if (pointToSegmentDistance(mouthPt, seg.a, seg.b) < targetBox.width * 0.50f) return false
+      val mouthPt = Vec2(targetBox.centerX, targetBox.top - 68f)
+      if (pointToSegmentDistance(mouthPt, seg.a, seg.b) < targetBox.width * 0.48f) return false
 
       // Prevent shallow/horizontal lines from acting as an umbrella right over the catch box or glass drop
       val segDx = abs(seg.b.x - seg.a.x)
@@ -194,12 +211,12 @@ object WaterCanvasLevelGenerator {
       val segMinX = minOf(seg.a.x, seg.b.x)
       val segMaxX = maxOf(seg.a.x, seg.b.x)
       val segMidY = (seg.a.y + seg.b.y) * 0.5f
-      if (isShallow && segMidY > targetBox.top - 290f &&
+      if (isShallow && segMidY > targetBox.top - 270f &&
         targetBox.centerX in (segMinX + 24f)..(segMaxX - 24f)
       ) {
         return false
       }
-      if (isShallow && segMidY < glass.cy + glass.halfH + 250f &&
+      if (isShallow && segMidY < glass.cy + glass.halfH + 230f &&
         glass.cx in (segMinX + 30f)..(segMaxX - 30f)
       ) {
         return false
@@ -207,46 +224,48 @@ object WaterCanvasLevelGenerator {
 
       // Strict segment-to-segment distance check avoids both crossing intersections and overlapping lines
       for (existing in result) {
-        if (segmentToSegmentDistance(seg.a, seg.b, existing.a, existing.b) < 104f) {
+        if (segmentToSegmentDistance(seg.a, seg.b, existing.a, existing.b) < minExistingSegDistance) {
           return false
         }
       }
       return true
     }
 
-    val minY = glass.cy + glass.halfH + 175f
-    val maxY = targetBox.top - 165f
+    val minY = glass.cy + glass.halfH + 150f
+    val maxY = targetBox.top - 145f
 
     var attempts = 0
-    while (result.size < obstacleTargetCount && attempts < 120) {
+    while (result.size < obstacleTargetCount && attempts < 260) {
       attempts++
+      val slotIndex = result.size
       val bandT =
-        (result.size.toFloat() + 0.30f + rng.nextFloat() * 0.50f) /
-          obstacleTargetCount.toFloat().coerceAtLeast(1f)
+        ((slotIndex.toFloat() + 0.15f + rng.nextFloat() * 0.70f) /
+          obstacleTargetCount.toFloat().coerceAtLeast(1f)).coerceIn(0.05f, 0.95f)
       val rawCy = (minY + bandT * (maxY - minY)).coerceIn(minY, maxY)
       val rawCx =
         if (result.isEmpty()) {
-          val tLine = 0.38f + rng.nextFloat() * 0.28f
-          (glass.cx + (targetBox.centerX - glass.cx) * tLine + (rng.nextFloat() - 0.5f) * 110f)
-            .coerceIn(160f, WATER_WORLD_WIDTH - 160f)
+          val tLine = 0.35f + rng.nextFloat() * 0.30f
+          (glass.cx + (targetBox.centerX - glass.cx) * tLine + (rng.nextFloat() - 0.5f) * 140f)
+            .coerceIn(130f, WATER_WORLD_WIDTH - 130f)
         } else {
-          140f + rng.nextFloat() * (WATER_WORLD_WIDTH - 280f)
+          110f + rng.nextFloat() * (WATER_WORLD_WIDTH - 220f)
         }
 
-      val halfLen = 78f + rng.nextFloat() * 72f
+      // Vary line half-length widely across levels and obstacles (from short deflectors to long shelves)
+      val halfLen = 52f + rng.nextFloat() * 116f
       val angleDeg = sampleObstacleAngleDegrees(rng)
       val rad = angleDeg * (PI.toFloat() / 180f)
       val dx = cos(rad) * halfLen
       val dy = sin(rad) * halfLen
-      val minSafeCx = 72f + abs(dx)
-      val maxSafeCx = (WATER_WORLD_WIDTH - 72f - abs(dx)).coerceAtLeast(minSafeCx)
+      val minSafeCx = 60f + abs(dx)
+      val maxSafeCx = (WATER_WORLD_WIDTH - 60f - abs(dx)).coerceAtLeast(minSafeCx)
       val minSafeCy = minY + abs(dy)
       val maxSafeCy = (maxY - abs(dy)).coerceAtLeast(minSafeCy)
       val cx = rawCx.coerceIn(minSafeCx, maxSafeCx)
       val cy = rawCy.coerceIn(minSafeCy, maxSafeCy)
       val p1 = Vec2(cx - dx, cy - dy)
       val p2 = Vec2(cx + dx, cy + dy)
-      if (p1.distanceTo(p2) < 92f) continue
+      if (p1.distanceTo(p2) < 76f) continue
       val candidate = SegmentObstacle(p1, p2, WATER_OBSTACLE_HALF_WIDTH)
       if (clearsReservedZones(candidate)) {
         result.add(candidate)
