@@ -6,15 +6,22 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -146,10 +153,146 @@ fun FreeCanvasStrokesCanvas(
   var pdfBitmapRevision by remember { mutableLongStateOf(0L) }
   val worldW = activePdfDocument?.totalWidth ?: FREE_CANVAS_WORLD_WIDTH
   val worldH = activePdfDocument?.totalHeight ?: FREE_CANVAS_WORLD_HEIGHT
-  val isLightBg =
-    if (activePdfDocument != null) FreeCanvasBackgroundPresets.isLightColor(canvasBackgroundColor)
-    else FreeCanvasBackgroundPresets.isLightColor(canvasBackgroundColor)
+
+  Box(modifier = modifier.fillMaxSize()) {
+    FreeCanvasBackgroundAndPdfLayer(
+      canvasBackgroundColor = canvasBackgroundColor,
+      pageDecoration = pageDecoration,
+      pageDecorationType = pageDecorationType,
+      panOffset = panOffset,
+      zoom = zoom,
+      activePdfDocument = activePdfDocument,
+      minZoom = minZoom,
+      pdfBitmapRevision = pdfBitmapRevision,
+      onPdfBitmapReady = { pdfBitmapRevision++ },
+    )
+
+    // Separate offscreen layer above background so BlendMode.Clear eraser never clears the sheet fill or PDF
+    Canvas(
+      modifier =
+        Modifier.fillMaxSize()
+          .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+    ) {
+      if (activePdfDocument != null && textItems.isNotEmpty()) {
+        // Re-evaluate auto text contrast once a visible PDF page bitmap finishes loading
+        @Suppress("UNUSED_VARIABLE")
+        val revSnapshot = pdfBitmapRevision
+      }
+      val safeZoom = if (zoom.isFinite()) zoom.coerceAtLeast(minZoom) else 1f
+      val safePanX = if (panOffset.x.isFinite()) panOffset.x else 0f
+      val safePanY = if (panOffset.y.isFinite()) panOffset.y else 0f
+      val rawVisLeft = (-safePanX) / safeZoom
+      val rawVisRight = (size.width - safePanX) / safeZoom
+      val rawVisTop = (-safePanY) / safeZoom
+      val rawVisBottom = (size.height - safePanY) / safeZoom
+      val visLeft = if (activePdfDocument != null) rawVisLeft else rawVisLeft.coerceIn(0f, worldW)
+      val visRight = if (activePdfDocument != null) rawVisRight else rawVisRight.coerceIn(0f, worldW)
+      val visTop = if (activePdfDocument != null) rawVisTop else rawVisTop.coerceIn(0f, worldH)
+      val visBottom = if (activePdfDocument != null) rawVisBottom else rawVisBottom.coerceIn(0f, worldH)
+      val viewportWorldBounds =
+        if (visRight > visLeft && visBottom > visTop) {
+          Rect(visLeft, visTop, visRight, visBottom)
+        } else {
+          null
+        }
+      if (pathCache.size > 512) {
+        val activeSet = strokes.toHashSet()
+        pathCache.keys.retainAll(activeSet)
+      }
+      withTransform({
+        translate(left = safePanX, top = safePanY)
+        scale(scaleX = safeZoom, scaleY = safeZoom, pivot = Offset.Zero)
+      }) {
+        if (activePdfDocument != null) {
+          drawInterleavedFreeCanvasContent(
+            drawScope = this,
+            strokes = strokes,
+            activeStroke = activeStroke,
+            textItems = textItems,
+            canvasBackgroundColor = canvasBackgroundColor,
+            context = context,
+            editingTextId = editingTextId,
+            textPaletteColors = textPaletteColors,
+            importedFonts = importedFonts,
+            pathCache = pathCache,
+            cullBounds = viewportWorldBounds,
+            worldWidth = worldW,
+            worldHeight = worldH,
+            pdfDocument = activePdfDocument,
+            pdfPageBitmapProvider = { pageIndex ->
+              FreeCanvasPdfBitmapCache.getCachedBitmapForPage(
+                activePdfDocument.pdfFileId,
+                pageIndex,
+              )
+            },
+          )
+        } else {
+          clipRect(0f, 0f, worldW, worldH) {
+            drawInterleavedFreeCanvasContent(
+              drawScope = this,
+              strokes = strokes,
+              activeStroke = activeStroke,
+              textItems = textItems,
+              canvasBackgroundColor = canvasBackgroundColor,
+              context = context,
+              editingTextId = editingTextId,
+              textPaletteColors = textPaletteColors,
+              importedFonts = importedFonts,
+              pathCache = pathCache,
+              cullBounds = viewportWorldBounds,
+              worldWidth = worldW,
+              worldHeight = worldH,
+            )
+          }
+        }
+      }
+    }
+
+    if (eraserCursorViewportPosition != null) {
+      Canvas(modifier = Modifier.fillMaxSize()) {
+        val radius = (eraserCursorViewportDiameterPx / 2f).coerceAtLeast(3f)
+        drawCircle(
+          color = Color.White.copy(alpha = 0.28f),
+          radius = radius,
+          center = eraserCursorViewportPosition,
+        )
+        drawCircle(
+          color = Color.Black.copy(alpha = 0.42f),
+          radius = radius + 0.6.dp.toPx(),
+          center = eraserCursorViewportPosition,
+          style = Stroke(width = 1.2.dp.toPx()),
+        )
+        drawCircle(
+          color = Color.White.copy(alpha = 0.88f),
+          radius = radius,
+          center = eraserCursorViewportPosition,
+          style = Stroke(width = 1.2.dp.toPx()),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun FreeCanvasBackgroundAndPdfLayer(
+  canvasBackgroundColor: Color,
+  pageDecoration: FreeCanvasPageDecoration,
+  pageDecorationType: FreeCanvasPageDecorationType,
+  panOffset: Offset,
+  zoom: Float,
+  activePdfDocument: FreeCanvasPdfDocument?,
+  minZoom: Float,
+  pdfBitmapRevision: Long,
+  onPdfBitmapReady: () -> Unit,
+) {
+  val context = LocalContext.current
+  val density = LocalDensity.current
+  var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+  val worldW = activePdfDocument?.totalWidth ?: FREE_CANVAS_WORLD_WIDTH
+  val worldH = activePdfDocument?.totalHeight ?: FREE_CANVAS_WORLD_HEIGHT
+  val isLightBg = FreeCanvasBackgroundPresets.isLightColor(canvasBackgroundColor)
   val surroundColor = if (isLightBg) Color(0xFFE6E8EC) else Color(0xFF0A0C10)
+  val placeholderPageColor = if (isLightBg) Color(0xFFF3F4F6) else Color(0xFF23262D)
   val sheetBorderColor =
     if (activePdfDocument != null) {
       if (isLightBg) Color.Black.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.22f)
@@ -158,15 +301,57 @@ fun FreeCanvasStrokesCanvas(
     }
   val patternColor = freeCanvasPageDecorationColor(canvasBackgroundColor)
 
-  Box(modifier = modifier.fillMaxSize()) {
-    // Bottom layer: outer matte margin + PDF pages OR paper sheet background fill + subtle page decoration
+  val safeZoom = if (zoom.isFinite()) zoom.coerceAtLeast(minZoom) else 1f
+  val safePanX = if (panOffset.x.isFinite()) panOffset.x else 0f
+  val safePanY = if (panOffset.y.isFinite()) panOffset.y else 0f
+
+  val visiblePages =
+    remember(activePdfDocument, safeZoom, safePanX, safePanY, viewportSize) {
+      if (activePdfDocument == null || viewportSize.width <= 0 || viewportSize.height <= 0) {
+        emptyList()
+      } else {
+        val visLeft = (-safePanX) / safeZoom
+        val visRight = (viewportSize.width.toFloat() - safePanX) / safeZoom
+        val visTop = (-safePanY) / safeZoom
+        val visBottom = (viewportSize.height.toFloat() - safePanY) / safeZoom
+        activePdfDocument.pages.filter { page ->
+          page.right >= visLeft - 48f &&
+            page.left <= visRight + 48f &&
+            page.bottom >= visTop - 48f &&
+            page.top <= visBottom + 48f
+        }
+      }
+    }
+
+  LaunchedEffect(activePdfDocument?.pdfFileId, visiblePages) {
+    val pdfDoc = activePdfDocument ?: return@LaunchedEffect
+    if (viewportSize.width > 0 && viewportSize.height > 0) {
+      FreeCanvasPdfBitmapCache.updateVisiblePages(
+        pdfFileId = pdfDoc.pdfFileId,
+        visibleIndices = visiblePages.mapTo(HashSet()) { it.pageIndex },
+      )
+    }
+  }
+
+  val loadingPages =
+    remember(activePdfDocument?.pdfFileId, visiblePages, pdfBitmapRevision) {
+      val pdfDoc = activePdfDocument ?: return@remember emptyList()
+      visiblePages.filter { page ->
+        FreeCanvasPdfBitmapCache.getCachedBitmapForPage(pdfDoc.pdfFileId, page.pageIndex) == null
+      }
+    }
+
+  Box(
+    modifier =
+      Modifier.fillMaxSize().onSizeChanged { measured ->
+        if (viewportSize != measured) {
+          viewportSize = measured
+        }
+      }
+  ) {
     Canvas(modifier = Modifier.fillMaxSize()) {
       drawRect(color = surroundColor)
-      val safeZoom = if (zoom.isFinite()) zoom.coerceAtLeast(minZoom) else 1f
-      val safePanX = if (panOffset.x.isFinite()) panOffset.x else 0f
-      val safePanY = if (panOffset.y.isFinite()) panOffset.y else 0f
       if (activePdfDocument != null) {
-        // Trigger redraw when cached PDF page bitmaps arrive from background thread
         @Suppress("UNUSED_VARIABLE")
         val revSnapshot = pdfBitmapRevision
         val visLeft = ((-safePanX) / safeZoom).coerceIn(0f, worldW)
@@ -185,20 +370,20 @@ fun FreeCanvasStrokesCanvas(
                 page.bottom >= visTop - 48f &&
                 page.top <= visBottom + 48f
             if (visible) {
-              drawRect(
-                color = Color.White,
-                topLeft = Offset(page.left, page.top),
-                size = Size(page.width, page.height),
-              )
               val pageBmp =
                 FreeCanvasPdfBitmapCache.getOrRequestPageBitmap(
                   context = context,
                   pdfFileId = activePdfDocument.pdfFileId,
                   page = page,
                   desiredWidthPx = page.width * safeZoom,
-                  onBitmapReady = { pdfBitmapRevision++ },
+                  onBitmapReady = onPdfBitmapReady,
                 )
               if (pageBmp != null && !pageBmp.isRecycled) {
+                drawRect(
+                  color = Color.White,
+                  topLeft = Offset(page.left, page.top),
+                  size = Size(page.width, page.height),
+                )
                 drawImage(
                   image = pageBmp.asImageBitmap(),
                   dstOffset = IntOffset(page.left.roundToInt(), page.top.roundToInt()),
@@ -207,6 +392,12 @@ fun FreeCanvasStrokesCanvas(
                       page.width.roundToInt().coerceAtLeast(1),
                       page.height.roundToInt().coerceAtLeast(1),
                     ),
+                )
+              } else {
+                drawRect(
+                  color = placeholderPageColor,
+                  topLeft = Offset(page.left, page.top),
+                  size = Size(page.width, page.height),
                 )
               }
               drawRect(
@@ -252,73 +443,30 @@ fun FreeCanvasStrokesCanvas(
       }
     }
 
-    // Separate offscreen layer above background so BlendMode.Clear eraser never clears the sheet fill or PDF
-    Canvas(
-      modifier =
-        Modifier.fillMaxSize()
-          .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-    ) {
-      val safeZoom = if (zoom.isFinite()) zoom.coerceAtLeast(minZoom) else 1f
-      val safePanX = if (panOffset.x.isFinite()) panOffset.x else 0f
-      val safePanY = if (panOffset.y.isFinite()) panOffset.y else 0f
-      val visLeft = ((-safePanX) / safeZoom).coerceIn(0f, worldW)
-      val visRight = ((size.width - safePanX) / safeZoom).coerceIn(0f, worldW)
-      val visTop = ((-safePanY) / safeZoom).coerceIn(0f, worldH)
-      val visBottom = ((size.height - safePanY) / safeZoom).coerceIn(0f, worldH)
-      val viewportWorldBounds =
-        if (visRight > visLeft && visBottom > visTop) {
-          Rect(visLeft, visTop, visRight, visBottom)
-        } else {
-          null
-        }
-      if (pathCache.size > 512) {
-        val activeSet = strokes.toHashSet()
-        pathCache.keys.retainAll(activeSet)
-      }
-      withTransform({
-        translate(left = safePanX, top = safePanY)
-        scale(scaleX = safeZoom, scaleY = safeZoom, pivot = Offset.Zero)
-      }) {
-        clipRect(0f, 0f, worldW, worldH) {
-          drawInterleavedFreeCanvasContent(
-            drawScope = this,
-            strokes = strokes,
-            activeStroke = activeStroke,
-            textItems = textItems,
-            canvasBackgroundColor = canvasBackgroundColor,
-            context = context,
-            editingTextId = editingTextId,
-            textPaletteColors = textPaletteColors,
-            importedFonts = importedFonts,
-            pathCache = pathCache,
-            cullBounds = viewportWorldBounds,
-            worldWidth = worldW,
-            worldHeight = worldH,
+    if (activePdfDocument != null && loadingPages.isNotEmpty() && viewportSize.width > 0) {
+      val indicatorDp = 28.dp
+      val indicatorHalfPx = with(density) { (indicatorDp * 0.5f).toPx() }
+      loadingPages.forEach { page ->
+        val screenW = page.width * safeZoom
+        val screenH = page.height * safeZoom
+        if (screenW >= indicatorHalfPx * 2f && screenH >= indicatorHalfPx * 2f) {
+          val centerX = (page.left + page.width * 0.5f) * safeZoom + safePanX
+          val centerY = (page.top + page.height * 0.5f) * safeZoom + safePanY
+          CircularProgressIndicator(
+            modifier =
+              Modifier
+                .offset {
+                  IntOffset(
+                    x = (centerX - indicatorHalfPx).roundToInt(),
+                    y = (centerY - indicatorHalfPx).roundToInt(),
+                  )
+                }
+                .size(indicatorDp)
+                .testTag("free_canvas_pdf_page_loading_${page.pageIndex}"),
+            strokeWidth = 2.8.dp,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f),
           )
         }
-      }
-    }
-
-    if (eraserCursorViewportPosition != null) {
-      Canvas(modifier = Modifier.fillMaxSize()) {
-        val radius = (eraserCursorViewportDiameterPx / 2f).coerceAtLeast(3f)
-        drawCircle(
-          color = Color.White.copy(alpha = 0.28f),
-          radius = radius,
-          center = eraserCursorViewportPosition,
-        )
-        drawCircle(
-          color = Color.Black.copy(alpha = 0.42f),
-          radius = radius + 0.6.dp.toPx(),
-          center = eraserCursorViewportPosition,
-          style = Stroke(width = 1.2.dp.toPx()),
-        )
-        drawCircle(
-          color = Color.White.copy(alpha = 0.88f),
-          radius = radius,
-          center = eraserCursorViewportPosition,
-          style = Stroke(width = 1.2.dp.toPx()),
-        )
       }
     }
   }
@@ -498,10 +646,20 @@ internal fun computeFreeCanvasScrollbarThumb(
   viewportLength: Float,
   worldLength: Float,
   zoom: Float,
+  isPdf: Boolean = false,
+  isHorizontal: Boolean = false,
 ): FreeCanvasScrollbarThumb? {
   if (viewportLength <= 1f || zoom <= 0f) return null
   val scaledLen = worldLength * zoom
-  val margin = (viewportLength * 0.25f).coerceAtMost(220f)
+  if (isPdf && isHorizontal && scaledLen <= viewportLength) {
+    return null
+  }
+  val margin =
+    when {
+      isPdf && isHorizontal -> (viewportLength * 0.04f).coerceAtMost(24f)
+      isPdf -> (viewportLength * 0.14f).coerceAtMost(140f)
+      else -> (viewportLength * 0.25f).coerceAtMost(220f)
+    }
   val minPan = viewportLength - scaledLen - margin
   val maxPan = margin
   val spanStart = minOf(minPan, maxPan)
@@ -583,6 +741,8 @@ internal fun FreeCanvasScrollbars(
           viewportLength = viewportSize.width.toFloat(),
           worldLength = worldWidth,
           zoom = zoom,
+          isPdf = hideVerticalScrollbar,
+          isHorizontal = true,
         )
       if (hThumb != null) {
         val barY = size.height - edgeInsetPx - thicknessPx
@@ -608,6 +768,8 @@ internal fun FreeCanvasScrollbars(
           viewportLength = viewportSize.height.toFloat(),
           worldLength = worldHeight,
           zoom = zoom,
+          isPdf = false,
+          isHorizontal = false,
         )
       if (vThumb != null) {
         val barX = size.width - edgeInsetPx - thicknessPx
@@ -811,6 +973,8 @@ internal fun drawInterleavedFreeCanvasContent(
   cullBounds: Rect? = null,
   worldWidth: Float = FREE_CANVAS_WORLD_WIDTH,
   worldHeight: Float = FREE_CANVAS_WORLD_HEIGHT,
+  pdfDocument: FreeCanvasPdfDocument? = null,
+  pdfPageBitmapProvider: ((Int) -> android.graphics.Bitmap?)? = null,
 ) {
   val visibleTexts =
     textItems
@@ -893,6 +1057,8 @@ internal fun drawInterleavedFreeCanvasContent(
           context = context,
           textPaletteColors = textPaletteColors,
           importedFonts = importedFonts,
+          pdfDocument = pdfDocument,
+          pdfPageBitmapProvider = pdfPageBitmapProvider,
         )
       }
     }

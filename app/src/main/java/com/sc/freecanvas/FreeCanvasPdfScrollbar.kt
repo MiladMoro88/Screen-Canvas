@@ -99,7 +99,7 @@ internal fun FreeCanvasPdfScrollbar(
 
   LaunchedEffect(isBarVisible, isDragging, lastInteractionToken) {
     if (isBarVisible && !isDragging) {
-      delay(1450)
+      delay(300)
       isBarVisible = false
     }
   }
@@ -134,7 +134,7 @@ internal fun FreeCanvasPdfScrollbar(
     modifier =
       modifier
         .fillMaxSize()
-        .padding(top = topMarginDp, bottom = bottomMarginDp, start = 6.dp)
+        .padding(top = topMarginDp, bottom = bottomMarginDp, start = 2.dp)
         .alpha(barAlpha),
     contentAlignment = Alignment.TopStart,
   ) {
@@ -245,7 +245,7 @@ internal fun FreeCanvasPdfScrollbar(
           shape = CircleShape,
           color = MaterialTheme.colorScheme.primary,
           contentColor = MaterialTheme.colorScheme.onPrimary,
-          shadowElevation = 6.dp,
+          shadowElevation = 2.dp,
           border = BorderStroke(1.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.20f)),
           modifier =
             Modifier

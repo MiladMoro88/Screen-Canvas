@@ -36,42 +36,54 @@ enum class WaterCanvasDifficulty(
     inkMultiplier = 4.0f,
     boxWidthScale = 1.16f,
     scoreMultiplier = 0.85f,
-    winThreshold = 0.65f,
+    winThreshold = 0.70f,
     glassDisappearsOnProceed = true,
     excludeGlassParticles = false,
   ),
-  NORMAL(
-    id = "normal",
+  MEDIUM(
+    id = "medium",
     inkMultiplier = 2.0f,
     boxWidthScale = 1.0f,
     scoreMultiplier = 1.0f,
-    winThreshold = 0.75f,
+    winThreshold = 0.80f,
     glassDisappearsOnProceed = true,
     excludeGlassParticles = false,
   ),
   HARD(
     id = "hard",
     inkMultiplier = 1.0f,
-    boxWidthScale = 0.84f,
-    scoreMultiplier = 1.35f,
-    winThreshold = 0.85f,
-    glassDisappearsOnProceed = false,
+    boxWidthScale = 0.86f,
+    scoreMultiplier = 1.30f,
+    winThreshold = 0.80f,
+    glassDisappearsOnProceed = true,
     excludeGlassParticles = false,
   ),
   EXTREME(
     id = "extreme",
     inkMultiplier = 1.0f,
+    boxWidthScale = 0.84f,
+    scoreMultiplier = 1.55f,
+    winThreshold = 0.85f,
+    glassDisappearsOnProceed = false,
+    excludeGlassParticles = false,
+  ),
+  IMPOSSIBLE(
+    id = "impossible",
+    inkMultiplier = 1.0f,
     boxWidthScale = 0.80f,
-    scoreMultiplier = 1.65f,
+    scoreMultiplier = 1.85f,
     winThreshold = 0.90f,
     glassDisappearsOnProceed = false,
     excludeGlassParticles = true,
   );
 
   companion object {
-    fun fromId(raw: String?): WaterCanvasDifficulty =
-      entries.firstOrNull { it.id.equals(raw, ignoreCase = true) || it.name.equals(raw, ignoreCase = true) }
-        ?: NORMAL
+    fun fromId(raw: String?): WaterCanvasDifficulty {
+      if (raw.equals("normal", ignoreCase = true)) return MEDIUM
+      return entries.firstOrNull {
+        it.id.equals(raw, ignoreCase = true) || it.name.equals(raw, ignoreCase = true)
+      } ?: MEDIUM
+    }
   }
 }
 
@@ -282,7 +294,7 @@ data class WaterCanvasUiState(
   val levelSeed: Long = DEFAULT_WATER_LEVEL_SEED,
   val score: Int = 0,
   val lastLevelScoreEarned: Int = 0,
-  val difficulty: WaterCanvasDifficulty = WaterCanvasDifficulty.NORMAL,
+  val difficulty: WaterCanvasDifficulty = WaterCanvasDifficulty.MEDIUM,
   val phase: WaterGamePhase = WaterGamePhase.DRAWING,
   val canvasBackgroundColor: Color = FreeCanvasBackgroundPresets.defaultLightColor,
   val hasCustomBackgroundColor: Boolean = false,
@@ -294,7 +306,7 @@ data class WaterCanvasUiState(
   val customBrushColor: Color? = null,
   val introSeen: Boolean = false,
   val level: WaterCanvasLevel =
-    WaterCanvasLevelGenerator.generateLevel(1, WaterCanvasDifficulty.NORMAL, levelSeed),
+    WaterCanvasLevelGenerator.generateLevel(1, WaterCanvasDifficulty.MEDIUM, levelSeed),
   val glass: GlassBody = level.glass,
   val particles: List<WaterParticle> = level.initialParticles,
   val strokes: List<WaterStroke> = emptyList(),

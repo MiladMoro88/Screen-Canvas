@@ -213,37 +213,37 @@ internal object WaterCanvasAudio {
 
     val movements =
       listOf(
-        // Section 0 (0s - 30s): Dawn Mist in C Major (gentle open voicings, slow spacious bells)
+        // Section 0 (0s - 30s): Warm Pre5-Inspired Prelude in C Major (gentle nostalgic Cmaj7-Am-F-G arpeggios & slow chime bells)
         MovementSpec(
           sectionIndex = 0,
           startSec = 0f,
           padGain = 0.42f,
-          epGain = 0.36f,
-          harpGain = 0.0f,
-          chimeGain = 0.24f,
-          harmonicShimmer = false,
+          epGain = 0.34f,
+          harpGain = 0.24f,
+          chimeGain = 0.16f,
+          harmonicShimmer = true,
           bars =
             listOf(
               ChordMeasure(
                 7.5f,
                 C3,
                 G3,
-                floatArrayOf(E4, G4, B4, D5),
-                listOf(0.08f to E4, 0.36f to G4, 0.64f to D5),
+                floatArrayOf(C4, E4, G4, B4),
+                listOf(0.06f to E4, 0.30f to G4, 0.56f to B4, 0.80f to G4),
               ),
               ChordMeasure(
                 7.5f,
                 A2,
                 E3,
-                floatArrayOf(C4, E4, G4, B4),
-                listOf(0.10f to C5, 0.42f to B4, 0.72f to G4),
+                floatArrayOf(A3, C4, E4, G4),
+                listOf(0.08f to C4, 0.34f to E4, 0.62f to G4, 0.84f to E4),
               ),
               ChordMeasure(
                 7.5f,
                 F2,
                 C3,
-                floatArrayOf(A3, E4, G4, C5),
-                listOf(0.12f to A4, 0.48f to E4, 0.76f to G4),
+                floatArrayOf(A3, C4, E4, A4),
+                listOf(0.10f to A4, 0.42f to E4, 0.72f to G4),
               ),
               ChordMeasure(
                 7.5f,
@@ -254,62 +254,62 @@ internal object WaterCanvasAudio {
               ),
             ),
         ),
-        // Section 1 (30s - 60s): Driftwood Currents (warm Rhodes EP + gentle harp ripples)
+        // Section 1 (30s - 60s): Driftwood Currents (warm Rhodes EP + gentle lower-register harp ripples)
         MovementSpec(
           sectionIndex = 1,
           startSec = 30f,
           padGain = 0.38f,
           epGain = 0.34f,
           harpGain = 0.28f,
-          chimeGain = 0.20f,
-          harmonicShimmer = false,
+          chimeGain = 0.14f,
+          harmonicShimmer = true,
           bars =
             listOf(
               ChordMeasure(
                 6.0f,
                 D3,
                 A3,
-                floatArrayOf(F4, A4, C5, E5),
+                floatArrayOf(F3, A3, C4, E4),
                 listOf(0.06f to F4, 0.28f to A4, 0.54f to C5, 0.78f to A4),
               ),
               ChordMeasure(
                 6.0f,
                 G2,
                 D3,
-                floatArrayOf(F4, B4, D5, E5),
+                floatArrayOf(F3, B3, D4, E4),
                 listOf(0.10f to G4, 0.38f to B4, 0.66f to D5),
               ),
               ChordMeasure(
                 6.0f,
                 E3,
                 B3,
-                floatArrayOf(G4, B4, D5, G5),
-                listOf(0.08f to E5, 0.34f to D5, 0.62f to B4),
+                floatArrayOf(G3, B3, D4, G4),
+                listOf(0.08f to E4, 0.34f to D4, 0.62f to B3),
               ),
               ChordMeasure(
                 6.0f,
                 A2,
                 E3,
-                floatArrayOf(C4, G4, B4, E5),
+                floatArrayOf(C4, E4, G4, B4),
                 listOf(0.12f to C5, 0.46f to B4, 0.78f to G4),
               ),
               ChordMeasure(
                 6.0f,
                 F2,
                 C3,
-                floatArrayOf(A3, E4, A4, C5),
-                listOf(0.10f to E5, 0.52f to C5),
+                floatArrayOf(A3, C4, E4, A4),
+                listOf(0.10f to E4, 0.52f to C4),
               ),
             ),
         ),
-        // Section 2 (60s - 90s): Warm Key Shift to Eb Major (rich new tonal palette)
+        // Section 2 (60s - 90s): Warm Key Shift to Eb Major (rich mellow mid-register chordal beds)
         MovementSpec(
           sectionIndex = 2,
           startSec = 60f,
           padGain = 0.46f,
           epGain = 0.34f,
-          harpGain = 0.32f,
-          chimeGain = 0.26f,
+          harpGain = 0.30f,
+          chimeGain = 0.14f,
           harmonicShimmer = true,
           bars =
             listOf(
@@ -317,151 +317,151 @@ internal object WaterCanvasAudio {
                 7.5f,
                 Eb2,
                 Bb3,
-                floatArrayOf(G4, Bb4, D5, G5),
-                listOf(0.06f to Bb4, 0.30f to D5, 0.56f to Eb5, 0.80f to Bb4),
+                floatArrayOf(G3, Bb3, D4, G4),
+                listOf(0.06f to Bb4, 0.30f to D5, 0.56f to Eb4, 0.80f to Bb4),
               ),
               ChordMeasure(
                 7.5f,
                 C3,
                 G3,
                 floatArrayOf(Eb4, G4, Bb4, D5),
-                listOf(0.10f to G5, 0.42f to F5, 0.72f to D5),
+                listOf(0.10f to G4, 0.42f to F4, 0.72f to D4),
               ),
               ChordMeasure(
                 7.5f,
                 Ab2,
                 Eb3,
                 floatArrayOf(C4, Eb4, G4, C5),
-                listOf(0.08f to Eb5, 0.38f to C5, 0.68f to G4),
+                listOf(0.08f to Eb4, 0.38f to C4, 0.68f to G3),
               ),
               ChordMeasure(
                 7.5f,
                 Bb2,
                 F3,
                 floatArrayOf(D4, F4, Bb4, C5),
-                listOf(0.12f to F5, 0.46f to D5, 0.78f to Bb4),
+                listOf(0.12f to F4, 0.46f to D4, 0.78f to Bb3),
               ),
             ),
         ),
-        // Section 3 (90s - 120s): Deep Pool Reflection (airy crystalline upper chimes & rest space)
+        // Section 3 (90s - 120s): Deep Pool Reflection (warm lower chimes & spacious breathing rests)
         MovementSpec(
           sectionIndex = 3,
           startSec = 90f,
-          padGain = 0.32f,
-          epGain = 0.24f,
+          padGain = 0.36f,
+          epGain = 0.26f,
           harpGain = 0.22f,
-          chimeGain = 0.36f,
+          chimeGain = 0.18f,
           harmonicShimmer = true,
           bars =
             listOf(
               ChordMeasure(
                 7.5f,
                 F2,
-                C4,
-                floatArrayOf(Ab4, C5, Eb5, G5),
-                listOf(0.10f to Ab5, 0.44f to G5, 0.78f to Eb5),
+                C3,
+                floatArrayOf(Ab3, C4, Eb4, G4),
+                listOf(0.10f to Ab4, 0.44f to G4, 0.78f to Eb4),
               ),
               ChordMeasure(
                 7.5f,
                 Bb2,
                 F3,
-                floatArrayOf(Ab4, D5, F5, Ab5),
-                listOf(0.14f to F5, 0.52f to D5, 0.82f to C5),
+                floatArrayOf(Ab3, D4, F4, Ab4),
+                listOf(0.14f to F4, 0.52f to D4, 0.82f to C4),
               ),
               ChordMeasure(
                 7.5f,
-                Eb3,
-                Bb3,
-                floatArrayOf(G4, Bb4, D5, F5),
-                listOf(0.08f to G5, 0.36f to Bb5, 0.72f to G5),
+                Eb2,
+                Bb2,
+                floatArrayOf(G3, Bb3, D4, F4),
+                listOf(0.08f to G4, 0.36f to Bb4, 0.72f to G4),
               ),
               ChordMeasure(
                 7.5f,
                 G2,
                 D3,
-                floatArrayOf(F4, B4, D5, G5),
-                listOf(0.16f to F5, 0.56f to D5),
+                floatArrayOf(F3, B3, D4, G4),
+                listOf(0.16f to F4, 0.56f to D4),
               ),
             ),
         ),
-        // Section 4 (120s - 150s): Sunlit Ripples back to C Major (expressive melodic lift)
+        // Section 4 (120s - 150s): Sunlit Ripples back to C Major (warm melodic lift without shrill treble)
         MovementSpec(
           sectionIndex = 4,
           startSec = 120f,
           padGain = 0.44f,
-          epGain = 0.38f,
-          harpGain = 0.34f,
-          chimeGain = 0.28f,
+          epGain = 0.36f,
+          harpGain = 0.32f,
+          chimeGain = 0.15f,
           harmonicShimmer = true,
           bars =
             listOf(
               ChordMeasure(
                 5.0f,
                 F2,
-                C4,
-                floatArrayOf(A4, C5, E5, G5),
-                listOf(0.06f to A4, 0.28f to C5, 0.52f to E5, 0.76f to G5),
+                C3,
+                floatArrayOf(A3, C4, E4, G4),
+                listOf(0.06f to A4, 0.28f to C5, 0.52f to E4, 0.76f to G4),
               ),
               ChordMeasure(
                 5.0f,
                 G2,
-                D4,
-                floatArrayOf(B4, D5, F5, A5),
-                listOf(0.08f to D5, 0.36f to G5, 0.68f to E5),
+                D3,
+                floatArrayOf(B3, D4, F4, A4),
+                listOf(0.08f to D4, 0.36f to G4, 0.68f to E4),
               ),
               ChordMeasure(
                 5.0f,
                 E3,
                 B3,
-                floatArrayOf(G4, B4, D5, A5),
-                listOf(0.10f to A5, 0.40f to G5, 0.72f to D5),
+                floatArrayOf(G3, B3, D4, A4),
+                listOf(0.10f to A4, 0.40f to G4, 0.72f to D4),
               ),
               ChordMeasure(
                 5.0f,
                 A2,
-                E4,
-                floatArrayOf(C5, E5, G5, B5),
-                listOf(0.08f to E5, 0.34f to C6, 0.66f to B5),
+                E3,
+                floatArrayOf(C4, E4, G4, B4),
+                listOf(0.08f to E4, 0.34f to C5, 0.66f to B4),
               ),
               ChordMeasure(
                 5.0f,
                 D2,
-                A3,
-                floatArrayOf(F4, A4, C5, E5),
-                listOf(0.12f to A5, 0.48f to E5, 0.78f to C5),
+                A2,
+                floatArrayOf(F3, A3, C4, E4),
+                listOf(0.12f to A4, 0.48f to E4, 0.78f to C4),
               ),
               ChordMeasure(
                 5.0f,
                 G2,
-                D4,
-                floatArrayOf(C5, D5, G5, A5),
-                listOf(0.10f to D5, 0.54f to B4),
+                D3,
+                floatArrayOf(C4, D4, G4, A4),
+                listOf(0.10f to D4, 0.54f to B3),
               ),
             ),
         ),
-        // Section 5 (150s - 180s): Evening Calm (thinning voices toward peaceful tonic rest before loop wrap)
+        // Section 5 (150s - 180s): Evening Calm echoing Pre5 theme back into peaceful tonic rest
         MovementSpec(
           sectionIndex = 5,
           startSec = 150f,
-          padGain = 0.36f,
-          epGain = 0.28f,
-          harpGain = 0.16f,
-          chimeGain = 0.22f,
-          harmonicShimmer = false,
+          padGain = 0.38f,
+          epGain = 0.30f,
+          harpGain = 0.20f,
+          chimeGain = 0.14f,
+          harmonicShimmer = true,
           bars =
             listOf(
               ChordMeasure(
                 6.0f,
                 C2,
                 G3,
-                floatArrayOf(E4, G4, B4, D5),
-                listOf(0.08f to G5, 0.42f to E5, 0.74f to D5),
+                floatArrayOf(C4, E4, G4, B4),
+                listOf(0.08f to G4, 0.42f to E4, 0.74f to D4),
               ),
               ChordMeasure(
                 6.0f,
                 F2,
                 C3,
-                floatArrayOf(A3, E4, G4, C5),
+                floatArrayOf(A3, C4, E4, A4),
                 listOf(0.12f to C5, 0.50f to A4),
               ),
               ChordMeasure(
@@ -482,7 +482,7 @@ internal object WaterCanvasAudio {
                 6.0f,
                 C3,
                 G3,
-                floatArrayOf(E4, B4),
+                floatArrayOf(E4, G4),
                 // Last 2.5s gently breathes in quiet stillness for seamless loop transition
                 listOf(0.10f to G4, 0.38f to E4),
               ),
@@ -567,21 +567,17 @@ internal object WaterCanvasAudio {
           }
         }
 
-        // Delicate crystalline harmonic chime accents placed sparingly for texture
+        // Warm, soft bell accents strictly kept in gentle mid register (no shrill >600Hz peaks)
         if (movement.chimeGain > 0.01f && bar.arpNotesHz.isNotEmpty()) {
-          val accentFreq =
-            if (movement.harmonicShimmer) {
-              bar.arpNotesHz.last()
-            } else {
-              bar.arpNotesHz[barIdx % bar.arpNotesHz.size] * 2f
-            }
+          val rawAccent = bar.arpNotesHz[barIdx % bar.arpNotesHz.size]
+          val accentFreq = if (rawAccent > 560f) rawAccent * 0.5f else rawAccent
           val chimeFrac = if (barIdx % 2 == 0) 0.24f else 0.58f
           if (!(movement.sectionIndex == 5 && barIdx == movement.bars.lastIndex)) {
             events.add(
               AmbientNoteEvent(
                 startSec = barStart + barDur * chimeFrac,
                 durationSec = 2.8f,
-                freqHz = accentFreq.coerceAtMost(1320f),
+                freqHz = accentFreq.coerceAtMost(587.33f),
                 amplitude = movement.chimeGain,
                 timbre = AmbientVoiceTimbre.GLASS_CHIME,
                 sectionIndex = movement.sectionIndex,
@@ -611,37 +607,37 @@ internal object WaterCanvasAudio {
         val env = attack * release
         val fund = sin(twoPiF * localSec).toFloat()
         val octave = sin(twoPiF * 2.0 * localSec + 0.4).toFloat()
-        (fund * 0.78f + octave * 0.14f) * env
+        (fund * 0.84f + octave * 0.08f) * env
       }
       AmbientVoiceTimbre.SOFT_EP -> {
-        val attack = (localSec / 0.032f).coerceIn(0f, 1f)
+        val attack = (localSec / 0.036f).coerceIn(0f, 1f)
         val decay = exp(-1.65f * localSec)
         val release = ((durSec - localSec) / 0.22f).coerceIn(0f, 1f)
         val env = attack * decay * release
         val fund = sin(twoPiF * localSec).toFloat()
-        val bellOver = sin(twoPiF * 2.0 * localSec).toFloat() * exp(-4.5f * localSec)
-        val warmth = sin(twoPiF * 3.0 * localSec).toFloat() * exp(-6.0f * localSec)
-        (fund * 0.72f + bellOver * 0.22f + warmth * 0.08f) * env
+        val bellOver = sin(twoPiF * 2.0 * localSec).toFloat() * exp(-5.4f * localSec)
+        val warmth = sin(twoPiF * 3.0 * localSec).toFloat() * exp(-8.5f * localSec)
+        (fund * 0.82f + bellOver * 0.12f + warmth * 0.03f) * env
       }
       AmbientVoiceTimbre.HARP_PLUCK -> {
-        val attack = (localSec / 0.012f).coerceIn(0f, 1f)
-        val decay = exp(-3.4f * localSec)
-        val release = ((durSec - localSec) / 0.12f).coerceIn(0f, 1f)
+        val attack = (localSec / 0.016f).coerceIn(0f, 1f)
+        val decay = exp(-3.1f * localSec)
+        val release = ((durSec - localSec) / 0.14f).coerceIn(0f, 1f)
         val env = attack * decay * release
         val fund = sin(twoPiF * localSec).toFloat()
-        val over2 = sin(twoPiF * 2.0 * localSec).toFloat() * exp(-5.2f * localSec)
-        val over3 = sin(twoPiF * 3.0 * localSec).toFloat() * exp(-8.5f * localSec)
-        (fund * 0.68f + over2 * 0.24f + over3 * 0.10f) * env
+        val over2 = sin(twoPiF * 2.0 * localSec).toFloat() * exp(-6.2f * localSec)
+        val over3 = sin(twoPiF * 3.0 * localSec).toFloat() * exp(-10.0f * localSec)
+        (fund * 0.78f + over2 * 0.14f + over3 * 0.04f) * env
       }
       AmbientVoiceTimbre.GLASS_CHIME -> {
-        val attack = (localSec / 0.045f).coerceIn(0f, 1f)
+        val attack = (localSec / 0.055f).coerceIn(0f, 1f)
         val decay = exp(-1.9f * localSec)
         val release = ((durSec - localSec) / 0.25f).coerceIn(0f, 1f)
-        val trem = 0.88f + 0.12f * cos(2.0 * PI * 3.2 * localSec).toFloat()
+        val trem = 0.90f + 0.10f * cos(2.0 * PI * 2.8 * localSec).toFloat()
         val env = attack * decay * release * trem
         val fund = sin(twoPiF * localSec).toFloat()
-        val harmonic = sin(twoPiF * 2.0 * localSec).toFloat() * 0.22f
-        (fund * 0.80f + harmonic) * env
+        val harmonic = sin(twoPiF * 2.0 * localSec).toFloat() * 0.09f
+        (fund * 0.88f + harmonic) * env
       }
     }
   }

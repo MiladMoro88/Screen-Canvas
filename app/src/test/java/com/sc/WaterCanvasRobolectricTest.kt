@@ -1,5 +1,10 @@
 package com.sc
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -8,16 +13,21 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.sc.freecanvas.FreeCanvasPageDecoration
 import com.sc.freecanvas.FreeCanvasPageDecorationType
 import com.sc.freecanvas.FreeCanvasRepository
+import com.sc.ui.components.captureBackdrop
+import com.sc.ui.components.liveBackdropBlur
+import com.sc.ui.components.rememberBackdropCaptureState
 import com.sc.ui.theme.ScreenCanvasTheme
 import com.sc.watercanvas.DEFAULT_WATER_SOUND_VOLUME_PERCENT
 import com.sc.watercanvas.Vec2
@@ -74,50 +84,70 @@ class WaterCanvasRobolectricTest {
 
     for (lvl in 1..20) {
       val easy = WaterCanvasLevelGenerator.generateLevel(lvl, WaterCanvasDifficulty.EASY)
-      val normal = WaterCanvasLevelGenerator.generateLevel(lvl, WaterCanvasDifficulty.NORMAL)
+      val medium = WaterCanvasLevelGenerator.generateLevel(lvl, WaterCanvasDifficulty.MEDIUM)
       val hard = WaterCanvasLevelGenerator.generateLevel(lvl, WaterCanvasDifficulty.HARD)
+      val extreme = WaterCanvasLevelGenerator.generateLevel(lvl, WaterCanvasDifficulty.EXTREME)
+      val impossible = WaterCanvasLevelGenerator.generateLevel(lvl, WaterCanvasDifficulty.IMPOSSIBLE)
 
       assertEquals(62, WATER_PARTICLE_COUNT)
-      assertEquals(WATER_PARTICLE_COUNT, normal.initialParticles.size)
+      assertEquals(WATER_PARTICLE_COUNT, medium.initialParticles.size)
       assertTrue(
         "Level $lvl trapezoid cup top width must exceed bottom width",
-        normal.glass.topWidth > normal.glass.bottomWidth,
+        medium.glass.topWidth > medium.glass.bottomWidth,
       )
-      assertEquals(
-        "Level $lvl Easy ink must be 2x Normal (4x baseline vs 2x baseline)",
-        normal.inkLimit * 2f,
-        easy.inkLimit,
-        2f,
-      )
-      assertEquals(
-        "Level $lvl Normal ink must be 2x Hard (1100 vs 550)",
-        hard.inkLimit * 2f,
-        normal.inkLimit,
-        2f,
-      )
+      assertEquals(2200f, easy.inkLimit, 2f)
+      assertEquals(1100f, medium.inkLimit, 2f)
+      assertEquals(550f, hard.inkLimit, 2f)
+      assertEquals(550f, extreme.inkLimit, 2f)
+      assertEquals(550f, impossible.inkLimit, 2f)
       assertTrue(
         "Level $lvl Easy catch box must be wider than Hard",
         easy.targetBox.width > hard.targetBox.width,
       )
-      assertTrue("Level $lvl Normal obstacle count should stay 1..3", normal.obstacles.size in 1..3)
-      if (lvl >= 2) {
-        assertTrue("Level $lvl Hard obstacle count should stay 4..6", hard.obstacles.size in 4..6)
-      }
+      assertTrue("Level $lvl Easy obstacle count <30 should stay 1..3", easy.obstacles.size in 1..3)
+      assertTrue("Level $lvl Medium obstacle count <30 should stay 1..3", medium.obstacles.size in 1..3)
+      assertTrue("Level $lvl Hard obstacle count <30 should stay 1..3", hard.obstacles.size in 1..3)
+      assertTrue("Level $lvl Extreme obstacle count <30 should stay 1..3", extreme.obstacles.size in 1..3)
+      assertTrue("Level $lvl Impossible obstacle count <30 should stay 1..3", impossible.obstacles.size in 1..3)
 
       // Ensure no two obstacles in a generated level sit right on top of each other
-      for (i in 0 until normal.obstacles.size) {
-        for (j in i + 1 until normal.obstacles.size) {
-          val o1 = normal.obstacles[i]
-          val o2 = normal.obstacles[j]
+      for (i in 0 until medium.obstacles.size) {
+        for (j in i + 1 until medium.obstacles.size) {
+          val o1 = medium.obstacles[i]
+          val o2 = medium.obstacles[j]
           val d = segmentDistance(o1.a, o1.b, o2.a, o2.b)
           assertTrue("Level $lvl obstacles $i and $j overlapped (dist=$d)", d >= 10f)
         }
       }
     }
-    assertEquals(0.65f, WaterCanvasDifficulty.EASY.winThreshold, 0.001f)
-    assertEquals(0.75f, WaterCanvasDifficulty.NORMAL.winThreshold, 0.001f)
-    assertEquals(0.85f, WaterCanvasDifficulty.HARD.winThreshold, 0.001f)
-    assertEquals(0.90f, WaterCanvasDifficulty.EXTREME.winThreshold, 0.001f)
+
+    // Verify 1..6 obstacle cap progression across higher level brackets on all difficulties
+    val maxEarly =
+      (2..29).maxOf { lvl -> WaterCanvasLevelGenerator.generateLevel(lvl, WaterCanvasDifficulty.EASY).obstacles.size }
+    val maxMid30 =
+      (30..39).maxOf { lvl -> WaterCanvasLevelGenerator.generateLevel(lvl, WaterCanvasDifficulty.MEDIUM).obstacles.size }
+    val maxMid40 =
+      (40..59).maxOf { lvl -> WaterCanvasLevelGenerator.generateLevel(lvl, WaterCanvasDifficulty.HARD).obstacles.size }
+    val maxHigh60 =
+      (60..85).maxOf { lvl -> WaterCanvasLevelGenerator.generateLevel(lvl, WaterCanvasDifficulty.IMPOSSIBLE).obstacles.size }
+    assertTrue("Levels <30 must stay 1..3 obstacles (max=$maxEarly)", maxEarly in 1..3)
+    assertTrue("Levels 30..39 allow up to 4 obstacles (max=$maxMid30)", maxMid30 in 1..4)
+    assertTrue("Levels 40..59 allow up to 5 obstacles (max=$maxMid40)", maxMid40 in 1..5)
+    assertTrue("Levels 60+ allow up to 6 obstacles (max=$maxHigh60)", maxHigh60 in 1..6)
+
+    assertEquals(0.70f, WaterCanvasDifficulty.EASY.winThreshold, 0.001f)
+    assertEquals(0.80f, WaterCanvasDifficulty.MEDIUM.winThreshold, 0.001f)
+    assertEquals(0.80f, WaterCanvasDifficulty.HARD.winThreshold, 0.001f)
+    assertEquals(0.85f, WaterCanvasDifficulty.EXTREME.winThreshold, 0.001f)
+    assertEquals(0.90f, WaterCanvasDifficulty.IMPOSSIBLE.winThreshold, 0.001f)
+    assertEquals(WaterCanvasDifficulty.MEDIUM, WaterCanvasDifficulty.fromId("normal"))
+    assertTrue(WaterCanvasDifficulty.EASY.glassDisappearsOnProceed)
+    assertTrue(WaterCanvasDifficulty.MEDIUM.glassDisappearsOnProceed)
+    assertTrue(WaterCanvasDifficulty.HARD.glassDisappearsOnProceed)
+    assertFalse(WaterCanvasDifficulty.EXTREME.glassDisappearsOnProceed)
+    assertFalse(WaterCanvasDifficulty.IMPOSSIBLE.glassDisappearsOnProceed)
+    assertFalse(WaterCanvasDifficulty.EXTREME.excludeGlassParticles)
+    assertTrue(WaterCanvasDifficulty.IMPOSSIBLE.excludeGlassParticles)
   }
 
   @Test
@@ -178,7 +208,7 @@ class WaterCanvasRobolectricTest {
     val lowInkScore =
       WaterCanvasPhysics.computeScoreEarned(
         levelNumber = 1,
-        difficulty = WaterCanvasDifficulty.NORMAL,
+        difficulty = WaterCanvasDifficulty.MEDIUM,
         inkUsed = 120f,
         inkLimit = 800f,
         capturedFraction = 0.90f,
@@ -186,7 +216,7 @@ class WaterCanvasRobolectricTest {
     val highInkScore =
       WaterCanvasPhysics.computeScoreEarned(
         levelNumber = 1,
-        difficulty = WaterCanvasDifficulty.NORMAL,
+        difficulty = WaterCanvasDifficulty.MEDIUM,
         inkUsed = 720f,
         inkLimit = 800f,
         capturedFraction = 0.90f,
@@ -324,15 +354,25 @@ class WaterCanvasRobolectricTest {
     composeTestRule.onNodeWithTag("app_brush_size_slider").assertDoesNotExist()
     composeTestRule.onNodeWithTag("water_canvas_settings_group_game_header").performScrollTo().performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("water_difficulty_easy").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("water_difficulty_normal").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("water_difficulty_hard").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("water_difficulty_extreme").performScrollTo().assertIsDisplayed()
-    assertEquals(WaterCanvasDifficulty.NORMAL, repo.state.value.difficulty)
+    composeTestRule.onNodeWithTag("water_difficulty_slider").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_difficulty_selected_badge").performScrollTo().assertIsDisplayed()
+    val badgeBounds = composeTestRule.onNodeWithTag("water_difficulty_selected_badge").getUnclippedBoundsInRoot()
+    val learnMoreBounds = composeTestRule.onNodeWithTag("water_difficulty_learn_more_button").getUnclippedBoundsInRoot()
+    assertTrue("Difficulty badge must sit left of Learn More button", badgeBounds.right <= learnMoreBounds.left)
+    assertEquals(WaterCanvasDifficulty.MEDIUM, repo.state.value.difficulty)
 
-    composeTestRule.onNodeWithTag("water_difficulty_hard").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("water_difficulty_slider").performScrollTo().performTouchInput {
+      click(center)
+    }
     composeTestRule.waitForIdle()
     assertEquals(WaterCanvasDifficulty.HARD, repo.state.value.difficulty)
+
+    composeTestRule.onNodeWithTag("water_difficulty_learn_more_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("water_difficulty_info_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_difficulty_info_ok_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("water_difficulty_info_dialog").assertDoesNotExist()
 
     composeTestRule.onNodeWithTag("water_canvas_settings_close_button").performClick()
     composeTestRule.waitForIdle()
@@ -393,11 +433,15 @@ class WaterCanvasRobolectricTest {
       return st.phase
     }
 
-    assertEquals(WaterGamePhase.WON, simulateCapture(WaterCanvasDifficulty.EASY, 43))
-    assertEquals(WaterGamePhase.LOST, simulateCapture(WaterCanvasDifficulty.NORMAL, 43))
-    assertEquals(WaterGamePhase.WON, simulateCapture(WaterCanvasDifficulty.NORMAL, 48))
-    assertEquals(WaterGamePhase.LOST, simulateCapture(WaterCanvasDifficulty.HARD, 48))
-    assertEquals(WaterGamePhase.WON, simulateCapture(WaterCanvasDifficulty.HARD, 54))
+    assertEquals(WaterGamePhase.LOST, simulateCapture(WaterCanvasDifficulty.EASY, 43))
+    assertEquals(WaterGamePhase.WON, simulateCapture(WaterCanvasDifficulty.EASY, 44))
+    assertEquals(WaterGamePhase.LOST, simulateCapture(WaterCanvasDifficulty.MEDIUM, 44))
+    assertEquals(WaterGamePhase.WON, simulateCapture(WaterCanvasDifficulty.MEDIUM, 50))
+    assertEquals(WaterGamePhase.WON, simulateCapture(WaterCanvasDifficulty.HARD, 50))
+    assertEquals(WaterGamePhase.LOST, simulateCapture(WaterCanvasDifficulty.EXTREME, 50))
+    assertEquals(WaterGamePhase.WON, simulateCapture(WaterCanvasDifficulty.EXTREME, 53))
+    assertEquals(WaterGamePhase.LOST, simulateCapture(WaterCanvasDifficulty.IMPOSSIBLE, 53))
+    assertEquals(WaterGamePhase.WON, simulateCapture(WaterCanvasDifficulty.IMPOSSIBLE, 56))
 
     val waterRepo = WaterCanvasRepository.createForTesting()
     val freeRepo = FreeCanvasRepository.createForTesting()
@@ -531,32 +575,32 @@ class WaterCanvasRobolectricTest {
   }
 
   @Test
-  fun `pre4 and pre6 in-glass water counts on Normal-Hard, excluded on Extreme, blocks drawing on glass or obstacles, and tracks audio cues`() {
+  fun `pre7 in-glass water counts through Extreme, excluded only on Impossible, blocks drawing on glass or obstacles, and tracks audio cues`() {
     val repo = WaterCanvasRepository.createForTesting()
     val base = repo.state.value
     val box = base.level.targetBox
 
     // 1. Place the glass cup directly inside the catch box with particles still inside the cup:
-    // Normal counts in-glass water (pre6 undo), while Extreme strictly excludes water inside the glass.
+    // Medium/Extreme count in-glass water, while Impossible strictly excludes water inside the glass.
     val trappedGlass =
       base.glass.copy(cx = box.centerX, cy = box.bottomY - 82f, vx = 0f, vy = 0f, angleRad = 0f)
     val insideCupParticles = WaterCanvasLevelGenerator.buildParticlesInsideGlass(trappedGlass, WATER_PARTICLE_COUNT)
-    val normalTrapped = base.copy(difficulty = WaterCanvasDifficulty.NORMAL, glass = trappedGlass, particles = insideCupParticles)
-    assertEquals(
-      "On Normal/Easy/Hard, water in the cup inside catch box counts toward capture",
-      WATER_PARTICLE_COUNT,
-      normalTrapped.capturedParticleCount,
-    )
     val extremeTrapped = base.copy(difficulty = WaterCanvasDifficulty.EXTREME, glass = trappedGlass, particles = insideCupParticles)
     assertEquals(
-      "On Extreme, water still inside the glass must NOT count as captured in target box",
-      0,
+      "On Easy/Medium/Hard/Extreme, water in the cup inside catch box counts toward capture",
+      WATER_PARTICLE_COUNT,
       extremeTrapped.capturedParticleCount,
     )
+    val impossibleTrapped = base.copy(difficulty = WaterCanvasDifficulty.IMPOSSIBLE, glass = trappedGlass, particles = insideCupParticles)
+    assertEquals(
+      "On Impossible, water still inside the glass must NOT count as captured in target box",
+      0,
+      impossibleTrapped.capturedParticleCount,
+    )
 
-    // Stepping simulation on Extreme while glass rests inside target box with water inside it must NOT win
+    // Stepping simulation on Impossible while glass rests inside target box with water inside it must NOT win
     var simTrapped =
-      extremeTrapped.copy(
+      impossibleTrapped.copy(
         phase = WaterGamePhase.SIMULATING,
         strokes = listOf(WaterStroke(1L, listOf(Vec2(10f, 10f), Vec2(40f, 40f)), base.activeBrushColor)),
       )
@@ -573,7 +617,7 @@ class WaterCanvasRobolectricTest {
           phase = step.nextPhase,
         )
     }
-    assertTrue("Trapped water inside glass on Extreme must not produce WON", simTrapped.phase != WaterGamePhase.WON)
+    assertTrue("Trapped water inside glass on Impossible must not produce WON", simTrapped.phase != WaterGamePhase.WON)
 
     // 2. Starting a stroke on the glass or on a level obstacle is blocked
     repo.startStroke(Vec2(base.level.glass.cx, base.level.glass.cy))
@@ -661,6 +705,7 @@ class WaterCanvasRobolectricTest {
     assertTrue("3-minute composition must span all 6 sections", timeline.map { it.sectionIndex }.distinct().size == 6)
     assertTrue("Timeline should contain varied timbres", timeline.map { it.timbre }.distinct().size >= 3)
     assertTrue("Timeline events should extend into final 30s movement", timeline.maxOf { it.startSec } >= 160f)
+    assertTrue("Ambient music must stay in warm mid-register <= 587.5Hz", timeline.maxOf { it.freqHz } <= 587.5f)
 
     WaterCanvasAudio.setVolumes(musicVolume = 0.5f, sfxVolume = 0.5f)
     WaterCanvasAudio.setAmbientMusicActive(true)
@@ -782,5 +827,70 @@ class WaterCanvasRobolectricTest {
     composeTestRule.onNodeWithTag("water_sound_sfx_percent").performScrollTo().assertTextEquals("50%")
     composeTestRule.onNodeWithTag("water_sound_sfx_mute_button").performScrollTo()
       .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Unmuted"))
+  }
+
+  @Test
+  fun `pre8 opening difficulty Learn More and color picker with live blur enabled renders without nested blur crash`() {
+    val repo = WaterCanvasRepository.createForTesting()
+    repo.markIntroSeen()
+
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        WaterCanvasHost(
+          visible = true,
+          disableBlur = false,
+          repository = repo,
+          onRequestClose = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("water_canvas_settings_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("water_canvas_settings_popup").assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("water_canvas_settings_group_game_header").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("water_difficulty_learn_more_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("water_difficulty_info_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_difficulty_info_ok_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("water_difficulty_info_dialog").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("water_canvas_settings_popup").assertIsDisplayed()
+
+    // Also verify Brush custom color picker modal stacked over Settings works cleanly with blur enabled
+    composeTestRule.onNodeWithTag("water_canvas_settings_group_brush_header").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("water_brush_custom_color_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("color_picker_dialog").assertIsDisplayed()
+  }
+
+  @Test
+  fun `pre8 BackdropCaptureState re-entrancy guard prevents recursive layer recording crash`() {
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        val backdrop = rememberBackdropCaptureState()
+        Box(
+          modifier =
+            Modifier.size(200.dp)
+              .captureBackdrop(state = backdrop, active = true),
+        ) {
+          Box(
+            modifier =
+              Modifier.fillMaxSize()
+                .liveBackdropBlur(
+                  backdrop = backdrop,
+                  enabled = true,
+                  shape = RoundedCornerShape(16.dp),
+                ),
+          )
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
   }
 }

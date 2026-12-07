@@ -21,7 +21,7 @@ import com.sc.drawing.SwatchColor
 const val FREE_CANVAS_WORLD_WIDTH = 8000f
 const val FREE_CANVAS_WORLD_HEIGHT = 8000f
 const val FREE_CANVAS_MIN_ZOOM = 0.25f
-const val FREE_CANVAS_MAX_ZOOM = 20.0f
+const val FREE_CANVAS_MAX_ZOOM = 40.0f
 const val DEFAULT_EXPORT_LOCATION_DISPLAY = "Downloads/ScreenCanvas"
 
 enum class FreeCanvasPageDecoration {
@@ -247,7 +247,7 @@ data class FreeCanvasUiState(
       val fitZoom =
         ((viewportSize.width.toFloat() * 0.94f) / pdfDoc.totalWidth.coerceAtLeast(1f))
           .coerceAtLeast(0.03f)
-      return maxOf(FREE_CANVAS_MAX_ZOOM, fitZoom * 10f)
+      return maxOf(FREE_CANVAS_MAX_ZOOM, fitZoom * 20f)
     }
 
   fun isRelativeScalingEnabled(tool: DrawingTool): Boolean = relativeSizeScaling
@@ -294,9 +294,24 @@ data class FreeCanvasUiState(
       else minZoom
     val safePanX = if (panOffset.x.isFinite()) panOffset.x else 0f
     val safePanY = if (panOffset.y.isFinite()) panOffset.y else 0f
+    val rawX = (viewPoint.x - safePanX) / safeZoom
+    val rawY = (viewPoint.y - safePanY) / safeZoom
+    if (isViewingPdf) {
+      if (viewportSize.width > 0 && viewportSize.height > 0) {
+        val visMinX = minOf(0f, (-safePanX) / safeZoom)
+        val visMaxX = maxOf(w, (viewportSize.width.toFloat() - safePanX) / safeZoom)
+        val visMinY = minOf(0f, (-safePanY) / safeZoom)
+        val visMaxY = maxOf(h, (viewportSize.height.toFloat() - safePanY) / safeZoom)
+        return Offset(
+          x = rawX.coerceIn(visMinX, visMaxX),
+          y = rawY.coerceIn(visMinY, visMaxY),
+        )
+      }
+      return Offset(x = rawX, y = rawY)
+    }
     return Offset(
-      x = ((viewPoint.x - safePanX) / safeZoom).coerceIn(0f, w),
-      y = ((viewPoint.y - safePanY) / safeZoom).coerceIn(0f, h),
+      x = rawX.coerceIn(0f, w),
+      y = rawY.coerceIn(0f, h),
     )
   }
 }
@@ -381,6 +396,7 @@ internal fun clampFreeCanvasPan(
   canvasHeight: Float = FREE_CANVAS_WORLD_HEIGHT,
   minZoom: Float = FREE_CANVAS_MIN_ZOOM,
   maxZoom: Float = FREE_CANVAS_MAX_ZOOM,
+  isPdf: Boolean = false,
 ): Offset {
   val safePanX = if (pan.x.isFinite()) pan.x else 0f
   val safePanY = if (pan.y.isFinite()) pan.y else 0f
@@ -394,14 +410,29 @@ internal fun clampFreeCanvasPan(
   val vh = viewportSize.height.toFloat()
   val scaledW = canvasWidth * safeZoom
   val scaledH = canvasHeight * safeZoom
-  val marginX = (vw * 0.25f).coerceAtMost(220f)
-  val marginY = (vh * 0.25f).coerceAtMost(220f)
-  val minX = vw - scaledW - marginX
-  val maxX = marginX
+  val clampedX =
+    if (isPdf) {
+      if (scaledW <= vw) {
+        (vw - scaledW) * 0.5f
+      } else {
+        val marginX = (vw * 0.04f).coerceAtMost(24f)
+        val minX = vw - scaledW - marginX
+        val maxX = marginX
+        safePanX.coerceIn(minOf(minX, maxX), maxOf(minX, maxX))
+      }
+    } else {
+      val marginX = (vw * 0.25f).coerceAtMost(220f)
+      val minX = vw - scaledW - marginX
+      val maxX = marginX
+      safePanX.coerceIn(minOf(minX, maxX), maxOf(minX, maxX))
+    }
+  val marginY =
+    if (isPdf) (vh * 0.14f).coerceAtMost(140f)
+    else (vh * 0.25f).coerceAtMost(220f)
   val minY = vh - scaledH - marginY
   val maxY = marginY
   return Offset(
-    x = safePanX.coerceIn(minOf(minX, maxX), maxOf(minX, maxX)),
+    x = clampedX,
     y = safePanY.coerceIn(minOf(minY, maxY), maxOf(minY, maxY)),
   )
 }

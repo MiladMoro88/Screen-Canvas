@@ -548,6 +548,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               canvasHeight = withViewport.worldHeight,
               minZoom = withViewport.minZoom,
               maxZoom = withViewport.maxZoom,
+              isPdf = withViewport.isViewingPdf,
             ),
           panZoomRevision = current.panZoomRevision + 1,
         )
@@ -622,6 +623,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           canvasHeight = current.worldHeight,
           minZoom = minZ,
           maxZoom = maxZ,
+          isPdf = current.isViewingPdf,
         )
       if (nextZoom == current.zoom && nextPan == current.panOffset) {
         current
@@ -1611,8 +1613,34 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           if (item.id != targetId) {
             item
           } else {
-            val nextX = (item.centerX + safeDx / safeZoom).coerceIn(0f, current.worldWidth)
-            val nextY = (item.centerY + safeDy / safeZoom).coerceIn(0f, current.worldHeight)
+            val safePanX = if (current.panOffset.x.isFinite()) current.panOffset.x else 0f
+            val safePanY = if (current.panOffset.y.isFinite()) current.panOffset.y else 0f
+            val minX =
+              if (current.isViewingPdf && current.viewportSize.width > 0) {
+                minOf(0f, (-safePanX) / safeZoom)
+              } else {
+                0f
+              }
+            val maxX =
+              if (current.isViewingPdf && current.viewportSize.width > 0) {
+                maxOf(current.worldWidth, (current.viewportSize.width.toFloat() - safePanX) / safeZoom)
+              } else {
+                current.worldWidth
+              }
+            val minY =
+              if (current.isViewingPdf && current.viewportSize.height > 0) {
+                minOf(0f, (-safePanY) / safeZoom)
+              } else {
+                0f
+              }
+            val maxY =
+              if (current.isViewingPdf && current.viewportSize.height > 0) {
+                maxOf(current.worldHeight, (current.viewportSize.height.toFloat() - safePanY) / safeZoom)
+              } else {
+                current.worldHeight
+              }
+            val nextX = (item.centerX + safeDx / safeZoom).coerceIn(minX, maxX)
+            val nextY = (item.centerY + safeDy / safeZoom).coerceIn(minY, maxY)
             val nextSize =
               (item.fontSizeWorld * safeScale).coerceIn(
                 FreeCanvasTextPalette.MIN_PINCH_FONT_SIZE_WORLD,
@@ -2197,7 +2225,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       val existingSlot = current.saveSlots[idx]
       val snapshotStrokes = current.strokes.map { stroke -> stroke.copy(points = stroke.points.toList()) }
       val snapshotTextItems = current.textItems.filter { it.text.isNotBlank() }
-      val preserveBg = current.preserveCanvasBackground
+      val isPdfSlot = current.activePdfDocument != null || existingSlot.isPdfDocument
+      val preserveBg = !isPdfSlot && current.preserveCanvasBackground
       val slotLightBg =
         if (preserveBg) current.lightBackgroundColor else existingSlot.lightBackgroundColor
       val slotDarkBg =
@@ -2216,7 +2245,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           activeBackgroundOverride = slotOverrideBg,
           pageDecoration = slotDecoration,
           pageDecorationType = slotDecorationType,
-          hasSavedBackground = existingSlot.hasSavedBackground || preserveBg,
+          hasSavedBackground = if (isPdfSlot) false else (existingSlot.hasSavedBackground || preserveBg),
           updatedAtMs = nowMs,
           schemaMetadataJson =
             current.activePdfDocument?.toSchemaMetadataJson() ?: existingSlot.schemaMetadataJson,
@@ -2253,7 +2282,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         customName?.trim()?.takeIf { it.isNotEmpty() }
           ?: existingSlot?.name
           ?: "Slot ${targetList.size + 1}"
-      val preserveBg = current.preserveCanvasBackground
+      val isPdfSlot = current.activePdfDocument != null
+      val preserveBg = !isPdfSlot && current.preserveCanvasBackground
       val slotLightBg =
         if (preserveBg) current.lightBackgroundColor else FreeCanvasBackgroundPresets.defaultLightColor
       val slotDarkBg =
@@ -2349,7 +2379,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       val loadedStrokes = normalizedStrokes
       val loadedTextItems = normalizedTextItems
       val loadedPdfDoc = FreeCanvasPdfDocument.parseFromSchemaMetadataJson(slot.schemaMetadataJson)
-      val applySlotBackground = current.preserveCanvasBackground && slot.hasSavedBackground
+      val applySlotBackground =
+        loadedPdfDoc == null && current.preserveCanvasBackground && slot.hasSavedBackground
       val nextLightBg = if (applySlotBackground) slot.lightBackgroundColor else current.lightBackgroundColor
       val nextDarkBg = if (applySlotBackground) slot.darkBackgroundColor else current.darkBackgroundColor
       val nextOverrideBg =
@@ -2439,6 +2470,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     var removedSlot: FreeCanvasSaveSlot? = null
     var updatedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
     var currentDarkTheme = false
+    var exitedPdfMode = false
     _state.update { current ->
       if (slotIndex !in current.saveSlots.indices) return@update current
       val mutable = current.saveSlots.toMutableList()
@@ -2447,11 +2479,59 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       updatedSlotsSnapshot = nextSlots
       currentDarkTheme = current.isDarkTheme
       val deletedWasActive = removedSlot?.id == current.activeSaveSlotId
-      current.copy(
-        saveSlots = nextSlots,
-        activeSaveSlotId = if (deletedWasActive) null else current.activeSaveSlotId,
-        hasUnsavedChanges = if (deletedWasActive) false else current.hasUnsavedChanges,
-      )
+      val activePdfId = current.activePdfDocument?.pdfFileId
+      val activePdfDeleted =
+        activePdfId != null &&
+          activePdfId == removedSlot?.pdfFileId &&
+          nextSlots.none { it.pdfFileId == activePdfId }
+      val exitingPdfMode = current.activePdfDocument != null && (deletedWasActive || activePdfDeleted)
+      if (exitingPdfMode) {
+        exitedPdfMode = true
+        val hasViewport = current.viewportSize.width > 0 && current.viewportSize.height > 0
+        val centeredPan =
+          if (hasViewport) {
+            Offset(
+              x = current.viewportSize.width / 2f - FREE_CANVAS_WORLD_WIDTH / 2f,
+              y = current.viewportSize.height / 2f - FREE_CANVAS_WORLD_HEIGHT / 2f,
+            )
+          } else {
+            Offset.Zero
+          }
+        current.copy(
+          saveSlots = nextSlots,
+          activeSaveSlotId = null,
+          hasUnsavedChanges = false,
+          activePdfDocument = null,
+          strokes = emptyList(),
+          textItems = emptyList(),
+          selectedTextId = null,
+          editingTextId = null,
+          isDraggingText = false,
+          isTextOverTrash = false,
+          deletingText = null,
+          undoHistory = emptyList(),
+          redoHistory = emptyList(),
+          activeStroke = null,
+          eraserCursorCanvasPosition = null,
+          shapeCorrectionSparkle = null,
+          panOffset = centeredPan,
+          zoom = 1f,
+          viewportCentered = hasViewport,
+          panZoomRevision = current.panZoomRevision + 1,
+        )
+      } else {
+        current.copy(
+          saveSlots = nextSlots,
+          activeSaveSlotId = if (deletedWasActive) null else current.activeSaveSlotId,
+          hasUnsavedChanges = if (deletedWasActive) false else current.hasUnsavedChanges,
+        )
+      }
+    }
+    if (exitedPdfMode) {
+      clearEraseTracking()
+      preEditTextSnapshot = null
+      preTransformTextSnapshot = null
+      draggingTextPointerView = null
     }
     val remaining = updatedSlotsSnapshot
     if (remaining != null) {
@@ -2511,7 +2591,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           activeBackgroundOverride = null,
           pageDecoration = FreeCanvasPageDecoration.BLANK,
           pageDecorationType = FreeCanvasPageDecorationType.SOLID,
-          hasSavedBackground = true,
+          hasSavedBackground = false,
           updatedAtMs = System.currentTimeMillis(),
           schemaMetadataJson = pdfDoc.toSchemaMetadataJson(),
         )
@@ -2589,7 +2669,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           }
         payload.copy(textItems = updatedTexts)
       }
-    val imported = importSaveSlots(resolvedPayloads, openFirst = openFirst)
+    val imported = importSaveSlots(resolvedPayloads, openFirst = openFirst, context = ctx)
     if (imported.isNotEmpty()) {
       val msg =
         if (hasUnsupportedImages) {
@@ -2635,7 +2715,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         payload.copy(textItems = updatedTexts)
       }
 
-    val imported = importSaveSlots(preparedPayloads, openFirst = pending.openFirst)
+    val imported = importSaveSlots(preparedPayloads, openFirst = pending.openFirst, context = ctx)
     if (imported.isNotEmpty()) {
       val msg =
         if (pending.hasUnsupportedImages) {
@@ -2653,13 +2733,14 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   fun importSaveSlots(
     payloads: List<FreeCanvasDcfSlotPayload>,
     openFirst: Boolean = false,
+    context: Context? = null,
   ): List<FreeCanvasSaveSlot> {
     if (payloads.isEmpty()) return emptyList()
     var importedResult: List<FreeCanvasSaveSlot> = emptyList()
     var firstImportedIndex = -1
     var updatedSlotsSnapshot: List<FreeCanvasSaveSlot> = emptyList()
     var currentDarkTheme = false
-    val ctx = appContext
+    val ctx = context?.applicationContext ?: appContext
 
     _state.update { current ->
       val targetList = current.saveSlots.toMutableList()

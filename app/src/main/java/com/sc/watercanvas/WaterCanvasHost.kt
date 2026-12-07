@@ -339,7 +339,14 @@ private fun WaterCanvasHostBody(
   val view = LocalView.current
   val density = LocalDensity.current
   var showSettingsModal by remember { mutableStateOf(false) }
+  var showDifficultyInfoDialog by remember { mutableStateOf(false) }
   var editingPaletteTarget by remember { mutableStateOf<PaletteEditTarget?>(null) }
+
+  LaunchedEffect(showSettingsModal, visible) {
+    if (!showSettingsModal || !visible) {
+      showDifficultyInfoDialog = false
+    }
+  }
 
   LaunchedEffect(uiState.backgroundMusicVolumeFraction, uiState.soundEffectsVolumeFraction) {
     WaterCanvasAudio.setVolumes(
@@ -349,8 +356,10 @@ private fun WaterCanvasHostBody(
   }
 
   val settingsVisibleState = remember { MutableTransitionState(false) }
+  val difficultyInfoVisibleState = remember { MutableTransitionState(false) }
   val colorPickerVisibleState = remember { MutableTransitionState(false) }
   settingsVisibleState.targetState = showSettingsModal
+  difficultyInfoVisibleState.targetState = showDifficultyInfoDialog && showSettingsModal && visible
   colorPickerVisibleState.targetState = editingPaletteTarget != null
 
   var resultDismissingForAction by remember { mutableStateOf(false) }
@@ -389,6 +398,8 @@ private fun WaterCanvasHostBody(
 
   val settingsModalActive =
     settingsVisibleState.currentState || settingsVisibleState.targetState
+  val difficultyInfoActive =
+    difficultyInfoVisibleState.currentState || difficultyInfoVisibleState.targetState
   val colorPickerActive =
     colorPickerVisibleState.currentState || colorPickerVisibleState.targetState
   val resultDialogActive =
@@ -401,22 +412,24 @@ private fun WaterCanvasHostBody(
   val captureCanvasChrome =
     blurEnabled &&
       introAllowed &&
-      (settingsModalActive || colorPickerActive || !uiState.introSeen || resultDialogActive || visible)
-  val captureTopModalBackdrop = blurEnabled && colorPickerActive
+      (settingsModalActive || colorPickerActive || difficultyInfoActive || !uiState.introSeen || resultDialogActive || visible)
+  val captureTopModalBackdrop =
+    blurEnabled && (colorPickerActive || difficultyInfoActive)
 
   LaunchedEffect(
     blurEnabled,
     uiState.phase,
-    settingsModalActive,
-    colorPickerActive,
-    uiState.introSeen,
+    captureTopModalBackdrop,
     canvasBackdrop,
     topModalBackdrop,
   ) {
-    if (blurEnabled) {
-      if (uiState.phase == WaterGamePhase.SIMULATING && canvasBackdrop != null) {
-        while (true) {
-          withFrameNanos { canvasBackdrop.invalidateConsumers() }
+    if (blurEnabled && uiState.phase == WaterGamePhase.SIMULATING && canvasBackdrop != null) {
+      while (true) {
+        withFrameNanos {
+          canvasBackdrop.invalidateConsumers()
+          if (captureTopModalBackdrop) {
+            topModalBackdrop?.invalidateConsumers()
+          }
         }
       }
     }
@@ -440,6 +453,7 @@ private fun WaterCanvasHostBody(
   val hasBackDispatcher = LocalOnBackPressedDispatcherOwner.current != null
   val subOverlayOpen =
     colorPickerTargetIsOpen(editingPaletteTarget) ||
+      showDifficultyInfoDialog ||
       showSettingsModal ||
       (!uiState.introSeen && introAllowed)
   LaunchedEffect(subOverlayOpen) {
@@ -451,6 +465,7 @@ private fun WaterCanvasHostBody(
       visible &&
       introAllowed &&
       !colorPickerTargetIsOpen(editingPaletteTarget) &&
+      !showDifficultyInfoDialog &&
       !showSettingsModal &&
       uiState.introSeen
 
@@ -476,6 +491,7 @@ private fun WaterCanvasHostBody(
   ) {
     when {
       colorPickerTargetIsOpen(editingPaletteTarget) -> editingPaletteTarget = null
+      showDifficultyInfoDialog -> showDifficultyInfoDialog = false
       showSettingsModal -> showSettingsModal = false
       !uiState.introSeen -> repository.markIntroSeen()
       !handleTopLevelBackExternally -> onRequestClose()
@@ -718,6 +734,8 @@ private fun WaterCanvasHostBody(
           uiState = uiState,
           disableBlur = disableBlur,
           canvasBackdrop = canvasBackdrop,
+          isChildModalOpen = colorPickerActive || difficultyInfoActive,
+          onOpenDifficultyInfo = { showDifficultyInfoDialog = true },
           onDismiss = { showSettingsModal = false },
           onSelectCanvasBackground = repository::selectPresetBackgroundColor,
           onOpenCustomBackgroundPicker = {
@@ -748,6 +766,16 @@ private fun WaterCanvasHostBody(
           onToggleSoundEffectsMute = repository::toggleSoundEffectsMute,
         )
       }
+    }
+
+    if (difficultyInfoActive) {
+      WaterDifficultyInfoDialog(
+        visible = showDifficultyInfoDialog && showSettingsModal && visible,
+        visibleState = difficultyInfoVisibleState,
+        disableBlur = disableBlur,
+        backdrop = topModalBackdrop,
+        onDismiss = { showDifficultyInfoDialog = false },
+      )
     }
 
     if (colorPickerActive) {

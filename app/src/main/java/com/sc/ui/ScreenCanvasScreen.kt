@@ -435,7 +435,7 @@ fun ScreenCanvasScreen(
     try {
       progress.collect { backEvent ->
         val p = backEvent.progress.coerceIn(0f, 1f)
-        val newP = (startP * (1f - p * 0.42f)).coerceIn(0f, 1f)
+        val newP = (startP * (1f - p)).coerceIn(0f, 1f)
         overscrollMotion.transitionAnim.snapTo(newP)
         WaterCanvasAudio.setPredictiveBackProgress(p)
       }

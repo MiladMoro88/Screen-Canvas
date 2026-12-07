@@ -1,6 +1,7 @@
 package com.sc.freecanvas
 
 import android.graphics.RectF
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -38,6 +40,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -465,6 +468,13 @@ internal fun FreeCanvasImportOptionsDialog(
           enabled = !isImportingPdf,
           interactionSource = pdfInteraction,
           shape = RoundedCornerShape(18.dp),
+          colors =
+            ButtonDefaults.filledTonalButtonColors(
+              containerColor = MaterialTheme.colorScheme.secondaryContainer,
+              contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+              disabledContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+              disabledContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            ),
           contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
           modifier =
             Modifier.fillMaxWidth()
@@ -474,8 +484,9 @@ internal fun FreeCanvasImportOptionsDialog(
         ) {
           if (isImportingPdf) {
             CircularProgressIndicator(
-              modifier = Modifier.size(22.dp),
-              strokeWidth = 2.5.dp,
+              modifier = Modifier.size(24.dp),
+              strokeWidth = 3.dp,
+              color = MaterialTheme.colorScheme.primary,
             )
           } else {
             Icon(
@@ -506,6 +517,18 @@ internal fun FreeCanvasImportOptionsDialog(
               overflow = TextOverflow.Ellipsis,
             )
           }
+        }
+
+        AnimatedVisibility(visible = isImportingPdf) {
+          LinearProgressIndicator(
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+            modifier =
+              Modifier.fillMaxWidth()
+                .height(4.dp)
+                .clip(CircleShape)
+                .testTag("free_canvas_pdf_import_loading_bar"),
+          )
         }
 
         val dcfInteraction = remember { MutableInteractionSource() }

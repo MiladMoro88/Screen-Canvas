@@ -10,10 +10,18 @@ import com.sc.BuildConfig
 import com.sc.drawing.CanvasPalette
 import com.sc.drawing.DrawingStroke
 import com.sc.drawing.DrawingTool
+import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FilterOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.io.StringReader
+import java.util.zip.CRC32
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import org.json.JSONArray
@@ -623,15 +631,32 @@ object FreeCanvasDcfCodec {
     }
   }
 
-  fun encodeDcfZipBytes(
+  fun writeDcfZipToStream(
+    outputStream: OutputStream,
     slot: FreeCanvasSaveSlot,
     exportedAtMs: Long = System.currentTimeMillis(),
+    pdfFileProvider: ((pdfFileId: String) -> File?)? = null,
     pdfBytesProvider: ((pdfFileId: String) -> ByteArray?)? = null,
     importedFonts: List<ImportedFontFamily> = emptyList(),
     fontBytesProvider: ((familyId: String, variantFileName: String) -> ByteArray?)? = null,
-  ): ByteArray {
-    val baos = ByteArrayOutputStream()
-    ZipOutputStream(baos).use { zos ->
+    onProgress: ((Float) -> Unit)? = null,
+  ) {
+    onProgress?.invoke(0.05f)
+    val nonClosingOut =
+      object : FilterOutputStream(outputStream) {
+        override fun write(b: ByteArray, off: Int, len: Int) {
+          out.write(b, off, len)
+        }
+
+        override fun flush() {
+          out.flush()
+        }
+
+        override fun close() {
+          out.flush()
+        }
+      }
+    ZipOutputStream(nonClosingOut).use { zos ->
       val xmlBytes =
         encodeDcfXml(
           slot = slot,
@@ -641,21 +666,70 @@ object FreeCanvasDcfCodec {
       zos.putNextEntry(ZipEntry(DCF_XML_ENTRY_NAME))
       zos.write(xmlBytes)
       zos.closeEntry()
+      onProgress?.invoke(0.10f)
 
       val parsedPdfDoc = FreeCanvasPdfDocument.parseFromSchemaMetadataJson(slot.schemaMetadataJson)
       val pdfFileId = parsedPdfDoc?.pdfFileId
-      if (pdfFileId != null && pdfBytesProvider != null) {
-        val pdfBytes = pdfBytesProvider(pdfFileId)
-        if (pdfBytes != null && pdfBytes.isNotEmpty()) {
-          val safePdfBase =
-            sanitizeExportFileBaseName(
-              rawName = parsedPdfDoc.sourceFileName ?: slot.name,
-              fallback = "document",
-            )
-          zos.putNextEntry(ZipEntry("Assets/PDF/$safePdfBase.pdf"))
-          zos.write(pdfBytes)
+      if (pdfFileId != null) {
+        val safePdfBase =
+          sanitizeExportFileBaseName(
+            rawName = parsedPdfDoc.sourceFileName ?: slot.name,
+            fallback = "document",
+          )
+        val entryPath = "Assets/PDF/$safePdfBase.pdf"
+        val pdfFile = pdfFileProvider?.invoke(pdfFileId)?.takeIf { it.isFile && it.canRead() && it.length() > 0L }
+        if (pdfFile != null) {
+          val buffer = ByteArray(128 * 1024)
+          val totalBytes = pdfFile.length().coerceAtLeast(1L)
+          val crc = CRC32()
+          var crcRead = 0L
+          FileInputStream(pdfFile).use { input ->
+            while (true) {
+              val read = input.read(buffer)
+              if (read <= 0) break
+              crc.update(buffer, 0, read)
+              crcRead += read
+              onProgress?.invoke(0.10f + 0.35f * (crcRead.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f))
+            }
+          }
+          val entry =
+            ZipEntry(entryPath).apply {
+              method = ZipEntry.STORED
+              size = crcRead
+              compressedSize = crcRead
+              this.crc = crc.value
+            }
+          zos.putNextEntry(entry)
+          var copied = 0L
+          FileInputStream(pdfFile).use { input ->
+            while (true) {
+              val read = input.read(buffer)
+              if (read <= 0) break
+              zos.write(buffer, 0, read)
+              copied += read
+              onProgress?.invoke(0.45f + 0.47f * (copied.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f))
+            }
+          }
           zos.closeEntry()
+        } else if (pdfBytesProvider != null) {
+          val pdfBytes = pdfBytesProvider(pdfFileId)
+          if (pdfBytes != null && pdfBytes.isNotEmpty()) {
+            val crc = CRC32().apply { update(pdfBytes) }
+            val entry =
+              ZipEntry(entryPath).apply {
+                method = ZipEntry.STORED
+                size = pdfBytes.size.toLong()
+                compressedSize = pdfBytes.size.toLong()
+                this.crc = crc.value
+              }
+            zos.putNextEntry(entry)
+            zos.write(pdfBytes)
+            zos.closeEntry()
+            onProgress?.invoke(0.92f)
+          }
         }
+      } else {
+        onProgress?.invoke(0.92f)
       }
 
       if (fontBytesProvider != null && importedFonts.isNotEmpty()) {
@@ -692,7 +766,27 @@ object FreeCanvasDcfCodec {
           }
         }
       }
+      zos.finish()
     }
+    onProgress?.invoke(1.0f)
+  }
+
+  fun encodeDcfZipBytes(
+    slot: FreeCanvasSaveSlot,
+    exportedAtMs: Long = System.currentTimeMillis(),
+    pdfBytesProvider: ((pdfFileId: String) -> ByteArray?)? = null,
+    importedFonts: List<ImportedFontFamily> = emptyList(),
+    fontBytesProvider: ((familyId: String, variantFileName: String) -> ByteArray?)? = null,
+  ): ByteArray {
+    val baos = ByteArrayOutputStream()
+    writeDcfZipToStream(
+      outputStream = baos,
+      slot = slot,
+      exportedAtMs = exportedAtMs,
+      pdfBytesProvider = pdfBytesProvider,
+      importedFonts = importedFonts,
+      fontBytesProvider = fontBytesProvider,
+    )
     return baos.toByteArray()
   }
 
@@ -706,12 +800,13 @@ object FreeCanvasDcfCodec {
     rawXml: String,
     fallbackSlotName: String? = null,
   ): XmlDecodeOutput? {
-    if (rawXml.isBlank()) return null
+    val cleanXml = sanitizeXml10Input(rawXml).trimStart()
+    if (cleanXml.isBlank() || !cleanXml.startsWith("<")) return null
     return runCatching {
       val factory = XmlPullParserFactory.newInstance()
       factory.isNamespaceAware = false
       val parser = factory.newPullParser()
-      parser.setInput(StringReader(rawXml))
+      parser.setInput(StringReader(cleanXml))
 
       var version = 0
       var format = ""
@@ -753,9 +848,14 @@ object FreeCanvasDcfCodec {
           XmlPullParser.START_TAG -> {
             when (parser.name) {
               "canvas" -> {
-                version = parser.getAttributeValue(null, "version")?.toIntOrNull() ?: 0
-                format = parser.getAttributeValue(null, "format").orEmpty()
-                if (format != DCF_FORMAT_ID || version < 1) return null
+                version =
+                  (parser.getAttributeValue(null, "version")
+                    ?: parser.getAttributeValue(null, "schemaVersion"))
+                    ?.trim()
+                    ?.toIntOrNull()
+                    ?: 0
+                format = parser.getAttributeValue(null, "format").orEmpty().trim()
+                if (!format.equals(DCF_FORMAT_ID, ignoreCase = true) || version < 1) return null
               }
               "slot" -> {
                 slotName = parser.getAttributeValue(null, "name").orEmpty().trim()
@@ -811,7 +911,7 @@ object FreeCanvasDcfCodec {
                 )
               }
               "extensions" -> {
-                extensionsRaw = parser.nextText()
+                extensionsRaw = safeReadNextText(parser)
               }
               "stroke" -> {
                 currentStrokeId =
@@ -883,7 +983,7 @@ object FreeCanvasDcfCodec {
                   parser.getAttributeValue(null, "strikethrough")?.toBooleanStrictOrNull() ?: false
                 val zOrder =
                   (parser.getAttributeValue(null, "zOrder")?.toLongOrNull() ?: 0L).coerceAtLeast(0L)
-                val textBody = parser.nextText()
+                val textBody = safeReadNextText(parser)
                 if (cx.isFinite() && cy.isFinite() && fontSizeWorld.isFinite()) {
                   parsedTexts.add(
                     FreeCanvasTextItem(
@@ -936,7 +1036,7 @@ object FreeCanvasDcfCodec {
         eventType = parser.next()
       }
 
-      if (format != DCF_FORMAT_ID || version < 1) return null
+      if (!format.equals(DCF_FORMAT_ID, ignoreCase = true) || version < 1) return null
 
       val (normalizedStrokes, normalizedTexts) =
         normalizeInterleavedZOrders(parsedStrokes, parsedTexts)
@@ -1025,106 +1125,252 @@ object FreeCanvasDcfCodec {
     return if (meta.length() > 0) meta.toString() else null
   }
 
-  fun decodeDcfPackage(
-    rawBytes: ByteArray,
-    fallbackSlotName: String? = null,
-  ): FreeCanvasDcfPackage? {
-    if (rawBytes.isEmpty()) return null
-    val isZipArchive =
-      rawBytes.size >= 4 &&
-        rawBytes[0] == 0x50.toByte() &&
-        rawBytes[1] == 0x4B.toByte() &&
-        (rawBytes[2] == 0x03.toByte() || rawBytes[2] == 0x05.toByte())
+  private fun safeReadNextText(parser: XmlPullParser): String {
+    val sb = StringBuilder()
+    var depth = 1
+    while (depth > 0) {
+      when (parser.next()) {
+        XmlPullParser.TEXT,
+        XmlPullParser.CDSECT -> sb.append(parser.text.orEmpty())
+        XmlPullParser.ENTITY_REF -> sb.append(parser.text.orEmpty())
+        XmlPullParser.START_TAG -> depth++
+        XmlPullParser.END_TAG -> depth--
+        XmlPullParser.END_DOCUMENT -> break
+      }
+    }
+    return sb.toString()
+  }
 
-    if (isZipArchive) {
-      return runCatching {
-        var modificationsXmlText: String? = null
-        var embeddedPdfBytes: ByteArray? = null
-        val embeddedFonts = ArrayList<EmbeddedDcfFontFile>()
-        var imageAssetsCount = 0
+  private fun isIgnoredArchivePath(cleanPath: String): Boolean {
+    if (cleanPath.isBlank()) return true
+    val lower = cleanPath.lowercase()
+    if (lower == "__macosx" || lower.startsWith("__macosx/")) return true
+    return cleanPath.split('/').any { seg -> seg.startsWith("._") }
+  }
 
-        ZipInputStream(ByteArrayInputStream(rawBytes)).use { zis ->
-          var entry = zis.nextEntry
-          while (entry != null) {
-            if (!entry.isDirectory) {
-              val cleanPath = entry.name.replace('\\', '/').trimStart('/')
-              val lowerPath = cleanPath.lowercase()
-              val entryBytes = zis.readBytes()
-              when {
-                lowerPath == DCF_XML_ENTRY_NAME ||
-                  lowerPath.endsWith("/$DCF_XML_ENTRY_NAME") -> {
-                  modificationsXmlText = entryBytes.toString(Charsets.UTF_8)
-                }
-                lowerPath.startsWith("assets/pdf/") && lowerPath.endsWith(".pdf") -> {
-                  if (embeddedPdfBytes == null && entryBytes.isNotEmpty()) {
-                    embeddedPdfBytes = entryBytes
-                  }
-                }
-                lowerPath.endsWith(".pdf") && embeddedPdfBytes == null -> {
-                  if (entryBytes.isNotEmpty()) {
-                    embeddedPdfBytes = entryBytes
-                  }
-                }
-                lowerPath.startsWith("assets/fonts/") -> {
-                  if (entryBytes.isNotEmpty()) {
-                    val rel = cleanPath.substringAfter('/').substringAfter('/') // after Assets/Fonts/
-                    val familyFolder = rel.substringBefore('/', missingDelimiterValue = "")
-                    val fileName = cleanPath.substringAfterLast('/')
-                    val parsedMeta =
-                      SfntFontMetadataParser.parseAndNormalize(entryBytes, fileName)
-                    if (parsedMeta != null) {
-                      val roleFileName = "${parsedMeta.role.fileBaseName}.${parsedMeta.extension}"
-                      embeddedFonts.add(
-                        EmbeddedDcfFontFile(
-                          entryPath = cleanPath,
-                          familyFolderName = familyFolder.ifBlank { parsedMeta.familyName },
-                          fileName = fileName,
-                          bytes = entryBytes,
-                          parsedFamilyId = FreeCanvasFontStorage.familyIdForName(parsedMeta.familyName),
-                          parsedDisplayName = parsedMeta.familyName,
-                          parsedRoleFileName = roleFileName,
-                        )
-                      )
-                    }
-                  }
-                }
-                lowerPath.startsWith("assets/images/") -> {
-                  if (entryBytes.isNotEmpty()) {
-                    imageAssetsCount++
-                  }
-                }
-              }
-            }
-            zis.closeEntry()
-            entry = zis.nextEntry
+  private class ZipAccumulator(private val fallbackSlotName: String?) {
+    var modificationsXmlText: String? = null
+    val fallbackXmlTexts = ArrayList<String>()
+    val fallbackJsonTexts = ArrayList<String>()
+    var preferredPdfBytes: ByteArray? = null
+    var fallbackPdfBytes: ByteArray? = null
+    val embeddedFonts = ArrayList<EmbeddedDcfFontFile>()
+    var imageAssetsCount = 0
+
+    fun processEntry(rawEntryName: String, readBytes: () -> ByteArray) {
+      val cleanPath = rawEntryName.replace('\\', '/').trimStart('/')
+      if (isIgnoredArchivePath(cleanPath)) return
+      val lowerPath = cleanPath.lowercase()
+      when {
+        lowerPath == DCF_XML_ENTRY_NAME || lowerPath.endsWith("/$DCF_XML_ENTRY_NAME") -> {
+          val text = readBytes().toString(Charsets.UTF_8)
+          if (text.isNotBlank() && modificationsXmlText == null) {
+            modificationsXmlText = text
           }
         }
+        lowerPath.endsWith(".xml") -> {
+          val text = readBytes().toString(Charsets.UTF_8)
+          if (text.isNotBlank()) fallbackXmlTexts.add(text)
+        }
+        lowerPath.endsWith(".json") -> {
+          val text = readBytes().toString(Charsets.UTF_8)
+          if (text.isNotBlank()) fallbackJsonTexts.add(text)
+        }
+        (lowerPath.startsWith("assets/pdf/") || lowerPath.contains("/assets/pdf/")) &&
+          lowerPath.endsWith(".pdf") -> {
+          if (preferredPdfBytes == null) {
+            val bytes = readBytes()
+            if (bytes.isNotEmpty()) preferredPdfBytes = bytes
+          }
+        }
+        lowerPath.endsWith(".pdf") -> {
+          if (fallbackPdfBytes == null && preferredPdfBytes == null) {
+            val bytes = readBytes()
+            if (bytes.isNotEmpty()) fallbackPdfBytes = bytes
+          }
+        }
+        lowerPath.startsWith("assets/fonts/") || lowerPath.contains("/assets/fonts/") -> {
+          val bytes = readBytes()
+          if (bytes.isNotEmpty()) {
+            val fontsIdx = lowerPath.indexOf("assets/fonts/")
+            val rel = cleanPath.substring(fontsIdx + "assets/fonts/".length)
+            val familyFolder = rel.substringBefore('/', missingDelimiterValue = "")
+            val fileName = cleanPath.substringAfterLast('/')
+            val parsedMeta = SfntFontMetadataParser.parseAndNormalize(bytes, fileName)
+            if (parsedMeta != null) {
+              val roleFileName = "${parsedMeta.role.fileBaseName}.${parsedMeta.extension}"
+              embeddedFonts.add(
+                EmbeddedDcfFontFile(
+                  entryPath = cleanPath,
+                  familyFolderName = familyFolder.ifBlank { parsedMeta.familyName },
+                  fileName = fileName,
+                  bytes = bytes,
+                  parsedFamilyId = FreeCanvasFontStorage.familyIdForName(parsedMeta.familyName),
+                  parsedDisplayName = parsedMeta.familyName,
+                  parsedRoleFileName = roleFileName,
+                )
+              )
+            }
+          }
+        }
+        lowerPath.startsWith("assets/images/") || lowerPath.contains("/assets/images/") -> {
+          if (readBytes().isNotEmpty()) {
+            imageAssetsCount++
+          }
+        }
+      }
+    }
 
-        val xmlText = modificationsXmlText ?: return null
-        val decodedXml = decodeDcfXml(xmlText, fallbackSlotName) ?: return null
+    fun buildPackage(): FreeCanvasDcfPackage? {
+      val pdfBytes = preferredPdfBytes ?: fallbackPdfBytes
+      val primaryXml = modificationsXmlText
+      val decodedXml =
+        primaryXml?.let { decodeDcfXml(it, fallbackSlotName) }
+          ?: fallbackXmlTexts.firstNotNullOfOrNull { candidate ->
+            decodeDcfXml(candidate, fallbackSlotName)
+          }
+      if (decodedXml != null) {
         val payloadWithPdf =
-          if (embeddedPdfBytes != null && embeddedPdfBytes.isNotEmpty()) {
-            decodedXml.payload.copy(embeddedPdfBytes = embeddedPdfBytes)
+          if (pdfBytes != null && pdfBytes.isNotEmpty()) {
+            decodedXml.payload.copy(embeddedPdfBytes = pdfBytes)
           } else {
             decodedXml.payload
           }
         val hasUnsupportedImages =
           decodedXml.version >= 2 && (decodedXml.xmlImageCount > 0 || imageAssetsCount > 0)
-        FreeCanvasDcfPackage(
+        return FreeCanvasDcfPackage(
           payloads = listOf(payloadWithPdf),
           embeddedFonts = embeddedFonts,
           hasUnsupportedImages = hasUnsupportedImages,
         )
-      }.getOrNull()
-    }
+      }
 
-    val rawJson = rawBytes.toString(Charsets.UTF_8)
-    val decodedJson = decodeJsonPayloadInternal(rawJson, fallbackSlotName) ?: return null
+      val decodedJson =
+        fallbackJsonTexts.firstNotNullOfOrNull { candidate ->
+          decodeJsonPayloadInternal(candidate, fallbackSlotName)
+        }
+      if (decodedJson != null) {
+        val basePayload = decodedJson.first
+        val payloadWithPdf =
+          if (basePayload.embeddedPdfBytes == null && pdfBytes != null && pdfBytes.isNotEmpty()) {
+            basePayload.copy(embeddedPdfBytes = pdfBytes)
+          } else {
+            basePayload
+          }
+        return FreeCanvasDcfPackage(
+          payloads = listOf(payloadWithPdf),
+          embeddedFonts = embeddedFonts,
+          hasUnsupportedImages = decodedJson.second || imageAssetsCount > 0,
+        )
+      }
+      return null
+    }
+  }
+
+  private fun decodeZipStreamEntries(
+    inputStream: InputStream,
+    fallbackSlotName: String?,
+  ): FreeCanvasDcfPackage? {
+    val acc = ZipAccumulator(fallbackSlotName)
+    ZipInputStream(inputStream).use { zis ->
+      var entry = zis.nextEntry
+      while (entry != null) {
+        if (!entry.isDirectory) {
+          acc.processEntry(entry.name) { zis.readBytes() }
+        }
+        zis.closeEntry()
+        entry = zis.nextEntry
+      }
+    }
+    return acc.buildPackage()
+  }
+
+  private fun hasZipHeader(header: ByteArray, length: Int): Boolean =
+    length >= 4 &&
+      header[0] == 0x50.toByte() &&
+      header[1] == 0x4B.toByte() &&
+      (header[2] == 0x03.toByte() || header[2] == 0x05.toByte() || header[2] == 0x07.toByte())
+
+  private fun decodeTextPayload(
+    rawText: String,
+    fallbackSlotName: String?,
+  ): FreeCanvasDcfPackage? {
+    val cleaned = sanitizeXml10Input(rawText).trimStart()
+    if (cleaned.isBlank()) return null
+    decodeDcfXml(cleaned, fallbackSlotName)?.let { decodedXml ->
+      return FreeCanvasDcfPackage(
+        payloads = listOf(decodedXml.payload),
+        embeddedFonts = emptyList(),
+        hasUnsupportedImages = decodedXml.version >= 2 && decodedXml.xmlImageCount > 0,
+      )
+    }
+    val decodedJson = decodeJsonPayloadInternal(cleaned, fallbackSlotName) ?: return null
     return FreeCanvasDcfPackage(
       payloads = listOf(decodedJson.first),
       embeddedFonts = emptyList(),
       hasUnsupportedImages = decodedJson.second,
     )
+  }
+
+  fun decodeDcfPackageFile(
+    file: File,
+    fallbackSlotName: String? = null,
+  ): FreeCanvasDcfPackage? {
+    if (!file.isFile || !file.canRead() || file.length() <= 0L) return null
+    val header = ByteArray(4)
+    val headerLen =
+      runCatching {
+        FileInputStream(file).use { it.read(header) }
+      }.getOrDefault(0)
+    if (hasZipHeader(header, headerLen)) {
+      val viaZipFile =
+        runCatching {
+          ZipFile(file).use { zipFile ->
+            val acc = ZipAccumulator(fallbackSlotName)
+            val entries = zipFile.entries()
+            while (entries.hasMoreElements()) {
+              val entry = entries.nextElement()
+              if (!entry.isDirectory) {
+                acc.processEntry(entry.name) {
+                  zipFile.getInputStream(entry).use { it.readBytes() }
+                }
+              }
+            }
+            acc.buildPackage()
+          }
+        }.getOrNull()
+      if (viaZipFile != null) return viaZipFile
+
+      val viaZipStream =
+        runCatching {
+          BufferedInputStream(FileInputStream(file)).use { bis ->
+            decodeZipStreamEntries(bis, fallbackSlotName)
+          }
+        }.getOrNull()
+      if (viaZipStream != null) return viaZipStream
+    }
+
+    val rawText =
+      runCatching {
+        file.readText(Charsets.UTF_8)
+      }.getOrNull() ?: return null
+    return decodeTextPayload(rawText, fallbackSlotName)
+  }
+
+  fun decodeDcfPackage(
+    rawBytes: ByteArray,
+    fallbackSlotName: String? = null,
+  ): FreeCanvasDcfPackage? {
+    if (rawBytes.isEmpty()) return null
+    if (hasZipHeader(rawBytes, rawBytes.size)) {
+      val viaZipStream =
+        runCatching {
+          decodeZipStreamEntries(ByteArrayInputStream(rawBytes), fallbackSlotName)
+        }.getOrNull()
+      if (viaZipStream != null) return viaZipStream
+    }
+
+    return decodeTextPayload(rawBytes.toString(Charsets.UTF_8), fallbackSlotName)
   }
 
   internal fun extractFutureSchemaMetadata(slotObj: JSONObject): String? {
@@ -1156,6 +1402,36 @@ object FreeCanvasDcfCodec {
     return cleaned.ifBlank { fallback }
   }
 
+  private fun isValidXml10Char(ch: Char): Boolean {
+    val code = ch.code
+    return code == 0x9 ||
+      code == 0xA ||
+      code == 0xD ||
+      (code in 0x20..0xD7FF) ||
+      (code in 0xE000..0xFFFD)
+  }
+
+  private fun sanitizeXml10Input(value: String): String {
+    if (value.isEmpty()) return value
+    val startIdx = if (value[0] == '\uFEFF') 1 else 0
+    var needsFilter = startIdx > 0
+    if (!needsFilter) {
+      for (i in startIdx until value.length) {
+        if (!isValidXml10Char(value[i])) {
+          needsFilter = true
+          break
+        }
+      }
+    }
+    if (!needsFilter) return value
+    return buildString(value.length) {
+      for (i in startIdx until value.length) {
+        val ch = value[i]
+        if (isValidXml10Char(ch)) append(ch)
+      }
+    }
+  }
+
   private fun StringBuilder.appendAttr(name: String, value: String) {
     append(' ').append(name).append("=\"").append(escapeXmlAttr(value)).append('"')
   }
@@ -1171,7 +1447,8 @@ object FreeCanvasDcfCodec {
           '\'' -> append("&apos;")
           '\n' -> append("&#10;")
           '\r' -> append("&#13;")
-          else -> append(ch)
+          '\t' -> append("&#9;")
+          else -> if (isValidXml10Char(ch)) append(ch)
         }
       }
     }
@@ -1183,7 +1460,7 @@ object FreeCanvasDcfCodec {
           '&' -> append("&amp;")
           '<' -> append("&lt;")
           '>' -> append("&gt;")
-          else -> append(ch)
+          else -> if (isValidXml10Char(ch)) append(ch)
         }
       }
     }
@@ -1224,6 +1501,25 @@ fun extractUriDisplayBaseName(context: Context, uri: Uri): String? {
 
 fun readAndDecodeDcfPackageUri(context: Context, uri: Uri): FreeCanvasDcfPackage? {
   val baseName = extractUriDisplayBaseName(context, uri)
+  val tempFile =
+    runCatching { File.createTempFile("dcf_import_", ".tmp", context.cacheDir) }.getOrNull()
+  if (tempFile != null) {
+    try {
+      val copied =
+        runCatching {
+          context.contentResolver.openInputStream(uri)?.use { input ->
+            tempFile.outputStream().use { out ->
+              input.copyTo(out, bufferSize = 64 * 1024)
+            }
+            true
+          } ?: false
+        }.getOrDefault(false)
+      if (!copied || tempFile.length() <= 0L) return null
+      return FreeCanvasDcfCodec.decodeDcfPackageFile(tempFile, fallbackSlotName = baseName)
+    } finally {
+      tempFile.delete()
+    }
+  }
   val rawBytes =
     runCatching {
       context.contentResolver.openInputStream(uri)?.use { stream -> stream.readBytes() }

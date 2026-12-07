@@ -158,18 +158,15 @@ object WaterCanvasLevelGenerator {
 
   private fun buildProceduralObstacles(
     levelNumber: Int,
-    difficulty: WaterCanvasDifficulty,
+    @Suppress("UNUSED_PARAMETER") difficulty: WaterCanvasDifficulty,
     rng: Random,
     glass: GlassBody,
     targetBox: TargetCatchBox,
   ): List<SegmentObstacle> {
     val result = mutableListOf<SegmentObstacle>()
 
-    val isHighDifficulty =
-      difficulty == WaterCanvasDifficulty.HARD || difficulty == WaterCanvasDifficulty.EXTREME
-
-    if (levelNumber == 1 && !isHighDifficulty) {
-      // Gentle introductory angled shelf well below the glass for Easy / Normal
+    if (levelNumber == 1) {
+      // Gentle introductory angled shelf well below the glass (within 1..3 range)
       val dir = if (targetBox.centerX >= glass.cx) 1f else -1f
       val shelfCx = (glass.cx + targetBox.centerX) * 0.5f - dir * 40f
       val shelfCy = 760f
@@ -182,12 +179,14 @@ object WaterCanvasLevelGenerator {
       return result
     }
 
-    val obstacleTargetCount =
-      if (isHighDifficulty) {
-        rng.nextInt(4, 7) // 4 to 6 obstacles on Hard and Extreme
-      } else {
-        rng.nextInt(1, 4) // 1 to 3 obstacles on Easy and Normal (Level 2+)
+    val maxObstacleCount =
+      when {
+        levelNumber < 30 -> 3
+        levelNumber < 40 -> 4
+        levelNumber < 60 -> 5
+        else -> 6
       }
+    val obstacleTargetCount = rng.nextInt(1, maxObstacleCount + 1)
 
     val minExistingSegDistance = if (obstacleTargetCount >= 4) 76f else 98f
 

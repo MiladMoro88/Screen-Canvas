@@ -79,6 +79,7 @@ import com.sc.freecanvas.computeFreeCanvasMorphVisualState
 import com.sc.freecanvas.exportFreeCanvasSlotToDcf
 import com.sc.freecanvas.exportFreeCanvasSlotToPng
 import com.sc.freecanvas.formatExportDateBaseName
+import com.sc.freecanvas.freeCanvasDataStore
 import com.sc.freecanvas.readAndDecodeDcfUri
 import com.sc.freecanvas.renderSlotToBitmap
 import com.sc.freecanvas.resolveUniqueExportFileName
@@ -892,11 +893,11 @@ class FreeCanvasRobolectricTest {
   }
 
   @Test
-  fun `dotty single taps and extreme 20x zoom never freeze subsequent strokes or pinch navigation`() {
+  fun `dotty single taps and extreme 40x zoom never freeze subsequent strokes or pinch navigation`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val repo = FreeCanvasRepository.createForTesting()
     repo.updateViewportSize(IntSize(1080, 1920))
-    assertEquals(20.0f, FREE_CANVAS_MAX_ZOOM, 0.001f)
+    assertEquals(40.0f, FREE_CANVAS_MAX_ZOOM, 0.001f)
 
     val container =
       FreeCanvasTouchContainer(
@@ -906,7 +907,7 @@ class FreeCanvasRobolectricTest {
         onGestureAction = {},
       )
 
-    repeat(6) {
+    repeat(8) {
       val d0 = obtainPointerEvent(MotionEvent.ACTION_DOWN, floatArrayOf(400f), floatArrayOf(900f))
       val d1 =
         obtainPointerEvent(
@@ -932,7 +933,7 @@ class FreeCanvasRobolectricTest {
         it.recycle()
       }
     }
-    assertTrue("Zoom should reach deep 20x range (was ${repo.state.value.zoom})", repo.state.value.zoom >= 15f)
+    assertTrue("Zoom should reach deep 40x range (was ${repo.state.value.zoom})", repo.state.value.zoom >= 30f)
     assertTrue(repo.state.value.zoom <= FREE_CANVAS_MAX_ZOOM)
 
     repeat(5) { idx ->
@@ -4007,6 +4008,400 @@ class FreeCanvasRobolectricTest {
     } finally {
       controller.pause().stop().destroy()
       Shadows.shadowOf(Looper.getMainLooper()).idle()
+    }
+  }
+
+  @Test
+  fun `pre7 covers Auto-saved toast, 2x max zoom, tight PDF bounds with out-of-page drawing, active-page PNG export, PDF auto contrast, preserved canvas settings, and streamed STORED dcf`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val freeRepo = FreeCanvasRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking { freeRepo.awaitInitialLoad() }
+    freeRepo.updateViewportSize(IntSize(1080, 1920))
+
+    // 1. Custom non-PDF canvas background and page decoration must remain intact after importing/closing a PDF
+    val customLightBg = FreeCanvasBackgroundPresets.presets[1].color
+    freeRepo.selectPresetBackgroundColor(customLightBg)
+    freeRepo.setPageDecoration(FreeCanvasPageDecoration.BIG_GRID)
+    freeRepo.setPageDecorationType(FreeCanvasPageDecorationType.DOTTED)
+
+    val pdfBytes = com.sc.freecanvas.FreeCanvasPdfStorage.createTestPdfBytes(listOf(400 to 600, 500 to 700, 400 to 500))
+    val pdfFile = File(context.cacheDir, "pre7_sample.pdf").apply { writeBytes(pdfBytes) }
+    val slot =
+      kotlinx.coroutines.runBlocking {
+        freeRepo.importPdfFromUri(context, android.net.Uri.fromFile(pdfFile))
+      }
+    assertNotNull(slot)
+    val pdfDoc = freeRepo.state.value.activePdfDocument!!
+    assertTrue(freeRepo.state.value.isViewingPdf)
+
+    // Verify 2x PDF maxZoom
+    val expectedFitZoom = ((1080f * 0.94f) / pdfDoc.totalWidth).coerceAtLeast(0.03f)
+    assertEquals(maxOf(FREE_CANVAS_MAX_ZOOM, expectedFitZoom * 20f), freeRepo.state.value.maxZoom, 0.05f)
+
+    // Verify tight PDF horizontal centering when scaled width <= viewport width
+    val clampedCenter =
+      com.sc.freecanvas.clampFreeCanvasPan(
+        pan = Offset(-500f, 5000f),
+        zoom = 1.0f,
+        viewportSize = IntSize(1080, 1920),
+        canvasWidth = pdfDoc.totalWidth,
+        canvasHeight = pdfDoc.totalHeight,
+        minZoom = freeRepo.state.value.minZoom,
+        maxZoom = freeRepo.state.value.maxZoom,
+        isPdf = true,
+      )
+    assertEquals((1080f - pdfDoc.totalWidth) * 0.5f, clampedCenter.x, 0.5f)
+    assertTrue("Vertical PDF pan margin must be tightly bounded <= 140f", clampedCenter.y <= 140.5f)
+
+    // Draw outside page 1 right border and place text outside/inside page
+    freeRepo.startStrokeAtCanvasPoint(Offset(pdfDoc.pages[1].left + 40f, pdfDoc.pages[1].top + 80f))
+    freeRepo.appendCanvasPoints(listOf(Offset(pdfDoc.pages[1].right + 90f, pdfDoc.pages[1].top + 120f)))
+    freeRepo.finishStroke()
+    assertEquals(1, freeRepo.state.value.strokes.size)
+    assertTrue(freeRepo.state.value.strokes[0].points.last().x > pdfDoc.pages[1].right)
+
+    // Verify Auto-contrast sampling over PDF vs dark PDF bitmap vs matte outside page
+    val whitePageColor =
+      FreeCanvasTextPalette.resolvePdfAwareAutoColor(
+        worldX = pdfDoc.pages[1].left + 50f,
+        worldY = pdfDoc.pages[1].top + 50f,
+        canvasBackgroundColor = customLightBg,
+        pdfDocument = pdfDoc,
+        pdfPageBitmapProvider = null,
+      )
+    assertEquals(FreeCanvasTextPalette.LIGHT_BG_AUTO_TEXT_COLOR, whitePageColor)
+
+    val darkPdfBitmap =
+      android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888).apply {
+        eraseColor(android.graphics.Color.BLACK)
+      }
+    val darkPageTextColor =
+      FreeCanvasTextPalette.resolvePdfAwareAutoColor(
+        worldX = pdfDoc.pages[1].left + 50f,
+        worldY = pdfDoc.pages[1].top + 50f,
+        canvasBackgroundColor = customLightBg,
+        pdfDocument = pdfDoc,
+        pdfPageBitmapProvider = { darkPdfBitmap },
+      )
+    assertEquals(FreeCanvasTextPalette.DARK_BG_AUTO_TEXT_COLOR, darkPageTextColor)
+    darkPdfBitmap.recycle()
+
+    // Active-page-only PNG export renders only page 1 (+ overlapping stroke) rather than all 3 pages stacked
+    val updatedSlot = freeRepo.saveToSlot(0)!!
+    val page0Bitmap =
+      renderSlotToBitmap(
+        slot = updatedSlot,
+        fallbackBackgroundColor = freeRepo.state.value.canvasBackgroundColor,
+        fallbackDecoration = freeRepo.state.value.pageDecoration,
+        isDarkTheme = false,
+        preserveBackground = true,
+        context = context,
+        textPaletteColors = freeRepo.state.value.textPaletteColors,
+        importedFonts = freeRepo.state.value.importedFonts,
+        targetPdfPageIndex = 0,
+      )
+    val page0Aspect = page0Bitmap.width.toFloat() / page0Bitmap.height.toFloat()
+    assertEquals(400f / 600f, page0Aspect, 0.04f)
+    page0Bitmap.recycle()
+
+    val page1Bitmap =
+      renderSlotToBitmap(
+        slot = updatedSlot,
+        fallbackBackgroundColor = freeRepo.state.value.canvasBackgroundColor,
+        fallbackDecoration = freeRepo.state.value.pageDecoration,
+        isDarkTheme = false,
+        preserveBackground = true,
+        context = context,
+        textPaletteColors = freeRepo.state.value.textPaletteColors,
+        importedFonts = freeRepo.state.value.importedFonts,
+        targetPdfPageIndex = 1,
+      )
+    val page1Aspect = page1Bitmap.width.toFloat() / page1Bitmap.height.toFloat()
+    assertTrue("Active-page 1 PNG aspect ($page1Aspect) must reflect single page + out-of-page stroke rather than 3-page stack", page1Aspect > 0.75f)
+    page1Bitmap.recycle()
+
+    // Streamed ZIP DCF export uses ZipEntry.STORED for PDF and emits monotonic progress updates
+    val outFile = File(context.cacheDir, "streamed_export.dcf")
+    val progressValues = mutableListOf<Float>()
+    outFile.outputStream().use { fos ->
+      FreeCanvasDcfCodec.writeDcfZipToStream(
+        outputStream = fos,
+        slot = updatedSlot,
+        pdfFileProvider = { id -> com.sc.freecanvas.FreeCanvasPdfStorage.pdfFileForId(context, id) },
+        importedFonts = freeRepo.state.value.importedFonts,
+        onProgress = { p -> progressValues += p },
+      )
+    }
+    assertTrue(progressValues.size >= 4)
+    assertEquals(1.0f, progressValues.last(), 0.001f)
+    java.util.zip.ZipFile(outFile).use { zf ->
+      val pdfEntry = zf.entries().asSequence().first { it.name.startsWith("Assets/PDF/") }
+      assertEquals(java.util.zip.ZipEntry.STORED, pdfEntry.method)
+    }
+
+    // Closing PDF/resetting session preserves user's non-PDF canvas background and decorations
+    freeRepo.resetCanvasSession()
+    assertFalse(freeRepo.state.value.isViewingPdf)
+    assertEquals(customLightBg, freeRepo.state.value.lightBackgroundColor)
+    assertEquals(FreeCanvasPageDecoration.BIG_GRID, freeRepo.state.value.pageDecoration)
+    assertEquals(FreeCanvasPageDecorationType.DOTTED, freeRepo.state.value.pageDecorationType)
+
+    // Auto-save timer triggers "Auto-saved!" HUD toast inside FreeCanvasHost
+    freeRepo.updateViewportSize(IntSize(1080, 1920))
+    freeRepo.loadFromSlot(0)
+    freeRepo.startStrokeAtCanvasPoint(Offset(100f, 100f))
+    freeRepo.appendCanvasPoints(listOf(Offset(160f, 160f)))
+    freeRepo.finishStroke()
+    assertTrue(freeRepo.state.value.hasUnsavedChanges)
+
+    composeTestRule.setContent {
+      val st by freeRepo.state.collectAsStateWithLifecycle()
+      ScreenCanvasTheme {
+        com.sc.freecanvas.FreeCanvasHost(
+          visible = true,
+          originBoundsInRoot = androidx.compose.ui.geometry.Rect(0f, 0f, 100f, 100f),
+          uiState = st,
+          disableBlur = true,
+          repository = freeRepo,
+          onRequestClose = {},
+        )
+      }
+    }
+    composeTestRule.mainClock.autoAdvance = false
+    composeTestRule.mainClock.advanceTimeBy(600L)
+    composeTestRule.mainClock.advanceTimeBy(30_200L)
+    composeTestRule.mainClock.advanceTimeBy(50L)
+    assertFalse(freeRepo.state.value.hasUnsavedChanges)
+    composeTestRule.onNodeWithTag("free_canvas_hud_toast").assertExists()
+    composeTestRule.onNodeWithTag("free_canvas_hud_toast")
+      .assert(hasAnyDescendant(hasText(context.getString(R.string.free_canvas_auto_saved_toast))))
+    composeTestRule.mainClock.autoAdvance = true
+  }
+
+  @Test
+  fun `pre9 PDF import loading animation renders circular and linear progress indicators in Saves GUI`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val freeRepo = FreeCanvasRepository.createForTesting(context)
+    var isImportingPdf by mutableStateOf(false)
+
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        val freeState by freeRepo.state.collectAsStateWithLifecycle()
+        val visibleState = remember { androidx.compose.animation.core.MutableTransitionState(true) }
+        visibleState.targetState = true
+        com.sc.freecanvas.FreeCanvasSaveModal(
+          visible = true,
+          visibleState = visibleState,
+          uiState = freeState,
+          isImportingPdf = isImportingPdf,
+          disableBlur = true,
+          canvasBackdrop = null,
+          onDismiss = {},
+          onSaveToSlot = { _, _ -> },
+          onLoadSlot = {},
+          onExportSlotAsImage = {},
+          onExportSlotAsFile = {},
+          onImportPdfClick = { isImportingPdf = true },
+          onImportDcfClick = {},
+          onDeleteSlot = {},
+          onRenameSlot = { _, _ -> },
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("free_canvas_import_canvas_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("free_canvas_pdf_import_loading_bar").assertDoesNotExist()
+
+    composeTestRule.onNodeWithTag("free_canvas_import_pdf_button").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("free_canvas_import_options_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("free_canvas_import_pdf_button")
+      .assertIsDisplayed()
+      .assert(hasText(context.getString(R.string.free_canvas_importing_pdf)))
+    composeTestRule.onNodeWithTag("free_canvas_pdf_import_loading_bar").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("free_canvas_import_canvas_button")
+      .assertIsDisplayed()
+      .assert(hasText(context.getString(R.string.free_canvas_importing_pdf)))
+
+    isImportingPdf = false
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("free_canvas_pdf_import_loading_bar").assertDoesNotExist()
+  }
+
+  @Test
+  fun `pre9 deleting currently open PDF save slot exits PDF viewer back to normal single-page Free Canvas`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+    }
+    val freeRepo = FreeCanvasRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking { freeRepo.awaitInitialLoad() }
+    while (freeRepo.state.value.saveSlots.isNotEmpty()) {
+      freeRepo.deleteSaveSlot(0)
+    }
+    freeRepo.updateViewportSize(IntSize(1080, 1920))
+
+    try {
+      val pdfBytes = com.sc.freecanvas.FreeCanvasPdfStorage.createTestPdfBytes(listOf(400 to 600, 420 to 620))
+      val tempPdf = File(context.cacheDir, "pre9_delete_open.pdf").apply { writeBytes(pdfBytes) }
+      val importedSlot =
+        kotlinx.coroutines.runBlocking {
+          freeRepo.importPdfFromUri(context, android.net.Uri.fromFile(tempPdf))
+        }
+      assertNotNull(importedSlot)
+      val pdfId = importedSlot!!.pdfFileId!!
+      val importedIdx = freeRepo.state.value.saveSlots.indexOfFirst { it.id == importedSlot.id }
+      assertTrue(importedIdx >= 0)
+      assertTrue(freeRepo.state.value.isViewingPdf)
+      assertNotNull(freeRepo.state.value.activePdfDocument)
+      assertTrue(com.sc.freecanvas.FreeCanvasPdfStorage.pdfFileForId(context, pdfId).exists())
+
+      // Add annotation on the open PDF and zoom/pan away from center
+      freeRepo.startStrokeAtCanvasPoint(Offset(100f, 100f))
+      freeRepo.appendCanvasPoints(listOf(Offset(200f, 200f)))
+      freeRepo.finishStroke()
+      freeRepo.placeNewTextAtViewportCenter()
+      freeRepo.applyTwoFingerTransform(Offset(-50f, -200f), 1.8f, Offset(540f, 960f))
+      assertEquals(1, freeRepo.state.value.strokes.size)
+      assertEquals(1, freeRepo.state.value.textItems.size)
+
+      // Delete the active/open PDF save slot
+      val deleted = freeRepo.deleteSaveSlot(importedIdx)
+      assertNotNull(deleted)
+      assertTrue(freeRepo.state.value.saveSlots.isEmpty())
+      assertFalse(com.sc.freecanvas.FreeCanvasPdfStorage.pdfFileForId(context, pdfId).exists())
+
+      // Verify we exited PDF mode and returned to normal 1-page Free Canvas cleanly
+      val st = freeRepo.state.value
+      assertNull(st.activePdfDocument)
+      assertFalse(st.isViewingPdf)
+      assertNull(st.activeSaveSlotId)
+      assertFalse(st.hasUnsavedChanges)
+      assertEquals(FREE_CANVAS_WORLD_WIDTH, st.worldWidth, 0.01f)
+      assertEquals(FREE_CANVAS_WORLD_HEIGHT, st.worldHeight, 0.01f)
+      assertTrue(st.strokes.isEmpty())
+      assertTrue(st.textItems.isEmpty())
+      assertEquals(1f, st.zoom, 0.001f)
+      assertTrue(st.viewportCentered)
+      assertEquals(1080f / 2f - FREE_CANVAS_WORLD_WIDTH / 2f, st.panOffset.x, 1f)
+      assertEquals(1920f / 2f - FREE_CANVAS_WORLD_HEIGHT / 2f, st.panOffset.y, 1f)
+    } finally {
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
+
+  @Test
+  fun `pre9 current-generation DCF export and URI import handle close-shielded ZIP, PDF, BOM, control chars, wrapper folder, macOS noise, and raw XML`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+    }
+    val freeRepo = FreeCanvasRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking { freeRepo.awaitInitialLoad() }
+    while (freeRepo.state.value.saveSlots.isNotEmpty()) {
+      freeRepo.deleteSaveSlot(0)
+    }
+    freeRepo.updateViewportSize(IntSize(1080, 1920))
+
+    try {
+      val pdfBytes = com.sc.freecanvas.FreeCanvasPdfStorage.createTestPdfBytes(listOf(420 to 600, 420 to 600))
+      val tempPdf = File(context.cacheDir, "pre9_dcf_roundtrip.pdf").apply { writeBytes(pdfBytes) }
+      val pdfSlot =
+        kotlinx.coroutines.runBlocking {
+          freeRepo.importPdfFromUri(context, android.net.Uri.fromFile(tempPdf))
+        }!!
+      freeRepo.startStrokeAtCanvasPoint(Offset(120f, 140f))
+      freeRepo.appendCanvasPoints(listOf(Offset(240f, 260f)))
+      freeRepo.finishStroke()
+      // Include form-feed control char (0x0C) pasted from PDF text to verify XML 1.0 safety
+      freeRepo.placeNewTextAtViewportCenter()
+      val placedId = freeRepo.state.value.textItems.single().id
+      freeRepo.updateEditingText(placedId, "Note\u000Cwith\u0000control")
+      freeRepo.commitOrClearTextFocus()
+      val slotIdx = freeRepo.state.value.saveSlots.indexOfFirst { it.id == pdfSlot.id }
+      val savedPdfSlot = freeRepo.saveToSlot(slotIdx, customName = "Lecture\u000CNotes")!!
+
+      // 1. Export via ByteArrayOutputStream spy ensuring writeDcfZipToStream does NOT close caller stream
+      var callerClosed = false
+      val spyOut =
+        object : ByteArrayOutputStream() {
+          override fun close() {
+            callerClosed = true
+            super.close()
+          }
+        }
+      FreeCanvasDcfCodec.writeDcfZipToStream(
+        outputStream = spyOut,
+        slot = savedPdfSlot,
+        pdfFileProvider = { id -> com.sc.freecanvas.FreeCanvasPdfStorage.pdfFileForId(context, id) },
+        importedFonts = freeRepo.state.value.importedFonts,
+      )
+      assertFalse("writeDcfZipToStream must not close caller output stream", callerClosed)
+      spyOut.flush()
+      val exportedBytes = spyOut.toByteArray()
+
+      // Write exported .dcf to file and import via readAndDecodeDcfPackageUri
+      val dcfFile = File(context.cacheDir, "pre9_current_gen.dcf").apply { writeBytes(exportedBytes) }
+      val decodedPkg =
+        com.sc.freecanvas.readAndDecodeDcfPackageUri(context, android.net.Uri.fromFile(dcfFile))
+      assertNotNull(decodedPkg)
+      assertEquals(1, decodedPkg!!.payloads.size)
+      val decodedPayload = decodedPkg.payloads.single()
+      assertTrue((decodedPayload.embeddedPdfBytes?.size ?: 0) > 0)
+      assertEquals(1, decodedPayload.strokes.size)
+      assertEquals("Notewithcontrol", decodedPayload.textItems.single().text)
+
+      // Import into a clean repository instance and verify embedded PDF & drawings load cleanly
+      val targetRepo = FreeCanvasRepository.createForTesting()
+      val didPromptFonts = targetRepo.beginDcfPackageImport(context, listOf(decodedPkg), openFirst = true)
+      assertFalse(didPromptFonts)
+      assertEquals(1, targetRepo.state.value.saveSlots.size)
+      assertTrue(targetRepo.state.value.isViewingPdf)
+      assertEquals(2, targetRepo.state.value.activePdfDocument?.pageCount)
+      assertEquals(1, targetRepo.state.value.strokes.size)
+
+      // 2. Test wrapper folder + UTF-8 BOM + __MACOSX noise inside a ZIP .dcf
+      val wrappedFile = File(context.cacheDir, "pre9_wrapped_macos.dcf")
+      java.util.zip.ZipOutputStream(wrappedFile.outputStream()).use { zos ->
+        zos.putNextEntry(java.util.zip.ZipEntry("__MACOSX/._modifications.xml"))
+        zos.write(byteArrayOf(0, 5, 22, 7))
+        zos.closeEntry()
+        zos.putNextEntry(java.util.zip.ZipEntry("__MACOSX/._doc.pdf"))
+        zos.write("corrupt".toByteArray())
+        zos.closeEntry()
+        zos.putNextEntry(java.util.zip.ZipEntry("MyFolder/modifications.xml"))
+        val rawXml = FreeCanvasDcfCodec.encodeDcfXml(savedPdfSlot)
+        zos.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))
+        zos.write(rawXml.toByteArray(Charsets.UTF_8))
+        zos.closeEntry()
+        zos.putNextEntry(java.util.zip.ZipEntry("MyFolder/Assets/PDF/source.pdf"))
+        zos.write(pdfBytes)
+        zos.closeEntry()
+      }
+      val wrappedPkg =
+        com.sc.freecanvas.readAndDecodeDcfPackageUri(context, android.net.Uri.fromFile(wrappedFile))
+      assertNotNull(wrappedPkg)
+      assertTrue((wrappedPkg!!.payloads.single().embeddedPdfBytes?.size ?: 0) == pdfBytes.size)
+
+      // 3. Test raw uncompressed XML .dcf with BOM
+      val rawXmlDcfFile = File(context.cacheDir, "pre9_raw_xml.dcf")
+      rawXmlDcfFile.writeBytes(
+        byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) +
+          FreeCanvasDcfCodec.encodeDcfXml(savedPdfSlot).toByteArray(Charsets.UTF_8)
+      )
+      val xmlOnlyPkg =
+        com.sc.freecanvas.readAndDecodeDcfPackageUri(context, android.net.Uri.fromFile(rawXmlDcfFile))
+      assertNotNull(xmlOnlyPkg)
+      assertEquals(1, xmlOnlyPkg!!.payloads.single().strokes.size)
+    } finally {
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
     }
   }
 }

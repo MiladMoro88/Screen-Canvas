@@ -96,6 +96,7 @@ internal fun renderSlotToBitmap(
   textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
   importedFonts: List<ImportedFontFamily> = emptyList(),
   fallbackDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
+  targetPdfPageIndex: Int? = null,
 ): Bitmap {
   val useSavedBg = preserveBackground && slot.hasSavedBackground
   val bgColor =
@@ -114,64 +115,138 @@ internal fun renderSlotToBitmap(
   var maxY = Float.NEGATIVE_INFINITY
   var hasPoint = false
 
-  for (stroke in slot.strokes) {
-    val pad = (stroke.strokeWidthPx * 0.5f) + 120f
-    for (pt in stroke.points) {
-      if (!pt.x.isFinite() || !pt.y.isFinite()) continue
-      hasPoint = true
-      if (pt.x - pad < minX) minX = pt.x - pad
-      if (pt.y - pad < minY) minY = pt.y - pad
-      if (pt.x + pad > maxX) maxX = pt.x + pad
-      if (pt.y + pad > maxY) maxY = pt.y + pad
+  val targetPdfPage =
+    if (pdfDoc != null && pdfDoc.pages.isNotEmpty()) {
+      val safeIdx = (targetPdfPageIndex ?: 0).coerceIn(0, pdfDoc.pages.lastIndex)
+      pdfDoc.pages[safeIdx]
+    } else {
+      null
     }
-  }
-  val textBounds =
-    computeTextItemsWorldBounds(
-      items = slot.textItems.filter { it.text.isNotEmpty() },
-      context = context,
-      importedFonts = importedFonts,
-    )
-  if (textBounds != null) {
-    hasPoint = true
-    minX = minOf(minX, textBounds.left - 80f)
-    minY = minOf(minY, textBounds.top - 80f)
-    maxX = maxOf(maxX, textBounds.right + 80f)
-    maxY = maxOf(maxY, textBounds.bottom + 80f)
-  }
 
   val cropLeft: Float
   val cropTop: Float
   val cropRight: Float
   val cropBottom: Float
+  val strokesForRender: List<com.sc.drawing.DrawingStroke>
+  val visibleTextItemsForRender: List<FreeCanvasTextItem>
 
-  if (pdfDoc != null) {
-    cropLeft = 0f
-    cropTop = 0f
-    cropRight = worldW
-    val maxAspectHeight = if (hasPoint) maxOf(maxY, pdfDoc.pages.first().bottom) else minOf(worldH, worldW * 3.5f)
-    cropBottom =
-      if (worldH <= worldW * 3.5f) worldH
-      else maxAspectHeight.coerceIn(pdfDoc.pages.first().bottom.coerceAtMost(worldH), worldH)
-  } else if (!hasPoint) {
-    val cx = worldW * 0.5f
-    val cy = worldH * 0.5f
-    cropLeft = (cx - defaultSize * 0.5f).coerceIn(0f, worldW)
-    cropTop = (cy - defaultSize * 0.5f).coerceIn(0f, worldH)
-    cropRight = (cropLeft + defaultSize).coerceAtMost(worldW)
-    cropBottom = (cropTop + defaultSize).coerceAtMost(worldH)
+  if (pdfDoc != null && targetPdfPage != null) {
+    val idx = targetPdfPage.pageIndex
+    val prevBottom = pdfDoc.pages.firstOrNull { it.pageIndex == idx - 1 }?.bottom
+    val nextTop = pdfDoc.pages.firstOrNull { it.pageIndex == idx + 1 }?.top
+    val bandTop =
+      if (prevBottom != null) (prevBottom + targetPdfPage.top) * 0.5f
+      else Float.NEGATIVE_INFINITY
+    val bandBottom =
+      if (nextTop != null) (targetPdfPage.bottom + nextTop) * 0.5f
+      else Float.POSITIVE_INFINITY
+
+    strokesForRender =
+      slot.strokes.filter { stroke ->
+        val pad = stroke.strokeWidthPx * 0.5f + 24f
+        var sMinY = Float.POSITIVE_INFINITY
+        var sMaxY = Float.NEGATIVE_INFINITY
+        for (pt in stroke.points) {
+          if (!pt.x.isFinite() || !pt.y.isFinite()) continue
+          if (pt.y - pad < sMinY) sMinY = pt.y - pad
+          if (pt.y + pad > sMaxY) sMaxY = pt.y + pad
+        }
+        sMinY.isFinite() && sMaxY >= bandTop && sMinY <= bandBottom
+      }
+
+    visibleTextItemsForRender =
+      slot.textItems.filter { item ->
+        if (item.text.isEmpty()) return@filter false
+        val itemBounds = computeTextItemsWorldBounds(listOf(item), context, importedFonts)
+        if (itemBounds != null) {
+          itemBounds.bottom >= bandTop && itemBounds.top <= bandBottom
+        } else {
+          item.centerY in bandTop..bandBottom
+        }
+      }
+
+    var pMinX = targetPdfPage.left
+    var pMinY = targetPdfPage.top
+    var pMaxX = targetPdfPage.right
+    var pMaxY = targetPdfPage.bottom
+
+    for (stroke in strokesForRender) {
+      val pad = (stroke.strokeWidthPx * 0.5f) + 40f
+      for (pt in stroke.points) {
+        if (!pt.x.isFinite() || !pt.y.isFinite()) continue
+        pMinX = minOf(pMinX, pt.x - pad)
+        pMaxX = maxOf(pMaxX, pt.x + pad)
+        pMinY = minOf(pMinY, pt.y - pad)
+        pMaxY = maxOf(pMaxY, pt.y + pad)
+      }
+    }
+    val bandTextBounds =
+      computeTextItemsWorldBounds(
+        items = visibleTextItemsForRender,
+        context = context,
+        importedFonts = importedFonts,
+      )
+    if (bandTextBounds != null) {
+      pMinX = minOf(pMinX, bandTextBounds.left - 32f)
+      pMaxX = maxOf(pMaxX, bandTextBounds.right + 32f)
+      pMinY = minOf(pMinY, bandTextBounds.top - 32f)
+      pMaxY = maxOf(pMaxY, bandTextBounds.bottom + 32f)
+    }
+
+    cropLeft = pMinX
+    cropTop = maxOf(pMinY, bandTop).let { if (it.isFinite()) it else pMinY }
+    cropRight = pMaxX
+    cropBottom = minOf(pMaxY, bandBottom).let { if (it.isFinite()) it else pMaxY }
   } else {
-    val rawW = (maxX - minX).coerceAtLeast(defaultSize)
-    val rawH = (maxY - minY).coerceAtLeast(defaultSize)
-    val cx = (minX + maxX) * 0.5f
-    val cy = (minY + maxY) * 0.5f
-    val targetLeft =
-      (cx - rawW * 0.5f).coerceIn(0f, (worldW - rawW).coerceAtLeast(0f))
-    val targetTop =
-      (cy - rawH * 0.5f).coerceIn(0f, (worldH - rawH).coerceAtLeast(0f))
-    cropLeft = targetLeft
-    cropTop = targetTop
-    cropRight = (targetLeft + rawW).coerceAtMost(worldW)
-    cropBottom = (targetTop + rawH).coerceAtMost(worldH)
+    strokesForRender = slot.strokes
+    visibleTextItemsForRender = slot.textItems.filter { it.text.isNotEmpty() }
+
+    for (stroke in strokesForRender) {
+      val pad = (stroke.strokeWidthPx * 0.5f) + 120f
+      for (pt in stroke.points) {
+        if (!pt.x.isFinite() || !pt.y.isFinite()) continue
+        hasPoint = true
+        if (pt.x - pad < minX) minX = pt.x - pad
+        if (pt.y - pad < minY) minY = pt.y - pad
+        if (pt.x + pad > maxX) maxX = pt.x + pad
+        if (pt.y + pad > maxY) maxY = pt.y + pad
+      }
+    }
+    val textBounds =
+      computeTextItemsWorldBounds(
+        items = visibleTextItemsForRender,
+        context = context,
+        importedFonts = importedFonts,
+      )
+    if (textBounds != null) {
+      hasPoint = true
+      minX = minOf(minX, textBounds.left - 80f)
+      minY = minOf(minY, textBounds.top - 80f)
+      maxX = maxOf(maxX, textBounds.right + 80f)
+      maxY = maxOf(maxY, textBounds.bottom + 80f)
+    }
+
+    if (!hasPoint) {
+      val cx = worldW * 0.5f
+      val cy = worldH * 0.5f
+      cropLeft = (cx - defaultSize * 0.5f).coerceIn(0f, worldW)
+      cropTop = (cy - defaultSize * 0.5f).coerceIn(0f, worldH)
+      cropRight = (cropLeft + defaultSize).coerceAtMost(worldW)
+      cropBottom = (cropTop + defaultSize).coerceAtMost(worldH)
+    } else {
+      val rawW = (maxX - minX).coerceAtLeast(defaultSize)
+      val rawH = (maxY - minY).coerceAtLeast(defaultSize)
+      val cx = (minX + maxX) * 0.5f
+      val cy = (minY + maxY) * 0.5f
+      val targetLeft =
+        (cx - rawW * 0.5f).coerceIn(0f, (worldW - rawW).coerceAtLeast(0f))
+      val targetTop =
+        (cy - rawH * 0.5f).coerceIn(0f, (worldH - rawH).coerceAtLeast(0f))
+      cropLeft = targetLeft
+      cropTop = targetTop
+      cropRight = (targetLeft + rawW).coerceAtMost(worldW)
+      cropBottom = (targetTop + rawH).coerceAtMost(worldH)
+    }
   }
 
   val cropW = (cropRight - cropLeft).coerceAtLeast(1f)
@@ -187,6 +262,7 @@ internal fun renderSlotToBitmap(
   val density = Density(1f)
 
   val isLightBg = FreeCanvasBackgroundPresets.isLightColor(bgColor)
+  val surroundColor = if (isLightBg) Color(0xFFE6E8EC) else Color(0xFF0A0C10)
   val patternColor =
     when {
       isLightBg -> Color(0xFF64748B).copy(alpha = 0.24f)
@@ -200,7 +276,7 @@ internal fun renderSlotToBitmap(
     canvas = androidx.compose.ui.graphics.Canvas(baseComposeBitmap),
     size = size,
   ) {
-    drawRect(color = bgColor, size = size)
+    drawRect(color = if (pdfDoc != null) surroundColor else bgColor, size = size)
     if (pdfDoc == null && decoration != FreeCanvasPageDecoration.BLANK) {
       val lineStroke = (2.2f / scale).coerceIn(1.5f, 4f)
       withTransform({
@@ -222,29 +298,30 @@ internal fun renderSlotToBitmap(
     }
   }
 
-  if (pdfDoc != null && context != null) {
-    val pdfFile = FreeCanvasPdfStorage.pdfFileForId(context, pdfDoc.pdfFileId)
-    val androidCanvas = AndroidCanvas(outBitmap)
-    for (page in pdfDoc.pages) {
-      if (page.bottom < cropTop || page.top > cropBottom) continue
-      val dstLeft = ((page.left - cropLeft) * scale).roundToInt()
-      val dstTop = ((page.top - cropTop) * scale).roundToInt()
-      val dstRight = ((page.right - cropLeft) * scale).roundToInt()
-      val dstBottom = ((page.bottom - cropTop) * scale).roundToInt()
+  val renderedPdfPages = HashMap<Int, Bitmap>()
+  try {
+    if (targetPdfPage != null) {
+      val dstLeft = ((targetPdfPage.left - cropLeft) * scale).roundToInt()
+      val dstTop = ((targetPdfPage.top - cropTop) * scale).roundToInt()
+      val dstRight = ((targetPdfPage.right - cropLeft) * scale).roundToInt()
+      val dstBottom = ((targetPdfPage.bottom - cropTop) * scale).roundToInt()
       val dstRect = android.graphics.Rect(dstLeft, dstTop, dstRight, dstBottom)
+      val androidCanvas = AndroidCanvas(outBitmap)
       val renderedPage =
-        FreeCanvasPdfStorage.renderPdfPageToBitmapSync(
-          file = pdfFile,
-          pageIndex = page.pageIndex,
-          targetWidthPx = (dstRight - dstLeft).coerceIn(64, 1600),
-          targetHeightPx = (dstBottom - dstTop).coerceIn(64, 2200),
-        )
-      if (renderedPage != null) {
-        try {
-          androidCanvas.drawBitmap(renderedPage, null, dstRect, null)
-        } finally {
-          renderedPage.recycle()
+        if (context != null && pdfDoc != null) {
+          val pdfFile = FreeCanvasPdfStorage.pdfFileForId(context, pdfDoc.pdfFileId)
+          FreeCanvasPdfStorage.renderPdfPageToBitmapSync(
+            file = pdfFile,
+            pageIndex = targetPdfPage.pageIndex,
+            targetWidthPx = (dstRight - dstLeft).coerceIn(64, 1600),
+            targetHeightPx = (dstBottom - dstTop).coerceIn(64, 2200),
+          )
+        } else {
+          null
         }
+      if (renderedPage != null) {
+        renderedPdfPages[targetPdfPage.pageIndex] = renderedPage
+        androidCanvas.drawBitmap(renderedPage, null, dstRect, null)
       } else {
         val fallbackPaint =
           android.graphics.Paint().apply {
@@ -253,41 +330,46 @@ internal fun renderSlotToBitmap(
         androidCanvas.drawRect(dstRect, fallbackPaint)
       }
     }
-  }
 
-  val visibleTextItems = slot.textItems.filter { it.text.isNotEmpty() }
-  if (slot.strokes.isNotEmpty() || visibleTextItems.isNotEmpty()) {
-    val contentBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
-    try {
-      drawScope.draw(
-        density = density,
-        layoutDirection = LayoutDirection.Ltr,
-        canvas = androidx.compose.ui.graphics.Canvas(contentBitmap.asImageBitmap()),
-        size = size,
-      ) {
-        withTransform({
-          scale(scaleX = scale, scaleY = scale, pivot = Offset.Zero)
-          translate(left = -cropLeft, top = -cropTop)
-        }) {
-          drawInterleavedFreeCanvasContent(
-            drawScope = this,
-            strokes = slot.strokes,
-            activeStroke = null,
-            textItems = visibleTextItems,
-            canvasBackgroundColor = bgColor,
-            context = context,
-            textPaletteColors = textPaletteColors,
-            importedFonts = importedFonts,
-            pathCache = null,
-            cullBounds = null,
-            worldWidth = worldW,
-            worldHeight = worldH,
-          )
+    if (strokesForRender.isNotEmpty() || visibleTextItemsForRender.isNotEmpty()) {
+      val contentBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+      try {
+        drawScope.draw(
+          density = density,
+          layoutDirection = LayoutDirection.Ltr,
+          canvas = androidx.compose.ui.graphics.Canvas(contentBitmap.asImageBitmap()),
+          size = size,
+        ) {
+          withTransform({
+            scale(scaleX = scale, scaleY = scale, pivot = Offset.Zero)
+            translate(left = -cropLeft, top = -cropTop)
+          }) {
+            drawInterleavedFreeCanvasContent(
+              drawScope = this,
+              strokes = strokesForRender,
+              activeStroke = null,
+              textItems = visibleTextItemsForRender,
+              canvasBackgroundColor = bgColor,
+              context = context,
+              textPaletteColors = textPaletteColors,
+              importedFonts = importedFonts,
+              pathCache = null,
+              cullBounds = null,
+              worldWidth = worldW,
+              worldHeight = worldH,
+              pdfDocument = pdfDoc,
+              pdfPageBitmapProvider = { pageIndex -> renderedPdfPages[pageIndex] },
+            )
+          }
         }
+        AndroidCanvas(outBitmap).drawBitmap(contentBitmap, 0f, 0f, null)
+      } finally {
+        contentBitmap.recycle()
       }
-      AndroidCanvas(outBitmap).drawBitmap(contentBitmap, 0f, 0f, null)
-    } finally {
-      contentBitmap.recycle()
+    }
+  } finally {
+    renderedPdfPages.values.forEach { bmp ->
+      if (!bmp.isRecycled) bmp.recycle()
     }
   }
 
@@ -299,6 +381,7 @@ internal fun exportFreeCanvasSlotToPng(
   slot: FreeCanvasSaveSlot,
   uiState: FreeCanvasUiState,
   timestampMs: Long = System.currentTimeMillis(),
+  targetPdfPageIndex: Int? = null,
 ): FreeCanvasExportResult {
   val baseName = formatExportDateBaseName(timestampMs)
   val bitmap =
@@ -312,6 +395,7 @@ internal fun exportFreeCanvasSlotToPng(
       textPaletteColors = uiState.textPaletteColors,
       importedFonts = uiState.importedFonts,
       fallbackDecorationType = uiState.pageDecorationType,
+      targetPdfPageIndex = targetPdfPageIndex,
     )
 
   return try {
@@ -337,20 +421,9 @@ internal fun exportFreeCanvasSlotToDcf(
   slot: FreeCanvasSaveSlot,
   uiState: FreeCanvasUiState,
   timestampMs: Long = System.currentTimeMillis(),
+  onProgress: ((Float) -> Unit)? = null,
 ): FreeCanvasExportResult {
   val baseName = sanitizeExportFileBaseName(slot.name, fallback = "Canvas")
-  val bytes =
-    FreeCanvasDcfCodec.encodeDcfZipBytes(
-      slot = slot,
-      exportedAtMs = timestampMs,
-      pdfBytesProvider = { pdfFileId -> FreeCanvasPdfStorage.readPdfBytes(context, pdfFileId) },
-      importedFonts = uiState.importedFonts,
-      fontBytesProvider = { familyId, variantFileName ->
-        FreeCanvasFontStorage.variantFile(context.filesDir, familyId, variantFileName)
-          .takeIf { it.isFile && it.canRead() }
-          ?.let { file -> runCatching { file.readBytes() }.getOrNull() }
-      },
-    )
   return exportBytesToDestination(
     context = context,
     uiState = uiState,
@@ -358,7 +431,22 @@ internal fun exportFreeCanvasSlotToDcf(
     extension = DCF_FILE_EXTENSION,
     mimeType = DCF_MIME_TYPE,
     fallbackMimeType = "application/octet-stream",
-    writeContent = { out -> out.write(bytes) },
+    writeContent = { out ->
+      FreeCanvasDcfCodec.writeDcfZipToStream(
+        outputStream = out,
+        slot = slot,
+        exportedAtMs = timestampMs,
+        pdfFileProvider = { pdfFileId -> FreeCanvasPdfStorage.pdfFileForId(context, pdfFileId) },
+        pdfBytesProvider = { pdfFileId -> FreeCanvasPdfStorage.readPdfBytes(context, pdfFileId) },
+        importedFonts = uiState.importedFonts,
+        fontBytesProvider = { familyId, variantFileName ->
+          FreeCanvasFontStorage.variantFile(context.filesDir, familyId, variantFileName)
+            .takeIf { it.isFile && it.canRead() }
+            ?.let { file -> runCatching { file.readBytes() }.getOrNull() }
+        },
+        onProgress = onProgress,
+      )
+    },
   )
 }
 

@@ -7,6 +7,8 @@ import android.graphics.Color as AndroidColor
 import android.graphics.Rect
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.util.LruCache
@@ -18,11 +20,11 @@ import java.io.FileOutputStream
 import java.util.UUID
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -230,7 +232,7 @@ internal fun computePdfVerticalPanBounds(
   val safeZoom = if (zoom.isFinite()) zoom.coerceIn(minZoom, maxZoom) else minZoom
   val vh = viewportSize.height.toFloat()
   val scaledH = doc.totalHeight * safeZoom
-  val marginY = (vh * 0.25f).coerceAtMost(240f)
+  val marginY = (vh * 0.14f).coerceAtMost(140f)
   val rawMinY = vh - scaledH - marginY
   val rawMaxY = marginY
   return minOf(rawMinY, rawMaxY) to maxOf(rawMinY, rawMaxY)
@@ -294,7 +296,7 @@ internal fun computePdfInitialPanAndZoom(
   val availableW = (vw - horizontalPadding).coerceAtLeast(48f)
   val fitZoom = (availableW / doc.totalWidth.coerceAtLeast(1f)).coerceIn(0.03f, 20f)
   val minZoom = minOf(FREE_CANVAS_MIN_ZOOM, fitZoom * 0.5f).coerceAtLeast(0.02f)
-  val maxZoom = maxOf(FREE_CANVAS_MAX_ZOOM, fitZoom * 10f)
+  val maxZoom = maxOf(FREE_CANVAS_MAX_ZOOM, fitZoom * 20f)
   val clampedZoom = fitZoom.coerceIn(minZoom, maxZoom)
   val scaledW = doc.totalWidth * clampedZoom
   val panX = (vw - scaledW) * 0.5f
@@ -311,6 +313,7 @@ internal fun computePdfInitialPanAndZoom(
       canvasHeight = doc.totalHeight,
       minZoom = minZoom,
       maxZoom = maxZoom,
+      isPdf = true,
     )
   return pan to clampedZoom
 }
@@ -516,16 +519,24 @@ object FreeCanvasPdfStorage {
 }
 
 internal object FreeCanvasPdfBitmapCache {
-  private const val CACHE_SIZE_BYTES = 20 * 1024 * 1024 // 20 MB LRU cap
-  private val renderDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+  private const val CACHE_SIZE_BYTES = 64 * 1024 * 1024 // 64 MB LRU cap
+  private val WIDTH_TIERS = intArrayOf(320, 560, 880, 1280)
+  private val renderDispatcher = Executors.newFixedThreadPool(3).asCoroutineDispatcher()
   private val renderScope = CoroutineScope(SupervisorJob() + renderDispatcher)
-  private val renderMutex = Mutex()
+  private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+
+  private data class InFlightRender(
+    val pdfFileId: String,
+    val pageIndex: Int,
+    val job: Job,
+  )
 
   private val lruCache =
     object : LruCache<String, Bitmap>(CACHE_SIZE_BYTES) {
       override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
-  private val inFlightKeys = HashSet<String>()
+  private val inFlightRenders = HashMap<String, InFlightRender>()
+  private val visiblePagesByPdf = HashMap<String, Set<Int>>()
   private val lock = Any()
 
   private fun cacheKey(pdfFileId: String, pageIndex: Int, bucketWidthPx: Int): String =
@@ -536,17 +547,46 @@ internal object FreeCanvasPdfBitmapCache {
 
   fun quantizeRenderWidth(desiredWidthPx: Float, pageWidth: Float, pageHeight: Float): Pair<Int, Int> {
     val aspect = (pageHeight / pageWidth.coerceAtLeast(1f)).coerceIn(0.15f, 8f)
-    val clampedDesired = desiredWidthPx.coerceIn(180f, 1600f)
-    // Bucket width in 160px steps so pinching smoothly reuses nearby rasterized pages
-    val bucketW = (((clampedDesired / 160f).toInt() + 1) * 160).coerceIn(240, 1600)
+    val safeDesired = desiredWidthPx.takeIf { it.isFinite() } ?: 560f
+    val bucketW = WIDTH_TIERS.firstOrNull { it >= safeDesired } ?: WIDTH_TIERS.last()
     val maxH = 2200
     val rawH = (bucketW * aspect).toInt().coerceAtLeast(64)
     return if (rawH > maxH) {
-      val adjustedW = (maxH / aspect).toInt().coerceIn(64, 1600)
+      val adjustedW = (maxH / aspect).toInt().coerceIn(64, 1280)
       adjustedW to maxH
     } else {
       bucketW to rawH
     }
+  }
+
+  fun updateVisiblePages(pdfFileId: String, visibleIndices: Set<Int>) {
+    val toCancel = ArrayList<Job>()
+    synchronized(lock) {
+      visiblePagesByPdf[pdfFileId] = visibleIndices
+      val it = inFlightRenders.entries.iterator()
+      while (it.hasNext()) {
+        val entry = it.next()
+        if (entry.value.pdfFileId == pdfFileId && entry.value.pageIndex !in visibleIndices) {
+          toCancel.add(entry.value.job)
+          it.remove()
+        }
+      }
+    }
+    toCancel.forEach { it.cancel() }
+  }
+
+  fun getCachedBitmapForPage(pdfFileId: String, pageIndex: Int): Bitmap? {
+    val prefix = fallbackKeyPrefix(pdfFileId, pageIndex)
+    var bestBitmap: Bitmap? = null
+    val snapshot = lruCache.snapshot()
+    for ((k, bmp) in snapshot) {
+      if (k.startsWith(prefix) && !bmp.isRecycled) {
+        if (bestBitmap == null || bmp.width > bestBitmap.width) {
+          bestBitmap = bmp
+        }
+      }
+    }
+    return bestBitmap
   }
 
   fun getOrRequestPageBitmap(
@@ -563,48 +603,67 @@ internal object FreeCanvasPdfBitmapCache {
       return cachedExact
     }
 
-    // Grab any already-rendered resolution of this same page as an instant visual placeholder while sharper copy renders
-    var fallbackBitmap: Bitmap? = null
-    val prefix = fallbackKeyPrefix(pdfFileId, page.pageIndex)
-    val snapshot = lruCache.snapshot()
-    for ((k, bmp) in snapshot) {
-      if (k.startsWith(prefix) && !bmp.isRecycled) {
-        fallbackBitmap = bmp
+    // Prefer highest-resolution already-rendered copy of this page while the sharper copy renders
+    val fallbackBitmap = getCachedBitmapForPage(pdfFileId, page.pageIndex)
+
+    var jobToLaunch = false
+    synchronized(lock) {
+      val allowedVisible = visiblePagesByPdf[pdfFileId]
+      val pageIsVisible = allowedVisible == null || page.pageIndex in allowedVisible
+      if (pageIsVisible && key !in inFlightRenders) {
+        jobToLaunch = true
       }
     }
 
-    val shouldLaunch =
-      synchronized(lock) {
-        if (key in inFlightKeys) {
-          false
-        } else {
-          inFlightKeys.add(key)
-          true
-        }
-      }
-
-    if (shouldLaunch) {
+    if (jobToLaunch) {
       val appCtx = context.applicationContext
-      renderScope.launch {
-        try {
-          val file = FreeCanvasPdfStorage.pdfFileForId(appCtx, pdfFileId)
-          val rendered =
-            renderMutex.withLock {
+      val job =
+        renderScope.launch {
+          try {
+            if (!isActive) return@launch
+            val isStillVisible =
+              synchronized(lock) {
+                val allowedVisible = visiblePagesByPdf[pdfFileId]
+                allowedVisible == null || page.pageIndex in allowedVisible
+              }
+            if (!isStillVisible || !isActive) return@launch
+
+            val file = FreeCanvasPdfStorage.pdfFileForId(appCtx, pdfFileId)
+            val rendered =
               FreeCanvasPdfStorage.renderPdfPageToBitmapSync(
                 file = file,
                 pageIndex = page.pageIndex,
                 targetWidthPx = targetW,
                 targetHeightPx = targetH,
               )
+            if (rendered != null) {
+              val keep =
+                isActive &&
+                  synchronized(lock) {
+                    val allowedVisible = visiblePagesByPdf[pdfFileId]
+                    allowedVisible == null || page.pageIndex in allowedVisible
+                  }
+              if (keep) {
+                lruCache.put(key, rendered)
+                runCatching { mainHandler.post { onBitmapReady() } }
+                  .onFailure { onBitmapReady() }
+              } else {
+                rendered.recycle()
+              }
             }
-          if (rendered != null) {
-            lruCache.put(key, rendered)
-            onBitmapReady()
+          } finally {
+            synchronized(lock) {
+              if (inFlightRenders[key]?.job === coroutineContext[Job]) {
+                inFlightRenders.remove(key)
+              }
+            }
           }
-        } finally {
-          synchronized(lock) {
-            inFlightKeys.remove(key)
-          }
+        }
+      synchronized(lock) {
+        if (key !in inFlightRenders) {
+          inFlightRenders[key] = InFlightRender(pdfFileId, page.pageIndex, job)
+        } else {
+          job.cancel()
         }
       }
     }
@@ -614,6 +673,19 @@ internal object FreeCanvasPdfBitmapCache {
 
   fun clearForPdf(pdfFileId: String) {
     val prefix = "$pdfFileId|"
+    val toCancel = ArrayList<Job>()
+    synchronized(lock) {
+      visiblePagesByPdf.remove(pdfFileId)
+      val it = inFlightRenders.entries.iterator()
+      while (it.hasNext()) {
+        val entry = it.next()
+        if (entry.value.pdfFileId == pdfFileId) {
+          toCancel.add(entry.value.job)
+          it.remove()
+        }
+      }
+    }
+    toCancel.forEach { it.cancel() }
     val keys = lruCache.snapshot().keys
     for (k in keys) {
       if (k.startsWith(prefix)) {

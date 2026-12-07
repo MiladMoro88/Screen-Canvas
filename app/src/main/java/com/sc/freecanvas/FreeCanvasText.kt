@@ -1,6 +1,7 @@
 package com.sc.freecanvas
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Paint
 import android.graphics.RectF
@@ -44,6 +45,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onSizeChanged
@@ -209,6 +211,51 @@ object FreeCanvasTextPalette {
     }
   }
 
+  fun resolvePdfAwareAutoColor(
+    worldX: Float,
+    worldY: Float,
+    canvasBackgroundColor: Color,
+    pdfDocument: FreeCanvasPdfDocument?,
+    pdfPageBitmapProvider: ((Int) -> Bitmap?)?,
+  ): Color {
+    if (pdfDocument == null) {
+      return resolveContrastAutoColor(canvasBackgroundColor)
+    }
+    val page =
+      pdfDocument.pages.firstOrNull {
+        worldX >= it.left && worldX <= it.right && worldY >= it.top && worldY <= it.bottom
+      } ?: return resolveContrastAutoColor(canvasBackgroundColor)
+
+    val bitmap = pdfPageBitmapProvider?.invoke(page.pageIndex)
+    if (bitmap == null || bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) {
+      // Unloaded PDF pages render with a light paper sheet background
+      return LIGHT_BG_AUTO_TEXT_COLOR
+    }
+
+    val nx = ((worldX - page.left) / page.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
+    val ny = ((worldY - page.top) / page.height.coerceAtLeast(1f)).coerceIn(0f, 1f)
+    val cx = (nx * (bitmap.width - 1)).roundToInt().coerceIn(0, bitmap.width - 1)
+    val cy = (ny * (bitmap.height - 1)).roundToInt().coerceIn(0, bitmap.height - 1)
+    val step = max(2, minOf(bitmap.width, bitmap.height) / 48)
+    var lumSum = 0f
+    var sampleCount = 0
+    for (dy in -1..1) {
+      for (dx in -1..1) {
+        val sx = (cx + dx * step).coerceIn(0, bitmap.width - 1)
+        val sy = (cy + dy * step).coerceIn(0, bitmap.height - 1)
+        val pixel = bitmap.getPixel(sx, sy)
+        val a = android.graphics.Color.alpha(pixel) / 255f
+        val r = (android.graphics.Color.red(pixel) / 255f) * a + (1f - a)
+        val g = (android.graphics.Color.green(pixel) / 255f) * a + (1f - a)
+        val b = (android.graphics.Color.blue(pixel) / 255f) * a + (1f - a)
+        lumSum += Color(r, g, b, 1f).luminance()
+        sampleCount++
+      }
+    }
+    val avgLum = if (sampleCount > 0) lumSum / sampleCount else 1f
+    return if (avgLum >= 0.45f) LIGHT_BG_AUTO_TEXT_COLOR else DARK_BG_AUTO_TEXT_COLOR
+  }
+
   fun resolveColor(
     colorIndex: Int,
     customColorArgb: Int? = null,
@@ -289,13 +336,24 @@ data class FreeCanvasTextItem(
   fun resolvedColor(
     canvasBackgroundColor: Color,
     palette: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
-  ): Color =
-    FreeCanvasTextPalette.resolveColor(
-      colorIndex = colorIndex,
-      customColorArgb = customColorArgb,
-      canvasBackgroundColor = canvasBackgroundColor,
-      palette = palette,
-    )
+    pdfDocument: FreeCanvasPdfDocument? = null,
+    pdfPageBitmapProvider: ((Int) -> Bitmap?)? = null,
+  ): Color {
+    if (customColorArgb != null) return Color(customColorArgb)
+    val preset = palette.getOrNull(colorIndex)
+    if (preset != null) return preset
+    return if (pdfDocument != null) {
+      FreeCanvasTextPalette.resolvePdfAwareAutoColor(
+        worldX = centerX,
+        worldY = centerY,
+        canvasBackgroundColor = canvasBackgroundColor,
+        pdfDocument = pdfDocument,
+        pdfPageBitmapProvider = pdfPageBitmapProvider,
+      )
+    } else {
+      FreeCanvasTextPalette.resolveContrastAutoColor(canvasBackgroundColor)
+    }
+  }
 }
 
 data class MeasuredTextWorldBox(
@@ -469,9 +527,17 @@ internal fun drawSingleFreeCanvasTextItemOnAndroidCanvas(
   context: Context?,
   textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
   importedFonts: List<ImportedFontFamily> = emptyList(),
+  pdfDocument: FreeCanvasPdfDocument? = null,
+  pdfPageBitmapProvider: ((Int) -> Bitmap?)? = null,
 ) {
   if (item.text.isEmpty()) return
-  val textColor = item.resolvedColor(canvasBackgroundColor, textPaletteColors).toArgb()
+  val textColor =
+    item.resolvedColor(
+      canvasBackgroundColor = canvasBackgroundColor,
+      palette = textPaletteColors,
+      pdfDocument = pdfDocument,
+      pdfPageBitmapProvider = pdfPageBitmapProvider,
+    ).toArgb()
   val paint = createTextPaintForWorld(item, textColor, context, importedFonts)
   val maxWidth = max(600, (item.fontSizeWorld * 14f).roundToInt())
   val layout = buildWorldStaticLayout(item.text, paint, maxWidth)
@@ -493,6 +559,8 @@ internal fun drawFreeCanvasTextItemsOnAndroidCanvas(
   skipEditingId: Long? = null,
   textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
   importedFonts: List<ImportedFontFamily> = emptyList(),
+  pdfDocument: FreeCanvasPdfDocument? = null,
+  pdfPageBitmapProvider: ((Int) -> Bitmap?)? = null,
 ) {
   for (item in items) {
     if (skipEditingId != null && item.id == skipEditingId) continue
@@ -503,6 +571,8 @@ internal fun drawFreeCanvasTextItemsOnAndroidCanvas(
       context = context,
       textPaletteColors = textPaletteColors,
       importedFonts = importedFonts,
+      pdfDocument = pdfDocument,
+      pdfPageBitmapProvider = pdfPageBitmapProvider,
     )
   }
 }
@@ -517,6 +587,8 @@ internal fun FreeCanvasTextLayer(
   canvasBackgroundColor: Color,
   textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
   importedFonts: List<ImportedFontFamily> = emptyList(),
+  activePdfDocument: FreeCanvasPdfDocument? = null,
+  pdfPageBitmapProvider: ((Int) -> Bitmap?)? = null,
   renderCommittedText: Boolean = true,
   panOffset: Offset,
   zoom: Float,
@@ -565,6 +637,8 @@ internal fun FreeCanvasTextLayer(
             skipEditingId = editingTextId,
             textPaletteColors = textPaletteColors,
             importedFonts = importedFonts,
+            pdfDocument = activePdfDocument,
+            pdfPageBitmapProvider = pdfPageBitmapProvider,
           )
         }
 
@@ -617,7 +691,12 @@ internal fun FreeCanvasTextLayer(
               if (item.text.isEmpty()) FreeCanvasTextPalette.DEFAULT_TEXT_PLACEHOLDER else item.text
             val baseColor =
               if (item.text.isEmpty()) placeholderColor
-              else item.resolvedColor(canvasBackgroundColor, textPaletteColors)
+              else item.resolvedColor(
+                canvasBackgroundColor = canvasBackgroundColor,
+                palette = textPaletteColors,
+                pdfDocument = activePdfDocument,
+                pdfPageBitmapProvider = pdfPageBitmapProvider,
+              )
             val fadedColor = baseColor.copy(alpha = baseColor.alpha * alpha)
             val paint = createTextPaintForWorld(item, fadedColor.toArgb(), context, importedFonts)
             val maxWidth = max(600, (item.fontSizeWorld * 14f).roundToInt())
@@ -699,7 +778,13 @@ internal fun FreeCanvasTextLayer(
         (editingItem.fontSizeWorld / (density.density * density.fontScale).coerceAtLeast(0.5f))
           .coerceIn(6f, 240f)
           .sp
-      val textColor = editingItem.resolvedColor(canvasBackgroundColor, textPaletteColors)
+      val textColor =
+        editingItem.resolvedColor(
+          canvasBackgroundColor = canvasBackgroundColor,
+          palette = textPaletteColors,
+          pdfDocument = activePdfDocument,
+          pdfPageBitmapProvider = pdfPageBitmapProvider,
+        )
       val fontFamily =
         remember(editingItem.fontOption, editingItem.customFontId, importedFonts) {
           editingItem.resolveComposeFontFamily(context, importedFonts)

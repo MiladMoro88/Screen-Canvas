@@ -57,6 +57,7 @@ import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -73,6 +74,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -147,8 +149,8 @@ internal fun FreeCanvasSaveModal(
   var lastDeleteSlotIndex by remember { mutableIntStateOf(0) }
   var renamingSlotIndex by remember { mutableStateOf<Int?>(null) }
   var lastRenamingSlotIndex by remember { mutableIntStateOf(0) }
-  var showImportOptions by remember { mutableStateOf(false) }
-  var prevVisible by remember { mutableStateOf(false) }
+  var showImportOptions by rememberSaveable { mutableStateOf(false) }
+  var prevVisible by rememberSaveable { mutableStateOf(false) }
 
   if (visible && !prevVisible) {
     pendingOverwriteSlotIndex = null
@@ -287,6 +289,7 @@ internal fun FreeCanvasSaveModal(
     swipeAnimating,
     listScrollState.isScrollInProgress,
     nestedModalShowing,
+    isImportingPdf,
   ) {
     if (
       !disableBlur &&
@@ -295,7 +298,8 @@ internal fun FreeCanvasSaveModal(
           nestedTransitioning ||
           anyPredictiveRunning ||
           swipeAnimating ||
-          listScrollState.isScrollInProgress)
+          listScrollState.isScrollInProgress ||
+          isImportingPdf)
     ) {
       while (true) {
         withFrameNanos {
@@ -314,6 +318,7 @@ internal fun FreeCanvasSaveModal(
     PredictiveBackHandler(
       enabled =
         visible &&
+          !isImportingPdf &&
           pendingOverwriteSlotIndex == null &&
           actionMenuSlotIndex == null &&
           exportFormatSlotIndex == null &&
@@ -927,11 +932,19 @@ internal fun FreeCanvasSaveModal(
               val importTactile = rememberTactileMotion(importInteraction, pressedScale = 0.96f)
               Button(
                 onClick = {
-                  importTactile.triggerClickBounce()
-                  showImportOptions = true
+                  if (!isImportingPdf) {
+                    importTactile.triggerClickBounce()
+                    showImportOptions = true
+                  }
                 },
+                enabled = !isImportingPdf,
                 interactionSource = importInteraction,
                 shape = CircleShape,
+                colors =
+                  ButtonDefaults.buttonColors(
+                    disabledContainerColor = MaterialTheme.colorScheme.primary,
+                    disabledContentColor = MaterialTheme.colorScheme.onPrimary,
+                  ),
                 elevation =
                   ButtonDefaults.buttonElevation(
                     defaultElevation = 4.dp,
@@ -945,14 +958,26 @@ internal fun FreeCanvasSaveModal(
                     .tactileScale(importTactile)
                     .testTag("free_canvas_import_canvas_button"),
               ) {
-                Icon(
-                  imageVector = Icons.Rounded.UploadFile,
-                  contentDescription = null,
-                  modifier = Modifier.size(20.dp),
-                )
+                if (isImportingPdf) {
+                  CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.5.dp,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                  )
+                } else {
+                  Icon(
+                    imageVector = Icons.Rounded.UploadFile,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                  )
+                }
                 Spacer(modifier = Modifier.width(8.dp))
                 SingleLineAutoSizeText(
-                  text = stringResource(R.string.free_canvas_import_canvas_button),
+                  text =
+                    stringResource(
+                      if (isImportingPdf) R.string.free_canvas_importing_pdf
+                      else R.string.free_canvas_import_canvas_button
+                    ),
                   style = MaterialTheme.typography.labelLarge,
                   fontWeight = FontWeight.Bold,
                 )

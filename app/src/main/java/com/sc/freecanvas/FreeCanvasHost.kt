@@ -77,17 +77,20 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -603,6 +606,8 @@ private fun FreeCanvasWorkspace(
   val deletedToastPrefix = stringResource(R.string.free_canvas_deleted_toast, "")
   val exportedToastPrefix = stringResource(R.string.free_canvas_exported_toast, "")
   val importedSingleToastPrefix = stringResource(R.string.free_canvas_imported_single_toast, "")
+  val autoSavedToastText = stringResource(R.string.free_canvas_auto_saved_toast)
+  val exportingToastText = stringResource(R.string.free_canvas_exporting_toast)
 
   val exportFolderLauncher =
     rememberLauncherForActivityResult(
@@ -617,7 +622,7 @@ private fun FreeCanvasWorkspace(
       }
     }
 
-  var showSaveModal by remember { mutableStateOf(false) }
+  var showSaveModal by rememberSaveable { mutableStateOf(false) }
   var isImportingPdf by remember { mutableStateOf(false) }
 
   val importPdfLauncher =
@@ -652,9 +657,14 @@ private fun FreeCanvasWorkspace(
     ) { uris: List<Uri> ->
       if (uris.isNotEmpty()) {
         coroutineScope.launch {
+          repository.setExternalImportLoading(true)
           val packages =
-            withContext(Dispatchers.IO) {
-              uris.mapNotNull { uri -> readAndDecodeDcfPackageUri(context, uri) }
+            try {
+              withContext(Dispatchers.IO) {
+                uris.mapNotNull { uri -> readAndDecodeDcfPackageUri(context, uri) }
+              }
+            } finally {
+              repository.setExternalImportLoading(false)
             }
           if (packages.isNotEmpty()) {
             repository.beginDcfPackageImport(context, packages, openFirst = false)
@@ -712,6 +722,8 @@ private fun FreeCanvasWorkspace(
   var lastShareResult by remember { mutableStateOf<FreeCanvasExportResult?>(null) }
   var topBarHeightPx by remember { mutableIntStateOf(0) }
   var topBarMeasured by remember { mutableStateOf(false) }
+  val dcfExportProgressFlow = remember { kotlinx.coroutines.flow.MutableStateFlow<Float?>(null) }
+  val dcfExportProgress by dcfExportProgressFlow.collectAsState()
 
   val activePlacedTextItem =
     editingPlacedTextId?.let { targetId -> uiState.textItems.firstOrNull { it.id == targetId } }
@@ -774,7 +786,9 @@ private fun FreeCanvasWorkspace(
   ) {
     if (uiState.autoSaveEnabled && uiState.activeSaveSlotId != null && uiState.hasUnsavedChanges) {
       delay(30_000L)
-      repository.autoSaveActiveSlotIfNeeded()
+      if (repository.autoSaveActiveSlotIfNeeded()) {
+        repository.showHudMessage(autoSavedToastText)
+      }
     }
   }
 
@@ -914,6 +928,15 @@ private fun FreeCanvasWorkspace(
           settingsBackdrop?.invalidateConsumers()
           topModalBackdrop?.invalidateConsumers()
         }
+      }
+    }
+  }
+
+  LaunchedEffect(blurActive, saveModalActive, uiState.activePdfDocument?.pdfFileId, uiState.panZoomRevision) {
+    if (blurActive && saveModalActive) {
+      withFrameNanos {
+        canvasBackdrop?.invalidateConsumers()
+        settingsBackdrop?.invalidateConsumers()
       }
     }
   }
@@ -1071,6 +1094,12 @@ private fun FreeCanvasWorkspace(
             canvasBackgroundColor = uiState.canvasBackgroundColor,
             textPaletteColors = uiState.textPaletteColors,
             importedFonts = uiState.importedFonts,
+            activePdfDocument = uiState.activePdfDocument,
+            pdfPageBitmapProvider = { pageIndex ->
+              uiState.activePdfDocument?.let { doc ->
+                FreeCanvasPdfBitmapCache.getCachedBitmapForPage(doc.pdfFileId, pageIndex)
+              }
+            },
             renderCommittedText = false,
             panOffset = uiState.panOffset,
             zoom = uiState.zoom,
@@ -1635,6 +1664,23 @@ private fun FreeCanvasWorkspace(
             val stateSnapshot = uiState
             showSaveModal = false
             if (slot != null) {
+              val activePdfPageIndex =
+                if (
+                  slot.isPdfDocument &&
+                  stateSnapshot.activeSaveSlotId == slot.id &&
+                  stateSnapshot.activePdfDocument != null
+                ) {
+                  computePdfScrollMetrics(
+                    doc = stateSnapshot.activePdfDocument,
+                    panOffset = stateSnapshot.panOffset,
+                    zoom = stateSnapshot.zoom,
+                    viewportSize = stateSnapshot.viewportSize,
+                    minZoom = stateSnapshot.minZoom,
+                    maxZoom = stateSnapshot.maxZoom,
+                  ).currentPage - 1
+                } else {
+                  0
+                }
               coroutineScope.launch {
                 val result =
                   withContext(Dispatchers.IO) {
@@ -1642,6 +1688,7 @@ private fun FreeCanvasWorkspace(
                       context = context,
                       slot = slot,
                       uiState = stateSnapshot,
+                      targetPdfPageIndex = activePdfPageIndex,
                     )
                   }
                 if (result.success && result.displayName != null) {
@@ -1661,13 +1708,21 @@ private fun FreeCanvasWorkspace(
             showSaveModal = false
             if (slot != null) {
               coroutineScope.launch {
+                dcfExportProgressFlow.value = 0.02f
                 val result =
-                  withContext(Dispatchers.IO) {
-                    exportFreeCanvasSlotToDcf(
-                      context = context,
-                      slot = slot,
-                      uiState = stateSnapshot,
-                    )
+                  try {
+                    withContext(Dispatchers.IO) {
+                      exportFreeCanvasSlotToDcf(
+                        context = context,
+                        slot = slot,
+                        uiState = stateSnapshot,
+                        onProgress = { prog ->
+                          dcfExportProgressFlow.value = prog.coerceIn(0f, 1f)
+                        },
+                      )
+                    }
+                  } finally {
+                    dcfExportProgressFlow.value = null
                   }
                 if (result.success && result.displayName != null) {
                   lastShareResult = result
@@ -1844,7 +1899,7 @@ private fun FreeCanvasWorkspace(
       }
 
       AnimatedVisibility(
-        visible = uiState.isExternalImportLoading,
+        visible = uiState.isExternalImportLoading || (isImportingPdf && !saveModalActive),
         enter =
           fadeIn(tween(160, easing = FastOutSlowInEasing)) +
             scaleIn(initialScale = 0.92f, animationSpec = tween(160, easing = FastOutSlowInEasing)),
@@ -1874,6 +1929,58 @@ private fun FreeCanvasWorkspace(
               text = stringResource(R.string.free_canvas_importing_pdf),
               style = MaterialTheme.typography.titleSmall,
               fontWeight = FontWeight.SemiBold,
+            )
+          }
+        }
+      }
+
+      // Exporting progress pill toast
+      AnimatedVisibility(
+        visible = dcfExportProgress != null,
+        enter =
+          fadeIn(tween(150, easing = FastOutSlowInEasing)) +
+            scaleIn(initialScale = 0.92f, animationSpec = tween(150, easing = FastOutSlowInEasing)),
+        exit =
+          fadeOut(tween(130, easing = FastOutSlowInEasing)) +
+            scaleOut(targetScale = 0.92f, animationSpec = tween(130, easing = FastOutSlowInEasing)),
+        modifier =
+          Modifier.align(Alignment.TopCenter)
+            .statusBarsPadding()
+            .padding(top = 74.dp),
+      ) {
+        val progVal = (dcfExportProgress ?: 0f).coerceIn(0f, 1f)
+        Surface(
+          shape = RoundedCornerShape(16.dp),
+          color = MaterialTheme.colorScheme.surfaceContainerHigh,
+          contentColor = MaterialTheme.colorScheme.onSurface,
+          shadowElevation = 6.dp,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.widthIn(min = 180.dp, max = 250.dp).testTag("free_canvas_exporting_toast"),
+        ) {
+          androidx.compose.foundation.layout.Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                Icons.Rounded.Download,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
+              )
+              Text(
+                text = exportingToastText,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+            LinearProgressIndicator(
+              progress = { progVal },
+              modifier = Modifier.fillMaxWidth().heightIn(min = 4.dp),
             )
           }
         }
@@ -1952,7 +2059,7 @@ private fun FreeCanvasWorkspace(
                 )
               msg == dcfImagesIgnoredText ->
                 Icon(Icons.Rounded.Warning, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
-              msg.startsWith(savedToastPrefix) ->
+              msg == autoSavedToastText || msg.startsWith(savedToastPrefix) ->
                 Icon(Icons.Rounded.Save, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
               msg.startsWith(loadedToastPrefix) ->
                 Icon(Icons.Rounded.FileOpen, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))

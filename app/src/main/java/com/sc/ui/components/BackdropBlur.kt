@@ -47,6 +47,7 @@ class BackdropCaptureState(
   private val mainHandler = Handler(Looper.getMainLooper())
   private var consumerRefreshPosted = false
   private var lastObservedScrollOffset: Int = Int.MIN_VALUE
+  internal var isRecording: Boolean = false
 
   /** Forces both backdrop capture and all blurred consumers to refresh on the next frame. */
   fun invalidate() {
@@ -98,15 +99,20 @@ fun Modifier.captureBackdrop(
       }
     }
     .drawWithContent {
-      if (!active) {
+      if (!active || state.isRecording) {
         drawContent()
         return@drawWithContent
       }
       // Read captureTick and optional scrollOffsetProvider so scroll frames capture synchronously.
       state.captureTick
       val scrollOffset = scrollOffsetProvider?.invoke() ?: 0
-      state.layer.record {
-        this@drawWithContent.drawContent()
+      state.isRecording = true
+      try {
+        state.layer.record {
+          this@drawWithContent.drawContent()
+        }
+      } finally {
+        state.isRecording = false
       }
       drawLayer(state.layer)
       // Only post a coalesced consumer refresh when static content changed outside scroll updates.
@@ -202,7 +208,7 @@ fun Modifier.liveBackdropBlur(
       }
     }
     .drawBehind {
-      if (!enabled || blurEffect == null || backdrop == null) return@drawBehind
+      if (!enabled || blurEffect == null || backdrop == null || backdrop.isRecording) return@drawBehind
       // Subscribe to blurTick and optional scrollOffsetProvider so scroll updates blur in the same frame.
       backdrop.blurTick
       scrollOffsetProvider?.invoke()
