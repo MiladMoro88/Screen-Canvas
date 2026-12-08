@@ -1,9 +1,9 @@
 package com.sc.freecanvas
 
-import android.graphics.RectF
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -22,16 +22,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.UploadFile
@@ -45,12 +52,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,23 +65,21 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import kotlin.math.roundToInt
 import com.sc.R
 import com.sc.ui.components.BackdropCaptureState
 import com.sc.ui.components.POPUP_BLUR_ACTIVE_ALPHA
@@ -88,6 +92,12 @@ import com.sc.ui.components.rememberSwipeDownDismissState
 import com.sc.ui.components.rememberTactileMotion
 import com.sc.ui.components.swipeDownDismissHandle
 import com.sc.ui.components.tactileScale
+
+internal enum class FreeCanvasImportKind {
+  NONE,
+  PDF,
+  DCF,
+}
 
 @Composable
 internal fun FreeCanvasSlotPreview(
@@ -118,17 +128,19 @@ internal fun FreeCanvasSlotPreview(
     remember(slot?.schemaMetadataJson) {
       FreeCanvasPdfDocument.parseFromSchemaMetadataJson(slot?.schemaMetadataJson)
     }
-  var pdfThumbRevision by remember { mutableLongStateOf(0L) }
   val strokesToRender =
     remember(slot?.strokes, pdfDoc != null) {
-      slot?.strokes?.map { stroke ->
-        if (pdfDoc == null && !stroke.isEraser && stroke.strokeWidthPx < 30f) {
-          stroke.copy(strokeWidthPx = 30f)
-        } else {
-          stroke
-        }
+      if (pdfDoc != null) {
+        emptyList()
+      } else {
+        slot?.strokes?.map { stroke ->
+          if (!stroke.isEraser && stroke.strokeWidthPx < 30f) {
+            stroke.copy(strokeWidthPx = 30f)
+          } else {
+            stroke
+          }
+        } ?: emptyList()
       }
-        ?: emptyList()
     }
 
   Box(
@@ -141,53 +153,12 @@ internal fun FreeCanvasSlotPreview(
         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, previewShape),
   ) {
     if (pdfDoc != null) {
-      val page0 = pdfDoc.pages.firstOrNull()
-      val thumbWorldW = pdfDoc.totalWidth.coerceAtLeast(32f)
-      val thumbWorldH =
-        if (page0 != null) maxOf(page0.bottom, thumbWorldW * 0.75f).coerceAtLeast(32f)
-        else pdfDoc.totalHeight.coerceAtLeast(32f)
-      Canvas(modifier = Modifier.fillMaxSize()) {
-        @Suppress("UNUSED_VARIABLE")
-        val revRead = pdfThumbRevision
-        val scale = minOf(size.width / thumbWorldW, size.height / thumbWorldH)
-        val dx = (size.width - thumbWorldW * scale) * 0.5f
-        val dy = (size.height - thumbWorldH * scale) * 0.5f
-        withTransform({
-          translate(left = dx, top = dy)
-          scale(scale, scale, pivot = Offset.Zero)
-        }) {
-          pdfDoc.pages.forEach { page ->
-            if (page.top <= thumbWorldH) {
-              drawRect(
-                color = Color.White,
-                topLeft = Offset(page.left, page.top),
-                size = Size(page.width, page.height),
-              )
-              val bmp =
-                FreeCanvasPdfBitmapCache.getOrRequestPageBitmap(
-                  context = context,
-                  pdfFileId = pdfDoc.pdfFileId,
-                  page = page,
-                  desiredWidthPx = (page.width * scale).coerceIn(180f, 360f),
-                  onBitmapReady = { pdfThumbRevision++ },
-                )
-              if (bmp != null && !bmp.isRecycled) {
-                drawImage(
-                  image = bmp.asImageBitmap(),
-                  dstOffset = IntOffset(page.left.roundToInt(), page.top.roundToInt()),
-                  dstSize = IntSize(page.width.roundToInt().coerceAtLeast(1), page.height.roundToInt().coerceAtLeast(1)),
-                )
-              }
-              drawRect(
-                color = Color(0xFF94A3B8).copy(alpha = 0.35f),
-                topLeft = Offset(page.left, page.top),
-                size = Size(page.width, page.height),
-                style = Stroke(width = (1f / scale.coerceAtLeast(0.01f))),
-              )
-            }
-          }
-        }
-      }
+      Image(
+        painter = painterResource(id = R.drawable.img_pdf_save_icon),
+        contentDescription = stringResource(R.string.cd_pdf_save_slot_icon),
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.fillMaxSize().testTag("free_canvas_slot_pdf_icon"),
+      )
     } else {
       Canvas(modifier = Modifier.fillMaxSize()) {
         val w = size.width
@@ -288,26 +259,19 @@ internal fun FreeCanvasSlotPreview(
       }
     }
 
-    val previewTextItems = slot?.textItems?.filter { it.text.isNotEmpty() }.orEmpty()
-    if (strokesToRender.isNotEmpty() || previewTextItems.isNotEmpty()) {
+    val previewTextItems =
+      if (pdfDoc == null) slot?.textItems?.filter { it.text.isNotEmpty() }.orEmpty()
+      else emptyList()
+    if (pdfDoc == null && (strokesToRender.isNotEmpty() || previewTextItems.isNotEmpty())) {
       Canvas(
         modifier =
           Modifier.fillMaxSize()
             .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
       ) {
-        val page0 = pdfDoc?.pages?.firstOrNull()
-        val worldW = pdfDoc?.totalWidth?.coerceAtLeast(32f) ?: FREE_CANVAS_WORLD_WIDTH
-        val worldH =
-          if (pdfDoc != null && page0 != null) {
-            maxOf(page0.bottom, worldW * 0.75f).coerceAtLeast(32f)
-          } else {
-            pdfDoc?.totalHeight?.coerceAtLeast(32f) ?: FREE_CANVAS_WORLD_HEIGHT
-          }
+        val worldW = FREE_CANVAS_WORLD_WIDTH
+        val worldH = FREE_CANVAS_WORLD_HEIGHT
         val scale = minOf(size.width / worldW, size.height / worldH)
-        val dx = if (pdfDoc != null) (size.width - worldW * scale) * 0.5f else 0f
-        val dy = if (pdfDoc != null) (size.height - worldH * scale) * 0.5f else 0f
         withTransform({
-          translate(left = dx, top = dy)
           scale(scale, scale, pivot = Offset.Zero)
         }) {
           drawInterleavedFreeCanvasContent(
@@ -315,14 +279,14 @@ internal fun FreeCanvasSlotPreview(
             strokes = strokesToRender,
             activeStroke = null,
             textItems = previewTextItems,
-            canvasBackgroundColor = if (pdfDoc != null) Color.White else bgColor,
+            canvasBackgroundColor = bgColor,
             context = context,
             textPaletteColors = textPaletteColors,
             importedFonts = importedFonts,
             pathCache = null,
             cullBounds = null,
-            worldWidth = pdfDoc?.totalWidth ?: FREE_CANVAS_WORLD_WIDTH,
-            worldHeight = pdfDoc?.totalHeight ?: FREE_CANVAS_WORLD_HEIGHT,
+            worldWidth = worldW,
+            worldHeight = worldH,
           )
         }
       }
@@ -350,16 +314,20 @@ internal fun FreeCanvasSlotPreview(
 }
 
 @Composable
-internal fun FreeCanvasImportOptionsDialog(
+internal fun FreeCanvasNewDialog(
   resetKey: Any?,
-  isImportingPdf: Boolean = false,
+  activeImportKind: FreeCanvasImportKind = FreeCanvasImportKind.NONE,
   disableBlur: Boolean,
   backdrop: BackdropCaptureState?,
   backProgress: Float,
   onDismiss: () -> Unit,
+  onCreateNewEmptyCanvas: () -> Unit,
   onImportPdf: () -> Unit,
   onImportDcf: () -> Unit,
 ) {
+  val isImporting = activeImportKind != FreeCanvasImportKind.NONE
+  val isImportingPdf = activeImportKind == FreeCanvasImportKind.PDF
+  val isImportingDcf = activeImportKind == FreeCanvasImportKind.DCF
   val blurEnabled = !disableBlur && backdrop != null
   val dialogShape = RoundedCornerShape(28.dp)
   val dialogTint =
@@ -369,7 +337,7 @@ internal fun FreeCanvasImportOptionsDialog(
   val swipeState =
     rememberSwipeDownDismissState(
       resetKey = resetKey,
-      onDismiss = { if (!isImportingPdf) onDismiss() },
+      onDismiss = { if (!isImporting) onDismiss() },
     )
 
   LaunchedEffect(blurEnabled, swipeState.isDragging, swipeState.offsetPx) {
@@ -381,7 +349,7 @@ internal fun FreeCanvasImportOptionsDialog(
   }
 
   Box(
-    modifier = Modifier.fillMaxSize().padding(24.dp),
+    modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 14.dp),
     contentAlignment = Alignment.Center,
   ) {
     Surface(
@@ -391,11 +359,12 @@ internal fun FreeCanvasImportOptionsDialog(
       tonalElevation = if (blurEnabled) 0.dp else 8.dp,
       shadowElevation = if (blurEnabled) 0.dp else 12.dp,
       modifier =
-        Modifier.widthIn(max = 360.dp)
+        Modifier.widthIn(max = 370.dp)
           .fillMaxWidth()
           .graphicsLayer {
-            val dy = if (isImportingPdf) 0f else swipeState.offsetPx
-            val totalY = (if (backProgress > 0f && !isImportingPdf) backProgress * size.height * 0.45f else 0f) + dy
+            val dy = if (isImporting) 0f else swipeState.offsetPx
+            val totalY =
+              (if (backProgress > 0f && !isImporting) backProgress * size.height * 0.45f else 0f) + dy
             if (totalY > 0.01f) translationY = totalY
             if (dy > 0.01f) {
               val fadeT = (dy / (swipeState.dismissThresholdPx * 2.5f)).coerceIn(0f, 1f)
@@ -414,11 +383,12 @@ internal fun FreeCanvasImportOptionsDialog(
           )
             .background(dialogTint)
             .then(
-              if (!isImportingPdf) Modifier.swipeDownDismissHandle(swipeState)
+              if (!isImporting) Modifier.swipeDownDismissHandle(swipeState)
               else Modifier
             )
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
       ) {
         PopupDragHandleBar(verticalPadding = 0.dp)
         Row(
@@ -433,7 +403,7 @@ internal fun FreeCanvasImportOptionsDialog(
           ) {
             Box(contentAlignment = Alignment.Center) {
               Icon(
-                imageVector = Icons.Rounded.UploadFile,
+                imageVector = Icons.AutoMirrored.Rounded.NoteAdd,
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
               )
@@ -441,7 +411,7 @@ internal fun FreeCanvasImportOptionsDialog(
           }
           Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-              text = stringResource(R.string.free_canvas_import_options_title),
+              text = stringResource(R.string.free_canvas_new_dialog_title),
               style = MaterialTheme.typography.titleMedium,
               fontWeight = FontWeight.Bold,
               color = MaterialTheme.colorScheme.onSurface,
@@ -449,23 +419,115 @@ internal fun FreeCanvasImportOptionsDialog(
               overflow = TextOverflow.Ellipsis,
             )
             Text(
-              text = stringResource(R.string.free_canvas_import_options_subtitle),
+              text = stringResource(R.string.free_canvas_new_dialog_subtitle),
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
         }
 
+        // Group 1: Create New
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier.padding(top = 2.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.AddCircleOutline,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp),
+          )
+          Text(
+            text = stringResource(R.string.free_canvas_create_new_group),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+
+        val newEmptyInteraction = remember { MutableInteractionSource() }
+        val newEmptyTactile = rememberTactileMotion(newEmptyInteraction, pressedScale = 0.95f)
+        FilledTonalButton(
+          onClick = {
+            if (!isImporting) {
+              newEmptyTactile.triggerClickBounce()
+              onCreateNewEmptyCanvas()
+            }
+          },
+          enabled = !isImporting,
+          interactionSource = newEmptyInteraction,
+          shape = RoundedCornerShape(18.dp),
+          colors =
+            ButtonDefaults.filledTonalButtonColors(
+              containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+              contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+              disabledContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+              disabledContentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+            ),
+          contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+          modifier =
+            Modifier.fillMaxWidth()
+              .heightIn(min = 48.dp)
+              .graphicsLayer { alpha = if (isImporting) 0.45f else 1f }
+              .tactileScale(newEmptyTactile)
+              .testTag("free_canvas_new_empty_canvas_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Add,
+            contentDescription = null,
+            modifier = Modifier.size(22.dp),
+          )
+          Spacer(modifier = Modifier.width(12.dp))
+          Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            SingleLineAutoSizeText(
+              text = stringResource(R.string.free_canvas_new_empty_title),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+            )
+            Text(
+              text = stringResource(R.string.free_canvas_new_empty_subtitle),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.78f),
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+
+        // Group 2: Import
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier.padding(top = 4.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.UploadFile,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp),
+          )
+          Text(
+            text = stringResource(R.string.free_canvas_import_group),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+
         val pdfInteraction = remember { MutableInteractionSource() }
         val pdfTactile = rememberTactileMotion(pdfInteraction, pressedScale = 0.95f)
         FilledTonalButton(
           onClick = {
-            if (!isImportingPdf) {
+            if (!isImporting) {
               pdfTactile.triggerClickBounce()
               onImportPdf()
             }
           },
-          enabled = !isImportingPdf,
+          enabled = !isImporting,
           interactionSource = pdfInteraction,
           shape = RoundedCornerShape(18.dp),
           colors =
@@ -475,17 +537,18 @@ internal fun FreeCanvasImportOptionsDialog(
               disabledContainerColor = MaterialTheme.colorScheme.secondaryContainer,
               disabledContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
             ),
-          contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+          contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
           modifier =
             Modifier.fillMaxWidth()
-              .heightIn(min = 56.dp)
+              .heightIn(min = 48.dp)
+              .graphicsLayer { alpha = if (isImportingDcf) 0.45f else 1f }
               .tactileScale(pdfTactile)
               .testTag("free_canvas_import_pdf_button"),
         ) {
           if (isImportingPdf) {
             CircularProgressIndicator(
-              modifier = Modifier.size(24.dp),
-              strokeWidth = 3.dp,
+              modifier = Modifier.size(22.dp),
+              strokeWidth = 2.8.dp,
               color = MaterialTheme.colorScheme.primary,
             )
           } else {
@@ -503,7 +566,7 @@ internal fun FreeCanvasImportOptionsDialog(
             SingleLineAutoSizeText(
               text =
                 stringResource(
-                  if (isImportingPdf) R.string.free_canvas_importing_pdf
+                  if (isImportingPdf) R.string.free_canvas_importing_pdf_label
                   else R.string.free_canvas_import_pdf_title
                 ),
               style = MaterialTheme.typography.labelLarge,
@@ -519,49 +582,55 @@ internal fun FreeCanvasImportOptionsDialog(
           }
         }
 
-        AnimatedVisibility(visible = isImportingPdf) {
-          LinearProgressIndicator(
-            color = MaterialTheme.colorScheme.primary,
-            trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
-            modifier =
-              Modifier.fillMaxWidth()
-                .height(4.dp)
-                .clip(CircleShape)
-                .testTag("free_canvas_pdf_import_loading_bar"),
-          )
-        }
-
         val dcfInteraction = remember { MutableInteractionSource() }
         val dcfTactile = rememberTactileMotion(dcfInteraction, pressedScale = 0.95f)
         Button(
           onClick = {
-            if (!isImportingPdf) {
+            if (!isImporting) {
               dcfTactile.triggerClickBounce()
               onImportDcf()
             }
           },
-          enabled = !isImportingPdf,
+          enabled = !isImporting,
           interactionSource = dcfInteraction,
           shape = RoundedCornerShape(18.dp),
-          contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+          colors =
+            ButtonDefaults.buttonColors(
+              disabledContainerColor = MaterialTheme.colorScheme.primary,
+              disabledContentColor = MaterialTheme.colorScheme.onPrimary,
+            ),
+          contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
           modifier =
             Modifier.fillMaxWidth()
-              .heightIn(min = 56.dp)
+              .heightIn(min = 48.dp)
+              .graphicsLayer { alpha = if (isImportingPdf) 0.45f else 1f }
               .tactileScale(dcfTactile)
               .testTag("free_canvas_import_dcf_button"),
         ) {
-          Icon(
-            imageVector = Icons.Rounded.UploadFile,
-            contentDescription = null,
-            modifier = Modifier.size(22.dp),
-          )
+          if (isImportingDcf) {
+            CircularProgressIndicator(
+              modifier = Modifier.size(22.dp),
+              strokeWidth = 2.8.dp,
+              color = MaterialTheme.colorScheme.onPrimary,
+            )
+          } else {
+            Icon(
+              imageVector = Icons.Rounded.UploadFile,
+              contentDescription = null,
+              modifier = Modifier.size(22.dp),
+            )
+          }
           Spacer(modifier = Modifier.width(12.dp))
           Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),
           ) {
             SingleLineAutoSizeText(
-              text = stringResource(R.string.free_canvas_import_dcf_title),
+              text =
+                stringResource(
+                  if (isImportingDcf) R.string.free_canvas_importing_dcf_label
+                  else R.string.free_canvas_import_dcf_title
+                ),
               style = MaterialTheme.typography.labelLarge,
               fontWeight = FontWeight.Bold,
             )
@@ -573,6 +642,18 @@ internal fun FreeCanvasImportOptionsDialog(
               overflow = TextOverflow.Ellipsis,
             )
           }
+        }
+
+        AnimatedVisibility(visible = isImporting) {
+          LinearProgressIndicator(
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+            modifier =
+              Modifier.fillMaxWidth()
+                .height(4.dp)
+                .clip(CircleShape)
+                .testTag("free_canvas_pdf_import_loading_bar"),
+          )
         }
       }
     }
@@ -1456,6 +1537,277 @@ internal fun FreeCanvasDcfFontPromptDialog(
               textAlign = TextAlign.Center,
               modifier = Modifier.fillMaxWidth(),
             )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+internal fun FreeCanvasResetConfirmDialog(
+  hasActiveSaveSlot: Boolean,
+  activeSlotName: String,
+  disableBlur: Boolean,
+  backdrop: BackdropCaptureState?,
+  backProgress: Float,
+  onDismiss: () -> Unit,
+  onConfirmResetUnsaved: () -> Unit,
+  onSaveChangesAndReset: () -> Unit,
+  onDiscardChangesAndReset: () -> Unit,
+) {
+  val blurEnabled = !disableBlur && backdrop != null
+  val dialogShape = RoundedCornerShape(28.dp)
+  val dialogTint =
+    MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+      alpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 1f
+    )
+  val swipeState =
+    rememberSwipeDownDismissState(resetKey = hasActiveSaveSlot, onDismiss = onDismiss)
+
+  LaunchedEffect(blurEnabled, swipeState.isDragging, swipeState.offsetPx) {
+    if (blurEnabled && (swipeState.isDragging || swipeState.offsetPx > 0.5f)) {
+      while (true) {
+        withFrameNanos { backdrop.invalidateConsumers() }
+      }
+    }
+  }
+
+  val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+  val mutedDeleteBg = if (isDarkSurface) Color(0xFF472729) else Color(0xFFF3D9DA)
+  val mutedDeleteContent = if (isDarkSurface) Color(0xFFF1B2B4) else Color(0xFF93272B)
+
+  Box(
+    modifier = Modifier.fillMaxSize().padding(24.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Surface(
+      shape = dialogShape,
+      color = Color.Transparent,
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+      tonalElevation = if (blurEnabled) 0.dp else 8.dp,
+      shadowElevation = if (blurEnabled) 0.dp else 12.dp,
+      modifier =
+        Modifier.widthIn(max = 360.dp)
+          .fillMaxWidth()
+          .graphicsLayer {
+            val dy = swipeState.offsetPx
+            val totalY = (if (backProgress > 0f) backProgress * size.height * 0.45f else 0f) + dy
+            if (totalY > 0.01f) translationY = totalY
+            if (dy > 0.01f) {
+              val fadeT = (dy / (swipeState.dismissThresholdPx * 2.5f)).coerceIn(0f, 1f)
+              alpha = (1f - 0.16f * fadeT).coerceIn(0.6f, 1f)
+            }
+          }
+          .pointerInput(Unit) { detectTapGestures {} }
+          .testTag("free_canvas_reset_confirm_dialog"),
+    ) {
+      Column(
+        modifier =
+          Modifier.liveBackdropBlur(
+            backdrop = backdrop,
+            enabled = blurEnabled,
+            shape = dialogShape,
+          )
+            .background(dialogTint)
+            .swipeDownDismissHandle(swipeState)
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        PopupDragHandleBar(verticalPadding = 0.dp)
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.size(38.dp),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Icon(
+                imageVector = Icons.Rounded.RestartAlt,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+              )
+            }
+          }
+          Text(
+            text = stringResource(R.string.free_canvas_reset_confirm_title),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+        }
+
+        Text(
+          text =
+            if (hasActiveSaveSlot) {
+              stringResource(R.string.free_canvas_reset_active_body, activeSlotName)
+            } else {
+              stringResource(R.string.free_canvas_reset_unsaved_body)
+            },
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        if (!hasActiveSaveSlot) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            val noInteraction = remember { MutableInteractionSource() }
+            val noTactile = rememberTactileMotion(noInteraction, pressedScale = 0.94f)
+            OutlinedButton(
+              onClick = {
+                noTactile.triggerClickBounce()
+                onDismiss()
+              },
+              interactionSource = noInteraction,
+              shape = CircleShape,
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+              colors =
+                ButtonDefaults.outlinedButtonColors(
+                  containerColor = Color.Transparent,
+                  contentColor = MaterialTheme.colorScheme.onSurface,
+                ),
+              contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+              modifier =
+                Modifier.weight(1f)
+                  .heightIn(min = 48.dp)
+                  .tactileScale(noTactile)
+                  .testTag("free_canvas_reset_no_button"),
+            ) {
+              SingleLineAutoSizeText(
+                text = stringResource(R.string.action_no),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+              )
+            }
+
+            val yesInteraction = remember { MutableInteractionSource() }
+            val yesTactile = rememberTactileMotion(yesInteraction, pressedScale = 0.94f)
+            Button(
+              onClick = {
+                yesTactile.triggerClickBounce()
+                onConfirmResetUnsaved()
+              },
+              interactionSource = yesInteraction,
+              shape = CircleShape,
+              contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+              modifier =
+                Modifier.weight(1f)
+                  .heightIn(min = 48.dp)
+                  .tactileScale(yesTactile)
+                  .testTag("free_canvas_reset_yes_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              SingleLineAutoSizeText(
+                text = stringResource(R.string.action_yes),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f, fill = false),
+              )
+            }
+          }
+        } else {
+          Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            val saveInteraction = remember { MutableInteractionSource() }
+            val saveTactile = rememberTactileMotion(saveInteraction, pressedScale = 0.96f)
+            Button(
+              onClick = {
+                saveTactile.triggerClickBounce()
+                onSaveChangesAndReset()
+              },
+              interactionSource = saveInteraction,
+              shape = CircleShape,
+              contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+              modifier =
+                Modifier.fillMaxWidth()
+                  .heightIn(min = 48.dp)
+                  .tactileScale(saveTactile)
+                  .testTag("free_canvas_reset_save_changes_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Save,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(modifier = Modifier.width(8.dp))
+              SingleLineAutoSizeText(
+                text = stringResource(R.string.free_canvas_reset_save_changes),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+
+            val discardInteraction = remember { MutableInteractionSource() }
+            val discardTactile = rememberTactileMotion(discardInteraction, pressedScale = 0.96f)
+            FilledTonalButton(
+              onClick = {
+                discardTactile.triggerClickBounce()
+                onDiscardChangesAndReset()
+              },
+              interactionSource = discardInteraction,
+              shape = CircleShape,
+              colors =
+                ButtonDefaults.filledTonalButtonColors(
+                  containerColor = mutedDeleteBg,
+                  contentColor = mutedDeleteContent,
+                ),
+              contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+              modifier =
+                Modifier.fillMaxWidth()
+                  .heightIn(min = 48.dp)
+                  .tactileScale(discardTactile)
+                  .testTag("free_canvas_reset_discard_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.DeleteOutline,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(modifier = Modifier.width(8.dp))
+              SingleLineAutoSizeText(
+                text = stringResource(R.string.free_canvas_reset_discard_changes),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+              )
+            }
+
+            val cancelInteraction = remember { MutableInteractionSource() }
+            val cancelTactile = rememberTactileMotion(cancelInteraction, pressedScale = 0.96f)
+            TextButton(
+              onClick = {
+                cancelTactile.triggerClickBounce()
+                onDismiss()
+              },
+              interactionSource = cancelInteraction,
+              shape = CircleShape,
+              modifier =
+                Modifier.fillMaxWidth()
+                  .heightIn(min = 48.dp)
+                  .tactileScale(cancelTactile)
+                  .testTag("free_canvas_reset_cancel_button"),
+            ) {
+              SingleLineAutoSizeText(
+                text = stringResource(R.string.action_cancel),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+              )
+            }
           }
         }
       }

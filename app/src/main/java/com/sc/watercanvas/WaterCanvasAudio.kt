@@ -43,6 +43,7 @@ internal object WaterCanvasAudio {
   private const val SAMPLE_RATE = 22050
   private const val MAX_MUSIC_GAIN = 0.34f
   private const val MAX_SFX_GAIN = 0.90f
+  private const val MAX_FLOWING_WATER_GAIN = 0.28f
   const val MUSIC_FADE_IN_SEC = 8.0f
   const val MUSIC_FADE_OUT_SEC = 2.0f
   const val MUSIC_LIFECYCLE_FADE_SEC = 1.0f
@@ -51,6 +52,7 @@ internal object WaterCanvasAudio {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val lock = Any()
   private var musicJob: Job? = null
+  private var flowingWaterJob: Job? = null
 
   @Volatile private var desiredMusicActive: Boolean = false
   @Volatile private var currentMusicGain: Float = 0f
@@ -59,6 +61,7 @@ internal object WaterCanvasAudio {
   @Volatile private var musicVolumeFraction: Float = DEFAULT_WATER_SOUND_VOLUME_PERCENT / 100f
   @Volatile private var sfxVolumeFraction: Float = DEFAULT_WATER_SOUND_VOLUME_PERCENT / 100f
   @Volatile private var predictiveBackProgress: Float = 0f
+  @Volatile private var flowingWaterIntensity: Float = 0f
 
   val lastPlayedCue = AtomicReference<WaterAudioCue?>(null)
   @Volatile var isMusicDesiredActiveForTest: Boolean = false
@@ -70,6 +73,8 @@ internal object WaterCanvasAudio {
   @Volatile var lastMusicVolumeForTest: Float = DEFAULT_WATER_SOUND_VOLUME_PERCENT / 100f
     private set
   @Volatile var lastSfxVolumeForTest: Float = DEFAULT_WATER_SOUND_VOLUME_PERCENT / 100f
+    private set
+  @Volatile var lastFlowingWaterIntensityForTest: Float = 0f
     private set
 
   private val ambientTimeline: List<AmbientNoteEvent> by lazy { buildAmbientTimelineEvents() }
@@ -91,6 +96,20 @@ internal object WaterCanvasAudio {
     val safe = progress.coerceIn(0f, 1f)
     predictiveBackProgress = safe
     lastPredictiveBackProgressForTest = safe
+  }
+
+  fun setFlowingWaterIntensity(intensity: Float) {
+    val safe = intensity.coerceIn(0f, 1f)
+    flowingWaterIntensity = safe
+    lastFlowingWaterIntensityForTest = safe
+    if (isHeadlessOrTestRuntime()) return
+    if (safe > 0.02f && sfxVolumeFraction > 0.001f) {
+      synchronized(lock) {
+        if (flowingWaterJob == null || flowingWaterJob?.isActive != true) {
+          flowingWaterJob = scope.launch { runFlowingWaterLoop() }
+        }
+      }
+    }
   }
 
   fun effectiveMusicGainFractionForTest(): Float =
@@ -914,5 +933,110 @@ internal object WaterCanvasAudio {
       out[i] = (scaled * Short.MAX_VALUE).roundToInt().toShort()
     }
     return out
+  }
+
+  private fun runFlowingWaterLoop() {
+    val minBufBytes =
+      runCatching {
+          AudioTrack.getMinBufferSize(
+            SAMPLE_RATE,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+          )
+        }
+        .getOrDefault(-1)
+    if (minBufBytes <= 0) return
+
+    val chunkSamples = 441 // 20 ms chunks
+    val bufferBytes = maxOf(minBufBytes, chunkSamples * 2 * 4)
+    val track =
+      runCatching {
+          AudioTrack.Builder()
+            .setAudioAttributes(
+              AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_GAME)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            )
+            .setAudioFormat(
+              AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(SAMPLE_RATE)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .build()
+            )
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .setBufferSizeInBytes(bufferBytes)
+            .build()
+        }
+        .getOrNull() ?: return
+
+    val pcmChunk = ShortArray(chunkSamples)
+    var prng = 0x6D2B79F5
+    var lpLow = 0f
+    var lpMid = 0f
+    var lpHigh = 0f
+    var bubbleEnv = 0f
+    var env = 0f
+    var sampleClock = 0L
+
+    try {
+      track.play()
+      while (scope.isActive) {
+        val rawTarget = flowingWaterIntensity.coerceIn(0f, 1f)
+        val sfxVol = sfxVolumeFraction.coerceIn(0f, 1f)
+        val effectiveVol =
+          if (sfxVol <= 0.001f) 0f else Math.pow(sfxVol.toDouble(), 0.65).toFloat().coerceIn(0f, 1f)
+        val targetEnv = if (rawTarget > 0.02f) rawTarget * effectiveVol else 0f
+        if (targetEnv <= 0.001f && env <= 0.003f) {
+          break
+        }
+
+        for (i in 0 until chunkSamples) {
+          env += (targetEnv - env) * 0.0035f
+          // Xorshift32 noise
+          prng = prng xor (prng shl 13)
+          prng = prng xor (prng ushr 17)
+          prng = prng xor (prng shl 5)
+          val white = ((prng and 0xFFFF) / 32768.0f) - 1.0f
+
+          val t = sampleClock++.toFloat() / SAMPLE_RATE.toFloat()
+          // Multi-band water rush + soft trickle modulation
+          lpLow += (white - lpLow) * 0.11f
+          lpMid += (white - lpMid) * 0.28f
+          lpHigh += (white - lpHigh) * 0.54f
+          val bandRush = lpMid - lpLow * 0.72f
+          val trickleBand = lpHigh - lpMid
+
+          val lfoA = 0.65f + 0.35f * sin(2.0 * PI * 4.7 * t).toFloat()
+          val lfoB = 0.60f + 0.40f * sin(2.0 * PI * 7.9 * t + 1.1).toFloat()
+          if ((sampleClock % 320L) == 0L && (prng and 0x7) == 0) {
+            bubbleEnv = 0.55f + 0.45f * (((prng ushr 8) and 0xFF) / 255f)
+          }
+          bubbleEnv *= 0.9965f
+          val dropletTone =
+            sin(2.0 * PI * (680.0 + 340.0 * lfoA) * t).toFloat() * bubbleEnv * 0.16f
+
+          val waterMix = bandRush * 0.68f * lfoA + trickleBand * 0.42f * lfoB + dropletTone
+          val scaled = (waterMix * env * MAX_FLOWING_WATER_GAIN).coerceIn(-0.92f, 0.92f)
+          pcmChunk[i] = (scaled * Short.MAX_VALUE).roundToInt().toShort()
+        }
+
+        val written = runCatching { track.write(pcmChunk, 0, chunkSamples) }.getOrDefault(-1)
+        if (written < 0) break
+      }
+    } catch (_: Throwable) {
+      // Ignore audio backend interruptions cleanly
+    } finally {
+      runCatching { track.stop() }
+      runCatching { track.release() }
+      synchronized(lock) {
+        if (flowingWaterIntensity > 0.02f && sfxVolumeFraction > 0.001f && !isHeadlessOrTestRuntime()) {
+          flowingWaterJob = scope.launch { runFlowingWaterLoop() }
+        } else {
+          flowingWaterJob = null
+        }
+      }
+    }
   }
 }

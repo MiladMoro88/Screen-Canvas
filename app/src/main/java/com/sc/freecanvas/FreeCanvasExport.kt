@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.FileProvider
+import com.sc.R
 import com.sc.ui.components.drawInterleavedFreeCanvasContent
 import com.sc.ui.components.drawWorldRegionPageDecoration
 import java.io.File
@@ -443,6 +444,11 @@ internal fun exportFreeCanvasSlotToDcf(
           FreeCanvasFontStorage.variantFile(context.filesDir, familyId, variantFileName)
             .takeIf { it.isFile && it.canRead() }
             ?.let { file -> runCatching { file.readBytes() }.getOrNull() }
+        },
+        iconBytesProvider = {
+          runCatching {
+            context.resources.openRawResource(R.raw.pdf_icon).use { it.readBytes() }
+          }.getOrNull()
         },
         onProgress = onProgress,
       )

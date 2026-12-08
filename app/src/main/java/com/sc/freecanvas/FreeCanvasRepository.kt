@@ -2157,6 +2157,144 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     }
   }
 
+  fun createNewEmptyCanvasSlot(): FreeCanvasSaveSlot {
+    commitOrClearTextFocus()
+    clearEraseTracking()
+    preEditTextSnapshot = null
+    preTransformTextSnapshot = null
+    draggingTextPointerView = null
+    var createdSlot: FreeCanvasSaveSlot? = null
+    var updatedSlotsSnapshot: List<FreeCanvasSaveSlot> = emptyList()
+    var currentDarkTheme = false
+    val nowMs = System.currentTimeMillis()
+    _state.update { current ->
+      val targetList = current.saveSlots.toMutableList()
+      val usedNames = targetList.map { it.name.trim().lowercase() }.toSet()
+      var candidateIdx = targetList.size + 1
+      var resolvedName = "Slot $candidateIdx"
+      while (resolvedName.lowercase() in usedNames) {
+        candidateIdx++
+        resolvedName = "Slot $candidateIdx"
+      }
+      val preserveBg = current.preserveCanvasBackground
+      val newSlot =
+        FreeCanvasSaveSlot(
+          id = nextSaveSlotId++,
+          name = resolvedName,
+          strokes = emptyList(),
+          textItems = emptyList(),
+          lightBackgroundColor =
+            if (preserveBg) current.lightBackgroundColor
+            else FreeCanvasBackgroundPresets.defaultLightColor,
+          darkBackgroundColor =
+            if (preserveBg) current.darkBackgroundColor
+            else FreeCanvasBackgroundPresets.defaultDarkColor,
+          activeBackgroundOverride = if (preserveBg) current.activeBackgroundOverride else null,
+          pageDecoration = if (preserveBg) current.pageDecoration else FreeCanvasPageDecoration.BLANK,
+          pageDecorationType =
+            if (preserveBg) current.pageDecorationType else FreeCanvasPageDecorationType.SOLID,
+          hasSavedBackground = preserveBg,
+          updatedAtMs = nowMs,
+          schemaMetadataJson = null,
+        )
+      targetList.add(newSlot)
+      createdSlot = newSlot
+      updatedSlotsSnapshot = targetList.toList()
+      currentDarkTheme = current.isDarkTheme
+      val hasViewport = current.viewportSize.width > 0 && current.viewportSize.height > 0
+      val centeredPan =
+        if (hasViewport) {
+          Offset(
+            x = current.viewportSize.width / 2f - FREE_CANVAS_WORLD_WIDTH / 2f,
+            y = current.viewportSize.height / 2f - FREE_CANVAS_WORLD_HEIGHT / 2f,
+          )
+        } else {
+          Offset.Zero
+        }
+      current.copy(
+        saveSlots = updatedSlotsSnapshot,
+        strokes = emptyList(),
+        textItems = emptyList(),
+        selectedTextId = null,
+        editingTextId = null,
+        isDraggingText = false,
+        isTextOverTrash = false,
+        deletingText = null,
+        activeSaveSlotId = newSlot.id,
+        hasUnsavedChanges = false,
+        activePdfDocument = null,
+        undoHistory = emptyList(),
+        redoHistory = emptyList(),
+        activeStroke = null,
+        selectedTool = DrawingTool.BRUSH,
+        panOffset = centeredPan,
+        zoom = 1f,
+        viewportCentered = hasViewport,
+        panZoomRevision = current.panZoomRevision + 1,
+        eraserCursorCanvasPosition = null,
+        shapeCorrectionSparkle = null,
+      )
+    }
+    persistSaveSlots(updatedSlotsSnapshot, currentDarkTheme)
+    return createdSlot!!
+  }
+
+  fun resetToEmptyCanvas() {
+    commitOrClearTextFocus()
+    clearEraseTracking()
+    preEditTextSnapshot = null
+    preTransformTextSnapshot = null
+    draggingTextPointerView = null
+    _state.update { current ->
+      val hasViewport = current.viewportSize.width > 0 && current.viewportSize.height > 0
+      val centeredPan =
+        if (hasViewport) {
+          Offset(
+            x = current.viewportSize.width / 2f - FREE_CANVAS_WORLD_WIDTH / 2f,
+            y = current.viewportSize.height / 2f - FREE_CANVAS_WORLD_HEIGHT / 2f,
+          )
+        } else {
+          Offset.Zero
+        }
+      current.copy(
+        strokes = emptyList(),
+        textItems = emptyList(),
+        selectedTextId = null,
+        editingTextId = null,
+        isDraggingText = false,
+        isTextOverTrash = false,
+        deletingText = null,
+        activeSaveSlotId = null,
+        hasUnsavedChanges = false,
+        activePdfDocument = null,
+        undoHistory = emptyList(),
+        redoHistory = emptyList(),
+        activeStroke = null,
+        selectedTool = DrawingTool.BRUSH,
+        panOffset = centeredPan,
+        zoom = 1f,
+        viewportCentered = hasViewport,
+        panZoomRevision = current.panZoomRevision + 1,
+        eraserCursorCanvasPosition = null,
+        shapeCorrectionSparkle = null,
+      )
+    }
+  }
+
+  fun saveActiveSlotDirect(): FreeCanvasSaveSlot? {
+    val snap = _state.value
+    val activeId = snap.activeSaveSlotId ?: return null
+    val idx = snap.saveSlots.indexOfFirst { it.id == activeId }
+    if (idx < 0) return null
+    return saveToSlot(idx, customName = null)
+  }
+
+  fun saveChangesAndResetToEmptyCanvas(): Boolean {
+    val saved = saveActiveSlotDirect() != null
+    resetToEmptyCanvas()
+    return saved
+  }
+
   fun setExportLocation(treeUri: String?, displayPath: String?) {
     val cleanedUri = treeUri?.takeIf { it.isNotBlank() }
     val cleanedDisplay =

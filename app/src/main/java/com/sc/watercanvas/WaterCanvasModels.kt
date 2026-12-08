@@ -116,12 +116,47 @@ data class SegmentObstacle(
   val halfWidth: Float = WATER_OBSTACLE_HALF_WIDTH,
 )
 
+data class CircleObstacle(
+  val center: Vec2,
+  val radius: Float,
+)
+
+data class CurvedObstacle(
+  val points: List<Vec2>,
+  val halfWidth: Float = WATER_OBSTACLE_HALF_WIDTH,
+) {
+  fun segments(): List<SegmentObstacle> {
+    if (points.size < 2) return emptyList()
+    val segs = ArrayList<SegmentObstacle>(points.size - 1)
+    for (i in 0 until points.lastIndex) {
+      segs.add(SegmentObstacle(points[i], points[i + 1], halfWidth))
+    }
+    return segs
+  }
+}
+
+fun computeTargetCatchBoxHeight(
+  width: Float,
+  wallHalfWidth: Float = 10f,
+): Float {
+  // Reference interior area keeps all 62 water particles cleanly contained below the top rim
+  // even when narrow widths (e.g. Hard/Extreme/Impossible 132..152 px) are generated.
+  val referenceInteriorArea = 178f * 144f // 25,632 px^2
+  val interiorWidth = (width - wallHalfWidth * 2f).coerceAtLeast(60f)
+  val requiredInteriorHeight = referenceInteriorArea / interiorWidth
+  return (requiredInteriorHeight + wallHalfWidth).coerceIn(148f, 260f)
+}
+
 data class TargetCatchBox(
   val centerX: Float,
   val bottomY: Float,
   val width: Float,
-  val height: Float = 148f,
+  val height: Float = computeTargetCatchBoxHeight(width),
   val wallHalfWidth: Float = 10f,
+  val baseCenterX: Float = centerX,
+  val oscillationAmplitude: Float = 0f,
+  val oscillationSpeedRadPerSec: Float = 0f,
+  val oscillationPhaseRad: Float = 0f,
 ) {
   val left: Float
     get() = centerX - width * 0.5f
@@ -131,6 +166,28 @@ data class TargetCatchBox(
 
   val top: Float
     get() = bottomY - height
+
+  val interiorLeft: Float
+    get() = left + wallHalfWidth
+
+  val interiorRight: Float
+    get() = right - wallHalfWidth
+
+  val interiorTop: Float
+    get() = top + 4f
+
+  val interiorBottom: Float
+    get() = bottomY - wallHalfWidth
+
+  val isMoving: Boolean
+    get() = oscillationAmplitude > 0.5f && oscillationSpeedRadPerSec > 0.01f
+
+  val sweptMinX: Float
+    get() = (baseCenterX - oscillationAmplitude).coerceAtLeast(width * 0.5f + 20f)
+
+  val sweptMaxX: Float
+    get() =
+      (baseCenterX + oscillationAmplitude).coerceAtMost(WATER_WORLD_WIDTH - width * 0.5f - 20f)
 
   fun wallSegments(): List<SegmentObstacle> {
     val l = left
@@ -267,6 +324,8 @@ data class WaterCanvasLevel(
   val targetBox: TargetCatchBox,
   val algorithmicBaseInk: Float,
   val inkLimit: Float,
+  val curvedObstacles: List<CurvedObstacle> = emptyList(),
+  val circles: List<CircleObstacle> = emptyList(),
 )
 
 enum class WaterGamePhase {
@@ -308,6 +367,7 @@ data class WaterCanvasUiState(
   val level: WaterCanvasLevel =
     WaterCanvasLevelGenerator.generateLevel(1, WaterCanvasDifficulty.MEDIUM, levelSeed),
   val glass: GlassBody = level.glass,
+  val targetBox: TargetCatchBox = level.targetBox,
   val particles: List<WaterParticle> = level.initialParticles,
   val strokes: List<WaterStroke> = emptyList(),
   val activeStroke: WaterStroke? = null,
@@ -377,7 +437,7 @@ data class WaterCanvasUiState(
         isParticleCaptured(
           wp = it,
           glass = glass,
-          targetBox = level.targetBox,
+          targetBox = targetBox,
           difficulty = difficulty,
           glassRemovedFromPhysics = glassRemovedFromPhysics,
         )
@@ -415,6 +475,19 @@ internal fun isWaterStrokePointBlocked(
       return true
     }
   }
+  for (curve in level.curvedObstacles) {
+    val pts = curve.points
+    for (i in 0 until pts.lastIndex) {
+      if (pointToSegmentDistance(pt, pts[i], pts[i + 1]) < curve.halfWidth + brushHalfWidth + 3f) {
+        return true
+      }
+    }
+  }
+  for (circle in level.circles) {
+    if (pt.distanceTo(circle.center) < circle.radius + brushHalfWidth + 3f) {
+      return true
+    }
+  }
   return false
 }
 
@@ -437,6 +510,19 @@ internal fun isWaterStrokeSegmentBlocked(
   }
   for (obs in level.obstacles) {
     if (segmentToSegmentDistance(from, to, obs.a, obs.b) < obs.halfWidth + brushHalfWidth + 3f) {
+      return true
+    }
+  }
+  for (curve in level.curvedObstacles) {
+    val pts = curve.points
+    for (i in 0 until pts.lastIndex) {
+      if (segmentToSegmentDistance(from, to, pts[i], pts[i + 1]) < curve.halfWidth + brushHalfWidth + 3f) {
+        return true
+      }
+    }
+  }
+  for (circle in level.circles) {
+    if (pointToSegmentDistance(circle.center, from, to) < circle.radius + brushHalfWidth + 3f) {
       return true
     }
   }

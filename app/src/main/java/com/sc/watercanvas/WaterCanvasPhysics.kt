@@ -21,41 +21,48 @@ object WaterCanvasPhysics {
 
   data class PhysicsStepResult(
     val glass: GlassBody,
+    val targetBox: TargetCatchBox,
     val particles: List<WaterParticle>,
     val nextElapsedSec: Float,
     val nextSettledFrames: Int,
     val nextImpossibleLossFrames: Int,
     val nextPhase: WaterGamePhase,
+    val flowingSoundIntensity: Float = 0f,
   )
 
   fun stepSimulation(state: WaterCanvasUiState, frameDtSec: Float): PhysicsStepResult {
     if (state.phase != WaterGamePhase.SIMULATING) {
       return PhysicsStepResult(
         glass = state.glass,
+        targetBox = state.targetBox,
         particles = state.particles,
         nextElapsedSec = state.simulationElapsedSec,
         nextSettledFrames = state.settledSimFrames,
         nextImpossibleLossFrames = state.impossibleLossFrames,
         nextPhase = state.phase,
+        flowingSoundIntensity = 0f,
       )
     }
 
     val safeDt = frameDtSec.coerceIn(0.002f, 0.035f)
     val subDt = safeDt / SUBSTEPS
 
-    // Collect static collision segments: obstacles + catch box walls + user strokes
-    val staticSegments = ArrayList<SegmentObstacle>(64)
-    staticSegments.addAll(state.level.obstacles)
-    staticSegments.addAll(state.level.targetBox.wallSegments())
+    // Collect fixed collision segments: straight obstacles + sampled curves + user strokes
+    val fixedSegments = ArrayList<SegmentObstacle>(72)
+    fixedSegments.addAll(state.level.obstacles)
+    for (curve in state.level.curvedObstacles) {
+      fixedSegments.addAll(curve.segments())
+    }
     for (stroke in state.strokes) {
       val pts = stroke.points
       val halfW = stroke.strokeWidthWorld * 0.5f
       for (i in 0 until pts.lastIndex) {
         if (pts[i].distanceTo(pts[i + 1]) > 0.5f) {
-          staticSegments.add(SegmentObstacle(pts[i], pts[i + 1], halfW))
+          fixedSegments.add(SegmentObstacle(pts[i], pts[i + 1], halfW))
         }
       }
     }
+    val circles = state.level.circles
 
     // Glass cup inertia
     val inertia =
@@ -70,6 +77,12 @@ object WaterCanvasPhysics {
     val gTopW = state.glass.topWidth
     val gBottomW = state.glass.bottomWidth
     val gH = state.glass.height
+
+    var activeBox = state.targetBox
+    var boxPhase = activeBox.oscillationPhaseRad
+    val boxAmp = activeBox.oscillationAmplitude
+    val boxSpeed = activeBox.oscillationSpeedRadPerSec
+    val boxBaseX = activeBox.baseCenterX
 
     val count = state.particles.size
     val px = FloatArray(count)
@@ -87,10 +100,24 @@ object WaterCanvasPhysics {
     }
 
     val cupSegments = ArrayList<Pair<Vec2, Vec2>>(3)
-
     val glassRemoved = state.glassRemovedFromPhysics
 
     for (step in 0 until SUBSTEPS) {
+      val boxVx: Float
+      if (activeBox.isMoving) {
+        boxPhase += boxSpeed * subDt
+        val nextBoxX =
+          (boxBaseX + kotlin.math.sin(boxPhase) * boxAmp).coerceIn(
+            activeBox.width * 0.5f + 24f,
+            WATER_WORLD_WIDTH - activeBox.width * 0.5f - 24f,
+          )
+        boxVx = kotlin.math.cos(boxPhase) * boxAmp * boxSpeed
+        activeBox = activeBox.copy(centerX = nextBoxX, oscillationPhaseRad = boxPhase)
+      } else {
+        boxVx = 0f
+      }
+      val boxWallSegments = activeBox.wallSegments()
+
       // 1. Integrate glass body under gravity & subtle damping unless disappeared on Proceed
       if (!glassRemoved) {
         val glassActiveInArena = gCy <= WATER_WORLD_HEIGHT + 240f
@@ -145,8 +172,7 @@ object WaterCanvasPhysics {
           }
         }
 
-        // Glass vs static segments (user strokes + primary obstacles + box walls)
-        for (seg in staticSegments) {
+        fun resolveGlassAgainstSegment(seg: SegmentObstacle, segVx: Float) {
           val updatedGlass = GlassBody(gCx, gCy, gVx, gVy, gAngle, gOmega, gTopW, gBottomW, gH)
           val wallSegs = updatedGlass.worldWallSegments()
           val combinedR = WATER_GLASS_WALL_HALF_T + seg.halfWidth
@@ -162,6 +188,66 @@ object WaterCanvasPhysics {
                   val segDir = (seg.b - seg.a).normalized()
                   Vec2(-segDir.y, segDir.x)
                 }
+              val pen = combinedR - d
+              gCx += n.x * pen * 0.78f
+              gCy += n.y * pen * 0.78f
+
+              val r = Vec2(cGlass.x - gCx, cGlass.y - gCy)
+              val vContact = Vec2(gVx - gOmega * r.y - segVx, gVy + gOmega * r.x)
+              val vn = vContact.dot(n)
+              if (vn < 0f) {
+                val rCrossN = r.cross(n)
+                val effInv = (1f / GLASS_MASS) + (rCrossN * rCrossN) / inertia
+                val jn = -(1f + GLASS_RESTITUTION) * vn / effInv.coerceAtLeast(1e-5f)
+                val jVec = n * jn
+                gVx += jVec.x / GLASS_MASS
+                gVy += jVec.y / GLASS_MASS
+                gOmega += r.cross(jVec) / inertia
+
+                val tangent = Vec2(-n.y, n.x)
+                val vt = vContact.dot(tangent)
+                val rCrossT = r.cross(tangent)
+                val effInvT = (1f / GLASS_MASS) + (rCrossT * rCrossT) / inertia
+                val jtRaw = -vt / effInvT.coerceAtLeast(1e-5f)
+                val maxJt = jn * GLASS_FRICTION
+                val jt = jtRaw.coerceIn(-maxJt, maxJt)
+                val jtVec = tangent * jt
+                gVx += jtVec.x / GLASS_MASS
+                gVy += jtVec.y / GLASS_MASS
+                gOmega += r.cross(jtVec) / inertia
+              }
+            }
+          }
+        }
+
+        // Glass vs fixed segments (user strokes + primary obstacles + curved obstacles)
+        for (seg in fixedSegments) {
+          resolveGlassAgainstSegment(seg, 0f)
+        }
+        // Glass vs potentially moving target box walls
+        for (boxWall in boxWallSegments) {
+          resolveGlassAgainstSegment(boxWall, boxVx)
+        }
+
+        // Glass vs circular obstacles
+        for (circle in circles) {
+          val updatedGlass = GlassBody(gCx, gCy, gVx, gVy, gAngle, gOmega, gTopW, gBottomW, gH)
+          val wallSegs = updatedGlass.worldWallSegments()
+          val combinedR = WATER_GLASS_WALL_HALF_T + circle.radius
+          val combinedRSq = combinedR * combinedR
+          for ((wA, wB) in wallSegs) {
+            val ab = wB - wA
+            val abLenSq = ab.lengthSq()
+            val t =
+              if (abLenSq > 1e-6f) ((circle.center - wA).dot(ab) / abLenSq).coerceIn(0f, 1f)
+              else 0f
+            val cGlass = Vec2(wA.x + ab.x * t, wA.y + ab.y * t)
+            val dx = cGlass.x - circle.center.x
+            val dy = cGlass.y - circle.center.y
+            val dSq = dx * dx + dy * dy
+            if (dSq < combinedRSq) {
+              val d = sqrt(dSq.coerceAtLeast(1e-8f))
+              val n = if (d > 1e-4f) Vec2(dx / d, dy / d) else Vec2(0f, -1f)
               val pen = combinedR - d
               gCx += n.x * pen * 0.78f
               gCy += n.y * pen * 0.78f
@@ -255,7 +341,6 @@ object WaterCanvasPhysics {
               pvx[j] -= nx * imp
               pvy[j] -= ny * imp
             }
-            // Light fluid viscosity blend keeps streams cohesive without sluggish drag
             val visc = 0.022f
             pvx[i] += rvx * visc
             pvy[i] += rvy * visc
@@ -303,7 +388,6 @@ object WaterCanvasPhysics {
                 val jn = -(1f + 0.14f) * vn
                 pvx[i] += nx * jn
                 pvy[i] += ny * jn
-                // Slippery cup wall tangential damping so fluid pours freely
                 val tx = -ny
                 val ty = nx
                 val vt = relVx * tx + relVy * ty
@@ -315,25 +399,61 @@ object WaterCanvasPhysics {
         }
       }
 
-      // 5. Particle vs Static Obstacles, User Strokes & Catch Box Walls
+      // 5. Particle vs Fixed Segments, Moving Catch Box Walls, and Circular Obstacles
+      fun collideParticleWithSegment(i: Int, seg: SegmentObstacle, segVx: Float) {
+        val hitR = WATER_PARTICLE_RADIUS + seg.halfWidth
+        val hitRSq = hitR * hitR
+        val abX = seg.b.x - seg.a.x
+        val abY = seg.b.y - seg.a.y
+        val abLenSq = abX * abX + abY * abY
+        val t =
+          if (abLenSq > 1e-6f) {
+            (((px[i] - seg.a.x) * abX + (py[i] - seg.a.y) * abY) / abLenSq).coerceIn(0f, 1f)
+          } else {
+            0f
+          }
+        val cx = seg.a.x + abX * t
+        val cy = seg.a.y + abY * t
+        val dx = px[i] - cx
+        val dy = py[i] - cy
+        val dSq = dx * dx + dy * dy
+        if (dSq < hitRSq) {
+          val d = sqrt(dSq.coerceAtLeast(1e-6f))
+          val nx = if (d > 1e-3f) dx / d else 0f
+          val ny = if (d > 1e-3f) dy / d else -1f
+          val pen = hitR - d
+          px[i] += nx * pen
+          py[i] += ny * pen
+
+          val relVx = pvx[i] - segVx
+          val relVy = pvy[i]
+          val vn = relVx * nx + relVy * ny
+          if (vn < 0f) {
+            val jn = -(1f + PARTICLE_RESTITUTION) * vn
+            pvx[i] += nx * jn
+            pvy[i] += ny * jn
+            val tx = -ny
+            val ty = nx
+            val vt = relVx * tx + relVy * ty
+            pvx[i] -= tx * vt * PARTICLE_FRICTION
+            pvy[i] -= ty * vt * PARTICLE_FRICTION
+          }
+        }
+      }
+
       for (i in 0 until count) {
         if (pLost[i]) continue
-        for (seg in staticSegments) {
-          val hitR = WATER_PARTICLE_RADIUS + seg.halfWidth
+        for (seg in fixedSegments) {
+          collideParticleWithSegment(i, seg, 0f)
+        }
+        for (wall in boxWallSegments) {
+          collideParticleWithSegment(i, wall, boxVx)
+        }
+        for (circle in circles) {
+          val hitR = WATER_PARTICLE_RADIUS + circle.radius
           val hitRSq = hitR * hitR
-          val abX = seg.b.x - seg.a.x
-          val abY = seg.b.y - seg.a.y
-          val abLenSq = abX * abX + abY * abY
-          val t =
-            if (abLenSq > 1e-6f) {
-              (((px[i] - seg.a.x) * abX + (py[i] - seg.a.y) * abY) / abLenSq).coerceIn(0f, 1f)
-            } else {
-              0f
-            }
-          val cx = seg.a.x + abX * t
-          val cy = seg.a.y + abY * t
-          val dx = px[i] - cx
-          val dy = py[i] - cy
+          val dx = px[i] - circle.center.x
+          val dy = py[i] - circle.center.y
           val dSq = dx * dx + dy * dy
           if (dSq < hitRSq) {
             val d = sqrt(dSq.coerceAtLeast(1e-6f))
@@ -342,7 +462,6 @@ object WaterCanvasPhysics {
             val pen = hitR - d
             px[i] += nx * pen
             py[i] += ny * pen
-
             val vn = pvx[i] * nx + pvy[i] * ny
             if (vn < 0f) {
               val jn = -(1f + PARTICLE_RESTITUTION) * vn
@@ -366,6 +485,7 @@ object WaterCanvasPhysics {
     var inBoxCount = 0
     var lostCount = 0
     var outOfGlassActiveCount = 0
+    var flowingMotionSum = 0f
     var maxInBoxSpeedSq = 0f
     var sumInBoxSpeedSq = 0f
     var maxSpeedSq = 0f
@@ -378,6 +498,10 @@ object WaterCanvasPhysics {
       } else {
         val spdSq = wp.vx * wp.vx + wp.vy * wp.vy
         if (spdSq > maxSpeedSq) maxSpeedSq = spdSq
+        val spd = sqrt(spdSq)
+        if (spd > 65f) {
+          flowingMotionSum += ((spd - 65f) / 420f).coerceIn(0f, 1f)
+        }
         val insideGlass = !glassRemoved && updatedGlass.containsWorldPoint(wp.x, wp.y)
         if (!insideGlass) {
           outOfGlassActiveCount++
@@ -386,7 +510,7 @@ object WaterCanvasPhysics {
           isParticleCaptured(
             wp = wp,
             glass = updatedGlass,
-            targetBox = state.level.targetBox,
+            targetBox = activeBox,
             difficulty = state.difficulty,
             glassRemovedFromPhysics = glassRemoved,
           )
@@ -445,13 +569,22 @@ object WaterCanvasPhysics {
         else -> WaterGamePhase.SIMULATING
       }
 
+    val flowingSound =
+      if (nextPhase == WaterGamePhase.SIMULATING && count > 0) {
+        (flowingMotionSum / (count * 0.35f)).coerceIn(0f, 1f)
+      } else {
+        0f
+      }
+
     return PhysicsStepResult(
       glass = updatedGlass,
+      targetBox = activeBox,
       particles = updatedParticles,
       nextElapsedSec = elapsed,
       nextSettledFrames = nextSettledFrames,
       nextImpossibleLossFrames = nextImpossibleFrames,
       nextPhase = nextPhase,
+      flowingSoundIntensity = flowingSound,
     )
   }
 

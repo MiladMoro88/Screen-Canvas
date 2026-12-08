@@ -223,6 +223,7 @@ internal fun WaterCanvasHost(
       when (event) {
         Lifecycle.Event.ON_STOP -> {
           isAppInForeground = false
+          WaterCanvasAudio.setFlowingWaterIntensity(0f)
           if (musicActive) {
             WaterCanvasAudio.setAmbientMusicActive(
               active = false,
@@ -267,6 +268,7 @@ internal fun WaterCanvasHost(
   DisposableEffect(Unit) {
     onDispose {
       onOuterBackBlockChanged(false)
+      WaterCanvasAudio.setFlowingWaterIntensity(0f)
       WaterCanvasAudio.setAmbientMusicActive(
         active = false,
         fadeDurationSec = WaterCanvasAudio.MUSIC_FADE_OUT_SEC,
@@ -821,35 +823,48 @@ private fun DrawScope.drawWaterArenaWorld(
   val scale = transform.scale
   val level = uiState.level
 
-  val box = level.targetBox
+  val box = uiState.targetBox
   val winThreshold = uiState.difficulty.winThreshold
-  val boxTopLeft = transform.toView(Vec2(box.left, box.top))
-  val boxBottomRight = transform.toView(Vec2(box.right, box.bottomY))
-  val boxW = (boxBottomRight.x - boxTopLeft.x).coerceAtLeast(1f)
-  val boxH = (boxBottomRight.y - boxTopLeft.y).coerceAtLeast(1f)
+  val boxInteriorTopLeft = transform.toView(Vec2(box.interiorLeft, box.interiorTop))
+  val boxInteriorBottomRight = transform.toView(Vec2(box.interiorRight, box.interiorBottom))
+  val interiorW = (boxInteriorBottomRight.x - boxInteriorTopLeft.x).coerceAtLeast(1f)
+  val interiorH = (boxInteriorBottomRight.y - boxInteriorTopLeft.y).coerceAtLeast(1f)
   val capturedFrac = uiState.capturedFraction.coerceIn(0f, 1f)
 
-  drawRect(
-    color = Color(0xFF0EA5E9).copy(alpha = 0.08f),
-    topLeft = boxTopLeft,
-    size = Size(boxW, boxH),
-  )
-  if (capturedFrac > 0.01f) {
-    val fillHeight = boxH * capturedFrac
-    drawRect(
-      color = Color(0xFF0284C7).copy(alpha = 0.24f),
-      topLeft = Offset(boxTopLeft.x, boxBottomRight.y - fillHeight),
-      size = Size(boxW, fillHeight),
+  if (box.isMoving) {
+    val trackLeft = transform.toView(Vec2(box.sweptMinX - box.width * 0.5f, box.bottomY + box.wallHalfWidth + 10f))
+    val trackRight = transform.toView(Vec2(box.sweptMaxX + box.width * 0.5f, box.bottomY + box.wallHalfWidth + 10f))
+    drawLine(
+      color = boxWallColor.copy(alpha = 0.22f),
+      start = trackLeft,
+      end = trackRight,
+      strokeWidth = (4f * scale).coerceAtLeast(2f),
+      cap = StrokeCap.Round,
+      pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f * scale, 10f * scale), 0f),
     )
   }
 
-  val thresholdY = boxTopLeft.y + boxH * (1f - winThreshold)
+  drawRect(
+    color = Color(0xFF0EA5E9).copy(alpha = 0.08f),
+    topLeft = boxInteriorTopLeft,
+    size = Size(interiorW, interiorH),
+  )
+  if (capturedFrac > 0.01f) {
+    val fillHeight = interiorH * capturedFrac
+    drawRect(
+      color = Color(0xFF0284C7).copy(alpha = 0.24f),
+      topLeft = Offset(boxInteriorTopLeft.x, boxInteriorBottomRight.y - fillHeight),
+      size = Size(interiorW, fillHeight),
+    )
+  }
+
+  val thresholdY = boxInteriorBottomRight.y - interiorH * winThreshold
   drawLine(
     color =
       if (capturedFrac >= winThreshold) Color(0xFF16A34A).copy(alpha = 0.9f)
       else Color(0xFF0284C7).copy(alpha = 0.65f),
-    start = Offset(boxTopLeft.x + 4f, thresholdY),
-    end = Offset(boxBottomRight.x - 4f, thresholdY),
+    start = Offset(boxInteriorTopLeft.x + 2f, thresholdY),
+    end = Offset(boxInteriorBottomRight.x - 2f, thresholdY),
     strokeWidth = (2.2f * scale).coerceAtLeast(2f),
     pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f),
   )
@@ -871,6 +886,38 @@ private fun DrawScope.drawWaterArenaWorld(
       end = transform.toView(obs.b),
       strokeWidth = (obs.halfWidth * 2f * scale).coerceAtLeast(6f),
       cap = StrokeCap.Round,
+    )
+  }
+
+  level.curvedObstacles.forEach { curve ->
+    if (curve.points.size >= 2) {
+      val path =
+        Path().apply {
+          val first = transform.toView(curve.points.first())
+          moveTo(first.x, first.y)
+          for (i in 1 until curve.points.size) {
+            val pt = transform.toView(curve.points[i])
+            lineTo(pt.x, pt.y)
+          }
+        }
+      drawPath(
+        path = path,
+        color = primaryObstacleColor,
+        style =
+          Stroke(
+            width = (curve.halfWidth * 2f * scale).coerceAtLeast(6f),
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round,
+          ),
+      )
+    }
+  }
+
+  level.circles.forEach { circle ->
+    drawCircle(
+      color = primaryObstacleColor,
+      radius = (circle.radius * scale).coerceAtLeast(4f),
+      center = transform.toView(circle.center),
     )
   }
 

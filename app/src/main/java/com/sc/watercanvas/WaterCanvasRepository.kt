@@ -33,6 +33,8 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
   val state: StateFlow<WaterCanvasUiState> = _state.asStateFlow()
   private val initialLoadDeferred = CompletableDeferred<Unit>()
   private var nextStrokeId = 1L
+  private var isDraggingStrokeGesture = false
+  private var preDragStrokesSnapshot: List<WaterStroke>? = null
 
   init {
     val ctx = appContext
@@ -110,6 +112,7 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
               soundEffectsPreMutePercent = sfxPreMute,
               level = resolvedLevel,
               glass = resolvedLevel.glass,
+              targetBox = resolvedLevel.targetBox,
               particles = resolvedLevel.initialParticles,
             )
           }
@@ -264,6 +267,7 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
           difficulty = difficulty,
           level = updatedLevel,
           glass = updatedLevel.glass,
+          targetBox = updatedLevel.targetBox,
           particles = updatedLevel.initialParticles,
           glassRemovedFromPhysics = false,
         )
@@ -403,13 +407,22 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
   fun startStroke(worldPt: Vec2) {
     _state.update { current ->
       if (current.phase != WaterGamePhase.DRAWING) return@update current
-      if (current.remainingInk <= 2f) return@update current
+      if (current.remainingInk <= 2f) {
+        isDraggingStrokeGesture = false
+        preDragStrokesSnapshot = null
+        return@update current
+      }
+      isDraggingStrokeGesture = true
+      preDragStrokesSnapshot = current.strokes
       val clamped =
         Vec2(
           worldPt.x.coerceIn(12f, WATER_WORLD_WIDTH - 12f),
           worldPt.y.coerceIn(12f, WATER_WORLD_HEIGHT - 12f),
         )
-      if (isWaterStrokePointBlocked(clamped, current.level)) return@update current
+      if (isWaterStrokePointBlocked(clamped, current.level)) {
+        // Begin tracking gesture without an active stroke so dragging into open space starts drawing cleanly
+        return@update current.copy(activeStroke = null)
+      }
       val stroke =
         WaterStroke(
           id = nextStrokeId++,
@@ -420,71 +433,211 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
     }
   }
 
+  private fun findEntryClearParam(
+    from: Vec2,
+    to: Vec2,
+    level: WaterCanvasLevel,
+  ): Float {
+    var lo = 0f
+    var hi = 1f
+    repeat(10) {
+      val mid = (lo + hi) * 0.5f
+      val probe = Vec2(from.x + (to.x - from.x) * mid, from.y + (to.y - from.y) * mid)
+      if (isWaterStrokeSegmentBlocked(from, probe, level)) {
+        hi = mid
+      } else {
+        lo = mid
+      }
+    }
+    return lo
+  }
+
+  private fun findExitClearPoint(
+    from: Vec2,
+    to: Vec2,
+    afterParam: Float,
+    level: WaterCanvasLevel,
+  ): Vec2? {
+    if (isWaterStrokePointBlocked(to, level)) return null
+    val totalDist = from.distanceTo(to).coerceAtLeast(1f)
+    val steps = (totalDist / 6f).toInt().coerceIn(8, 80)
+    val startStep = (afterParam * steps).toInt().coerceIn(0, steps - 1)
+    for (s in startStep..steps) {
+      val t = s.toFloat() / steps.toFloat()
+      val candidate = Vec2(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t)
+      if (!isWaterStrokePointBlocked(candidate, level) &&
+        !isWaterStrokeSegmentBlocked(candidate, to, level)
+      ) {
+        return candidate
+      }
+    }
+    return null
+  }
+
   fun appendWorldPoint(worldPt: Vec2) {
     _state.update { current ->
       if (current.phase != WaterGamePhase.DRAWING) return@update current
-      val active = current.activeStroke ?: return@update current
+      if (!isDraggingStrokeGesture && current.activeStroke == null) return@update current
       val rawClamped =
         Vec2(
           worldPt.x.coerceIn(12f, WATER_WORLD_WIDTH - 12f),
           worldPt.y.coerceIn(12f, WATER_WORLD_HEIGHT - 12f),
         )
+      val active = current.activeStroke
+      if (active == null) {
+        // Pointer previously crossed or started in a blocked zone; start a new segment as soon as clear space is reached
+        if (isWaterStrokePointBlocked(rawClamped, current.level)) return@update current
+        val budgetLeft = (current.inkLimit - current.committedInkUsed).coerceAtLeast(0f)
+        if (budgetLeft <= 2f) return@update current
+        val resumedStroke =
+          WaterStroke(
+            id = nextStrokeId++,
+            points = listOf(rawClamped),
+            color = current.activeBrushColor,
+          )
+        return@update current.copy(activeStroke = resumedStroke)
+      }
+
       val last = active.points.lastOrNull() ?: return@update current
-      val safeTarget =
-        if (!isWaterStrokeSegmentBlocked(last, rawClamped, current.level)) {
-          rawClamped
-        } else {
-          // Stop cleanly right outside glass / obstacle boundary without drawing on or across them
-          var lo = 0f
-          var hi = 1f
-          repeat(9) {
-            val mid = (lo + hi) * 0.5f
-            val probe =
-              Vec2(last.x + (rawClamped.x - last.x) * mid, last.y + (rawClamped.y - last.y) * mid)
-            if (isWaterStrokeSegmentBlocked(last, probe, current.level)) {
-              hi = mid
-            } else {
-              lo = mid
-            }
+      if (!isWaterStrokeSegmentBlocked(last, rawClamped, current.level)) {
+        val segLen = last.distanceTo(rawClamped)
+        if (segLen < 6f) return@update current
+        val budgetLeft =
+          (current.inkLimit - current.committedInkUsed - active.arcLength).coerceAtLeast(0f)
+        if (budgetLeft <= 0.5f) return@update current
+        val nextPoint =
+          if (segLen <= budgetLeft) {
+            rawClamped
+          } else {
+            val ratio = budgetLeft / segLen
+            Vec2(last.x + (rawClamped.x - last.x) * ratio, last.y + (rawClamped.y - last.y) * ratio)
           }
-          if (lo <= 0.01f) return@update current
+        if (isWaterStrokeSegmentBlocked(last, nextPoint, current.level)) return@update current
+        return@update current.copy(activeStroke = active.copy(points = active.points + nextPoint))
+      }
+
+      // Segment crossed or entered an obstacle/glass boundary:
+      // 1) Clamp & commit pre-obstacle stroke cleanly if valid (without pushing intermediate undo)
+      val lo = findEntryClearParam(last, rawClamped, current.level)
+      var updatedStrokes = current.strokes
+      var inkUsedAfterCommit = current.committedInkUsed + active.arcLength
+      val entryPoint =
+        if (lo > 0.01f) {
           Vec2(last.x + (rawClamped.x - last.x) * lo, last.y + (rawClamped.y - last.y) * lo)
-        }
-      val segLen = last.distanceTo(safeTarget)
-      if (segLen < 6f) return@update current
-
-      val budgetLeft = (current.inkLimit - current.committedInkUsed - active.arcLength).coerceAtLeast(0f)
-      if (budgetLeft <= 0.5f) return@update current
-
-      val nextPoint =
-        if (segLen <= budgetLeft) {
-          safeTarget
         } else {
-          val ratio = budgetLeft / segLen
-          Vec2(last.x + (safeTarget.x - last.x) * ratio, last.y + (safeTarget.y - last.y) * ratio)
+          null
         }
-      if (isWaterStrokeSegmentBlocked(last, nextPoint, current.level)) return@update current
-      current.copy(activeStroke = active.copy(points = active.points + nextPoint))
+      val preCandidate =
+        if (entryPoint != null && last.distanceTo(entryPoint) >= 6f) {
+          val budgetLeft = (current.inkLimit - inkUsedAfterCommit).coerceAtLeast(0f)
+          if (budgetLeft > 0.5f) {
+            val d = last.distanceTo(entryPoint)
+            val clippedEntry =
+              if (d <= budgetLeft) entryPoint
+              else Vec2(
+                last.x + (entryPoint.x - last.x) * (budgetLeft / d),
+                last.y + (entryPoint.y - last.y) * (budgetLeft / d),
+              )
+            if (!isWaterStrokeSegmentBlocked(last, clippedEntry, current.level)) {
+              active.copy(points = active.points + clippedEntry)
+            } else {
+              active
+            }
+          } else {
+            active
+          }
+        } else {
+          active
+        }
+
+      if (preCandidate.points.size >= 2 && preCandidate.arcLength >= 8f) {
+        updatedStrokes = updatedStrokes + preCandidate
+        inkUsedAfterCommit = current.committedInkUsed + preCandidate.arcLength
+      }
+
+      // 2) If pointer already exited to clear space on the other side in one fast jump, start resumed stroke immediately
+      val remainingBudget = (current.inkLimit - inkUsedAfterCommit).coerceAtLeast(0f)
+      val nextActive =
+        if (remainingBudget > 2f && !isWaterStrokePointBlocked(rawClamped, current.level)) {
+          val exitPt = findExitClearPoint(last, rawClamped, lo, current.level) ?: rawClamped
+          val exitDist = exitPt.distanceTo(rawClamped)
+          val tailPts =
+            if (exitDist >= 6f && remainingBudget > 0.5f) {
+              val clippedEnd =
+                if (exitDist <= remainingBudget) rawClamped
+                else {
+                  val r = remainingBudget / exitDist
+                  Vec2(exitPt.x + (rawClamped.x - exitPt.x) * r, exitPt.y + (rawClamped.y - exitPt.y) * r)
+                }
+              listOf(exitPt, clippedEnd)
+            } else {
+              listOf(rawClamped)
+            }
+          WaterStroke(
+            id = nextStrokeId++,
+            points = tailPts,
+            color = current.activeBrushColor,
+          )
+        } else {
+          null
+        }
+
+      current.copy(
+        strokes = updatedStrokes,
+        activeStroke = nextActive,
+      )
     }
   }
 
   fun finishStroke() {
     _state.update { current ->
-      val active = current.activeStroke ?: return@update current
-      if (active.points.size < 2 || active.arcLength < 8f) {
-        return@update current.copy(activeStroke = null)
+      val snapshot = preDragStrokesSnapshot
+      isDraggingStrokeGesture = false
+      preDragStrokesSnapshot = null
+
+      val active = current.activeStroke
+      val finalStrokes =
+        if (active != null && active.points.size >= 2 && active.arcLength >= 8f) {
+          current.strokes + active
+        } else {
+          current.strokes
+        }
+
+      if (snapshot != null && finalStrokes != snapshot) {
+        current.copy(
+          undoHistory = current.undoHistory + listOf(snapshot),
+          strokes = finalStrokes,
+          redoHistory = emptyList(),
+          activeStroke = null,
+        )
+      } else if (active != null && active.points.size >= 2 && active.arcLength >= 8f) {
+        current.copy(
+          undoHistory = current.undoHistory + listOf(current.strokes),
+          strokes = finalStrokes,
+          redoHistory = emptyList(),
+          activeStroke = null,
+        )
+      } else {
+        current.copy(activeStroke = null)
       }
-      current.copy(
-        undoHistory = current.undoHistory + listOf(current.strokes),
-        strokes = current.strokes + active,
-        redoHistory = emptyList(),
-        activeStroke = null,
-      )
     }
   }
 
   fun cancelActiveStroke() {
-    _state.update { it.copy(activeStroke = null) }
+    _state.update { current ->
+      val rollback =
+        if (isDraggingStrokeGesture && preDragStrokesSnapshot != null) {
+          preDragStrokesSnapshot!!
+        } else {
+          current.strokes
+        }
+      isDraggingStrokeGesture = false
+      preDragStrokesSnapshot = null
+      current.copy(
+        strokes = rollback,
+        activeStroke = null,
+      )
+    }
   }
 
   fun undo() {
@@ -518,12 +671,15 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
   }
 
   fun proceedSimulation() {
+    isDraggingStrokeGesture = false
+    preDragStrokesSnapshot = null
     _state.update { current ->
       if (!current.canProceed) return@update current
       current.copy(
         phase = WaterGamePhase.SIMULATING,
         activeStroke = null,
         glass = current.level.glass,
+        targetBox = current.level.targetBox,
         particles = current.level.initialParticles,
         simulationElapsedSec = 0f,
         settledSimFrames = 0,
@@ -536,9 +692,11 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
   fun tickPhysics(dtSec: Float) {
     var earnedScoreToPersist: Int? = null
     var levelToPersist: Int? = null
+    var flowingIntensity = 0f
     _state.update { current ->
       if (current.phase != WaterGamePhase.SIMULATING) return@update current
       val stepped = WaterCanvasPhysics.stepSimulation(current, dtSec)
+      flowingIntensity = stepped.flowingSoundIntensity
       val nextScoreEarned =
         if (stepped.nextPhase == WaterGamePhase.WON) {
           val captured =
@@ -546,7 +704,7 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
               isParticleCaptured(
                 wp = it,
                 glass = stepped.glass,
-                targetBox = current.level.targetBox,
+                targetBox = stepped.targetBox,
                 difficulty = current.difficulty,
                 glassRemovedFromPhysics = current.glassRemovedFromPhysics,
               )
@@ -573,6 +731,7 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
       }
       current.copy(
         glass = stepped.glass,
+        targetBox = stepped.targetBox,
         particles = stepped.particles,
         simulationElapsedSec = stepped.nextElapsedSec,
         settledSimFrames = stepped.nextSettledFrames,
@@ -582,6 +741,7 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
         score = updatedScore,
       )
     }
+    WaterCanvasAudio.setFlowingWaterIntensity(flowingIntensity)
     val persistedScore = earnedScoreToPersist
     val persistedLevel = levelToPersist
     if (persistedScore != null && persistedLevel != null) {
@@ -590,11 +750,15 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
   }
 
   fun retryKeepLines() {
+    isDraggingStrokeGesture = false
+    preDragStrokesSnapshot = null
+    WaterCanvasAudio.setFlowingWaterIntensity(0f)
     _state.update { current ->
       current.copy(
         phase = WaterGamePhase.DRAWING,
         activeStroke = null,
         glass = current.level.glass,
+        targetBox = current.level.targetBox,
         particles = current.level.initialParticles,
         simulationElapsedSec = 0f,
         settledSimFrames = 0,
@@ -605,6 +769,9 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
   }
 
   fun retryClearLines() {
+    isDraggingStrokeGesture = false
+    preDragStrokesSnapshot = null
+    WaterCanvasAudio.setFlowingWaterIntensity(0f)
     _state.update { current ->
       current.copy(
         phase = WaterGamePhase.DRAWING,
@@ -613,6 +780,7 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
         undoHistory = emptyList(),
         redoHistory = emptyList(),
         glass = current.level.glass,
+        targetBox = current.level.targetBox,
         particles = current.level.initialParticles,
         simulationElapsedSec = 0f,
         settledSimFrames = 0,
@@ -623,6 +791,9 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
   }
 
   fun nextLevel() {
+    isDraggingStrokeGesture = false
+    preDragStrokesSnapshot = null
+    WaterCanvasAudio.setFlowingWaterIntensity(0f)
     var persistedLevel = 1
     var persistedScore = 0
     _state.update { current ->
@@ -637,6 +808,7 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
         phase = WaterGamePhase.DRAWING,
         level = generated,
         glass = generated.glass,
+        targetBox = generated.targetBox,
         particles = generated.initialParticles,
         strokes = emptyList(),
         activeStroke = null,
@@ -656,6 +828,9 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
   }
 
   fun forgetAndResetProgress() {
+    isDraggingStrokeGesture = false
+    preDragStrokesSnapshot = null
+    WaterCanvasAudio.setFlowingWaterIntensity(0f)
     val previousSeed = _state.value.levelSeed
     var nextSeed = Random.nextLong()
     while (nextSeed == previousSeed) {
@@ -672,6 +847,7 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
         phase = WaterGamePhase.DRAWING,
         level = generated,
         glass = generated.glass,
+        targetBox = generated.targetBox,
         particles = generated.initialParticles,
         strokes = emptyList(),
         activeStroke = null,
@@ -696,6 +872,9 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
   }
 
   fun resetSessionToLevelOne() {
+    isDraggingStrokeGesture = false
+    preDragStrokesSnapshot = null
+    WaterCanvasAudio.setFlowingWaterIntensity(0f)
     _state.update { current ->
       val generated =
         WaterCanvasLevelGenerator.generateLevel(1, current.difficulty, current.levelSeed)
@@ -706,6 +885,7 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
         phase = WaterGamePhase.DRAWING,
         level = generated,
         glass = generated.glass,
+        targetBox = generated.targetBox,
         particles = generated.initialParticles,
         strokes = emptyList(),
         activeStroke = null,

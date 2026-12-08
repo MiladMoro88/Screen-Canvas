@@ -607,6 +607,7 @@ private fun FreeCanvasWorkspace(
   val exportedToastPrefix = stringResource(R.string.free_canvas_exported_toast, "")
   val importedSingleToastPrefix = stringResource(R.string.free_canvas_imported_single_toast, "")
   val autoSavedToastText = stringResource(R.string.free_canvas_auto_saved_toast)
+  val savedActiveToastText = stringResource(R.string.free_canvas_saved_active_toast)
   val exportingToastText = stringResource(R.string.free_canvas_exporting_toast)
 
   val exportFolderLauncher =
@@ -623,7 +624,7 @@ private fun FreeCanvasWorkspace(
     }
 
   var showSaveModal by rememberSaveable { mutableStateOf(false) }
-  var isImportingPdf by remember { mutableStateOf(false) }
+  var activeImportKind by remember { mutableStateOf(FreeCanvasImportKind.NONE) }
 
   val importPdfLauncher =
     rememberLauncherForActivityResult(
@@ -631,7 +632,7 @@ private fun FreeCanvasWorkspace(
     ) { uri: Uri? ->
       if (uri != null) {
         coroutineScope.launch {
-          isImportingPdf = true
+          activeImportKind = FreeCanvasImportKind.PDF
           try {
             val imported = repository.importPdfFromUri(context, uri)
             if (imported != null) {
@@ -645,7 +646,7 @@ private fun FreeCanvasWorkspace(
               )
             }
           } finally {
-            isImportingPdf = false
+            activeImportKind = FreeCanvasImportKind.NONE
           }
         }
       }
@@ -653,21 +654,22 @@ private fun FreeCanvasWorkspace(
 
   val importDcfLauncher =
     rememberLauncherForActivityResult(
-      contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris: List<Uri> ->
-      if (uris.isNotEmpty()) {
+      contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+      if (uri != null) {
         coroutineScope.launch {
-          repository.setExternalImportLoading(true)
-          val packages =
+          activeImportKind = FreeCanvasImportKind.DCF
+          val pkg =
             try {
               withContext(Dispatchers.IO) {
-                uris.mapNotNull { uri -> readAndDecodeDcfPackageUri(context, uri) }
+                readAndDecodeDcfPackageUri(context, uri)
               }
             } finally {
-              repository.setExternalImportLoading(false)
+              activeImportKind = FreeCanvasImportKind.NONE
             }
-          if (packages.isNotEmpty()) {
-            repository.beginDcfPackageImport(context, packages, openFirst = false)
+          if (pkg != null) {
+            showSaveModal = false
+            repository.beginDcfPackageImport(context, listOf(pkg), openFirst = true)
           } else {
             repository.showHudMessage(context.getString(R.string.free_canvas_import_failed_toast))
           }
@@ -1634,10 +1636,10 @@ private fun FreeCanvasWorkspace(
           visible = showSaveModal,
           visibleState = saveVisibleState,
           uiState = uiState,
-          isImportingPdf = isImportingPdf,
+          activeImportKind = activeImportKind,
           disableBlur = disableBlur,
           canvasBackdrop = settingsBackdrop,
-          onDismiss = { if (!isImportingPdf) showSaveModal = false },
+          onDismiss = { if (activeImportKind == FreeCanvasImportKind.NONE) showSaveModal = false },
           onSaveToSlot = { slotIndex, customName ->
             val saved = repository.saveToSlot(slotIndex, customName)
             showSaveModal = false
@@ -1648,6 +1650,11 @@ private fun FreeCanvasWorkspace(
             repository.showHudMessage(
               context.getString(R.string.free_canvas_saved_toast, slotLabel)
             )
+          },
+          onSaveActiveSlot = { slotIndex ->
+            repository.saveToSlot(slotIndex, null)
+            showSaveModal = false
+            repository.showHudMessage(context.getString(R.string.free_canvas_saved_active_toast))
           },
           onLoadSlot = { slotIndex ->
             val loaded = repository.loadFromSlot(slotIndex)
@@ -1735,13 +1742,28 @@ private fun FreeCanvasWorkspace(
               }
             }
           },
+          onNewEmptyCanvas = {
+            repository.createNewEmptyCanvasSlot()
+            showSaveModal = false
+          },
+          onResetDiscardChanges = {
+            repository.resetToEmptyCanvas()
+            showSaveModal = false
+          },
+          onResetSaveAndDiscard = {
+            val saved = repository.saveChangesAndResetToEmptyCanvas()
+            showSaveModal = false
+            if (saved) {
+              repository.showHudMessage(context.getString(R.string.free_canvas_saved_active_toast))
+            }
+          },
           onImportPdfClick = {
-            if (!isImportingPdf) {
+            if (activeImportKind == FreeCanvasImportKind.NONE) {
               importPdfLauncher.launch(arrayOf("application/pdf"))
             }
           },
           onImportDcfClick = {
-            if (!isImportingPdf) {
+            if (activeImportKind == FreeCanvasImportKind.NONE) {
               importDcfLauncher.launch(arrayOf("*/*"))
             }
           },
@@ -1899,7 +1921,7 @@ private fun FreeCanvasWorkspace(
       }
 
       AnimatedVisibility(
-        visible = uiState.isExternalImportLoading || (isImportingPdf && !saveModalActive),
+        visible = uiState.isExternalImportLoading || (activeImportKind != FreeCanvasImportKind.NONE && !saveModalActive),
         enter =
           fadeIn(tween(160, easing = FastOutSlowInEasing)) +
             scaleIn(initialScale = 0.92f, animationSpec = tween(160, easing = FastOutSlowInEasing)),
@@ -2059,7 +2081,9 @@ private fun FreeCanvasWorkspace(
                 )
               msg == dcfImagesIgnoredText ->
                 Icon(Icons.Rounded.Warning, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
-              msg == autoSavedToastText || msg.startsWith(savedToastPrefix) ->
+              msg == autoSavedToastText ||
+                msg == savedActiveToastText ||
+                msg.startsWith(savedToastPrefix) ->
                 Icon(Icons.Rounded.Save, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
               msg.startsWith(loadedToastPrefix) ->
                 Icon(Icons.Rounded.FileOpen, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))

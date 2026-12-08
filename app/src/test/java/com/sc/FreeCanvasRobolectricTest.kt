@@ -246,9 +246,21 @@ class FreeCanvasRobolectricTest {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_active_text_editor").assertDoesNotExist()
 
+    // Create an empty save slot via New -> New Empty Canvas, then verify direct active-slot save emits toast
     composeTestRule.onNodeWithTag("free_canvas_save_button").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_save_popup").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("free_canvas_empty_saves_state").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("free_canvas_new_canvas_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("free_canvas_new_empty_canvas_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("free_canvas_save_popup").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("free_canvas_workspace").assertIsDisplayed()
+    assertEquals(1, freeRepo.state.value.saveSlots.size)
+
+    composeTestRule.onNodeWithTag("free_canvas_save_button").performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_save_slot_0").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_save_popup").assertDoesNotExist()
@@ -1069,26 +1081,27 @@ class FreeCanvasRobolectricTest {
     composeTestRule.onNodeWithTag("free_canvas_button").performClick()
     composeTestRule.waitForIdle()
 
-    // Open Save modal -> shows 0 + 1 = 1 slot (Slot 1 empty)
+    // Open Save modal -> empty state message shown, no slots yet
     composeTestRule.onNodeWithTag("free_canvas_save_button").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_save_popup").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("free_canvas_save_slot_0").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("free_canvas_save_slot_1").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("free_canvas_empty_saves_state").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("free_canvas_save_slot_0").assertDoesNotExist()
 
-    // Tap empty Slot 0 -> saves slot 0 cleanly and stays on Free Canvas
-    composeTestRule.onNodeWithTag("free_canvas_save_slot_0").performClick()
+    // Tap New -> New Empty Canvas -> creates Slot 0, activates it, and returns to Free Canvas
+    composeTestRule.onNodeWithTag("free_canvas_new_canvas_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("free_canvas_new_empty_canvas_button").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_save_popup").assertDoesNotExist()
     composeTestRule.onNodeWithTag("free_canvas_workspace").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("free_canvas_hud_toast").assertIsDisplayed()
     assertEquals(1, freeRepo.state.value.saveSlots.size)
 
-    // Reopen Save modal -> now shows n + 1 = 2 slots (filled Slot 0 + empty Slot 1)
+    // Reopen Save modal -> now shows exact 1 saved slot (no trailing empty slot)
     composeTestRule.onNodeWithTag("free_canvas_save_button").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_save_slot_0").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("free_canvas_save_slot_1").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("free_canvas_save_slot_1").assertDoesNotExist()
 
     // Long-press filled Slot 0 -> Slot Actions dialog (Rename / Export / Delete) -> Rename
     composeTestRule.onNodeWithTag("free_canvas_save_slot_0").performTouchInput { longClick() }
@@ -1105,7 +1118,14 @@ class FreeCanvasRobolectricTest {
     composeTestRule.waitForIdle()
     assertEquals("Diagram A", freeRepo.state.value.saveSlots[0].name)
 
-    // Tapping filled Slot 0 prompts overwrite confirmation -> No cancels
+    // Switch back to an un-slotted drawing, then tap filled non-active Slot 0 -> prompts Overwrite? -> No cancels
+    composeTestRule.runOnUiThread {
+      freeRepo.resetToEmptyCanvas()
+      freeRepo.startStrokeAtCanvasPoint(Offset(1400f, 1400f))
+      freeRepo.appendCanvasPoints(listOf(Offset(1520f, 1480f)))
+      freeRepo.finishStroke()
+    }
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_save_slot_0").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_overwrite_dialog").assertIsDisplayed()
@@ -1400,22 +1420,19 @@ class FreeCanvasRobolectricTest {
     composeTestRule.onNodeWithTag("free_canvas_save_button").performClick()
     composeTestRule.waitForIdle()
 
-    // Floating Import Canvas button stays fixed at bottom when slot list scrolls
-    val importBoundsBefore =
-      composeTestRule.onNodeWithTag("free_canvas_import_canvas_button").getUnclippedBoundsInRoot()
+    // Footer Reset Canvas + New buttons stay fixed at bottom when slot list scrolls
+    val footerBoundsBefore =
+      composeTestRule.onNodeWithTag("free_canvas_new_canvas_button").getUnclippedBoundsInRoot()
     composeTestRule.onNodeWithTag("free_canvas_save_list").performTouchInput { swipeUp() }
     composeTestRule.waitForIdle()
-    val importBoundsAfter =
-      composeTestRule.onNodeWithTag("free_canvas_import_canvas_button").getUnclippedBoundsInRoot()
-    assertEquals(importBoundsBefore.top.value, importBoundsAfter.top.value, 0.5f)
-    assertEquals(importBoundsBefore.bottom.value, importBoundsAfter.bottom.value, 0.5f)
+    val footerBoundsAfter =
+      composeTestRule.onNodeWithTag("free_canvas_new_canvas_button").getUnclippedBoundsInRoot()
+    assertEquals(footerBoundsBefore.top.value, footerBoundsAfter.top.value, 0.5f)
+    assertEquals(footerBoundsBefore.bottom.value, footerBoundsAfter.bottom.value, 0.5f)
 
-    // Scroll to trailing empty slot (index 6) and long-press -> NOTHING happens (no rename or actions popup)
-    composeTestRule.onNodeWithTag("free_canvas_save_slot_6").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("free_canvas_save_slot_6").performTouchInput { longClick() }
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("free_canvas_rename_dialog").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("free_canvas_slot_actions_dialog").assertDoesNotExist()
+    // Trailing empty slot is gone (no slot 6 when 6 slots exist)
+    composeTestRule.onNodeWithTag("free_canvas_save_slot_6").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("free_canvas_save_slot_5").performScrollTo().assertIsDisplayed()
 
     // Scroll back to filled slot 0, long-press -> Export -> opens 2-button dialog (Export as image / Export as file)
     composeTestRule.onNodeWithTag("free_canvas_save_slot_0").performScrollTo()
@@ -2507,8 +2524,8 @@ class FreeCanvasRobolectricTest {
     freeRepo.finishStroke()
     freeRepo.saveToSlot(0, customName = "Quick Load")
 
-    // Empty the canvas completely
-    freeRepo.clearCanvas()
+    // Empty the canvas completely without retaining an active save slot
+    freeRepo.resetToEmptyCanvas()
     assertFalse(freeRepo.state.value.hasAnyDrawing)
 
     composeTestRule.setContent {
@@ -3428,13 +3445,14 @@ class FreeCanvasRobolectricTest {
   }
 
   @Test
-  fun `pre3 Import Canvas fills save modal width and opens PDF or DCF import options dialog`() {
+  fun `pre3 New footer button opens Create and Import options dialog and tracks active PDF or DCF import states`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val freeRepo = FreeCanvasRepository.createForTesting()
+    var newEmptyClicks = 0
     var pdfClicks = 0
     var dcfClicks = 0
 
-    var isImportingPdf by mutableStateOf(false)
+    var activeImportKind by mutableStateOf(com.sc.freecanvas.FreeCanvasImportKind.NONE)
 
     composeTestRule.setContent {
       ScreenCanvasTheme {
@@ -3445,19 +3463,26 @@ class FreeCanvasRobolectricTest {
           visible = true,
           visibleState = visibleState,
           uiState = freeState,
-          isImportingPdf = isImportingPdf,
+          activeImportKind = activeImportKind,
           disableBlur = true,
           canvasBackdrop = null,
           onDismiss = {},
           onSaveToSlot = { _, _ -> },
+          onSaveActiveSlot = {},
           onLoadSlot = {},
           onExportSlotAsImage = {},
           onExportSlotAsFile = {},
+          onNewEmptyCanvas = { newEmptyClicks++ },
+          onResetDiscardChanges = {},
+          onResetSaveAndDiscard = {},
           onImportPdfClick = {
             pdfClicks++
-            isImportingPdf = true
+            activeImportKind = com.sc.freecanvas.FreeCanvasImportKind.PDF
           },
-          onImportDcfClick = { dcfClicks++ },
+          onImportDcfClick = {
+            dcfClicks++
+            activeImportKind = com.sc.freecanvas.FreeCanvasImportKind.DCF
+          },
           onDeleteSlot = {},
           onRenameSlot = { _, _ -> },
         )
@@ -3466,38 +3491,54 @@ class FreeCanvasRobolectricTest {
     composeTestRule.waitForIdle()
 
     val modalBounds = composeTestRule.onNodeWithTag("free_canvas_save_popup").getBoundsInRoot()
-    val importBtnBounds =
-      composeTestRule.onNodeWithTag("free_canvas_import_canvas_button").getBoundsInRoot()
+    val resetBtnBounds =
+      composeTestRule.onNodeWithTag("free_canvas_reset_canvas_button").getBoundsInRoot()
+    val newBtnBounds =
+      composeTestRule.onNodeWithTag("free_canvas_new_canvas_button").getBoundsInRoot()
     val modalWidth = modalBounds.right - modalBounds.left
-    val btnWidth = importBtnBounds.right - importBtnBounds.left
+    val footerSpan = newBtnBounds.right - resetBtnBounds.left
     assertTrue(
-      "Import Canvas button ($btnWidth) should fill nearly full save modal width ($modalWidth)",
-      btnWidth >= modalWidth - 48.dp,
+      "Footer Reset + New row ($footerSpan) should span save modal width ($modalWidth)",
+      footerSpan >= modalWidth - 48.dp,
     )
 
-    composeTestRule.onNodeWithTag("free_canvas_import_canvas_button").performClick()
+    composeTestRule.onNodeWithTag("free_canvas_new_canvas_button").performClick()
     composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithTag("free_canvas_import_options_dialog").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("free_canvas_import_pdf_button").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("free_canvas_import_dcf_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("free_canvas_new_empty_canvas_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("free_canvas_import_pdf_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("free_canvas_import_dcf_button").performScrollTo().assertIsDisplayed()
 
-    // Clicking Import PDF triggers PDF import and shows active Importing... state inside the dialog
-    composeTestRule.onNodeWithTag("free_canvas_import_pdf_button").performClick()
+    // Clicking Import PDF triggers PDF import and shows active Importing PDF state inside the dialog
+    composeTestRule.onNodeWithTag("free_canvas_import_pdf_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     assertEquals(1, pdfClicks)
     composeTestRule.onNodeWithTag("free_canvas_import_options_dialog").assertIsDisplayed()
     composeTestRule.onNodeWithTag("free_canvas_import_pdf_button")
+      .performScrollTo()
       .assertIsDisplayed()
-      .assert(hasText(context.getString(R.string.free_canvas_importing_pdf)))
+      .assert(hasText(context.getString(R.string.free_canvas_importing_pdf_label)))
 
-    isImportingPdf = false
+    activeImportKind = com.sc.freecanvas.FreeCanvasImportKind.NONE
     composeTestRule.waitForIdle()
 
-    // Verify DCF triggers onImportDcfClick and closes dialog
-    composeTestRule.onNodeWithTag("free_canvas_import_dcf_button").performClick()
+    // Verify DCF triggers onImportDcfClick and shows Importing Drawing Canvas File while active
+    composeTestRule.onNodeWithTag("free_canvas_import_dcf_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     assertEquals(1, dcfClicks)
+    composeTestRule.onNodeWithTag("free_canvas_import_dcf_button")
+      .performScrollTo()
+      .assertIsDisplayed()
+      .assert(hasText(context.getString(R.string.free_canvas_importing_dcf_label)))
+
+    activeImportKind = com.sc.freecanvas.FreeCanvasImportKind.NONE
+    composeTestRule.waitForIdle()
+
+    // New Empty Canvas invokes callback & closes dialog cleanly
+    composeTestRule.onNodeWithTag("free_canvas_new_empty_canvas_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(1, newEmptyClicks)
     composeTestRule.onNodeWithTag("free_canvas_import_options_dialog").assertDoesNotExist()
   }
 
@@ -4179,10 +4220,11 @@ class FreeCanvasRobolectricTest {
   }
 
   @Test
+  @org.robolectric.annotation.Config(qualifiers = "w412dp-h915dp")
   fun `pre9 PDF import loading animation renders circular and linear progress indicators in Saves GUI`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val freeRepo = FreeCanvasRepository.createForTesting(context)
-    var isImportingPdf by mutableStateOf(false)
+    var activeImportKind by mutableStateOf(com.sc.freecanvas.FreeCanvasImportKind.NONE)
 
     composeTestRule.setContent {
       ScreenCanvasTheme {
@@ -4193,15 +4235,19 @@ class FreeCanvasRobolectricTest {
           visible = true,
           visibleState = visibleState,
           uiState = freeState,
-          isImportingPdf = isImportingPdf,
+          activeImportKind = activeImportKind,
           disableBlur = true,
           canvasBackdrop = null,
           onDismiss = {},
           onSaveToSlot = { _, _ -> },
+          onSaveActiveSlot = {},
           onLoadSlot = {},
           onExportSlotAsImage = {},
           onExportSlotAsFile = {},
-          onImportPdfClick = { isImportingPdf = true },
+          onNewEmptyCanvas = {},
+          onResetDiscardChanges = {},
+          onResetSaveAndDiscard = {},
+          onImportPdfClick = { activeImportKind = com.sc.freecanvas.FreeCanvasImportKind.PDF },
           onImportDcfClick = {},
           onDeleteSlot = {},
           onRenameSlot = { _, _ -> },
@@ -4210,25 +4256,34 @@ class FreeCanvasRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
-    composeTestRule.onNodeWithTag("free_canvas_import_canvas_button").performClick()
+    composeTestRule.onNodeWithTag("free_canvas_new_canvas_button").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_pdf_import_loading_bar").assertDoesNotExist()
 
-    composeTestRule.onNodeWithTag("free_canvas_import_pdf_button").performClick()
-    composeTestRule.waitForIdle()
+    try {
+      composeTestRule.mainClock.autoAdvance = false
+      composeTestRule.onNodeWithTag("free_canvas_import_pdf_button").performClick()
+      composeTestRule.mainClock.advanceTimeByFrame()
+      composeTestRule.mainClock.advanceTimeBy(450L)
 
-    composeTestRule.onNodeWithTag("free_canvas_import_options_dialog").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("free_canvas_import_pdf_button")
-      .assertIsDisplayed()
-      .assert(hasText(context.getString(R.string.free_canvas_importing_pdf)))
-    composeTestRule.onNodeWithTag("free_canvas_pdf_import_loading_bar").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("free_canvas_import_canvas_button")
-      .assertIsDisplayed()
-      .assert(hasText(context.getString(R.string.free_canvas_importing_pdf)))
+      composeTestRule.onNodeWithTag("free_canvas_import_options_dialog").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("free_canvas_import_pdf_button")
+        .assertIsDisplayed()
+        .assert(hasText(context.getString(R.string.free_canvas_importing_pdf_label)))
+      composeTestRule.onNodeWithTag("free_canvas_pdf_import_loading_bar")
+        .assertExists()
+        .assertIsDisplayed()
+      composeTestRule.onNodeWithTag("free_canvas_new_canvas_button")
+        .assertIsDisplayed()
+        .assert(hasText(context.getString(R.string.free_canvas_importing_pdf)))
 
-    isImportingPdf = false
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("free_canvas_pdf_import_loading_bar").assertDoesNotExist()
+      activeImportKind = com.sc.freecanvas.FreeCanvasImportKind.NONE
+      composeTestRule.mainClock.advanceTimeByFrame()
+      composeTestRule.mainClock.advanceTimeBy(450L)
+      composeTestRule.onNodeWithTag("free_canvas_pdf_import_loading_bar").assertDoesNotExist()
+    } finally {
+      composeTestRule.mainClock.autoAdvance = true
+    }
   }
 
   @Test
@@ -4398,6 +4453,149 @@ class FreeCanvasRobolectricTest {
         com.sc.freecanvas.readAndDecodeDcfPackageUri(context, android.net.Uri.fromFile(rawXmlDcfFile))
       assertNotNull(xmlOnlyPkg)
       assertEquals(1, xmlOnlyPkg!!.payloads.single().strokes.size)
+    } finally {
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
+
+  @Test
+  fun `pre10 embeds icon png in dcf, registers share and view intent filters, and delivers Saves New, Reset Canvas, active quick-save, and static PDF icon`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+    }
+    val freeRepo = FreeCanvasRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking { freeRepo.awaitInitialLoad() }
+    while (freeRepo.state.value.saveSlots.isNotEmpty()) {
+      freeRepo.deleteSaveSlot(0)
+    }
+    freeRepo.updateViewportSize(IntSize(1080, 1920))
+
+    try {
+      // 1. Verify DCF archive embeds root icon.png when exported with context and round-trips cleanly
+      val pdfBytes = com.sc.freecanvas.FreeCanvasPdfStorage.createTestPdfBytes(listOf(400 to 600))
+      val tempPdf = File(context.cacheDir, "pre10_icon_pdf.pdf").apply { writeBytes(pdfBytes) }
+      val pdfSlot =
+        kotlinx.coroutines.runBlocking {
+          freeRepo.importPdfFromUri(context, android.net.Uri.fromFile(tempPdf))
+        }!!
+      assertTrue(freeRepo.state.value.isViewingPdf)
+      val pdfOut = File(context.cacheDir, "pre10_exported.dcf")
+      pdfOut.outputStream().use { fos ->
+        FreeCanvasDcfCodec.writeDcfZipToStream(
+          outputStream = fos,
+          slot = pdfSlot,
+          pdfFileProvider = { id -> com.sc.freecanvas.FreeCanvasPdfStorage.pdfFileForId(context, id) },
+          iconBytesProvider = {
+            context.resources.openRawResource(R.raw.pdf_icon).use { it.readBytes() }
+          },
+        )
+      }
+      java.util.zip.ZipFile(pdfOut).use { zip ->
+        val iconEntry = zip.getEntry(com.sc.freecanvas.DCF_ICON_ENTRY_NAME)
+        assertNotNull("Exported .dcf ZIP must include root icon.png", iconEntry)
+        assertTrue(zip.getInputStream(iconEntry).readBytes().isNotEmpty())
+      }
+      val reDecoded =
+        com.sc.freecanvas.readAndDecodeDcfPackageUri(context, android.net.Uri.fromFile(pdfOut))
+      assertNotNull(reDecoded)
+      assertTrue((reDecoded!!.payloads.single().embeddedPdfBytes?.size ?: 0) == pdfBytes.size)
+
+      // 2. Verify AndroidManifest declares ACTION_VIEW and ACTION_SEND for Screen Canvas on .dcf
+      val pm = context.packageManager
+      val pkgName = context.packageName
+      val viewIntent =
+        Intent(Intent.ACTION_VIEW).apply {
+          setDataAndType(android.net.Uri.parse("content://example.provider/doc/sample.dcf"), DCF_MIME_TYPE)
+          setPackage(pkgName)
+        }
+      assertTrue(
+        "ACTION_VIEW with .dcf MIME must resolve MainActivity",
+        pm.queryIntentActivities(viewIntent, 0).isNotEmpty(),
+      )
+      val shareIntent =
+        Intent(Intent.ACTION_SEND).apply {
+          type = DCF_MIME_TYPE
+          putExtra(Intent.EXTRA_STREAM, android.net.Uri.parse("content://example.provider/doc/sample.dcf"))
+          setPackage(pkgName)
+        }
+      assertTrue(
+        "ACTION_SEND with .dcf MIME must resolve MainActivity for Share Sheet",
+        pm.queryIntentActivities(shareIntent, 0).isNotEmpty(),
+      )
+
+      // 3. Render FreeCanvasHost with an active slot + PDF slot and test static PDF icon, direct "Saved.", and Reset Canvas?
+      composeTestRule.setContent {
+        ScreenCanvasTheme {
+          val freeState by freeRepo.state.collectAsStateWithLifecycle()
+          com.sc.freecanvas.FreeCanvasHost(
+            visible = true,
+            originBoundsInRoot = null,
+            uiState = freeState,
+            disableBlur = true,
+            openDirectlyToken = 1,
+            repository = freeRepo,
+            onRequestClose = {},
+          )
+        }
+      }
+      composeTestRule.waitForIdle()
+
+      // Open Saves modal: PDF slot displays static R.drawable.img_pdf_save_icon (`free_canvas_slot_pdf_icon`)
+      composeTestRule.onNodeWithTag("free_canvas_save_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_slot_pdf_icon", useUnmergedTree = true).assertExists()
+
+      // Clicking Reset Canvas while a save slot is active shows Save changes / Discard changes / Cancel
+      composeTestRule.onNodeWithTag("free_canvas_reset_canvas_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_reset_confirm_dialog").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("free_canvas_reset_save_changes_button").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("free_canvas_reset_discard_button").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("free_canvas_reset_cancel_button").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("free_canvas_reset_discard_button").performClick()
+      composeTestRule.waitForIdle()
+
+      // Workspace returned to empty un-slotted 1-page Free Canvas
+      assertFalse(freeRepo.state.value.isViewingPdf)
+      assertNull(freeRepo.state.value.activeSaveSlotId)
+
+      // Clicking Reset Canvas while un-slotted shows Yes / No dialog
+      composeTestRule.onNodeWithTag("free_canvas_save_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_reset_canvas_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_reset_yes_button").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("free_canvas_reset_no_button").performClick()
+      composeTestRule.waitForIdle()
+
+      // Clicking New -> New Empty Canvas creates Slot 1 & sets it active; drawing then tapping active Slot saves directly with "Saved."
+      composeTestRule.onNodeWithTag("free_canvas_new_canvas_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_new_empty_canvas_button").performClick()
+      composeTestRule.waitForIdle()
+      val activeSlotIdx =
+        freeRepo.state.value.saveSlots.indexOfFirst { it.id == freeRepo.state.value.activeSaveSlotId }
+      assertTrue(activeSlotIdx >= 0)
+
+      composeTestRule.runOnUiThread {
+        freeRepo.startStrokeAtCanvasPoint(Offset(2000f, 2000f))
+        freeRepo.appendCanvasPoints(listOf(Offset(2200f, 2100f)))
+        freeRepo.finishStroke()
+      }
+      composeTestRule.waitForIdle()
+
+      composeTestRule.onNodeWithTag("free_canvas_save_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_save_slot_$activeSlotIdx").performClick()
+      composeTestRule.waitForIdle()
+
+      composeTestRule.onNodeWithTag("free_canvas_overwrite_dialog").assertDoesNotExist()
+      composeTestRule.onNodeWithTag("free_canvas_hud_toast")
+        .assertExists()
+        .assert(hasAnyDescendant(hasText(context.getString(R.string.free_canvas_saved_active_toast))))
     } finally {
       kotlinx.coroutines.runBlocking {
         context.freeCanvasDataStore.edit { it.clear() }

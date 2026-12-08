@@ -9,6 +9,12 @@ import kotlin.random.Random
 
 object WaterCanvasLevelGenerator {
 
+  internal data class ProceduralLayout(
+    val obstacles: List<SegmentObstacle>,
+    val curvedObstacles: List<CurvedObstacle>,
+    val circles: List<CircleObstacle>,
+  )
+
   fun generateLevel(
     levelNumber: Int,
     difficulty: WaterCanvasDifficulty,
@@ -19,12 +25,27 @@ object WaterCanvasLevelGenerator {
 
     val boxWidthBase = (208f - (safeLevel - 1).coerceAtMost(14) * 4.0f).coerceIn(152f, 208f)
     val scaledBoxWidth = (boxWidthBase * difficulty.boxWidthScale).coerceIn(132f, 244f)
+    val scaledBoxHeight = computeTargetCatchBoxHeight(scaledBoxWidth)
     val boxBottomY = 1520f
 
     val glassTopWidth = 152f
     val glassBottomWidth = 106f
     val glassHeight = 156f
     val glassCy = if (safeLevel == 1) 235f else rng.nextInt(195, 290).toFloat()
+
+    // Oscillating catch box starting at Level 46 (slow L46..55, faster L56+)
+    val (oscAmp, oscSpeed) =
+      when {
+        safeLevel >= 56 -> (100f + rng.nextFloat() * 44f) to (1.42f + rng.nextFloat() * 0.40f)
+        safeLevel >= 46 -> (80f + rng.nextFloat() * 38f) to (0.86f + rng.nextFloat() * 0.28f)
+        else -> 0f to 0f
+      }
+    val minEdgeMargin = scaledBoxWidth * 0.5f + 36f
+    val clampedAmp =
+      if (oscAmp > 0f) oscAmp.coerceAtMost(((WATER_WORLD_WIDTH * 0.5f) - minEdgeMargin).coerceAtLeast(40f))
+      else 0f
+    val minBoxCenter = (minEdgeMargin + clampedAmp).coerceAtMost(WATER_WORLD_WIDTH * 0.5f)
+    val maxBoxCenter = (WATER_WORLD_WIDTH - minEdgeMargin - clampedAmp).coerceAtLeast(minBoxCenter)
 
     // Select glass X and target box X with clean horizontal offset so levels require thoughtful paths
     val glassCx: Float
@@ -44,14 +65,9 @@ object WaterCanvasLevelGenerator {
         if (rng.nextFloat() < 0.72f) {
           bMin + rng.nextFloat() * (bMax - bMin)
         } else {
-          // Sometimes center or closer horizontally when obstacles block straight drops
           260f + rng.nextFloat() * 480f
         }
-      boxCenterX =
-        candidateBoxX.coerceIn(
-          scaledBoxWidth * 0.5f + 36f,
-          WATER_WORLD_WIDTH - scaledBoxWidth * 0.5f - 36f,
-        )
+      boxCenterX = candidateBoxX.coerceIn(minBoxCenter, maxBoxCenter)
     }
 
     val glass =
@@ -67,11 +83,15 @@ object WaterCanvasLevelGenerator {
         centerX = boxCenterX,
         bottomY = boxBottomY,
         width = scaledBoxWidth,
-        height = 148f,
+        height = scaledBoxHeight,
+        baseCenterX = boxCenterX,
+        oscillationAmplitude = clampedAmp,
+        oscillationSpeedRadPerSec = oscSpeed,
+        oscillationPhaseRad = 0f,
       )
 
-    val obstacles =
-      buildProceduralObstacles(
+    val layout =
+      buildProceduralLayout(
         levelNumber = safeLevel,
         difficulty = difficulty,
         rng = rng,
@@ -89,10 +109,12 @@ object WaterCanvasLevelGenerator {
       baseBoxWidth = boxWidthBase,
       glass = glass,
       initialParticles = particles,
-      obstacles = obstacles,
+      obstacles = layout.obstacles,
       targetBox = targetBox,
       algorithmicBaseInk = baseInk,
       inkLimit = finalInkLimit,
+      curvedObstacles = layout.curvedObstacles,
+      circles = layout.circles,
     )
   }
 
@@ -104,14 +126,30 @@ object WaterCanvasLevelGenerator {
       DEFAULT_WATER_LEVEL_SEED xor (level.levelNumber.toLong() * 31L)
     val base = level.targetBox
     val newBoxWidth = (level.baseBoxWidth * difficulty.boxWidthScale).coerceIn(132f, 244f)
-    val safeCenterX =
-      base.centerX.coerceIn(
-        newBoxWidth * 0.5f + 36f,
-        WATER_WORLD_WIDTH - newBoxWidth * 0.5f - 36f,
+    val newBoxHeight = computeTargetCatchBoxHeight(newBoxWidth, base.wallHalfWidth)
+    val minEdgeMargin = newBoxWidth * 0.5f + 36f
+    val clampedAmp =
+      if (base.oscillationAmplitude > 0f) {
+        base.oscillationAmplitude.coerceAtMost(((WATER_WORLD_WIDTH * 0.5f) - minEdgeMargin).coerceAtLeast(40f))
+      } else {
+        0f
+      }
+    val safeBaseX =
+      base.baseCenterX.coerceIn(
+        (minEdgeMargin + clampedAmp).coerceAtMost(WATER_WORLD_WIDTH * 0.5f),
+        (WATER_WORLD_WIDTH - minEdgeMargin - clampedAmp).coerceAtLeast(WATER_WORLD_WIDTH * 0.5f),
       )
-    val newBox = base.copy(centerX = safeCenterX, width = newBoxWidth)
-    val newObstacles =
-      buildProceduralObstacles(
+    val newBox =
+      base.copy(
+        centerX = safeBaseX,
+        baseCenterX = safeBaseX,
+        width = newBoxWidth,
+        height = newBoxHeight,
+        oscillationAmplitude = clampedAmp,
+        oscillationPhaseRad = 0f,
+      )
+    val layout =
+      buildProceduralLayout(
         levelNumber = level.levelNumber,
         difficulty = difficulty,
         rng = Random((safeSeed * 6364136223846793005L) xor (level.levelNumber.toLong() * 1009L + 7919L)),
@@ -120,7 +158,9 @@ object WaterCanvasLevelGenerator {
       )
     val newInkLimit = BASE_FIXED_WATER_INK * difficulty.inkMultiplier
     return level.copy(
-      obstacles = newObstacles,
+      obstacles = layout.obstacles,
+      curvedObstacles = layout.curvedObstacles,
+      circles = layout.circles,
       targetBox = newBox,
       algorithmicBaseInk = BASE_FIXED_WATER_INK,
       inkLimit = newInkLimit,
@@ -131,7 +171,6 @@ object WaterCanvasLevelGenerator {
     val roll = rng.nextFloat()
     return when {
       roll < 0.20f -> {
-        // 20% horizontal; 40% slightly tilted (±4..12°), 60% exact 0°
         if (rng.nextFloat() < 0.40f) {
           val sign = if (rng.nextBoolean()) 1f else -1f
           sign * (4f + rng.nextFloat() * 8f)
@@ -140,7 +179,6 @@ object WaterCanvasLevelGenerator {
         }
       }
       roll < 0.40f -> {
-        // 20% vertical; 40% slightly tilted (90° ± 4..12°), 60% exact 90°
         if (rng.nextFloat() < 0.40f) {
           val sign = if (rng.nextBoolean()) 1f else -1f
           90f + sign * (4f + rng.nextFloat() * 8f)
@@ -149,153 +187,335 @@ object WaterCanvasLevelGenerator {
         }
       }
       else -> {
-        // 60% other diagonal angles (±16..74°)
         val sign = if (rng.nextBoolean()) 1f else -1f
         sign * (16f + rng.nextFloat() * 58f)
       }
     }
   }
 
-  private fun buildProceduralObstacles(
+  private fun normalizedAngle180(deg: Float): Float {
+    val mod = ((deg % 180f) + 180f) % 180f
+    return mod
+  }
+
+  private fun angularDiff180(aDeg: Float, bDeg: Float): Float {
+    val a = normalizedAngle180(aDeg)
+    val b = normalizedAngle180(bDeg)
+    val diff = abs(a - b)
+    return minOf(diff, 180f - diff)
+  }
+
+  private fun buildCurvedObstaclePoints(
+    p1: Vec2,
+    p2: Vec2,
+    bendOffset: Float,
+    samples: Int = 9,
+  ): List<Vec2> {
+    val mid = Vec2((p1.x + p2.x) * 0.5f, (p1.y + p2.y) * 0.5f)
+    val dir = (p2 - p1).normalized()
+    val normal = Vec2(-dir.y, dir.x)
+    val ctrl = Vec2(
+      (mid.x + normal.x * bendOffset).coerceIn(52f, WATER_WORLD_WIDTH - 52f),
+      (mid.y + normal.y * bendOffset).coerceIn(220f, 1340f),
+    )
+    val pts = ArrayList<Vec2>(samples + 1)
+    for (s in 0..samples) {
+      val t = s.toFloat() / samples.toFloat()
+      val omt = 1f - t
+      val x = omt * omt * p1.x + 2f * omt * t * ctrl.x + t * t * p2.x
+      val y = omt * omt * p1.y + 2f * omt * t * ctrl.y + t * t * p2.y
+      pts.add(Vec2(x, y))
+    }
+    return pts
+  }
+
+  private fun buildProceduralLayout(
     levelNumber: Int,
     @Suppress("UNUSED_PARAMETER") difficulty: WaterCanvasDifficulty,
     rng: Random,
     glass: GlassBody,
     targetBox: TargetCatchBox,
-  ): List<SegmentObstacle> {
-    val result = mutableListOf<SegmentObstacle>()
-
+  ): ProceduralLayout {
     if (levelNumber == 1) {
-      // Gentle introductory angled shelf well below the glass (within 1..3 range)
-      val dir = if (targetBox.centerX >= glass.cx) 1f else -1f
-      val shelfCx = (glass.cx + targetBox.centerX) * 0.5f - dir * 40f
+      val dir = if (targetBox.baseCenterX >= glass.cx) 1f else -1f
+      val shelfCx = (glass.cx + targetBox.baseCenterX) * 0.5f - dir * 40f
       val shelfCy = 760f
-      result.add(
+      val shelf =
         SegmentObstacle(
           a = Vec2(shelfCx - 115f, shelfCy - dir * 32f),
           b = Vec2(shelfCx + 115f, shelfCy + dir * 32f),
         )
+      // Place 1 clean non-obstructive circle on L1 well to the outer flank
+      val circleX = if (targetBox.baseCenterX >= 500f) 170f else 830f
+      val circle = CircleObstacle(center = Vec2(circleX, 1080f), radius = 32f)
+      return ProceduralLayout(
+        obstacles = listOf(shelf),
+        curvedObstacles = emptyList(),
+        circles = listOf(circle),
       )
-      return result
     }
 
-    val maxObstacleCount =
-      when {
-        levelNumber < 30 -> 3
-        levelNumber < 40 -> 4
-        levelNumber < 60 -> 5
-        else -> 6
+    // Rare 1-in-30 level with zero straight/curved obstacles
+    val zeroNormalRoll = rng.nextInt(30) == 0
+    val obstacleTargetCount =
+      if (zeroNormalRoll) {
+        0
+      } else {
+        when {
+          levelNumber <= 10 -> rng.nextInt(1, 4) // 1..3
+          levelNumber <= 25 -> rng.nextInt(2, 4) // 2..3
+          levelNumber <= 35 -> rng.nextInt(3, 5) // 3..4
+          levelNumber <= 45 -> rng.nextInt(3, 6) // 3..5
+          levelNumber <= 55 -> rng.nextInt(4, 7) // 4..6
+          else -> rng.nextInt(5, 11) // 5..10
+        }
       }
-    val obstacleTargetCount = rng.nextInt(1, maxObstacleCount + 1)
 
-    val minExistingSegDistance = if (obstacleTargetCount >= 4) 76f else 98f
+    val minExistingSegDistance =
+      when {
+        obstacleTargetCount >= 7 -> 58f
+        obstacleTargetCount >= 4 -> 72f
+        else -> 92f
+      }
 
-    // Reserve clearance around the glass spawn, catch box mouth, and existing obstacles so lines never stack/cross
-    fun clearsReservedZones(seg: SegmentObstacle): Boolean {
+    val boxSweptCenter = Vec2(targetBox.baseCenterX, targetBox.bottomY - targetBox.height * 0.5f)
+    val funnelOrigin = Vec2(glass.cx, glass.cy + glass.halfH)
+    val funnelTarget = Vec2(targetBox.baseCenterX, targetBox.top)
+    val funnelAngleDeg =
+      (kotlin.math.atan2(funnelTarget.y - funnelOrigin.y, funnelTarget.x - funnelOrigin.x) *
+        (180.0 / PI)).toFloat()
+
+    data class PlacedCandidate(
+      val segment: SegmentObstacle,
+      val angleDeg: Float,
+      val curve: CurvedObstacle?,
+    ) {
+      fun allCollisionSegments(): List<SegmentObstacle> = curve?.segments() ?: listOf(segment)
+      fun midpoint(): Vec2 = Vec2((segment.a.x + segment.b.x) * 0.5f, (segment.a.y + segment.b.y) * 0.5f)
+    }
+
+    val placed = ArrayList<PlacedCandidate>(obstacleTargetCount)
+
+    fun segmentClearsReservedZones(
+      seg: SegmentObstacle,
+      existingSegs: List<SegmentObstacle>,
+      minDistToExisting: Float,
+    ): Boolean {
       val distGlass = pointToSegmentDistance(Vec2(glass.cx, glass.cy), seg.a, seg.b)
       if (distGlass < max(glass.width, glass.height) * 0.90f + seg.halfWidth + 28f) return false
 
-      val boxCenter = Vec2(targetBox.centerX, targetBox.bottomY - targetBox.height * 0.5f)
-      val distBox = pointToSegmentDistance(boxCenter, seg.a, seg.b)
-      if (distBox < max(targetBox.width, targetBox.height) * 0.85f + seg.halfWidth + 28f) return false
+      // Clear entire horizontal sweep of potentially oscillating target box
+      val sweepLeft = targetBox.sweptMinX - targetBox.width * 0.5f - seg.halfWidth - 32f
+      val sweepRight = targetBox.sweptMaxX + targetBox.width * 0.5f + seg.halfWidth + 32f
+      val sweepTop = targetBox.top - seg.halfWidth - 88f
+      if (pointToSegmentDistance(Vec2(targetBox.baseCenterX, targetBox.top), seg.a, seg.b) <
+        targetBox.width * 0.5f + seg.halfWidth + 46f
+      ) {
+        return false
+      }
+      val minSegX = minOf(seg.a.x, seg.b.x)
+      val maxSegX = maxOf(seg.a.x, seg.b.x)
+      val maxSegY = maxOf(seg.a.y, seg.b.y)
+      if (maxSegY > sweepTop && maxSegX > sweepLeft && minSegX < sweepRight) {
+        return false
+      }
 
-      // Keep vertical funnel corridor above the box mouth clear so obstacles never cap the catch box
-      val mouthPt = Vec2(targetBox.centerX, targetBox.top - 68f)
+      // Keep vertical mouth corridor above box swept center open
+      val mouthPt = Vec2(boxSweptCenter.x, targetBox.top - 68f)
       if (pointToSegmentDistance(mouthPt, seg.a, seg.b) < targetBox.width * 0.48f) return false
 
-      // Prevent shallow/horizontal lines from acting as an umbrella right over the catch box or glass drop
+      // Prevent shallow/horizontal umbrellas blocking catch box or glass drop
       val segDx = abs(seg.b.x - seg.a.x)
       val segDy = abs(seg.b.y - seg.a.y)
       val isShallow = segDx > 110f && segDy < segDx * 0.45f
-      val segMinX = minOf(seg.a.x, seg.b.x)
-      val segMaxX = maxOf(seg.a.x, seg.b.x)
       val segMidY = (seg.a.y + seg.b.y) * 0.5f
-      if (isShallow && segMidY > targetBox.top - 270f &&
-        targetBox.centerX in (segMinX + 24f)..(segMaxX - 24f)
+      if (isShallow && segMidY > targetBox.top - 260f &&
+        targetBox.baseCenterX in (minSegX + 24f)..(maxSegX - 24f)
       ) {
         return false
       }
-      if (isShallow && segMidY < glass.cy + glass.halfH + 230f &&
-        glass.cx in (segMinX + 30f)..(segMaxX - 30f)
+      if (isShallow && segMidY < glass.cy + glass.halfH + 220f &&
+        glass.cx in (minSegX + 30f)..(maxSegX - 30f)
       ) {
         return false
       }
 
-      // Strict segment-to-segment distance check avoids both crossing intersections and overlapping lines
-      for (existing in result) {
-        if (segmentToSegmentDistance(seg.a, seg.b, existing.a, existing.b) < minExistingSegDistance) {
+      for (ex in existingSegs) {
+        if (segmentToSegmentDistance(seg.a, seg.b, ex.a, ex.b) < minDistToExisting) {
           return false
         }
       }
       return true
     }
 
-    val minY = glass.cy + glass.halfH + 150f
-    val maxY = targetBox.top - 145f
+    val minY = glass.cy + glass.halfH + 145f
+    val maxY = (targetBox.top - 135f).coerceAtLeast(minY + 120f)
 
     var attempts = 0
-    while (result.size < obstacleTargetCount && attempts < 260) {
+    while (placed.size < obstacleTargetCount && attempts < 420) {
       attempts++
-      val slotIndex = result.size
+      val slotIndex = placed.size
       val bandT =
-        ((slotIndex.toFloat() + 0.15f + rng.nextFloat() * 0.70f) /
-          obstacleTargetCount.toFloat().coerceAtLeast(1f)).coerceIn(0.05f, 0.95f)
+        ((slotIndex.toFloat() + 0.12f + rng.nextFloat() * 0.76f) /
+          obstacleTargetCount.toFloat().coerceAtLeast(1f)).coerceIn(0.04f, 0.96f)
       val rawCy = (minY + bandT * (maxY - minY)).coerceIn(minY, maxY)
       val rawCx =
-        if (result.isEmpty()) {
+        if (placed.isEmpty()) {
           val tLine = 0.35f + rng.nextFloat() * 0.30f
-          (glass.cx + (targetBox.centerX - glass.cx) * tLine + (rng.nextFloat() - 0.5f) * 140f)
-            .coerceIn(130f, WATER_WORLD_WIDTH - 130f)
+          (glass.cx + (targetBox.baseCenterX - glass.cx) * tLine + (rng.nextFloat() - 0.5f) * 150f)
+            .coerceIn(120f, WATER_WORLD_WIDTH - 120f)
         } else {
-          110f + rng.nextFloat() * (WATER_WORLD_WIDTH - 220f)
+          100f + rng.nextFloat() * (WATER_WORLD_WIDTH - 200f)
         }
 
-      // Vary line half-length widely across levels and obstacles (from short deflectors to long shelves)
-      val halfLen = 52f + rng.nextFloat() * 116f
+      val halfLen =
+        if (obstacleTargetCount >= 7) 44f + rng.nextFloat() * 82f
+        else 52f + rng.nextFloat() * 110f
       val angleDeg = sampleObstacleAngleDegrees(rng)
       val rad = angleDeg * (PI.toFloat() / 180f)
       val dx = cos(rad) * halfLen
       val dy = sin(rad) * halfLen
-      val minSafeCx = 60f + abs(dx)
-      val maxSafeCx = (WATER_WORLD_WIDTH - 60f - abs(dx)).coerceAtLeast(minSafeCx)
+      val minSafeCx = 56f + abs(dx)
+      val maxSafeCx = (WATER_WORLD_WIDTH - 56f - abs(dx)).coerceAtLeast(minSafeCx)
       val minSafeCy = minY + abs(dy)
       val maxSafeCy = (maxY - abs(dy)).coerceAtLeast(minSafeCy)
       val cx = rawCx.coerceIn(minSafeCx, maxSafeCx)
       val cy = rawCy.coerceIn(minSafeCy, maxSafeCy)
       val p1 = Vec2(cx - dx, cy - dy)
       val p2 = Vec2(cx + dx, cy + dy)
-      if (p1.distanceTo(p2) < 76f) continue
-      val candidate = SegmentObstacle(p1, p2, WATER_OBSTACLE_HALF_WIDTH)
-      if (clearsReservedZones(candidate)) {
-        result.add(candidate)
+      if (p1.distanceTo(p2) < 70f) continue
+
+      // Anti-straight-chute rule: disallow obstacles forming a direct straight slide from glass into box
+      val segMid = Vec2(cx, cy)
+      val distToFunnel = pointToSegmentDistance(segMid, funnelOrigin, funnelTarget)
+      if (distToFunnel < 190f && angularDiff180(angleDeg, funnelAngleDeg) < 20f) {
+        continue
       }
+
+      // >= 30 deg angular separation from existing obstacles (nearby obstacles when count >= 6)
+      val enforceMinAngle = if (attempts < 340) 30f else 18f
+      val conflictsAngle =
+        placed.any { existing ->
+          val checkDistanceOk =
+            placed.size < 5 || existing.midpoint().distanceTo(segMid) < 340f
+          checkDistanceOk && angularDiff180(angleDeg, existing.angleDeg) < enforceMinAngle
+        }
+      if (conflictsAngle) continue
+
+      val baseSeg = SegmentObstacle(p1, p2, WATER_OBSTACLE_HALF_WIDTH)
+      val allExistingSegs = placed.flatMap { it.allCollisionSegments() }
+      if (!segmentClearsReservedZones(baseSeg, allExistingSegs, minExistingSegDistance)) continue
+
+      // Mix ~35% smooth curved obstacles
+      val makeCurved = rng.nextFloat() < 0.35f
+      var curveObj: CurvedObstacle? = null
+      if (makeCurved) {
+        val bendMag = (28f + rng.nextFloat() * 34f) * (if (rng.nextBoolean()) 1f else -1f)
+        val arcPts = buildCurvedObstaclePoints(p1, p2, bendMag, samples = 8)
+        val candidateCurve = CurvedObstacle(arcPts, WATER_OBSTACLE_HALF_WIDTH)
+        val curveOk =
+          candidateCurve.segments().all { cSeg ->
+            segmentClearsReservedZones(cSeg, allExistingSegs, minExistingSegDistance * 0.85f)
+          }
+        if (curveOk) {
+          curveObj = candidateCurve
+        }
+      }
+
+      placed.add(PlacedCandidate(baseSeg, angleDeg, curveObj))
     }
 
-    // Greedily prune obstacles if any combination blocks downward water routing
-    while (result.size > 1 && !hasSolvableDownwardCorridor(glass, targetBox, result)) {
-      var prunedIdx = result.lastIndex
-      for (i in result.indices) {
-        val without = result.filterIndexed { index, _ -> index != i }
+    // Greedily prune straight/curved obstacles if combined layout blocks downward routing
+    while (placed.size > 1) {
+      val currentSegs = placed.flatMap { it.allCollisionSegments() }
+      if (hasSolvableDownwardCorridor(glass, targetBox, currentSegs)) break
+      var prunedIdx = placed.lastIndex
+      for (i in placed.indices) {
+        val without = placed.filterIndexed { index, _ -> index != i }.flatMap { it.allCollisionSegments() }
         if (hasSolvableDownwardCorridor(glass, targetBox, without)) {
           prunedIdx = i
           break
         }
       }
-      result.removeAt(prunedIdx)
+      placed.removeAt(prunedIdx)
     }
 
-    if (result.isEmpty() || !hasSolvableDownwardCorridor(glass, targetBox, result)) {
-      result.clear()
-      val fallbackX = (glass.cx + targetBox.centerX) * 0.5f
-      result.add(
+    if (!zeroNormalRoll && placed.isEmpty()) {
+      val fallbackX = (glass.cx + targetBox.baseCenterX) * 0.5f
+      val fb =
         SegmentObstacle(
           Vec2((fallbackX - 105f).coerceIn(96f, WATER_WORLD_WIDTH - 320f), 820f),
           Vec2((fallbackX + 105f).coerceIn(320f, WATER_WORLD_WIDTH - 96f), 840f),
         )
+      placed.add(PlacedCandidate(fb, 5.5f, null))
+    }
+
+    val straightList = ArrayList<SegmentObstacle>()
+    val curvedList = ArrayList<CurvedObstacle>()
+    placed.forEach { item ->
+      if (item.curve != null) curvedList.add(item.curve)
+      else straightList.add(item.segment)
+    }
+
+    // Generate 1 to 3 solid circular obstacles keeping downward corridor open
+    val circleCount = rng.nextInt(1, 4) // 1..3
+    val circles = ArrayList<CircleObstacle>(circleCount)
+    val normalCollisionSegs = placed.flatMap { it.allCollisionSegments() }
+
+    fun circleApproxSegments(c: CircleObstacle): List<SegmentObstacle> {
+      val r = c.radius * 0.72f
+      return listOf(
+        SegmentObstacle(Vec2(c.center.x - r, c.center.y), Vec2(c.center.x + r, c.center.y), r * 0.45f),
+        SegmentObstacle(Vec2(c.center.x, c.center.y - r), Vec2(c.center.x, c.center.y + r), r * 0.45f),
       )
     }
 
-    return result
+    var circleAttempts = 0
+    while (circles.size < circleCount && circleAttempts < 180) {
+      circleAttempts++
+      val radius = 25f + rng.nextFloat() * 17f
+      val cx = (78f + radius) + rng.nextFloat() * (WATER_WORLD_WIDTH - 2f * (78f + radius))
+      val cy = (glass.cy + glass.halfH + 135f) +
+        rng.nextFloat() * ((targetBox.top - 135f) - (glass.cy + glass.halfH + 135f)).coerceAtLeast(80f)
+      val center = Vec2(cx, cy)
+
+      // Clear glass
+      if (center.distanceTo(Vec2(glass.cx, glass.cy)) < max(glass.width, glass.height) * 0.9f + radius + 34f) {
+        continue
+      }
+      // Clear swept target box mouth & interior
+      val sweepLeft = targetBox.sweptMinX - targetBox.width * 0.5f - radius - 34f
+      val sweepRight = targetBox.sweptMaxX + targetBox.width * 0.5f + radius + 34f
+      if (cy > targetBox.top - radius - 86f && cx in sweepLeft..sweepRight) continue
+      if (center.distanceTo(Vec2(targetBox.baseCenterX, targetBox.top - 64f)) <
+        targetBox.width * 0.52f + radius + 20f
+      ) {
+        continue
+      }
+
+      // Clear existing normal obstacles and other circles
+      val clearsSegs =
+        normalCollisionSegs.all { seg ->
+          pointToSegmentDistance(center, seg.a, seg.b) >= seg.halfWidth + radius + 54f
+        }
+      if (!clearsSegs) continue
+      val clearsCircles =
+        circles.all { other -> center.distanceTo(other.center) >= other.radius + radius + 68f }
+      if (!clearsCircles) continue
+
+      val candidate = CircleObstacle(center, radius)
+      val combinedWithCircles =
+        normalCollisionSegs + (circles + candidate).flatMap(::circleApproxSegments)
+      if (hasSolvableDownwardCorridor(glass, targetBox, combinedWithCircles)) {
+        circles.add(candidate)
+      }
+    }
+
+    return ProceduralLayout(
+      obstacles = straightList,
+      curvedObstacles = curvedList,
+      circles = circles,
+    )
   }
 
   internal fun hasSolvableDownwardCorridor(

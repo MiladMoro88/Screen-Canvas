@@ -53,11 +53,12 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -123,19 +124,24 @@ internal fun FreeCanvasSaveModal(
   visible: Boolean,
   visibleState: MutableTransitionState<Boolean>,
   uiState: FreeCanvasUiState,
-  isImportingPdf: Boolean = false,
+  activeImportKind: FreeCanvasImportKind = FreeCanvasImportKind.NONE,
   disableBlur: Boolean,
   canvasBackdrop: BackdropCaptureState?,
   onDismiss: () -> Unit,
   onSaveToSlot: (slotIndex: Int, customName: String?) -> Unit,
+  onSaveActiveSlot: (slotIndex: Int) -> Unit = { idx -> onSaveToSlot(idx, null) },
   onLoadSlot: (slotIndex: Int) -> Unit,
   onExportSlotAsImage: (slotIndex: Int) -> Unit,
   onExportSlotAsFile: (slotIndex: Int) -> Unit,
+  onNewEmptyCanvas: () -> Unit = {},
+  onResetDiscardChanges: () -> Unit = {},
+  onResetSaveAndDiscard: () -> Unit = {},
   onImportPdfClick: () -> Unit,
   onImportDcfClick: () -> Unit,
   onDeleteSlot: (slotIndex: Int) -> Unit,
   onRenameSlot: (slotIndex: Int, newName: String) -> Unit,
 ) {
+  val isImporting = activeImportKind != FreeCanvasImportKind.NONE
   val haptics = LocalHapticFeedback.current
   val coroutineScope = rememberCoroutineScope()
 
@@ -150,6 +156,7 @@ internal fun FreeCanvasSaveModal(
   var renamingSlotIndex by remember { mutableStateOf<Int?>(null) }
   var lastRenamingSlotIndex by remember { mutableIntStateOf(0) }
   var showImportOptions by rememberSaveable { mutableStateOf(false) }
+  var showResetConfirm by rememberSaveable { mutableStateOf(false) }
   var prevVisible by rememberSaveable { mutableStateOf(false) }
 
   if (visible && !prevVisible) {
@@ -159,6 +166,7 @@ internal fun FreeCanvasSaveModal(
     pendingDeleteSlotIndex = null
     renamingSlotIndex = null
     showImportOptions = false
+    showResetConfirm = false
   }
   prevVisible = visible
 
@@ -174,6 +182,8 @@ internal fun FreeCanvasSaveModal(
   renameVisibleState.targetState = visible && renamingSlotIndex != null
   val importOptionsVisibleState = remember { MutableTransitionState(false) }
   importOptionsVisibleState.targetState = visible && showImportOptions
+  val resetConfirmVisibleState = remember { MutableTransitionState(false) }
+  resetConfirmVisibleState.targetState = visible && showResetConfirm
 
   val overwriteShowing =
     overwriteVisibleState.currentState || overwriteVisibleState.targetState
@@ -186,13 +196,16 @@ internal fun FreeCanvasSaveModal(
   val renameShowing = renameVisibleState.currentState || renameVisibleState.targetState
   val importOptionsShowing =
     importOptionsVisibleState.currentState || importOptionsVisibleState.targetState
+  val resetConfirmShowing =
+    resetConfirmVisibleState.currentState || resetConfirmVisibleState.targetState
   val nestedModalShowing =
     overwriteShowing ||
       actionsShowing ||
       exportFormatShowing ||
       deleteConfirmShowing ||
       renameShowing ||
-      importOptionsShowing
+      importOptionsShowing ||
+      resetConfirmShowing
 
   val modalShowing = visibleState.currentState || visibleState.targetState
   val modalTransitioning = visibleState.currentState != visibleState.targetState
@@ -202,7 +215,8 @@ internal fun FreeCanvasSaveModal(
       (exportFormatVisibleState.currentState != exportFormatVisibleState.targetState) ||
       (deleteConfirmVisibleState.currentState != deleteConfirmVisibleState.targetState) ||
       (renameVisibleState.currentState != renameVisibleState.targetState) ||
-      (importOptionsVisibleState.currentState != importOptionsVisibleState.targetState)
+      (importOptionsVisibleState.currentState != importOptionsVisibleState.targetState) ||
+      (resetConfirmVisibleState.currentState != resetConfirmVisibleState.targetState)
 
   val blurEnabled = !disableBlur && canvasBackdrop != null
   val saveNestedBackdrop = if (!disableBlur) rememberBackdropCaptureState() else null
@@ -214,12 +228,13 @@ internal fun FreeCanvasSaveModal(
   val deleteBackProgress = remember { Animatable(0f) }
   val renameBackProgress = remember { Animatable(0f) }
   val importOptionsBackProgress = remember { Animatable(0f) }
+  val resetConfirmBackProgress = remember { Animatable(0f) }
 
   val listScrollState = rememberScrollState()
   val swipeState =
     rememberSwipeDownDismissState(
       resetKey = visible,
-      onDismiss = onDismiss,
+      onDismiss = { if (!isImporting) onDismiss() },
     )
   val nestedScrollConnection = rememberSwipeDownNestedScrollConnection(swipeState)
 
@@ -232,6 +247,7 @@ internal fun FreeCanvasSaveModal(
       deleteBackProgress.snapTo(0f)
       renameBackProgress.snapTo(0f)
       importOptionsBackProgress.snapTo(0f)
+      resetConfirmBackProgress.snapTo(0f)
     }
   }
   LaunchedEffect(modalShowing) {
@@ -269,6 +285,11 @@ internal fun FreeCanvasSaveModal(
       importOptionsBackProgress.snapTo(0f)
     }
   }
+  LaunchedEffect(resetConfirmShowing) {
+    if (!resetConfirmShowing) {
+      resetConfirmBackProgress.snapTo(0f)
+    }
+  }
 
   val anyPredictiveRunning =
     mainBackProgress.isRunning ||
@@ -277,7 +298,8 @@ internal fun FreeCanvasSaveModal(
       exportFormatBackProgress.isRunning ||
       deleteBackProgress.isRunning ||
       renameBackProgress.isRunning ||
-      importOptionsBackProgress.isRunning
+      importOptionsBackProgress.isRunning ||
+      resetConfirmBackProgress.isRunning
   val swipeAnimating = swipeState.isDragging || swipeState.offsetPx > 0.5f
 
   LaunchedEffect(
@@ -289,7 +311,6 @@ internal fun FreeCanvasSaveModal(
     swipeAnimating,
     listScrollState.isScrollInProgress,
     nestedModalShowing,
-    isImportingPdf,
   ) {
     if (
       !disableBlur &&
@@ -298,8 +319,7 @@ internal fun FreeCanvasSaveModal(
           nestedTransitioning ||
           anyPredictiveRunning ||
           swipeAnimating ||
-          listScrollState.isScrollInProgress ||
-          isImportingPdf)
+          listScrollState.isScrollInProgress)
     ) {
       while (true) {
         withFrameNanos {
@@ -318,13 +338,14 @@ internal fun FreeCanvasSaveModal(
     PredictiveBackHandler(
       enabled =
         visible &&
-          !isImportingPdf &&
+          !isImporting &&
           pendingOverwriteSlotIndex == null &&
           actionMenuSlotIndex == null &&
           exportFormatSlotIndex == null &&
           pendingDeleteSlotIndex == null &&
           renamingSlotIndex == null &&
-          !showImportOptions
+          !showImportOptions &&
+          !showResetConfirm
     ) { progress ->
       try {
         progress.collect { backEvent ->
@@ -481,7 +502,7 @@ internal fun FreeCanvasSaveModal(
       }
     }
 
-    PredictiveBackHandler(enabled = visible && showImportOptions && !isImportingPdf) { progress ->
+    PredictiveBackHandler(enabled = visible && showImportOptions && !isImporting) { progress ->
       try {
         progress.collect { backEvent ->
           importOptionsBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
@@ -499,6 +520,32 @@ internal fun FreeCanvasSaveModal(
       } catch (e: CancellationException) {
         coroutineScope.launch {
           importOptionsBackProgress.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 150, easing = SaveModalDecelerateEasing),
+          )
+        }
+        throw e
+      }
+    }
+
+    PredictiveBackHandler(enabled = visible && showResetConfirm && !isImporting) { progress ->
+      try {
+        progress.collect { backEvent ->
+          resetConfirmBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+          if (!disableBlur) {
+            saveNestedBackdrop?.invalidate()
+          }
+        }
+        coroutineScope.launch {
+          resetConfirmBackProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 110, easing = SaveModalAccelerateEasing),
+          )
+        }
+        showResetConfirm = false
+      } catch (e: CancellationException) {
+        coroutineScope.launch {
+          resetConfirmBackProgress.animateTo(
             targetValue = 0f,
             animationSpec = tween(durationMillis = 150, easing = SaveModalDecelerateEasing),
           )
@@ -533,7 +580,7 @@ internal fun FreeCanvasSaveModal(
               .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onDismiss,
+                onClick = { if (!isImporting) onDismiss() },
               )
         )
       }
@@ -584,7 +631,7 @@ internal fun FreeCanvasSaveModal(
                 .fillMaxHeight(0.86f)
                 .graphicsLayer {
                   val p = mainBackProgress.value.coerceIn(0f, 1f)
-                  val dy = swipeState.offsetPx
+                  val dy = if (isImporting) 0f else swipeState.offsetPx
                   val totalY = (if (p > 0f) p * size.height * 0.45f else 0f) + dy
                   if (totalY > 0.01f) {
                     translationY = totalY
@@ -610,7 +657,9 @@ internal fun FreeCanvasSaveModal(
               verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
               Column(
-                modifier = Modifier.fillMaxWidth().swipeDownDismissHandle(swipeState),
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .then(if (!isImporting) Modifier.swipeDownDismissHandle(swipeState) else Modifier),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
               ) {
                 PopupDragHandleBar(verticalPadding = 2.dp)
@@ -681,7 +730,6 @@ internal fun FreeCanvasSaveModal(
                 thickness = 1.dp,
               )
 
-              val slotCount = uiState.saveSlots.size + 1
               Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 Box(
                   modifier =
@@ -701,106 +749,119 @@ internal fun FreeCanvasSaveModal(
                         .testTag("free_canvas_save_list"),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                   ) {
-                    for (index in 0 until slotCount) {
-                      val slot = uiState.saveSlots.getOrNull(index)
-                      val isEmptySlot = slot == null
-                      val defaultName =
-                        stringResource(R.string.free_canvas_slot_default_name, index + 1)
-                      val slotTitle = if (isEmptySlot) defaultName else slot.name
-                      val slotInteraction = remember(index) { MutableInteractionSource() }
-                      val slotTactile = rememberTactileMotion(slotInteraction, pressedScale = 0.97f)
-                      val slotShape = RoundedCornerShape(22.dp)
+                    if (uiState.saveSlots.isEmpty()) {
+                      Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        modifier =
+                          Modifier.fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 48.dp)
+                            .testTag("free_canvas_empty_saves_state"),
+                      ) {
+                        Box(
+                          contentAlignment = Alignment.Center,
+                          modifier =
+                            Modifier.size(56.dp)
+                              .clip(CircleShape)
+                              .background(
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f)
+                              ),
+                        ) {
+                          Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                            modifier = Modifier.size(28.dp),
+                          )
+                        }
+                        Text(
+                          text = stringResource(R.string.free_canvas_no_saves_message),
+                          style = MaterialTheme.typography.bodyMedium,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant,
+                          textAlign = TextAlign.Center,
+                        )
+                      }
+                    } else {
+                      for (index in uiState.saveSlots.indices) {
+                        val slot = uiState.saveSlots[index]
+                        val isActiveSlot = slot.id == uiState.activeSaveSlotId
+                        val slotTitle = slot.name
+                        val slotInteraction = remember(index) { MutableInteractionSource() }
+                        val slotTactile = rememberTactileMotion(slotInteraction, pressedScale = 0.97f)
+                        val slotShape = RoundedCornerShape(22.dp)
 
-                      Surface(
-                        shape = slotShape,
-                        color =
-                          if (isEmptySlot) {
-                            MaterialTheme.colorScheme.surfaceContainerLow.copy(
-                              alpha = if (blurEnabled) 0.78f else 1f
-                            )
-                          } else {
+                        Surface(
+                          shape = slotShape,
+                          color =
                             MaterialTheme.colorScheme.surfaceContainer.copy(
                               alpha = if (blurEnabled) 0.86f else 1f
-                            )
-                          },
-                        border =
-                          BorderStroke(
-                            width = 1.dp,
-                            color =
-                              if (isEmptySlot) MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
-                              else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                          ),
-                        modifier = Modifier.fillMaxWidth().tactileScale(slotTactile),
-                      ) {
-                        Row(
-                          modifier =
-                            Modifier.fillMaxWidth()
-                              .clip(slotShape)
-                              .combinedClickable(
-                                interactionSource = slotInteraction,
-                                indication = LocalIndication.current,
-                                role = Role.Button,
-                                onClick = {
-                                  slotTactile.triggerClickBounce()
-                                  if (isEmptySlot) {
-                                    onSaveToSlot(index, null)
-                                  } else if (!uiState.hasAnyDrawing) {
-                                    onLoadSlot(index)
-                                  } else {
-                                    lastOverwriteSlotIndex = index
-                                    pendingOverwriteSlotIndex = index
-                                  }
-                                },
-                                onLongClick =
-                                  if (isEmptySlot) {
-                                    {}
-                                  } else {
-                                    {
-                                      haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                      slotTactile.triggerClickBounce(performHaptic = false)
-                                      lastActionMenuSlotIndex = index
-                                      actionMenuSlotIndex = index
+                            ),
+                          border =
+                            BorderStroke(
+                              width = if (isActiveSlot) 1.6.dp else 1.dp,
+                              color =
+                                if (isActiveSlot) MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+                                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                            ),
+                          modifier = Modifier.fillMaxWidth().tactileScale(slotTactile),
+                        ) {
+                          Row(
+                            modifier =
+                              Modifier.fillMaxWidth()
+                                .clip(slotShape)
+                                .combinedClickable(
+                                  interactionSource = slotInteraction,
+                                  indication = LocalIndication.current,
+                                  role = Role.Button,
+                                  onClick = {
+                                    slotTactile.triggerClickBounce()
+                                    if (isActiveSlot) {
+                                      onSaveActiveSlot(index)
+                                    } else if (!uiState.hasAnyDrawing) {
+                                      onLoadSlot(index)
+                                    } else {
+                                      lastOverwriteSlotIndex = index
+                                      pendingOverwriteSlotIndex = index
                                     }
                                   },
-                              )
-                              .padding(12.dp)
-                              .testTag("free_canvas_save_slot_$index"),
-                          verticalAlignment = Alignment.CenterVertically,
-                          horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                          FreeCanvasSlotPreview(
-                            slot = slot,
-                            fallbackBackgroundColor = uiState.canvasBackgroundColor,
-                            fallbackDecoration = uiState.pageDecoration,
-                            fallbackDecorationType = uiState.pageDecorationType,
-                            isDarkTheme = uiState.isDarkTheme,
-                            preserveBackground = uiState.preserveCanvasBackground,
-                            isEmptySlot = isEmptySlot,
-                            textPaletteColors = uiState.textPaletteColors,
-                            importedFonts = uiState.importedFonts,
-                            modifier = Modifier.testTag("free_canvas_save_slot_preview_$index"),
-                          )
-
-                          Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                                  onLongClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    slotTactile.triggerClickBounce(performHaptic = false)
+                                    lastActionMenuSlotIndex = index
+                                    actionMenuSlotIndex = index
+                                  },
+                                )
+                                .padding(12.dp)
+                                .testTag("free_canvas_save_slot_$index"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
                           ) {
-                            Text(
-                              text = slotTitle,
-                              style = MaterialTheme.typography.titleMedium,
-                              fontWeight = FontWeight.Bold,
-                              color = MaterialTheme.colorScheme.onSurface,
-                              maxLines = 1,
-                              overflow = TextOverflow.Ellipsis,
+                            FreeCanvasSlotPreview(
+                              slot = slot,
+                              fallbackBackgroundColor = uiState.canvasBackgroundColor,
+                              fallbackDecoration = uiState.pageDecoration,
+                              fallbackDecorationType = uiState.pageDecorationType,
+                              isDarkTheme = uiState.isDarkTheme,
+                              preserveBackground = uiState.preserveCanvasBackground,
+                              isEmptySlot = false,
+                              textPaletteColors = uiState.textPaletteColors,
+                              importedFonts = uiState.importedFonts,
+                              modifier = Modifier.testTag("free_canvas_save_slot_preview_$index"),
                             )
-                            if (isEmptySlot) {
+
+                            Column(
+                              modifier = Modifier.weight(1f),
+                              verticalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
                               Text(
-                                text = stringResource(R.string.free_canvas_slot_empty_hint),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
+                                text = slotTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                               )
-                            } else {
-                              val isPdf = slot?.isPdfDocument == true
+                              val isPdf = slot.isPdfDocument
                               val badgeContainerColor =
                                 if (isPdf) {
                                   MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.58f)
@@ -861,24 +922,7 @@ internal fun FreeCanvasSaveModal(
                                 }
                               }
                             }
-                          }
 
-                          if (isEmptySlot) {
-                            Surface(
-                              shape = CircleShape,
-                              color = MaterialTheme.colorScheme.primaryContainer,
-                              contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                              modifier = Modifier.size(36.dp),
-                            ) {
-                              Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                  imageVector = Icons.Rounded.Add,
-                                  contentDescription = null,
-                                  modifier = Modifier.size(18.dp),
-                                )
-                              }
-                            }
-                          } else {
                             val loadInteraction = remember(index) { MutableInteractionSource() }
                             val loadTactile = rememberTactileMotion(loadInteraction, pressedScale = 0.90f)
                             val loadCd = stringResource(R.string.cd_load_slot, slotTitle)
@@ -928,59 +972,109 @@ internal fun FreeCanvasSaveModal(
                 }
               }
 
-              val importInteraction = remember { MutableInteractionSource() }
-              val importTactile = rememberTactileMotion(importInteraction, pressedScale = 0.96f)
-              Button(
-                onClick = {
-                  if (!isImportingPdf) {
-                    importTactile.triggerClickBounce()
-                    showImportOptions = true
-                  }
-                },
-                enabled = !isImportingPdf,
-                interactionSource = importInteraction,
-                shape = CircleShape,
-                colors =
-                  ButtonDefaults.buttonColors(
-                    disabledContainerColor = MaterialTheme.colorScheme.primary,
-                    disabledContentColor = MaterialTheme.colorScheme.onPrimary,
-                  ),
-                elevation =
-                  ButtonDefaults.buttonElevation(
-                    defaultElevation = 4.dp,
-                    pressedElevation = 1.dp,
-                  ),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-                modifier =
-                  Modifier.fillMaxWidth()
-                    .padding(bottom = 2.dp)
-                    .heightIn(min = 52.dp)
-                    .tactileScale(importTactile)
-                    .testTag("free_canvas_import_canvas_button"),
+              val resetSpin = remember { Animatable(0f) }
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
               ) {
-                if (isImportingPdf) {
-                  CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    strokeWidth = 2.5.dp,
-                    color = MaterialTheme.colorScheme.onPrimary,
-                  )
-                } else {
+                val resetInteraction = remember { MutableInteractionSource() }
+                val resetTactile = rememberTactileMotion(resetInteraction, pressedScale = 0.96f)
+                FilledTonalButton(
+                  onClick = {
+                    if (!isImporting) {
+                      resetTactile.triggerClickBounce()
+                      coroutineScope.launch {
+                        resetSpin.snapTo(0f)
+                        resetSpin.animateTo(
+                          targetValue = -360f,
+                          animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+                        )
+                      }
+                      showResetConfirm = true
+                    }
+                  },
+                  enabled = !isImporting,
+                  interactionSource = resetInteraction,
+                  shape = CircleShape,
+                  colors =
+                    ButtonDefaults.filledTonalButtonColors(
+                      containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                      contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    ),
+                  contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                  modifier =
+                    Modifier.weight(1f)
+                      .heightIn(min = 52.dp)
+                      .tactileScale(resetTactile)
+                      .testTag("free_canvas_reset_canvas_button"),
+                ) {
                   Icon(
-                    imageVector = Icons.Rounded.UploadFile,
+                    imageVector = Icons.Rounded.RestartAlt,
                     contentDescription = null,
-                    modifier = Modifier.size(20.dp),
+                    modifier =
+                      Modifier.size(20.dp).graphicsLayer { rotationZ = resetSpin.value },
+                  )
+                  Spacer(modifier = Modifier.width(8.dp))
+                  SingleLineAutoSizeText(
+                    text = stringResource(R.string.free_canvas_reset_canvas_button),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
                   )
                 }
-                Spacer(modifier = Modifier.width(8.dp))
-                SingleLineAutoSizeText(
-                  text =
-                    stringResource(
-                      if (isImportingPdf) R.string.free_canvas_importing_pdf
-                      else R.string.free_canvas_import_canvas_button
+
+                val newInteraction = remember { MutableInteractionSource() }
+                val newTactile = rememberTactileMotion(newInteraction, pressedScale = 0.96f)
+                Button(
+                  onClick = {
+                    if (!isImporting) {
+                      newTactile.triggerClickBounce()
+                      showImportOptions = true
+                    }
+                  },
+                  enabled = !isImporting,
+                  interactionSource = newInteraction,
+                  shape = CircleShape,
+                  colors =
+                    ButtonDefaults.buttonColors(
+                      disabledContainerColor = MaterialTheme.colorScheme.primary,
+                      disabledContentColor = MaterialTheme.colorScheme.onPrimary,
                     ),
-                  style = MaterialTheme.typography.labelLarge,
-                  fontWeight = FontWeight.Bold,
-                )
+                  elevation =
+                    ButtonDefaults.buttonElevation(
+                      defaultElevation = 4.dp,
+                      pressedElevation = 1.dp,
+                    ),
+                  contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+                  modifier =
+                    Modifier.weight(1f)
+                      .heightIn(min = 52.dp)
+                      .tactileScale(newTactile)
+                      .testTag("free_canvas_new_canvas_button"),
+                ) {
+                  if (isImporting) {
+                    CircularProgressIndicator(
+                      modifier = Modifier.size(20.dp),
+                      strokeWidth = 2.5.dp,
+                      color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                  } else {
+                    Icon(
+                      imageVector = Icons.Rounded.Add,
+                      contentDescription = null,
+                      modifier = Modifier.size(20.dp),
+                    )
+                  }
+                  Spacer(modifier = Modifier.width(8.dp))
+                  SingleLineAutoSizeText(
+                    text =
+                      stringResource(
+                        if (isImporting) R.string.free_canvas_importing_pdf
+                        else R.string.free_canvas_new_button
+                      ),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                  )
+                }
               }
             }
           }
@@ -1296,7 +1390,7 @@ internal fun FreeCanvasSaveModal(
       )
     }
 
-    // Import Options Dialog (Import PDF / Import DCF)
+    // New Options Dialog (New Empty Canvas / Import PDF / Import DCF)
     AnimatedVisibility(
       visibleState = importOptionsVisibleState,
       enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
@@ -1310,7 +1404,7 @@ internal fun FreeCanvasSaveModal(
             .clickable(
               interactionSource = remember { MutableInteractionSource() },
               indication = null,
-              onClick = { if (!isImportingPdf) showImportOptions = false },
+              onClick = { if (!isImporting) showImportOptions = false },
             )
       )
     }
@@ -1334,23 +1428,96 @@ internal fun FreeCanvasSaveModal(
         ),
       modifier = Modifier.fillMaxSize(),
     ) {
-      FreeCanvasImportOptionsDialog(
+      FreeCanvasNewDialog(
         resetKey = showImportOptions,
-        isImportingPdf = isImportingPdf,
+        activeImportKind = activeImportKind,
         disableBlur = disableBlur,
         backdrop = saveNestedBackdrop,
         backProgress = importOptionsBackProgress.value.coerceIn(0f, 1f),
-        onDismiss = { if (!isImportingPdf) showImportOptions = false },
+        onDismiss = { if (!isImporting) showImportOptions = false },
+        onCreateNewEmptyCanvas = {
+          if (!isImporting) {
+            showImportOptions = false
+            onNewEmptyCanvas()
+          }
+        },
         onImportPdf = {
-          if (!isImportingPdf) {
+          if (!isImporting) {
             onImportPdfClick()
           }
         },
         onImportDcf = {
-          if (!isImportingPdf) {
-            showImportOptions = false
+          if (!isImporting) {
             onImportDcfClick()
           }
+        },
+      )
+    }
+
+    // Reset Canvas Confirmation Dialog
+    val activeSlot =
+      uiState.activeSaveSlotId?.let { activeId ->
+        uiState.saveSlots.firstOrNull { it.id == activeId }
+      }
+    val hasActiveSaveSlot = activeSlot != null
+    val activeSlotName =
+      activeSlot?.name ?: stringResource(R.string.free_canvas_slot_default_name, 1)
+
+    AnimatedVisibility(
+      visibleState = resetConfirmVisibleState,
+      enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+      exit = fadeOut(tween(130, easing = SaveModalAccelerateEasing)),
+    ) {
+      val backVal = resetConfirmBackProgress.value.coerceIn(0f, 1f)
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .background(Color.Black.copy(alpha = (0.35f * (1f - 0.72f * backVal)).coerceIn(0f, 0.35f)))
+            .clickable(
+              interactionSource = remember { MutableInteractionSource() },
+              indication = null,
+              onClick = { showResetConfirm = false },
+            )
+      )
+    }
+
+    AnimatedVisibility(
+      visibleState = resetConfirmVisibleState,
+      enter =
+        slideInVertically(
+          initialOffsetY = { it },
+          animationSpec =
+            spring(
+              dampingRatio = Spring.DampingRatioNoBouncy,
+              stiffness = 410f,
+              visibilityThreshold = IntOffset.VisibilityThreshold,
+            ),
+        ),
+      exit =
+        slideOutVertically(
+          targetOffsetY = { it },
+          animationSpec = tween(180, easing = SaveModalAccelerateEasing),
+        ),
+      modifier = Modifier.fillMaxSize(),
+    ) {
+      FreeCanvasResetConfirmDialog(
+        hasActiveSaveSlot = hasActiveSaveSlot,
+        activeSlotName = activeSlotName,
+        disableBlur = disableBlur,
+        backdrop = saveNestedBackdrop,
+        backProgress = resetConfirmBackProgress.value.coerceIn(0f, 1f),
+        onDismiss = { showResetConfirm = false },
+        onConfirmResetUnsaved = {
+          showResetConfirm = false
+          onResetDiscardChanges()
+        },
+        onSaveChangesAndReset = {
+          showResetConfirm = false
+          onResetSaveAndDiscard()
+        },
+        onDiscardChangesAndReset = {
+          showResetConfirm = false
+          onResetDiscardChanges()
         },
       )
     }

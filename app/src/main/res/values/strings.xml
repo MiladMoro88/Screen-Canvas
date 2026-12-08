@@ -261,4 +261,22 @@
     <string name="free_canvas_dcf_font_fallback">Use Default Font</string>
     <string name="free_canvas_auto_saved_toast">Auto-saved!</string>
     <string name="free_canvas_exporting_toast">Exporting...</string>
+    <string name="free_canvas_saved_active_toast">Saved.</string>
+    <string name="free_canvas_new_button">New</string>
+    <string name="free_canvas_reset_canvas_button">Reset Canvas</string>
+    <string name="free_canvas_new_dialog_title">New</string>
+    <string name="free_canvas_new_dialog_subtitle">Create a new canvas or import a PDF or .dcf file</string>
+    <string name="free_canvas_create_new_group">Create New</string>
+    <string name="free_canvas_import_group">Import</string>
+    <string name="free_canvas_new_empty_title">New Empty Canvas</string>
+    <string name="free_canvas_new_empty_subtitle">Start fresh on a clean blank sheet</string>
+    <string name="free_canvas_importing_pdf_label">Importing PDF</string>
+    <string name="free_canvas_importing_dcf_label">Importing Drawing Canvas File</string>
+    <string name="free_canvas_no_saves_message">No save files found. Try creating or importing something by clicking the button below.</string>
+    <string name="free_canvas_reset_confirm_title">Reset Canvas?</string>
+    <string name="free_canvas_reset_unsaved_body">Reset your current workspace to a fresh empty canvas? Unsaved drawings will be cleared.</string>
+    <string name="free_canvas_reset_active_body">Save your changes to %1$s before resetting to a fresh empty canvas, or discard them?</string>
+    <string name="free_canvas_reset_save_changes">Save changes</string>
+    <string name="free_canvas_reset_discard_changes">Discard changes</string>
+    <string name="cd_pdf_save_slot_icon">PDF document save slot icon</string>
 </resources>

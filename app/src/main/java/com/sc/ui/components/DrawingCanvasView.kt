@@ -195,7 +195,7 @@ fun FreeCanvasStrokesCanvas(
         } else {
           null
         }
-      if (pathCache.size > 512) {
+      if (pathCache.size > strokes.size + 128 && pathCache.size > 512) {
         val activeSet = strokes.toHashSet()
         pathCache.keys.retainAll(activeSet)
       }
@@ -354,59 +354,48 @@ private fun FreeCanvasBackgroundAndPdfLayer(
       if (activePdfDocument != null) {
         @Suppress("UNUSED_VARIABLE")
         val revSnapshot = pdfBitmapRevision
-        val visLeft = ((-safePanX) / safeZoom).coerceIn(0f, worldW)
-        val visRight = ((size.width - safePanX) / safeZoom).coerceIn(0f, worldW)
-        val visTop = ((-safePanY) / safeZoom).coerceIn(0f, worldH)
-        val visBottom = ((size.height - safePanY) / safeZoom).coerceIn(0f, worldH)
         withTransform({
           translate(left = safePanX, top = safePanY)
           scale(scaleX = safeZoom, scaleY = safeZoom, pivot = Offset.Zero)
         }) {
           val borderStroke = (1.5.dp.toPx() / safeZoom).coerceAtLeast(0.5f)
-          activePdfDocument.pages.forEach { page ->
-            val visible =
-              page.right >= visLeft - 48f &&
-                page.left <= visRight + 48f &&
-                page.bottom >= visTop - 48f &&
-                page.top <= visBottom + 48f
-            if (visible) {
-              val pageBmp =
-                FreeCanvasPdfBitmapCache.getOrRequestPageBitmap(
-                  context = context,
-                  pdfFileId = activePdfDocument.pdfFileId,
-                  page = page,
-                  desiredWidthPx = page.width * safeZoom,
-                  onBitmapReady = onPdfBitmapReady,
-                )
-              if (pageBmp != null && !pageBmp.isRecycled) {
-                drawRect(
-                  color = Color.White,
-                  topLeft = Offset(page.left, page.top),
-                  size = Size(page.width, page.height),
-                )
-                drawImage(
-                  image = pageBmp.asImageBitmap(),
-                  dstOffset = IntOffset(page.left.roundToInt(), page.top.roundToInt()),
-                  dstSize =
-                    IntSize(
-                      page.width.roundToInt().coerceAtLeast(1),
-                      page.height.roundToInt().coerceAtLeast(1),
-                    ),
-                )
-              } else {
-                drawRect(
-                  color = placeholderPageColor,
-                  topLeft = Offset(page.left, page.top),
-                  size = Size(page.width, page.height),
-                )
-              }
+          visiblePages.forEach { page ->
+            val pageBmp =
+              FreeCanvasPdfBitmapCache.getOrRequestPageBitmap(
+                context = context,
+                pdfFileId = activePdfDocument.pdfFileId,
+                page = page,
+                desiredWidthPx = page.width * safeZoom,
+                onBitmapReady = onPdfBitmapReady,
+              )
+            if (pageBmp != null && !pageBmp.isRecycled) {
               drawRect(
-                color = sheetBorderColor,
+                color = Color.White,
                 topLeft = Offset(page.left, page.top),
                 size = Size(page.width, page.height),
-                style = Stroke(width = borderStroke),
+              )
+              drawImage(
+                image = pageBmp.asImageBitmap(),
+                dstOffset = IntOffset(page.left.roundToInt(), page.top.roundToInt()),
+                dstSize =
+                  IntSize(
+                    page.width.roundToInt().coerceAtLeast(1),
+                    page.height.roundToInt().coerceAtLeast(1),
+                  ),
+              )
+            } else {
+              drawRect(
+                color = placeholderPageColor,
+                topLeft = Offset(page.left, page.top),
+                size = Size(page.width, page.height),
               )
             }
+            drawRect(
+              color = sheetBorderColor,
+              topLeft = Offset(page.left, page.top),
+              size = Size(page.width, page.height),
+              style = Stroke(width = borderStroke),
+            )
           }
         }
       } else {
@@ -836,7 +825,7 @@ private class FinishedStrokesRenderCache {
           (!strokes.last().isHighlighter ||
             strokes.last().highlightGroupId != bakedStrokes.last().highlightGroupId)
 
-      if (!canAppendLastOnly && pathCache.size > 512) {
+      if (!canAppendLastOnly && pathCache.size > strokes.size + 128 && pathCache.size > 512) {
         val activeSet = strokes.toHashSet()
         pathCache.keys.retainAll(activeSet)
       }
@@ -896,6 +885,18 @@ private class FinishedStrokesRenderCache {
   }
 }
 
+private val threadLocalLayerPaint = ThreadLocal<Paint>()
+
+private fun acquireLayerPaint(alpha: Float = 1f): Paint {
+  var paint = threadLocalLayerPaint.get()
+  if (paint == null) {
+    paint = Paint()
+    threadLocalLayerPaint.set(paint)
+  }
+  paint.alpha = alpha
+  return paint
+}
+
 internal fun drawStrokeList(
   drawScope: DrawScope,
   strokes: List<DrawingStroke>,
@@ -933,7 +934,7 @@ internal fun drawStrokeList(
         if (groupBounds != null && !groupBounds.isEmpty) {
           val opaqueColor = first.color.copy(alpha = 1f)
           drawScope.drawIntoCanvas { canvas ->
-            val layerPaint = Paint().apply { alpha = first.color.alpha }
+            val layerPaint = acquireLayerPaint(alpha = first.color.alpha)
             canvas.saveLayer(groupBounds, layerPaint)
             for (k in index..end) {
               val stroke = strokes[k]
@@ -976,12 +977,16 @@ internal fun drawInterleavedFreeCanvasContent(
   pdfDocument: FreeCanvasPdfDocument? = null,
   pdfPageBitmapProvider: ((Int) -> android.graphics.Bitmap?)? = null,
 ) {
-  val visibleTexts =
-    textItems
-      .filter { it.text.isNotEmpty() && (editingTextId == null || it.id != editingTextId) }
-      .sortedWith(compareBy<FreeCanvasTextItem> { it.zOrder }.thenBy { it.id })
+  var hasAnyVisibleText = false
+  for (i in textItems.indices) {
+    val t = textItems[i]
+    if (t.text.isNotEmpty() && (editingTextId == null || t.id != editingTextId)) {
+      hasAnyVisibleText = true
+      break
+    }
+  }
 
-  if (visibleTexts.isEmpty()) {
+  if (!hasAnyVisibleText) {
     if (strokes.isNotEmpty()) {
       drawStrokeList(drawScope, strokes, pathCache, cullBounds = cullBounds)
     }
@@ -990,6 +995,11 @@ internal fun drawInterleavedFreeCanvasContent(
     }
     return
   }
+
+  val visibleTexts =
+    textItems
+      .filter { it.text.isNotEmpty() && (editingTextId == null || it.id != editingTextId) }
+      .sortedWith(compareBy<FreeCanvasTextItem> { it.zOrder }.thenBy { it.id })
 
   val combinedRaw =
     if (activeStroke != null) strokes + activeStroke else strokes
@@ -1023,7 +1033,7 @@ internal fun drawInterleavedFreeCanvasContent(
       val needsIsolatedLayer = bandStrokes.any { it.isEraser } || laterErasers.isNotEmpty()
       if (needsIsolatedLayer) {
         drawScope.drawIntoCanvas { canvas ->
-          canvas.saveLayer(layerBounds, Paint())
+          canvas.saveLayer(layerBounds, acquireLayerPaint())
           drawStrokeList(
             drawScope = drawScope,
             strokes = bandStrokes,

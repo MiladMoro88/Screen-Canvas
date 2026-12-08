@@ -104,13 +104,25 @@ class WaterCanvasRobolectricTest {
         "Level $lvl Easy catch box must be wider than Hard",
         easy.targetBox.width > hard.targetBox.width,
       )
-      assertTrue("Level $lvl Easy obstacle count <30 should stay 1..3", easy.obstacles.size in 1..3)
-      assertTrue("Level $lvl Medium obstacle count <30 should stay 1..3", medium.obstacles.size in 1..3)
-      assertTrue("Level $lvl Hard obstacle count <30 should stay 1..3", hard.obstacles.size in 1..3)
-      assertTrue("Level $lvl Extreme obstacle count <30 should stay 1..3", extreme.obstacles.size in 1..3)
-      assertTrue("Level $lvl Impossible obstacle count <30 should stay 1..3", impossible.obstacles.size in 1..3)
+      val easyTotal = easy.obstacles.size + easy.curvedObstacles.size
+      val mediumTotal = medium.obstacles.size + medium.curvedObstacles.size
+      val hardTotal = hard.obstacles.size + hard.curvedObstacles.size
+      val extremeTotal = extreme.obstacles.size + extreme.curvedObstacles.size
+      val impossibleTotal = impossible.obstacles.size + impossible.curvedObstacles.size
+      if (lvl == 1) {
+        assertEquals(1, mediumTotal)
+        assertEquals(1, medium.circles.size)
+      } else {
+        assertTrue("Level $lvl Easy obstacle count <30 should stay 0..3", easyTotal in 0..3)
+        assertTrue("Level $lvl Medium obstacle count <30 should stay 0..3", mediumTotal in 0..3)
+        assertTrue("Level $lvl Hard obstacle count <30 should stay 0..3", hardTotal in 0..3)
+        assertTrue("Level $lvl Extreme obstacle count <30 should stay 0..3", extremeTotal in 0..3)
+        assertTrue("Level $lvl Impossible obstacle count <30 should stay 0..3", impossibleTotal in 0..3)
+        assertTrue("Level $lvl circles should be 1..3", medium.circles.size in 1..3)
+      }
 
       // Ensure no two obstacles in a generated level sit right on top of each other
+      val allSegs = medium.obstacles + medium.curvedObstacles.flatMap { it.segments() }
       for (i in 0 until medium.obstacles.size) {
         for (j in i + 1 until medium.obstacles.size) {
           val o1 = medium.obstacles[i]
@@ -119,21 +131,25 @@ class WaterCanvasRobolectricTest {
           assertTrue("Level $lvl obstacles $i and $j overlapped (dist=$d)", d >= 10f)
         }
       }
+      assertTrue(allSegs.size >= medium.obstacles.size)
     }
 
-    // Verify 1..6 obstacle cap progression across higher level brackets on all difficulties
-    val maxEarly =
-      (2..29).maxOf { lvl -> WaterCanvasLevelGenerator.generateLevel(lvl, WaterCanvasDifficulty.EASY).obstacles.size }
-    val maxMid30 =
-      (30..39).maxOf { lvl -> WaterCanvasLevelGenerator.generateLevel(lvl, WaterCanvasDifficulty.MEDIUM).obstacles.size }
-    val maxMid40 =
-      (40..59).maxOf { lvl -> WaterCanvasLevelGenerator.generateLevel(lvl, WaterCanvasDifficulty.HARD).obstacles.size }
-    val maxHigh60 =
-      (60..85).maxOf { lvl -> WaterCanvasLevelGenerator.generateLevel(lvl, WaterCanvasDifficulty.IMPOSSIBLE).obstacles.size }
-    assertTrue("Levels <30 must stay 1..3 obstacles (max=$maxEarly)", maxEarly in 1..3)
-    assertTrue("Levels 30..39 allow up to 4 obstacles (max=$maxMid30)", maxMid30 in 1..4)
-    assertTrue("Levels 40..59 allow up to 5 obstacles (max=$maxMid40)", maxMid40 in 1..5)
-    assertTrue("Levels 60+ allow up to 6 obstacles (max=$maxHigh60)", maxHigh60 in 1..6)
+    fun totalObstacles(lvl: Int, diff: WaterCanvasDifficulty): Int =
+      WaterCanvasLevelGenerator.generateLevel(lvl, diff).let { it.obstacles.size + it.curvedObstacles.size }
+
+    // Verify new pre10 obstacle cap progression & L46+ moving catch boxes across level brackets
+    val max10 = (2..10).maxOf { totalObstacles(it, WaterCanvasDifficulty.EASY) }
+    val max25 = (11..25).maxOf { totalObstacles(it, WaterCanvasDifficulty.MEDIUM) }
+    val max35 = (26..35).maxOf { totalObstacles(it, WaterCanvasDifficulty.HARD) }
+    val max45 = (36..45).maxOf { totalObstacles(it, WaterCanvasDifficulty.EXTREME) }
+    val max55 = (46..55).maxOf { totalObstacles(it, WaterCanvasDifficulty.MEDIUM) }
+    val max56Plus = (56..85).maxOf { totalObstacles(it, WaterCanvasDifficulty.IMPOSSIBLE) }
+    assertTrue("Levels 2..10 stay <= 3 obstacles (max=$max10)", max10 in 1..3)
+    assertTrue("Levels 11..25 stay <= 3 obstacles (max=$max25)", max25 in 1..3)
+    assertTrue("Levels 26..35 allow up to 4 obstacles (max=$max35)", max35 in 1..4)
+    assertTrue("Levels 36..45 allow up to 5 obstacles (max=$max45)", max45 in 1..5)
+    assertTrue("Levels 46..55 allow up to 6 obstacles (max=$max55)", max55 in 1..6)
+    assertTrue("Levels 56+ allow up to 10 obstacles (max=$max56Plus)", max56Plus in 1..10)
 
     assertEquals(0.70f, WaterCanvasDifficulty.EASY.winThreshold, 0.001f)
     assertEquals(0.80f, WaterCanvasDifficulty.MEDIUM.winThreshold, 0.001f)
@@ -628,17 +644,23 @@ class WaterCanvasRobolectricTest {
     repo.startStroke(obsMid)
     assertEquals(null, repo.state.value.activeStroke)
 
-    // Dragging from a clear point toward/through an obstacle clamps before the obstacle
+    // Dragging seamlessly across an obstacle splits cleanly, resumes on the far side, and stays 1 undoable drag
     val outsidePt = Vec2(obsMid.x, obsMid.y - 95f)
     repo.startStroke(outsidePt)
     assertTrue(repo.state.value.activeStroke != null)
     repo.appendWorldPoint(Vec2(obsMid.x, obsMid.y + 95f))
-    val draggedTip = repo.state.value.activeStroke!!.points.last()
+    val preSeg = repo.state.value.strokes.lastOrNull()
+    assertTrue("Pre-obstacle segment should commit cleanly before obstacle", preSeg != null && preSeg.points.last().y < obsMid.y)
+    val resumedTip = repo.state.value.activeStroke?.points?.firstOrNull()
     assertTrue(
-      "Stroke must stop before obstacle midpoint (tipY=${draggedTip.y}, obsMidY=${obsMid.y})",
-      draggedTip.y < obsMid.y,
+      "Stroke should resume on far side of obstacle midpoint (tipY=${resumedTip?.y}, obsMidY=${obsMid.y})",
+      resumedTip != null && resumedTip.y > obsMid.y,
     )
-    repo.cancelActiveStroke()
+    repo.finishStroke()
+    assertTrue(repo.state.value.strokes.size >= 2)
+    repo.undo()
+    assertTrue("Single undo must remove entire cross-obstacle stroke", repo.state.value.strokes.isEmpty())
+    assertEquals(0f, repo.state.value.committedInkUsed, 0.01f)
 
     // 3. Impossible water loss triggers LOST immediately on the very first step
     val impossibleParticles =
@@ -892,5 +914,85 @@ class WaterCanvasRobolectricTest {
       }
     }
     composeTestRule.waitForIdle()
+  }
+
+  @Test
+  fun `pre10 scales catch box height by width, adds curves and moving boxes L46+, supports seamless multi-segment obstacle strokes, and computes flowing water SFX`() {
+    // 1. Dynamic catch-box height maintains proportional water capacity so dashed threshold sits below rim
+    val narrowHeight = com.sc.watercanvas.computeTargetCatchBoxHeight(132f)
+    val wideHeight = com.sc.watercanvas.computeTargetCatchBoxHeight(220f)
+    assertTrue("Narrower box ($narrowHeight) must be taller than wider box ($wideHeight)", narrowHeight > wideHeight)
+
+    val impossibleBox = WaterCanvasLevelGenerator.generateLevel(1, WaterCanvasDifficulty.IMPOSSIBLE).targetBox
+    val easyBox = WaterCanvasLevelGenerator.generateLevel(1, WaterCanvasDifficulty.EASY).targetBox
+    assertTrue(impossibleBox.height > easyBox.height)
+
+    // 2. Procedural levels include curved obstacles, circles, rare 0-obstacle roll, and L46+ oscillating target boxes
+    val sampleLevels = (2..65).map { WaterCanvasLevelGenerator.generateLevel(it, WaterCanvasDifficulty.MEDIUM, levelSeed = 4242L) }
+    assertTrue("Generated levels should include CurvedObstacle shapes", sampleLevels.any { it.curvedObstacles.isNotEmpty() })
+    assertTrue("Generated levels should include 1..3 CircleObstacle shapes", sampleLevels.all { it.circles.size in 1..3 })
+    val l46Level = WaterCanvasLevelGenerator.generateLevel(48, WaterCanvasDifficulty.MEDIUM, levelSeed = 4242L)
+    assertTrue("Level 46+ must enable horizontally oscillating catch box", l46Level.targetBox.isMoving)
+    assertTrue(l46Level.targetBox.sweptMinX >= l46Level.targetBox.width * 0.5f)
+    assertTrue(l46Level.targetBox.sweptMaxX <= com.sc.watercanvas.WATER_WORLD_WIDTH - l46Level.targetBox.width * 0.5f)
+
+    // Verify physics moves oscillating box over time without escaping swept bounds
+    var simBoxState =
+      WaterCanvasRepository.createForTesting().state.value.copy(
+        level = l46Level,
+        targetBox = l46Level.targetBox,
+        glass = l46Level.glass,
+        particles = l46Level.initialParticles,
+        phase = WaterGamePhase.SIMULATING,
+      )
+    val startBoxX = simBoxState.targetBox.centerX
+    repeat(20) {
+      val step = WaterCanvasPhysics.stepSimulation(simBoxState, 1f / 60f)
+      simBoxState =
+        simBoxState.copy(
+          glass = step.glass,
+          targetBox = step.targetBox,
+          particles = step.particles,
+          simulationElapsedSec = step.nextElapsedSec,
+          phase = step.nextPhase,
+        )
+    }
+    assertTrue(
+      "L46+ moving box must translate horizontally during simulation (start=$startBoxX, now=${simBoxState.targetBox.centerX})",
+      abs(simBoxState.targetBox.centerX - startBoxX) > 1f,
+    )
+
+    // 3. Cross-circle continuous drag splits & restores via single undo/redo
+    val repo = WaterCanvasRepository.createForTesting()
+    val circle = repo.state.value.level.circles.first()
+    repo.startStroke(Vec2(circle.center.x, circle.center.y - circle.radius - 60f))
+    repo.appendWorldPoint(Vec2(circle.center.x, circle.center.y + circle.radius + 60f))
+    repo.finishStroke()
+    assertTrue("Cross-circle stroke splits into entry + exit segments", repo.state.value.strokes.size >= 2)
+    repo.undo()
+    assertTrue("Single undo removes all segments from cross-circle drag", repo.state.value.strokes.isEmpty())
+    repo.redo()
+    assertTrue("Single redo restores all segments from cross-circle drag", repo.state.value.strokes.size >= 2)
+
+    // 4. Flowing water sound intensity drives WaterCanvasAudio test state during simulation
+    val flowingStep =
+      WaterCanvasPhysics.stepSimulation(
+        simBoxState.copy(
+          particles = List(WATER_PARTICLE_COUNT) { idx ->
+            WaterParticle(
+              x = 400f + (idx % 8) * 18f,
+              y = 500f + (idx / 8) * 18f,
+              vx = 40f,
+              vy = 220f,
+            )
+          },
+          phase = WaterGamePhase.SIMULATING,
+        ),
+        1f / 60f,
+      )
+    assertTrue("Rapidly moving water droplets must emit positive flowing sound intensity", flowingStep.flowingSoundIntensity > 0f)
+    WaterCanvasAudio.setFlowingWaterIntensity(flowingStep.flowingSoundIntensity)
+    assertEquals(flowingStep.flowingSoundIntensity.coerceIn(0f, 1f), WaterCanvasAudio.lastFlowingWaterIntensityForTest, 0.001f)
+    WaterCanvasAudio.setFlowingWaterIntensity(0f)
   }
 }
