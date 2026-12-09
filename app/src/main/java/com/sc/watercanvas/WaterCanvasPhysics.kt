@@ -2,9 +2,11 @@ package com.sc.watercanvas
 
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 object WaterCanvasPhysics {
@@ -99,24 +101,56 @@ object WaterCanvasPhysics {
       pLost[i] = p.isLost
     }
 
-    val cupSegments = ArrayList<Pair<Vec2, Vec2>>(3)
+    val gTopHalfW = gTopW * 0.5f
+    val gBottomHalfW = gBottomW * 0.5f
+    val gHalfH = gH * 0.5f
+    val cupWallCoords = FloatArray(12)
+    fun syncCupWallCoords(cosA: Float, sinA: Float) {
+      val tlX = gCx + (-gTopHalfW) * cosA - (-gHalfH) * sinA
+      val tlY = gCy + (-gTopHalfW) * sinA + (-gHalfH) * cosA
+      val blX = gCx + (-gBottomHalfW) * cosA - gHalfH * sinA
+      val blY = gCy + (-gBottomHalfW) * sinA + gHalfH * cosA
+      val brX = gCx + gBottomHalfW * cosA - gHalfH * sinA
+      val brY = gCy + gBottomHalfW * sinA + gHalfH * cosA
+      val trX = gCx + gTopHalfW * cosA - (-gHalfH) * sinA
+      val trY = gCy + gTopHalfW * sinA + (-gHalfH) * cosA
+      cupWallCoords[0] = tlX
+      cupWallCoords[1] = tlY
+      cupWallCoords[2] = blX
+      cupWallCoords[3] = blY
+      cupWallCoords[4] = blX
+      cupWallCoords[5] = blY
+      cupWallCoords[6] = brX
+      cupWallCoords[7] = brY
+      cupWallCoords[8] = brX
+      cupWallCoords[9] = brY
+      cupWallCoords[10] = trX
+      cupWallCoords[11] = trY
+    }
+
+    val staticBoxWallSegments = if (activeBox.isMoving) null else activeBox.wallSegments()
     val glassRemoved = state.glassRemovedFromPhysics
 
     for (step in 0 until SUBSTEPS) {
       val boxVx: Float
+      val boxWallSegments: List<SegmentObstacle>
       if (activeBox.isMoving) {
         boxPhase += boxSpeed * subDt
         val nextBoxX =
-          (boxBaseX + kotlin.math.sin(boxPhase) * boxAmp).coerceIn(
+          (boxBaseX + sin(boxPhase) * boxAmp).coerceIn(
             activeBox.width * 0.5f + 24f,
             WATER_WORLD_WIDTH - activeBox.width * 0.5f - 24f,
           )
-        boxVx = kotlin.math.cos(boxPhase) * boxAmp * boxSpeed
+        boxVx = cos(boxPhase) * boxAmp * boxSpeed
         activeBox = activeBox.copy(centerX = nextBoxX, oscillationPhaseRad = boxPhase)
+        boxWallSegments = activeBox.wallSegments()
       } else {
         boxVx = 0f
+        boxWallSegments = staticBoxWallSegments ?: activeBox.wallSegments()
       }
-      val boxWallSegments = activeBox.wallSegments()
+
+      var cosAngle = 1f
+      var sinAngle = 0f
 
       // 1. Integrate glass body under gravity & subtle damping unless disappeared on Proceed
       if (!glassRemoved) {
@@ -135,21 +169,24 @@ object WaterCanvasPhysics {
           gOmega = 0f
         }
 
+        cosAngle = cos(gAngle)
+        sinAngle = sin(gAngle)
+
         // Keep glass horizontally inside arena bounds
         val minArenaX = 18f
         val maxArenaX = WATER_WORLD_WIDTH - 18f
+        syncCupWallCoords(cosAngle, sinAngle)
 
-        val currentGlass = GlassBody(gCx, gCy, gVx, gVy, gAngle, gOmega, gTopW, gBottomW, gH)
-        cupSegments.clear()
-        cupSegments.addAll(currentGlass.worldWallSegments())
-
-        // Arena side wall collisions for glass
-        for ((segA, segB) in cupSegments) {
-          for (corner in arrayOf(segA, segB)) {
-            if (corner.x < minArenaX) {
-              val pen = minArenaX - corner.x
+        // Arena side wall collisions for glass (checks both endpoints of each wall)
+        for (wIdx in 0 until 3) {
+          val base = wIdx * 4
+          for (ptOffset in 0..2 step 2) {
+            val cornerX = cupWallCoords[base + ptOffset]
+            val cornerY = cupWallCoords[base + ptOffset + 1]
+            if (cornerX < minArenaX) {
+              val pen = minArenaX - cornerX
               gCx += pen
-              val ry = corner.y - gCy
+              val ry = cornerY - gCy
               val vX = gVx - gOmega * ry
               if (vX < 0f) {
                 val effInv = (1f / GLASS_MASS) + (ry * ry) / inertia
@@ -157,10 +194,10 @@ object WaterCanvasPhysics {
                 gVx += jn / GLASS_MASS
                 gOmega += (-ry * jn) / inertia
               }
-            } else if (corner.x > maxArenaX) {
-              val pen = corner.x - maxArenaX
+            } else if (cornerX > maxArenaX) {
+              val pen = cornerX - maxArenaX
               gCx -= pen
-              val ry = corner.y - gCy
+              val ry = cornerY - gCy
               val vX = gVx - gOmega * ry
               if (vX > 0f) {
                 val effInv = (1f / GLASS_MASS) + (ry * ry) / inertia
@@ -173,48 +210,65 @@ object WaterCanvasPhysics {
         }
 
         fun resolveGlassAgainstSegment(seg: SegmentObstacle, segVx: Float) {
-          val updatedGlass = GlassBody(gCx, gCy, gVx, gVy, gAngle, gOmega, gTopW, gBottomW, gH)
-          val wallSegs = updatedGlass.worldWallSegments()
           val combinedR = WATER_GLASS_WALL_HALF_T + seg.halfWidth
           val combinedRSq = combinedR * combinedR
-          for ((wA, wB) in wallSegs) {
+          for (wIdx in 0 until 3) {
+            syncCupWallCoords(cosAngle, sinAngle)
+            val base = wIdx * 4
+            val wA = Vec2(cupWallCoords[base], cupWallCoords[base + 1])
+            val wB = Vec2(cupWallCoords[base + 2], cupWallCoords[base + 3])
             val (cGlass, cStatic, dSq) = closestPointsBetweenSegments(wA, wB, seg.a, seg.b)
             if (dSq < combinedRSq) {
               val d = sqrt(dSq.coerceAtLeast(1e-8f))
-              val n =
-                if (d > 1e-4f) {
-                  Vec2((cGlass.x - cStatic.x) / d, (cGlass.y - cStatic.y) / d)
+              val nx: Float
+              val ny: Float
+              if (d > 1e-4f) {
+                nx = (cGlass.x - cStatic.x) / d
+                ny = (cGlass.y - cStatic.y) / d
+              } else {
+                val sDx = seg.b.x - seg.a.x
+                val sDy = seg.b.y - seg.a.y
+                val sLen = sqrt(sDx * sDx + sDy * sDy)
+                if (sLen > 1e-6f) {
+                  nx = -(sDy / sLen)
+                  ny = sDx / sLen
                 } else {
-                  val segDir = (seg.b - seg.a).normalized()
-                  Vec2(-segDir.y, segDir.x)
+                  nx = 1f
+                  ny = 0f
                 }
+              }
               val pen = combinedR - d
-              gCx += n.x * pen * 0.78f
-              gCy += n.y * pen * 0.78f
+              gCx += nx * pen * 0.78f
+              gCy += ny * pen * 0.78f
 
-              val r = Vec2(cGlass.x - gCx, cGlass.y - gCy)
-              val vContact = Vec2(gVx - gOmega * r.y - segVx, gVy + gOmega * r.x)
-              val vn = vContact.dot(n)
+              val rx = cGlass.x - gCx
+              val ry = cGlass.y - gCy
+              val vContactX = gVx - gOmega * ry - segVx
+              val vContactY = gVy + gOmega * rx
+              val vn = vContactX * nx + vContactY * ny
               if (vn < 0f) {
-                val rCrossN = r.cross(n)
+                val rCrossN = rx * ny - ry * nx
                 val effInv = (1f / GLASS_MASS) + (rCrossN * rCrossN) / inertia
                 val jn = -(1f + GLASS_RESTITUTION) * vn / effInv.coerceAtLeast(1e-5f)
-                val jVec = n * jn
-                gVx += jVec.x / GLASS_MASS
-                gVy += jVec.y / GLASS_MASS
-                gOmega += r.cross(jVec) / inertia
+                val jx = nx * jn
+                val jy = ny * jn
+                gVx += jx / GLASS_MASS
+                gVy += jy / GLASS_MASS
+                gOmega += (rx * jy - ry * jx) / inertia
 
-                val tangent = Vec2(-n.y, n.x)
-                val vt = vContact.dot(tangent)
-                val rCrossT = r.cross(tangent)
+                val tx = -ny
+                val ty = nx
+                val vt = vContactX * tx + vContactY * ty
+                val rCrossT = rx * ty - ry * tx
                 val effInvT = (1f / GLASS_MASS) + (rCrossT * rCrossT) / inertia
                 val jtRaw = -vt / effInvT.coerceAtLeast(1e-5f)
                 val maxJt = jn * GLASS_FRICTION
                 val jt = jtRaw.coerceIn(-maxJt, maxJt)
-                val jtVec = tangent * jt
-                gVx += jtVec.x / GLASS_MASS
-                gVy += jtVec.y / GLASS_MASS
-                gOmega += r.cross(jtVec) / inertia
+                val jtx = tx * jt
+                val jty = ty * jt
+                gVx += jtx / GLASS_MASS
+                gVy += jty / GLASS_MASS
+                gOmega += (rx * jty - ry * jtx) / inertia
               }
             }
           }
@@ -231,50 +285,64 @@ object WaterCanvasPhysics {
 
         // Glass vs circular obstacles
         for (circle in circles) {
-          val updatedGlass = GlassBody(gCx, gCy, gVx, gVy, gAngle, gOmega, gTopW, gBottomW, gH)
-          val wallSegs = updatedGlass.worldWallSegments()
           val combinedR = WATER_GLASS_WALL_HALF_T + circle.radius
           val combinedRSq = combinedR * combinedR
-          for ((wA, wB) in wallSegs) {
-            val ab = wB - wA
-            val abLenSq = ab.lengthSq()
+          for (wIdx in 0 until 3) {
+            syncCupWallCoords(cosAngle, sinAngle)
+            val base = wIdx * 4
+            val wAx = cupWallCoords[base]
+            val wAy = cupWallCoords[base + 1]
+            val abx = cupWallCoords[base + 2] - wAx
+            val aby = cupWallCoords[base + 3] - wAy
+            val abLenSq = abx * abx + aby * aby
             val t =
-              if (abLenSq > 1e-6f) ((circle.center - wA).dot(ab) / abLenSq).coerceIn(0f, 1f)
-              else 0f
-            val cGlass = Vec2(wA.x + ab.x * t, wA.y + ab.y * t)
-            val dx = cGlass.x - circle.center.x
-            val dy = cGlass.y - circle.center.y
+              if (abLenSq > 1e-6f) {
+                (((circle.center.x - wAx) * abx + (circle.center.y - wAy) * aby) / abLenSq)
+                  .coerceIn(0f, 1f)
+              } else {
+                0f
+              }
+            val cGlassX = wAx + abx * t
+            val cGlassY = wAy + aby * t
+            val dx = cGlassX - circle.center.x
+            val dy = cGlassY - circle.center.y
             val dSq = dx * dx + dy * dy
             if (dSq < combinedRSq) {
               val d = sqrt(dSq.coerceAtLeast(1e-8f))
-              val n = if (d > 1e-4f) Vec2(dx / d, dy / d) else Vec2(0f, -1f)
+              val nx = if (d > 1e-4f) dx / d else 0f
+              val ny = if (d > 1e-4f) dy / d else -1f
               val pen = combinedR - d
-              gCx += n.x * pen * 0.78f
-              gCy += n.y * pen * 0.78f
+              gCx += nx * pen * 0.78f
+              gCy += ny * pen * 0.78f
 
-              val r = Vec2(cGlass.x - gCx, cGlass.y - gCy)
-              val vContact = Vec2(gVx - gOmega * r.y, gVy + gOmega * r.x)
-              val vn = vContact.dot(n)
+              val rx = cGlassX - gCx
+              val ry = cGlassY - gCy
+              val vContactX = gVx - gOmega * ry
+              val vContactY = gVy + gOmega * rx
+              val vn = vContactX * nx + vContactY * ny
               if (vn < 0f) {
-                val rCrossN = r.cross(n)
+                val rCrossN = rx * ny - ry * nx
                 val effInv = (1f / GLASS_MASS) + (rCrossN * rCrossN) / inertia
                 val jn = -(1f + GLASS_RESTITUTION) * vn / effInv.coerceAtLeast(1e-5f)
-                val jVec = n * jn
-                gVx += jVec.x / GLASS_MASS
-                gVy += jVec.y / GLASS_MASS
-                gOmega += r.cross(jVec) / inertia
+                val jx = nx * jn
+                val jy = ny * jn
+                gVx += jx / GLASS_MASS
+                gVy += jy / GLASS_MASS
+                gOmega += (rx * jy - ry * jx) / inertia
 
-                val tangent = Vec2(-n.y, n.x)
-                val vt = vContact.dot(tangent)
-                val rCrossT = r.cross(tangent)
+                val tx = -ny
+                val ty = nx
+                val vt = vContactX * tx + vContactY * ty
+                val rCrossT = rx * ty - ry * tx
                 val effInvT = (1f / GLASS_MASS) + (rCrossT * rCrossT) / inertia
                 val jtRaw = -vt / effInvT.coerceAtLeast(1e-5f)
                 val maxJt = jn * GLASS_FRICTION
                 val jt = jtRaw.coerceIn(-maxJt, maxJt)
-                val jtVec = tangent * jt
-                gVx += jtVec.x / GLASS_MASS
-                gVy += jtVec.y / GLASS_MASS
-                gOmega += r.cross(jtVec) / inertia
+                val jtx = tx * jt
+                val jty = ty * jt
+                gVx += jtx / GLASS_MASS
+                gVy += jty / GLASS_MASS
+                gOmega += (rx * jty - ry * jtx) / inertia
               }
             }
           }
@@ -352,22 +420,28 @@ object WaterCanvasPhysics {
 
       // 4. Particle vs Moving Glass Cup walls
       if (!glassRemoved) {
-        val postGlass = GlassBody(gCx, gCy, gVx, gVy, gAngle, gOmega, gTopW, gBottomW, gH)
-        val activeCupWalls = postGlass.worldWallSegments()
+        syncCupWallCoords(cosAngle, sinAngle)
         val cupContactR = WATER_PARTICLE_RADIUS + WATER_GLASS_WALL_HALF_T
         val cupContactRSq = cupContactR * cupContactR
         for (i in 0 until count) {
           if (pLost[i]) continue
-          val p = Vec2(px[i], py[i])
-          for ((wA, wB) in activeCupWalls) {
-            val segVec = wB - wA
-            val segLenSq = segVec.lengthSq()
+          for (wIdx in 0 until 3) {
+            val base = wIdx * 4
+            val wAx = cupWallCoords[base]
+            val wAy = cupWallCoords[base + 1]
+            val segX = cupWallCoords[base + 2] - wAx
+            val segY = cupWallCoords[base + 3] - wAy
+            val segLenSq = segX * segX + segY * segY
             val t =
-              if (segLenSq > 1e-6f) ((p - wA).dot(segVec) / segLenSq).coerceIn(0f, 1f)
-              else 0f
-            val closest = Vec2(wA.x + segVec.x * t, wA.y + segVec.y * t)
-            val dx = px[i] - closest.x
-            val dy = py[i] - closest.y
+              if (segLenSq > 1e-6f) {
+                (((px[i] - wAx) * segX + (py[i] - wAy) * segY) / segLenSq).coerceIn(0f, 1f)
+              } else {
+                0f
+              }
+            val closestX = wAx + segX * t
+            val closestY = wAy + segY * t
+            val dx = px[i] - closestX
+            val dy = py[i] - closestY
             val dSq = dx * dx + dy * dy
             if (dSq < cupContactRSq) {
               val d = sqrt(dSq.coerceAtLeast(1e-6f))
@@ -377,8 +451,8 @@ object WaterCanvasPhysics {
               px[i] += nx * pen
               py[i] += ny * pen
 
-              val rx = closest.x - gCx
-              val ry = closest.y - gCy
+              val rx = closestX - gCx
+              val ry = closestY - gCy
               val wallVx = gVx - gOmega * ry
               val wallVy = gVy + gOmega * rx
               val relVx = pvx[i] - wallVx

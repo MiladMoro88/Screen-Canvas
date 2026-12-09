@@ -1014,9 +1014,9 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     const val MIN_THICKNESS_PX = 1f
     const val MAX_THICKNESS_PX = 50f
     const val MIN_HIGHLIGHT_THICKNESS_PX = 5f
-    const val MAX_HIGHLIGHT_THICKNESS_PX = 70f
+    const val MAX_HIGHLIGHT_THICKNESS_PX = 120f
     const val MIN_ERASER_THICKNESS_PX = 5f
-    const val MAX_ERASER_THICKNESS_PX = 120f
+    const val MAX_ERASER_THICKNESS_PX = 160f
     const val DEFAULT_ERASER_THICKNESS_PX = 50f
     const val MIN_HIGHLIGHT_OPACITY_PERCENT = 10
     const val MAX_HIGHLIGHT_OPACITY_PERCENT = 100

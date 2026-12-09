@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -130,53 +131,60 @@ fun Modifier.bottomCurvedTopBarBorder(
   cornerRadius: Dp = 24.dp,
   strokeWidth: Dp = 1.dp,
 ): Modifier =
-  this.drawWithContent {
-    drawContent()
+  this.drawWithCache {
     val strokePx = strokeWidth.toPx()
-    if (strokePx <= 0f || color.alpha <= 0f || size.width <= 0f || size.height <= 0f) {
-      return@drawWithContent
-    }
-    val halfStroke = strokePx * 0.5f
-    val r = cornerRadius.toPx().coerceAtMost(size.width * 0.5f).coerceAtMost(size.height)
-    val path = Path()
-    if (r > halfStroke) {
-      val leftRect =
-        Rect(
-          left = halfStroke,
-          top = size.height - 2f * r + halfStroke,
-          right = 2f * r - halfStroke,
-          bottom = size.height - halfStroke,
+    val borderPath =
+      if (strokePx > 0f && size.width > 0f && size.height > 0f) {
+        val halfStroke = strokePx * 0.5f
+        val r = cornerRadius.toPx().coerceAtMost(size.width * 0.5f).coerceAtMost(size.height)
+        Path().apply {
+          if (r > halfStroke) {
+            val leftRect =
+              Rect(
+                left = halfStroke,
+                top = size.height - 2f * r + halfStroke,
+                right = 2f * r - halfStroke,
+                bottom = size.height - halfStroke,
+              )
+            val rightRect =
+              Rect(
+                left = size.width - 2f * r + halfStroke,
+                top = size.height - 2f * r + halfStroke,
+                right = size.width - halfStroke,
+                bottom = size.height - halfStroke,
+              )
+            arcTo(
+              rect = leftRect,
+              startAngleDegrees = 180f,
+              sweepAngleDegrees = -90f,
+              forceMoveTo = true,
+            )
+            lineTo(size.width - r, size.height - halfStroke)
+            arcTo(
+              rect = rightRect,
+              startAngleDegrees = 90f,
+              sweepAngleDegrees = -90f,
+              forceMoveTo = false,
+            )
+          } else {
+            val y = size.height - halfStroke
+            moveTo(0f, y)
+            lineTo(size.width, y)
+          }
+        }
+      } else {
+        null
+      }
+    onDrawWithContent {
+      drawContent()
+      if (borderPath != null && color.alpha > 0f) {
+        drawPath(
+          path = borderPath,
+          color = color,
+          style = Stroke(width = strokePx, cap = StrokeCap.Butt),
         )
-      val rightRect =
-        Rect(
-          left = size.width - 2f * r + halfStroke,
-          top = size.height - 2f * r + halfStroke,
-          right = size.width - halfStroke,
-          bottom = size.height - halfStroke,
-        )
-      path.arcTo(
-        rect = leftRect,
-        startAngleDegrees = 180f,
-        sweepAngleDegrees = -90f,
-        forceMoveTo = true,
-      )
-      path.lineTo(size.width - r, size.height - halfStroke)
-      path.arcTo(
-        rect = rightRect,
-        startAngleDegrees = 90f,
-        sweepAngleDegrees = -90f,
-        forceMoveTo = false,
-      )
-    } else {
-      val y = size.height - halfStroke
-      path.moveTo(0f, y)
-      path.lineTo(size.width, y)
+      }
     }
-    drawPath(
-      path = path,
-      color = color,
-      style = Stroke(width = strokePx, cap = StrokeCap.Butt),
-    )
   }
 
 @Composable

@@ -13,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -435,12 +436,12 @@ private fun FreeCanvasBackgroundAndPdfLayer(
         val visRight = (viewportSize.width.toFloat() - safePanX) / safeZoom
         val visTop = (-safePanY) / safeZoom
         val visBottom = (viewportSize.height.toFloat() - safePanY) / safeZoom
-        activePdfDocument.pages.filter { page ->
-          page.right >= visLeft - 48f &&
-            page.left <= visRight + 48f &&
-            page.bottom >= visTop - 48f &&
-            page.top <= visBottom + 48f
-        }
+        activePdfDocument.visiblePagesInWorldYRange(
+          minWorldY = visTop - 48f,
+          maxWorldY = visBottom + 48f,
+          minWorldX = visLeft - 48f,
+          maxWorldX = visRight + 48f,
+        )
       }
     }
 
@@ -561,22 +562,24 @@ private fun FreeCanvasBackgroundAndPdfLayer(
         val screenW = page.width * safeZoom
         val screenH = page.height * safeZoom
         if (screenW >= indicatorHalfPx * 2f && screenH >= indicatorHalfPx * 2f) {
-          val centerX = (page.left + page.width * 0.5f) * safeZoom + safePanX
-          val centerY = (page.top + page.height * 0.5f) * safeZoom + safePanY
-          CircularProgressIndicator(
-            modifier =
-              Modifier
-                .offset {
-                  IntOffset(
-                    x = (centerX - indicatorHalfPx).roundToInt(),
-                    y = (centerY - indicatorHalfPx).roundToInt(),
-                  )
-                }
-                .size(indicatorDp)
-                .testTag("free_canvas_pdf_page_loading_${page.pageIndex}"),
-            strokeWidth = 2.8.dp,
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f),
-          )
+          key(page.pageIndex) {
+            val centerX = (page.left + page.width * 0.5f) * safeZoom + safePanX
+            val centerY = (page.top + page.height * 0.5f) * safeZoom + safePanY
+            CircularProgressIndicator(
+              modifier =
+                Modifier
+                  .offset {
+                    IntOffset(
+                      x = (centerX - indicatorHalfPx).roundToInt(),
+                      y = (centerY - indicatorHalfPx).roundToInt(),
+                    )
+                  }
+                  .size(indicatorDp)
+                  .testTag("free_canvas_pdf_page_loading_${page.pageIndex}"),
+              strokeWidth = 2.8.dp,
+              color = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f),
+            )
+          }
         }
       }
     }

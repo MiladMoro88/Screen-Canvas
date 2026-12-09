@@ -82,6 +82,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -90,9 +91,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -264,10 +269,30 @@ internal fun FreeCanvasHost(
   val backProgress = remember { Animatable(0f) }
   val coroutineScope = rememberCoroutineScope()
 
+  val lifecycleOwner = LocalLifecycleOwner.current
+  val latestVisible by rememberUpdatedState(visible)
+  var wasVisible by remember { mutableStateOf(false) }
+
   LaunchedEffect(visible) {
     if (visible) {
+      wasVisible = true
       repository.ensureInitialSlotOnOpen()
+    } else if (wasVisible) {
+      wasVisible = false
+      repository.commitOrClearTextFocus()
+      repository.cancelOrRollbackRecentEdgeStroke()
+      repository.pruneEmptyCanvasSavesOnClose()
     }
+  }
+
+  DisposableEffect(lifecycleOwner, repository) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME && latestVisible) {
+        repository.ensureInitialSlotOnOpen()
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
   }
 
   LaunchedEffect(visible, openDirectlyToken, predictiveBackActive) {

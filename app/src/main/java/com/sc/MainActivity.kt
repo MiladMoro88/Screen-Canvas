@@ -146,6 +146,13 @@ class MainActivity : ComponentActivity() {
     consumeIncomingIntent(intent)
   }
 
+  override fun onStop() {
+    super.onStop()
+    if (!isChangingConfigurations) {
+      viewModel.freeCanvasRepository.pruneEmptyCanvasSavesOnAppStop()
+    }
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     if (savedInstanceState == null) {

@@ -241,21 +241,25 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               } else {
                 loadedSaveSlots
               }
+            val cleanedLoadedSlots = themeAdaptedSlots.filterNot(::isEmptyNonPdfSlot)
+            if (cleanedLoadedSlots.size != themeAdaptedSlots.size) {
+              adaptedSlotsAfterLoad = cleanedLoadedSlots
+            }
             val syncedSlots =
               if (
-                themeAdaptedSlots.isEmpty() &&
+                cleanedLoadedSlots.isEmpty() &&
                   current.saveSlots.isEmpty() &&
                   current.activeSaveSlotId == null &&
                   current.activePdfDocument == null &&
                   current.strokes.isEmpty() &&
-                  current.textItems.isEmpty() &&
+                  current.textItems.none { it.text.isNotBlank() } &&
                   !userResetWorkspaceExplicitly
               ) {
                 val bootstrapSlot1 = buildEmptyDefaultSlot(name = "Slot 1")
                 bootstrapSlotCreatedId = bootstrapSlot1.id
-                listOf(bootstrapSlot1).also { adaptedSlotsAfterLoad = it }
+                listOf(bootstrapSlot1)
               } else {
-                themeAdaptedSlots
+                cleanedLoadedSlots
               }
             val nextActiveSlotId =
               bootstrapSlotCreatedId ?: current.activeSaveSlotId
@@ -410,9 +414,11 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             prefs.remove(FreeCanvasPrefKeys.BG_OVERRIDE_COLOR)
             prefs[FreeCanvasPrefKeys.LAST_THEME_IS_DARK] = isDark
             val slotsToSave = updatedSlotsSnapshot
-            if (slotsToSave != null && slotsToSave.isNotEmpty()) {
+            if (slotsToSave != null) {
               prefs[FreeCanvasPrefKeys.SAVE_SLOTS_JSON] =
-                FreeCanvasRepositoryPersistence.encodeSaveSlotsJson(slotsToSave)
+                FreeCanvasRepositoryPersistence.encodeSaveSlotsJson(
+                  slotsToSave.filterNot(::isEmptyNonPdfSlot)
+                )
             }
           }
         }
@@ -2209,21 +2215,88 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     }
   }
 
+  private fun isEmptyNonPdfSlot(slot: FreeCanvasSaveSlot): Boolean {
+    if (slot.isPdfDocument) return false
+    return slot.strokes.isEmpty() && slot.textItems.none { it.text.isNotBlank() }
+  }
+
   private fun isEmptyCanvasSaveToPruneOnUnload(
     slot: FreeCanvasSaveSlot,
     liveStrokes: List<DrawingStroke>,
     liveTextItems: List<FreeCanvasTextItem>,
   ): Boolean {
     if (slot.isPdfDocument) return false
-    val savedEmpty = slot.strokes.isEmpty() && slot.textItems.none { it.text.isNotBlank() }
+    val savedEmpty = isEmptyNonPdfSlot(slot)
     val liveEmpty = liveStrokes.isEmpty() && liveTextItems.none { it.text.isNotBlank() }
     return savedEmpty && liveEmpty
   }
 
+  fun pruneEmptyCanvasSavesOnClose() {
+    pruneEmptyCanvasSavesInternal(
+      resetExplicitFlag = true,
+      flushNonEmptyAutoSaveFirst = false,
+    )
+  }
+
+  fun pruneEmptyCanvasSavesOnAppStop() {
+    pruneEmptyCanvasSavesInternal(
+      resetExplicitFlag = false,
+      flushNonEmptyAutoSaveFirst = true,
+    )
+  }
+
+  private fun pruneEmptyCanvasSavesInternal(
+    resetExplicitFlag: Boolean,
+    flushNonEmptyAutoSaveFirst: Boolean,
+  ) {
+    if (flushNonEmptyAutoSaveFirst) {
+      val pre = _state.value
+      val liveHasContent =
+        pre.strokes.isNotEmpty() || pre.textItems.any { it.text.isNotBlank() }
+      if (pre.activeSaveSlotId != null && pre.autoSaveEnabled && pre.hasUnsavedChanges && liveHasContent) {
+        autoSaveActiveSlotIfNeeded()
+      }
+    }
+    if (resetExplicitFlag) {
+      userResetWorkspaceExplicitly = false
+    }
+    var diskSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
+    var currentDarkTheme = false
+    _state.update { current ->
+      val liveEmpty =
+        current.strokes.isEmpty() && current.textItems.none { it.text.isNotBlank() }
+      val remaining =
+        current.saveSlots.filterNot { slot ->
+          if (slot.isPdfDocument) {
+            false
+          } else if (slot.id == current.activeSaveSlotId) {
+            liveEmpty && (isEmptyNonPdfSlot(slot) || current.autoSaveEnabled)
+          } else {
+            isEmptyNonPdfSlot(slot)
+          }
+        }
+      val activeRemoved =
+        current.activeSaveSlotId != null && remaining.none { it.id == current.activeSaveSlotId }
+      val listChanged = remaining.size != current.saveSlots.size
+      val diskCleaned = remaining.filterNot(::isEmptyNonPdfSlot)
+      if (listChanged || diskCleaned.size != remaining.size) {
+        diskSlotsSnapshot = diskCleaned
+        currentDarkTheme = current.isDarkTheme
+      }
+      if (!listChanged && !activeRemoved) {
+        return@update current
+      }
+      current.copy(
+        saveSlots = remaining,
+        activeSaveSlotId = if (activeRemoved) null else current.activeSaveSlotId,
+        hasUnsavedChanges = if (activeRemoved) false else current.hasUnsavedChanges,
+      )
+    }
+    diskSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
+  }
+
   fun ensureInitialSlotOnOpen() {
     if (appContext == null || userResetWorkspaceExplicitly) return
-    var createdSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
-    var currentDarkTheme = false
     val nowMs = System.currentTimeMillis()
     _state.update { current ->
       if (
@@ -2237,15 +2310,12 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       val resolvedName = nextAvailableDefaultSlotName(current.saveSlots)
       val slot = buildEmptyDefaultSlot(name = resolvedName, nowMs = nowMs)
       val nextSlots = current.saveSlots + slot
-      createdSlotsSnapshot = nextSlots
-      currentDarkTheme = current.isDarkTheme
       current.copy(
         saveSlots = nextSlots,
         activeSaveSlotId = slot.id,
         hasUnsavedChanges = false,
       )
     }
-    createdSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
   }
 
   fun createNewEmptyCanvasSlot(): FreeCanvasSaveSlot {
@@ -2736,18 +2806,19 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     _state.update { current ->
       if (slotIndex !in current.saveSlots.indices) return@update current
       val mutable = current.saveSlots.toMutableList()
-      removedSlot = mutable.removeAt(slotIndex)
+      val targetSlot = mutable.removeAt(slotIndex)
+      removedSlot = targetSlot
       val nextSlots = mutable.toList()
       if (nextSlots.isEmpty()) {
         userResetWorkspaceExplicitly = true
       }
       updatedSlotsSnapshot = nextSlots
       currentDarkTheme = current.isDarkTheme
-      val deletedWasActive = removedSlot?.id == current.activeSaveSlotId
+      val deletedWasActive = targetSlot.id == current.activeSaveSlotId
       val activePdfId = current.activePdfDocument?.pdfFileId
       val activePdfDeleted =
         activePdfId != null &&
-          activePdfId == removedSlot?.pdfFileId &&
+          activePdfId == targetSlot.pdfFileId &&
           nextSlots.none { it.pdfFileId == activePdfId }
       val exitingPdfMode = current.activePdfDocument != null && (deletedWasActive || activePdfDeleted)
       if (exitingPdfMode) {

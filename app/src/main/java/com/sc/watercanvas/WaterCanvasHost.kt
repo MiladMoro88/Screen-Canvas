@@ -601,6 +601,7 @@ private fun WaterCanvasHostBody(
         val glassVanishProgress =
           if (uiState.glassRemovedFromPhysics) glassVanishAnim.value.coerceIn(0f, 1f)
           else 0f
+        val arenaDrawScratch = remember { WaterArenaDrawScratch() }
 
         Canvas(
           modifier =
@@ -662,6 +663,7 @@ private fun WaterCanvasHostBody(
             boxWallColor = onSurfaceColor.copy(alpha = 0.85f),
             glassWallColor = glassStrokeColor,
             glassFillTint = glassFillTint,
+            drawScratch = arenaDrawScratch,
           )
         }
       }
@@ -893,6 +895,7 @@ internal fun renderWaterCanvasSnapshotBitmap(
         boxWallColor = onSurfaceColor.copy(alpha = 0.85f),
         glassWallColor = glassStrokeColor,
         glassFillTint = glassFillTint,
+        drawScratch = WaterArenaDrawScratch(),
       )
 
       // Draw static bottom ink bar & control pill silhouette so blurred/peek transitions match live UI cleanly
@@ -957,6 +960,13 @@ internal fun renderWaterCanvasSnapshotBitmap(
   }.getOrNull()
 }
 
+private class WaterArenaDrawScratch {
+  val curvePath = Path()
+  val strokePath = Path()
+  val glassInteriorPath = Path()
+  val glassStrokePath = Path()
+}
+
 private fun DrawScope.drawWaterArenaWorld(
   uiState: WaterCanvasUiState,
   transform: WaterWorldTransform,
@@ -966,6 +976,7 @@ private fun DrawScope.drawWaterArenaWorld(
   boxWallColor: Color,
   glassWallColor: Color,
   glassFillTint: Color,
+  drawScratch: WaterArenaDrawScratch = WaterArenaDrawScratch(),
 ) {
   val scale = transform.scale
   val level = uiState.level
@@ -1016,15 +1027,32 @@ private fun DrawScope.drawWaterArenaWorld(
     pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f),
   )
 
-  box.wallSegments().forEach { wall ->
-    drawLine(
-      color = boxWallColor,
-      start = transform.toView(wall.a),
-      end = transform.toView(wall.b),
-      strokeWidth = (wall.halfWidth * 2f * scale).coerceAtLeast(4f),
-      cap = StrokeCap.Round,
-    )
-  }
+  val boxWallTopLeft = transform.toView(Vec2(box.left, box.top))
+  val boxWallBottomLeft = transform.toView(Vec2(box.left, box.bottomY))
+  val boxWallBottomRight = transform.toView(Vec2(box.right, box.bottomY))
+  val boxWallTopRight = transform.toView(Vec2(box.right, box.top))
+  val boxWallStrokePx = (box.wallHalfWidth * 2f * scale).coerceAtLeast(4f)
+  drawLine(
+    color = boxWallColor,
+    start = boxWallTopLeft,
+    end = boxWallBottomLeft,
+    strokeWidth = boxWallStrokePx,
+    cap = StrokeCap.Round,
+  )
+  drawLine(
+    color = boxWallColor,
+    start = boxWallBottomLeft,
+    end = boxWallBottomRight,
+    strokeWidth = boxWallStrokePx,
+    cap = StrokeCap.Round,
+  )
+  drawLine(
+    color = boxWallColor,
+    start = boxWallBottomRight,
+    end = boxWallTopRight,
+    strokeWidth = boxWallStrokePx,
+    cap = StrokeCap.Round,
+  )
 
   level.obstacles.forEach { obs ->
     drawLine(
@@ -1038,15 +1066,14 @@ private fun DrawScope.drawWaterArenaWorld(
 
   level.curvedObstacles.forEach { curve ->
     if (curve.points.size >= 2) {
-      val path =
-        Path().apply {
-          val first = transform.toView(curve.points.first())
-          moveTo(first.x, first.y)
-          for (i in 1 until curve.points.size) {
-            val pt = transform.toView(curve.points[i])
-            lineTo(pt.x, pt.y)
-          }
-        }
+      val path = drawScratch.curvePath
+      path.rewind()
+      val first = transform.toView(curve.points.first())
+      path.moveTo(first.x, first.y)
+      for (i in 1 until curve.points.size) {
+        val pt = transform.toView(curve.points[i])
+        path.lineTo(pt.x, pt.y)
+      }
       drawPath(
         path = path,
         color = primaryObstacleColor,
@@ -1068,20 +1095,19 @@ private fun DrawScope.drawWaterArenaWorld(
     )
   }
 
-  val allStrokes =
-    if (uiState.activeStroke != null) uiState.strokes + uiState.activeStroke
-    else uiState.strokes
-  allStrokes.forEach { stroke ->
+  val strokeCount = uiState.strokes.size
+  for (sIdx in 0..strokeCount) {
+    val stroke =
+      if (sIdx < strokeCount) uiState.strokes[sIdx] else uiState.activeStroke ?: continue
     if (stroke.points.size >= 2) {
-      val path =
-        Path().apply {
-          val first = transform.toView(stroke.points.first())
-          moveTo(first.x, first.y)
-          for (i in 1 until stroke.points.size) {
-            val pt = transform.toView(stroke.points[i])
-            lineTo(pt.x, pt.y)
-          }
-        }
+      val path = drawScratch.strokePath
+      path.rewind()
+      val first = transform.toView(stroke.points.first())
+      path.moveTo(first.x, first.y)
+      for (i in 1 until stroke.points.size) {
+        val pt = transform.toView(stroke.points[i])
+        path.lineTo(pt.x, pt.y)
+      }
       drawPath(
         path = path,
         color = stroke.color,
@@ -1144,7 +1170,8 @@ private fun DrawScope.drawWaterArenaWorld(
     val gBr = transform.toView(glass.localToWorld(glass.bottomHalfW, glass.halfH))
     val gTr = transform.toView(glass.localToWorld(glass.topHalfW, -glass.halfH))
     val glassInterior =
-      Path().apply {
+      drawScratch.glassInteriorPath.apply {
+        rewind()
         moveTo(gTl.x, gTl.y)
         lineTo(gBl.x, gBl.y)
         lineTo(gBr.x, gBr.y)
@@ -1152,7 +1179,8 @@ private fun DrawScope.drawWaterArenaWorld(
         close()
       }
     val glassPath =
-      Path().apply {
+      drawScratch.glassStrokePath.apply {
+        rewind()
         moveTo(gTl.x, gTl.y)
         lineTo(gBl.x, gBl.y)
         lineTo(gBr.x, gBr.y)

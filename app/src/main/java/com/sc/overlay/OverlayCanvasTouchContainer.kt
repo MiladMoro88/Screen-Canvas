@@ -34,6 +34,7 @@ internal class OverlayCanvasContainer(
   private var trackingSingleStroke = false
   private var shapeCorrectedThisStroke = false
   private var holdAnchorPoint: Offset? = null
+  private val scratchMovePoints = ArrayList<Offset>(16)
 
   private val holdRefineRunnable = Runnable {
     if (
@@ -119,13 +120,13 @@ internal class OverlayCanvasContainer(
       }
       MotionEvent.ACTION_MOVE -> {
         if (trackingSingleStroke && !shapeCorrectedThisStroke) {
-          val points = ArrayList<Offset>(ev.historySize + 1)
+          scratchMovePoints.clear()
           for (h in 0 until ev.historySize) {
-            points.add(Offset(ev.getHistoricalX(h), ev.getHistoricalY(h)))
+            scratchMovePoints.add(Offset(ev.getHistoricalX(h), ev.getHistoricalY(h)))
           }
           val currentPt = Offset(ev.x, ev.y)
-          points.add(currentPt)
-          repository.appendPoints(points)
+          scratchMovePoints.add(currentPt)
+          repository.appendPoints(scratchMovePoints)
 
           val anchor = holdAnchorPoint
           if (anchor == null || (currentPt - anchor).getDistance() > holdJitterRadiusPx) {

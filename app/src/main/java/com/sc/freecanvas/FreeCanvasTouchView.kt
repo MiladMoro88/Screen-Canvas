@@ -16,6 +16,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
 import com.sc.drawing.GestureAction
+import com.sc.drawing.GestureTrigger
 import com.sc.overlay.MultiTouchAsyncGesture
 import com.sc.overlay.MultiTouchGestureTracker
 import com.sc.overlay.SHAPE_CORRECTION_HOLD_MS
@@ -80,6 +81,10 @@ internal class FreeCanvasTouchContainer(
   private var trackingSingleStroke = false
   private var shapeCorrectedThisStroke = false
   private var holdAnchorPoint: Offset? = null
+  private var lastRawGestureBindings: Map<GestureTrigger, GestureAction>? = null
+  private var cachedSanitizedBindings: Map<GestureTrigger, GestureAction> =
+    FreeCanvasGestureDefaults.defaultBindings
+  private val scratchMovePoints = ArrayList<Offset>(16)
 
   private var downViewPt: Offset = Offset.Zero
   private var hitTextIdOnDown: Long? = null
@@ -217,12 +222,15 @@ internal class FreeCanvasTouchContainer(
       onCanvasTouchDown()
     }
 
-    val sanitizedBindings =
-      FreeCanvasGestureDefaults.sanitizeBindings(repository.state.value.gestureBindings)
+    val rawBindings = repository.state.value.gestureBindings
+    if (rawBindings !== lastRawGestureBindings) {
+      lastRawGestureBindings = rawBindings
+      cachedSanitizedBindings = FreeCanvasGestureDefaults.sanitizeBindings(rawBindings)
+    }
     val mtResult =
       multiTouchTracker.onMotionEvent(
         ev = ev,
-        bindings = sanitizedBindings,
+        bindings = cachedSanitizedBindings,
         detectPinch = false,
       )
     if (mtResult.action != GestureAction.NONE) {
@@ -407,24 +415,24 @@ internal class FreeCanvasTouchContainer(
           }
         }
         if (trackingSingleStroke && !shapeCorrectedThisStroke) {
-          val points = ArrayList<Offset>(ev.historySize + 1)
+          scratchMovePoints.clear()
           for (h in 0 until ev.historySize) {
             val hx = ev.getHistoricalX(h)
             val hy = ev.getHistoricalY(h)
             if (hx.isFinite() && hy.isFinite()) {
-              points.add(Offset(hx, hy))
+              scratchMovePoints.add(Offset(hx, hy))
             }
           }
           if (currentPt.x.isFinite() && currentPt.y.isFinite()) {
-            points.add(currentPt)
+            scratchMovePoints.add(currentPt)
             val anchor = holdAnchorPoint
             if (anchor == null || (currentPt - anchor).getDistance() > holdJitterRadiusPx) {
               holdAnchorPoint = currentPt
               scheduleHoldCheck()
             }
           }
-          if (points.isNotEmpty()) {
-            repository.appendViewPoints(points)
+          if (scratchMovePoints.isNotEmpty()) {
+            repository.appendViewPoints(scratchMovePoints)
           }
         }
         return true

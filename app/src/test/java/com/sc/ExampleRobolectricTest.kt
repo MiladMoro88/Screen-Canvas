@@ -103,7 +103,7 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertEquals("Screen Canvas", appName)
-    assertEquals("2.0.0-pre11", BuildConfig.VERSION_NAME)
+    assertEquals("2.0.0-pre12", BuildConfig.VERSION_NAME)
     assertEquals("com.miladmoro88.screencanvas", context.packageName)
   }
 
@@ -226,7 +226,7 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `eraser size is independent 5 to 120 px defaulting to 50 px and cursor tracks finger position while erasing`() {
+  fun `eraser size is independent 5 to 160 px defaulting to 50 px and cursor tracks finger position while erasing`() {
     val repo = DrawingRepository.createForTesting()
 
     // Default: brush 15f, eraser 50f (independent)
@@ -239,11 +239,11 @@ class ExampleRobolectricTest {
     repo.setAppBrushThickness(50f)
     assertEquals(50f, repo.state.value.eraserThicknessPx)
 
-    // Eraser clamps cleanly to 5..120 px
+    // Eraser clamps cleanly to 5..160 px
     repo.setAppEraserThickness(1f)
     assertEquals(5f, repo.state.value.eraserThicknessPx)
-    repo.setAppEraserThickness(180f)
-    assertEquals(120f, repo.state.value.eraserThicknessPx)
+    repo.setAppEraserThickness(200f)
+    assertEquals(160f, repo.state.value.eraserThicknessPx)
     repo.setAppEraserThickness(72f)
     assertEquals(72f, repo.state.value.eraserThicknessPx)
 
@@ -328,30 +328,30 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `highlighter defaults, size clamping 5 to 70 px, ephemeral overlay size, and opacity 10 to 100 work`() {
+  fun `highlighter defaults, size clamping 5 to 120 px, ephemeral overlay size, and opacity 10 to 100 work`() {
     val repo = DrawingRepository.createForTesting()
 
-    // Defaults: 40f thickness, 50% opacity (0.5f alpha)
-    assertEquals(40f, repo.state.value.highlightThicknessPx)
-    assertEquals(40f, repo.state.value.savedHighlightThicknessPx)
+    // Defaults: 50f thickness, 50% opacity (0.5f alpha)
+    assertEquals(50f, repo.state.value.highlightThicknessPx)
+    assertEquals(50f, repo.state.value.savedHighlightThicknessPx)
     assertEquals(50, repo.state.value.highlightOpacityPercent)
     assertEquals(0.5f, repo.state.value.highlightOpacityAlpha, 0.001f)
 
-    // Clamp size 5..70 px
+    // Clamp size 5..120 px
     repo.selectTool(DrawingTool.HIGHLIGHTER)
     repo.setAppHighlightThickness(1f)
     assertEquals(5f, repo.state.value.highlightThicknessPx)
     assertEquals(5f, repo.state.value.savedHighlightThicknessPx)
-    repo.setAppHighlightThickness(100f)
-    assertEquals(70f, repo.state.value.highlightThicknessPx)
-    assertEquals(70f, repo.state.value.savedHighlightThicknessPx)
+    repo.setAppHighlightThickness(150f)
+    assertEquals(120f, repo.state.value.highlightThicknessPx)
+    assertEquals(120f, repo.state.value.savedHighlightThicknessPx)
     repo.setAppHighlightThickness(36f)
     assertEquals(36f, repo.state.value.currentThicknessPx)
 
     // Overlay highlight slider is ephemeral and reverts on resetOverlaySession
     repo.setOverlayActive(true)
-    repo.setOverlayHighlightThickness(64f)
-    assertEquals(64f, repo.state.value.highlightThicknessPx)
+    repo.setOverlayHighlightThickness(96f)
+    assertEquals(96f, repo.state.value.highlightThicknessPx)
     assertEquals(36f, repo.state.value.savedHighlightThicknessPx)
     repo.resetOverlaySession()
     assertEquals(36f, repo.state.value.highlightThicknessPx)

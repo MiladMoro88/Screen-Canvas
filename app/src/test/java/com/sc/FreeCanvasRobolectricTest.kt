@@ -4766,4 +4766,122 @@ class FreeCanvasRobolectricTest {
       }
     }
   }
+
+  @Test
+  fun `pre12 prunes empty non-PDF saves across Free Canvas close and app stop without Slot 2 duplication, enforces 50px highlighter default and 120px-160px slider bounds, and binary-searches large PDFs cleanly`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+    }
+    try {
+      // 1. Entering Free Canvas -> closing -> re-entering keeps just Slot 1 (no Slot 2/Slot 3 duplication)
+      val repo1 = FreeCanvasRepository.createForTesting(context)
+      kotlinx.coroutines.runBlocking { repo1.awaitInitialLoad() }
+      repo1.updateViewportSize(IntSize(1080, 1920))
+      assertEquals(listOf("Slot 1"), repo1.state.value.saveSlots.map { it.name })
+
+      repo1.ensureInitialSlotOnOpen()
+      assertEquals(listOf("Slot 1"), repo1.state.value.saveSlots.map { it.name })
+
+      // Closing Free Canvas deletes empty non-PDF Slot 1 silently without any toast
+      repo1.pruneEmptyCanvasSavesOnClose()
+      assertTrue(repo1.state.value.saveSlots.isEmpty())
+      assertNull(repo1.state.value.activeSaveSlotId)
+      assertNull("Silent cleanup on close must NOT emit any toast", repo1.state.value.gestureHudMessage)
+
+      // Re-entering Free Canvas starts cleanly at Slot 1 (never Slot 2)
+      repo1.ensureInitialSlotOnOpen()
+      assertEquals(listOf("Slot 1"), repo1.state.value.saveSlots.map { it.name })
+
+      // Stopping the app while Slot 1 is still empty cleans up and fresh reload STILL starts cleanly at Slot 1
+      repo1.pruneEmptyCanvasSavesOnAppStop()
+      assertTrue(repo1.state.value.saveSlots.isEmpty())
+
+      val repo2 = FreeCanvasRepository.createForTesting(context)
+      kotlinx.coroutines.runBlocking { repo2.awaitInitialLoad() }
+      repo2.updateViewportSize(IntSize(1080, 1920))
+      assertEquals(listOf("Slot 1"), repo2.state.value.saveSlots.map { it.name })
+
+      // Also verify an empty non-empty mix + empty PDF preservation on app stop:
+      // Draw on Slot 1 so it becomes non-empty, import an empty PDF, create empty Slot 2, then call pruneEmptyCanvasSavesOnAppStop
+      repo2.startStrokeAtCanvasPoint(Offset(1000f, 1000f))
+      repo2.appendCanvasPoints(listOf(Offset(1300f, 1150f)))
+      repo2.finishStroke()
+      assertTrue(repo2.autoSaveActiveSlotIfNeeded())
+
+      val pdfBytes = com.sc.freecanvas.FreeCanvasPdfStorage.createTestPdfBytes(listOf(400 to 600))
+      val tempPdf = File(context.cacheDir, "pre12_keep_empty_pdf.pdf").apply { writeBytes(pdfBytes) }
+      val pdfSlot =
+        kotlinx.coroutines.runBlocking {
+          repo2.importPdfFromUri(context, android.net.Uri.fromFile(tempPdf))
+        }!!
+      assertEquals(0, pdfSlot.strokes.size)
+
+      val emptySlot2 = repo2.createNewEmptyCanvasSlot()
+      assertEquals(3, repo2.state.value.saveSlots.size)
+
+      repo2.pruneEmptyCanvasSavesOnAppStop()
+      assertFalse(
+        "Empty non-PDF Slot 2 must be deleted on app stop",
+        repo2.state.value.saveSlots.any { it.id == emptySlot2.id },
+      )
+      assertTrue(
+        "Empty PDF slot must NEVER be auto-deleted",
+        repo2.state.value.saveSlots.any { it.id == pdfSlot.id },
+      )
+      assertTrue(
+        "Non-empty Slot 1 must be preserved",
+        repo2.state.value.saveSlots.any { it.name == "Slot 1" && it.strokes.size == 1 },
+      )
+
+      // 2. Highlighter default 50px & max 120px, Eraser max 160px across both DrawingRepository & FreeCanvasRepository
+      val overlayRepo = DrawingRepository.createForTesting()
+      assertEquals(50f, overlayRepo.state.value.highlightThicknessPx, 0.01f)
+      assertEquals(50f, overlayRepo.state.value.savedHighlightThicknessPx, 0.01f)
+      assertEquals(50f, repo2.state.value.highlightThicknessPx, 0.01f)
+      assertEquals(50f, repo2.state.value.savedHighlightThicknessPx, 0.01f)
+
+      overlayRepo.setAppHighlightThickness(200f)
+      assertEquals(120f, overlayRepo.state.value.highlightThicknessPx, 0.01f)
+      overlayRepo.setAppEraserThickness(250f)
+      assertEquals(160f, overlayRepo.state.value.eraserThicknessPx, 0.01f)
+
+      repo2.setAppHighlightThickness(200f)
+      assertEquals(120f, repo2.state.value.highlightThicknessPx, 0.01f)
+      repo2.setAppEraserThickness(250f)
+      assertEquals(160f, repo2.state.value.eraserThicknessPx, 0.01f)
+
+      // 3. O(log N) binary-search PDF page number & visible page culling across 500 pages
+      val largePdf =
+        com.sc.freecanvas.FreeCanvasPdfDocument.buildFromPageSizes(
+          pdfFileId = "large_500_pages",
+          pageSizes = List(500) { 600f to 800f },
+        )
+      assertEquals(500, largePdf.pageCount)
+      val page100 = largePdf.pages[99]
+      val page250 = largePdf.pages[249]
+      assertEquals(1, largePdf.currentPageNumberAtWorldY(-50f))
+      assertEquals(100, largePdf.currentPageNumberAtWorldY(page100.top + page100.height * 0.5f))
+      assertEquals(250, largePdf.currentPageNumberAtWorldY(page250.top + page250.height * 0.5f))
+      assertEquals(500, largePdf.currentPageNumberAtWorldY(largePdf.totalHeight + 200f))
+
+      val culled =
+        largePdf.visiblePagesInWorldYRange(
+          minWorldY = page250.top - 10f,
+          maxWorldY = largePdf.pages[252].bottom + 10f,
+          minWorldX = 0f,
+          maxWorldX = largePdf.totalWidth,
+        )
+      assertEquals(listOf(249, 250, 251, 252), culled.map { it.pageIndex })
+    } finally {
+      runCatching {
+        val sCacheField = FileProvider::class.java.getDeclaredField("sCache")
+        sCacheField.isAccessible = true
+        (sCacheField.get(null) as? MutableMap<*, *>)?.clear()
+      }
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
 }

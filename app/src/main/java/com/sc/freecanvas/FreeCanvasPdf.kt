@@ -66,16 +66,86 @@ data class FreeCanvasPdfDocument(
   val pageCount: Int
     get() = pages.size
 
+  private val hasMonotonicVerticalOrder: Boolean by lazy(LazyThreadSafetyMode.NONE) {
+    if (pages.size <= 1) {
+      true
+    } else {
+      var monotonic = true
+      for (i in 1 until pages.size) {
+        if (pages[i].top < pages[i - 1].top || pages[i].bottom < pages[i - 1].bottom) {
+          monotonic = false
+          break
+        }
+      }
+      monotonic
+    }
+  }
+
   fun currentPageNumberAtWorldY(worldY: Float): Int {
     if (pages.isEmpty()) return 1
     val safeY = if (worldY.isFinite()) worldY else 0f
     val halfGap = pageGap * 0.5f
-    for (page in pages) {
+    if (!hasMonotonicVerticalOrder) {
+      for (page in pages) {
+        if (safeY <= page.bottom + halfGap) {
+          return page.pageIndex + 1
+        }
+      }
+      return pages.last().pageIndex + 1
+    }
+    var low = 0
+    var high = pages.lastIndex
+    var resultIndex = pages.lastIndex
+    while (low <= high) {
+      val mid = (low + high) ushr 1
+      val page = pages[mid]
       if (safeY <= page.bottom + halfGap) {
-        return page.pageIndex + 1
+        resultIndex = mid
+        high = mid - 1
+      } else {
+        low = mid + 1
       }
     }
-    return pages.last().pageIndex + 1
+    return pages[resultIndex].pageIndex + 1
+  }
+
+  fun visiblePagesInWorldYRange(
+    minWorldY: Float,
+    maxWorldY: Float,
+    minWorldX: Float = Float.NEGATIVE_INFINITY,
+    maxWorldX: Float = Float.POSITIVE_INFINITY,
+  ): List<FreeCanvasPdfPage> {
+    if (pages.isEmpty()) return emptyList()
+    if (!hasMonotonicVerticalOrder) {
+      return pages.filter { page ->
+        page.right >= minWorldX &&
+          page.left <= maxWorldX &&
+          page.bottom >= minWorldY &&
+          page.top <= maxWorldY
+      }
+    }
+    var low = 0
+    var high = pages.lastIndex
+    var firstCandidate = pages.size
+    while (low <= high) {
+      val mid = (low + high) ushr 1
+      if (pages[mid].bottom >= minWorldY) {
+        firstCandidate = mid
+        high = mid - 1
+      } else {
+        low = mid + 1
+      }
+    }
+    if (firstCandidate >= pages.size) return emptyList()
+    val visible = ArrayList<FreeCanvasPdfPage>(8)
+    for (i in firstCandidate until pages.size) {
+      val page = pages[i]
+      if (page.top > maxWorldY) break
+      if (page.right >= minWorldX && page.left <= maxWorldX && page.bottom >= minWorldY) {
+        visible.add(page)
+      }
+    }
+    return visible
   }
 
   fun toSchemaMetadataJson(): String {
@@ -661,10 +731,14 @@ internal object FreeCanvasPdfBitmapCache {
   fun hasFailedPage(pdfFileId: String, pageIndex: Int): Boolean =
     synchronized(lock) { failedPagesByPdf[pdfFileId]?.contains(pageIndex) == true }
 
+  private fun quantizeTierWidth(desiredWidthPx: Float): Int {
+    val safeDesired = desiredWidthPx.takeIf { it.isFinite() } ?: 560f
+    return WIDTH_TIERS.firstOrNull { it >= safeDesired } ?: WIDTH_TIERS.last()
+  }
+
   fun quantizeRenderWidth(desiredWidthPx: Float, pageWidth: Float, pageHeight: Float): Pair<Int, Int> {
     val aspect = (pageHeight / pageWidth.coerceAtLeast(1f)).coerceIn(0.15f, 8f)
-    val safeDesired = desiredWidthPx.takeIf { it.isFinite() } ?: 560f
-    val bucketW = WIDTH_TIERS.firstOrNull { it >= safeDesired } ?: WIDTH_TIERS.last()
+    val bucketW = quantizeTierWidth(desiredWidthPx)
     val maxH = 2200
     val rawH = (bucketW * aspect).toInt().coerceAtLeast(64)
     return if (rawH > maxH) {
@@ -692,17 +766,13 @@ internal object FreeCanvasPdfBitmapCache {
   }
 
   fun getCachedBitmapForPage(pdfFileId: String, pageIndex: Int): Bitmap? {
-    val prefix = fallbackKeyPrefix(pdfFileId, pageIndex)
-    var bestBitmap: Bitmap? = null
-    val snapshot = lruCache.snapshot()
-    for ((k, bmp) in snapshot) {
-      if (k.startsWith(prefix) && !bmp.isRecycled) {
-        if (bestBitmap == null || bmp.width > bestBitmap.width) {
-          bestBitmap = bmp
-        }
+    for (i in WIDTH_TIERS.lastIndex downTo 0) {
+      val bmp = lruCache.get(cacheKey(pdfFileId, pageIndex, WIDTH_TIERS[i]))
+      if (bmp != null && !bmp.isRecycled) {
+        return bmp
       }
     }
-    return bestBitmap
+    return null
   }
 
   fun getOrRequestPageBitmap(
@@ -712,8 +782,9 @@ internal object FreeCanvasPdfBitmapCache {
     desiredWidthPx: Float,
     onBitmapReady: () -> Unit,
   ): Bitmap? {
+    val tierW = quantizeTierWidth(desiredWidthPx)
     val (targetW, targetH) = quantizeRenderWidth(desiredWidthPx, page.width, page.height)
-    val key = cacheKey(pdfFileId, page.pageIndex, targetW)
+    val key = cacheKey(pdfFileId, page.pageIndex, tierW)
     val cachedExact = lruCache.get(key)
     if (cachedExact != null && !cachedExact.isRecycled) {
       return cachedExact

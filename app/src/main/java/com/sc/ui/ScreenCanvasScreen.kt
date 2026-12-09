@@ -291,7 +291,7 @@ fun ScreenCanvasScreen(
   var cachedWaterSnapshot by remember { mutableStateOf<ImageBitmap?>(null) }
   var cachedWaterSnapshotKey by remember { mutableStateOf<Any?>(null) }
   val waterSnapshotKey =
-    listOf(
+    remember(
       rootWidthPx,
       rootHeightPx,
       systemDarkTheme,
@@ -304,7 +304,22 @@ fun ScreenCanvasScreen(
       activeWaterCanvasState.pageDecoration,
       activeWaterCanvasState.pageDecorationType,
       activeWaterCanvasState.glassRemovedFromPhysics,
-    )
+    ) {
+      listOf(
+        rootWidthPx,
+        rootHeightPx,
+        systemDarkTheme,
+        activeWaterCanvasState.levelNumber,
+        activeWaterCanvasState.difficulty,
+        activeWaterCanvasState.strokes.size,
+        activeWaterCanvasState.particles.size,
+        activeWaterCanvasState.phase,
+        activeWaterCanvasState.canvasBackgroundColor,
+        activeWaterCanvasState.pageDecoration,
+        activeWaterCanvasState.pageDecorationType,
+        activeWaterCanvasState.glassRemovedFromPhysics,
+      )
+    }
   val refreshWaterSnapshot: (Boolean) -> Unit = { force ->
     if (easterEggActive && rootWidthPx > 0 && rootHeightPx > 0) {
       if (force || cachedWaterSnapshot == null || cachedWaterSnapshotKey != waterSnapshotKey) {
