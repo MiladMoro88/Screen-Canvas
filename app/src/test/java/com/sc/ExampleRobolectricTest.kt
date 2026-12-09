@@ -103,7 +103,7 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertEquals("Screen Canvas", appName)
-    assertEquals("2.0.0-pre10", BuildConfig.VERSION_NAME)
+    assertEquals("2.0.0-pre11", BuildConfig.VERSION_NAME)
     assertEquals("com.miladmoro88.screencanvas", context.packageName)
   }
 
@@ -5279,9 +5279,10 @@ class ExampleRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
-    // During overscroll pull, live Water Canvas backdrop + 40% scrim + egg bay are displayed,
-    // while intro dialog is deferred until entering animation settles.
-    composeTestRule.onNodeWithTag("water_canvas_root").assertIsDisplayed()
+    // During overscroll pull, static Water Canvas snapshot backdrop + 40% scrim + egg bay are displayed
+    // without running live simulation, and intro dialog is deferred until entering animation settles.
+    composeTestRule.onNodeWithTag("water_canvas_snapshot_backdrop").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_canvas_root").assertDoesNotExist()
     composeTestRule.onNodeWithTag("water_backdrop_overlay_scrim").assertIsDisplayed()
     composeTestRule.onNodeWithTag("easter_egg_overscroll_bay").assertIsDisplayed()
     composeTestRule.onNodeWithTag("water_canvas_intro_dialog").assertDoesNotExist()

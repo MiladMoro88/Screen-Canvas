@@ -23,7 +23,6 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -37,7 +36,6 @@ import kotlin.math.roundToInt
 
 const val POPUP_BACKDROP_BLUR_RADIUS_PX = 10f
 const val POPUP_BLUR_ACTIVE_ALPHA = 0.70f
-private const val BLUR_DOWNSAMPLE_SCALE = 0.375f
 
 class BackdropCaptureState(
   val layer: GraphicsLayer,
@@ -191,16 +189,7 @@ fun Modifier.liveBackdropBlur(
 ): Modifier {
   val blurredLayer = rememberGraphicsLayer()
   var targetOriginInWindow by remember { mutableStateOf(Offset.Zero) }
-  val downsampledBlurEffect =
-    remember(enabled, radiusPx) {
-      if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        val scaledRadius = (radiusPx * BLUR_DOWNSAMPLE_SCALE).coerceAtLeast(1f)
-        BlurEffect(scaledRadius, scaledRadius, TileMode.Clamp)
-      } else {
-        null
-      }
-    }
-  val fullResBlurEffect =
+  val blurEffect =
     remember(enabled, radiusPx) {
       if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         BlurEffect(radiusPx, radiusPx, TileMode.Clamp)
@@ -219,7 +208,7 @@ fun Modifier.liveBackdropBlur(
       }
     }
     .drawBehind {
-      if (!enabled || downsampledBlurEffect == null || fullResBlurEffect == null || backdrop == null || backdrop.isRecording) {
+      if (!enabled || blurEffect == null || backdrop == null || backdrop.isRecording) {
         return@drawBehind
       }
       // Subscribe to blurTick and optional scrollOffsetProvider so scroll updates blur in the same frame.
@@ -234,31 +223,18 @@ fun Modifier.liveBackdropBlur(
       val layerSize = backdrop.layer.size
       if (layerSize.width <= 0 || layerSize.height <= 0) return@drawBehind
 
-      val useDownsample = width >= 24f && height >= 24f && radiusPx >= 3f
-      val recordWidth =
-        if (useDownsample) (width * BLUR_DOWNSAMPLE_SCALE).roundToInt().coerceAtLeast(8)
-        else width.roundToInt().coerceAtLeast(1)
-      val recordHeight =
-        if (useDownsample) (height * BLUR_DOWNSAMPLE_SCALE).roundToInt().coerceAtLeast(8)
-        else height.roundToInt().coerceAtLeast(1)
-      val actualScaleX = recordWidth.toFloat() / width
-      val actualScaleY = recordHeight.toFloat() / height
-      val activeEffect = if (useDownsample) downsampledBlurEffect else fullResBlurEffect
-
-      if (blurredLayer.renderEffect != activeEffect) {
-        blurredLayer.renderEffect = activeEffect
+      if (blurredLayer.renderEffect != blurEffect) {
+        blurredLayer.renderEffect = blurEffect
       }
       val dx = backdropOrigin.x - currentTargetOrigin.x
       val dy = backdropOrigin.y - currentTargetOrigin.y
-      blurredLayer.record(size = IntSize(recordWidth, recordHeight)) {
-        scale(scaleX = actualScaleX, scaleY = actualScaleY, pivot = Offset.Zero) {
-          translate(left = dx, top = dy) {
-            drawLayer(backdrop.layer)
-          }
+      blurredLayer.record(
+        size = IntSize(width.roundToInt().coerceAtLeast(1), height.roundToInt().coerceAtLeast(1)),
+      ) {
+        translate(left = dx, top = dy) {
+          drawLayer(backdrop.layer)
         }
       }
-      scale(scaleX = 1f / actualScaleX, scaleY = 1f / actualScaleY, pivot = Offset.Zero) {
-        drawLayer(blurredLayer)
-      }
+      drawLayer(blurredLayer)
     }
 }

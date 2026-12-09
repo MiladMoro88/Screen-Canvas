@@ -43,8 +43,10 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
@@ -150,6 +152,8 @@ fun FreeCanvasStrokesCanvas(
 ) {
   val context = LocalContext.current
   val pathCache = remember { IdentityHashMap<DrawingStroke, Path>() }
+  val finishedContentLayer = rememberGraphicsLayer()
+  val finishedCacheKey = remember { FreeCanvasFinishedContentCacheKey() }
   var pdfBitmapRevision by remember { mutableLongStateOf(0L) }
   val worldW = activePdfDocument?.totalWidth ?: FREE_CANVAS_WORLD_WIDTH
   val worldH = activePdfDocument?.totalHeight ?: FREE_CANVAS_WORLD_HEIGHT
@@ -199,35 +203,127 @@ fun FreeCanvasStrokesCanvas(
         val activeSet = strokes.toHashSet()
         pathCache.keys.retainAll(activeSet)
       }
-      withTransform({
-        translate(left = safePanX, top = safePanY)
-        scale(scaleX = safeZoom, scaleY = safeZoom, pivot = Offset.Zero)
-      }) {
-        if (activePdfDocument != null) {
-          drawInterleavedFreeCanvasContent(
-            drawScope = this,
-            strokes = strokes,
-            activeStroke = activeStroke,
-            textItems = textItems,
-            canvasBackgroundColor = canvasBackgroundColor,
-            context = context,
-            editingTextId = editingTextId,
-            textPaletteColors = textPaletteColors,
-            importedFonts = importedFonts,
-            pathCache = pathCache,
-            cullBounds = viewportWorldBounds,
-            worldWidth = worldW,
-            worldHeight = worldH,
-            pdfDocument = activePdfDocument,
-            pdfPageBitmapProvider = { pageIndex ->
-              FreeCanvasPdfBitmapCache.getCachedBitmapForPage(
-                activePdfDocument.pdfFileId,
-                pageIndex,
-              )
-            },
-          )
+
+      val activeIsTopmost =
+        activeStroke == null ||
+          textItems.none {
+            it.text.isNotEmpty() && it.id != editingTextId && it.zOrder > activeStroke.zOrder
+          }
+      val hasFinishedContent =
+        strokes.isNotEmpty() ||
+          textItems.any { it.text.isNotEmpty() && it.id != editingTextId }
+
+      if (activeIsTopmost) {
+        if (hasFinishedContent) {
+          val wPx = size.width.roundToInt().coerceAtLeast(1)
+          val hPx = size.height.roundToInt().coerceAtLeast(1)
+          val currentPdfId = activePdfDocument?.pdfFileId
+          val currentRev = if (activePdfDocument != null) pdfBitmapRevision else -1L
+          val matchesCache =
+            finishedCacheKey.matches(
+              strokes = strokes,
+              textItems = textItems,
+              editingTextId = editingTextId,
+              canvasBackgroundColor = canvasBackgroundColor,
+              panOffset = panOffset,
+              zoom = zoom,
+              pdfFileId = currentPdfId,
+              pdfBitmapRevision = currentRev,
+              sizeWidth = size.width,
+              sizeHeight = size.height,
+              textPaletteColors = textPaletteColors,
+              importedFonts = importedFonts,
+            )
+          if (!matchesCache) {
+            finishedContentLayer.record(size = IntSize(wPx, hPx)) {
+              withTransform({
+                translate(left = safePanX, top = safePanY)
+                scale(scaleX = safeZoom, scaleY = safeZoom, pivot = Offset.Zero)
+              }) {
+                if (activePdfDocument != null) {
+                  drawInterleavedFreeCanvasContent(
+                    drawScope = this,
+                    strokes = strokes,
+                    activeStroke = null,
+                    textItems = textItems,
+                    canvasBackgroundColor = canvasBackgroundColor,
+                    context = context,
+                    editingTextId = editingTextId,
+                    textPaletteColors = textPaletteColors,
+                    importedFonts = importedFonts,
+                    pathCache = pathCache,
+                    cullBounds = viewportWorldBounds,
+                    worldWidth = worldW,
+                    worldHeight = worldH,
+                    pdfDocument = activePdfDocument,
+                    pdfPageBitmapProvider = { pageIndex ->
+                      FreeCanvasPdfBitmapCache.getCachedBitmapForPage(
+                        activePdfDocument.pdfFileId,
+                        pageIndex,
+                      )
+                    },
+                  )
+                } else {
+                  clipRect(0f, 0f, worldW, worldH) {
+                    drawInterleavedFreeCanvasContent(
+                      drawScope = this,
+                      strokes = strokes,
+                      activeStroke = null,
+                      textItems = textItems,
+                      canvasBackgroundColor = canvasBackgroundColor,
+                      context = context,
+                      editingTextId = editingTextId,
+                      textPaletteColors = textPaletteColors,
+                      importedFonts = importedFonts,
+                      pathCache = pathCache,
+                      cullBounds = viewportWorldBounds,
+                      worldWidth = worldW,
+                      worldHeight = worldH,
+                    )
+                  }
+                }
+              }
+            }
+            finishedCacheKey.update(
+              strokes = strokes,
+              textItems = textItems,
+              editingTextId = editingTextId,
+              canvasBackgroundColor = canvasBackgroundColor,
+              panOffset = panOffset,
+              zoom = zoom,
+              pdfFileId = currentPdfId,
+              pdfBitmapRevision = currentRev,
+              sizeWidth = size.width,
+              sizeHeight = size.height,
+              textPaletteColors = textPaletteColors,
+              importedFonts = importedFonts,
+            )
+          }
+          drawLayer(finishedContentLayer)
         } else {
-          clipRect(0f, 0f, worldW, worldH) {
+          finishedCacheKey.invalidate()
+        }
+        activeStroke?.let { active ->
+          withTransform({
+            translate(left = safePanX, top = safePanY)
+            scale(scaleX = safeZoom, scaleY = safeZoom, pivot = Offset.Zero)
+          }) {
+            if (activePdfDocument != null) {
+              drawSingleStroke(this, active, colorOverride = null, pathCache = null)
+            } else {
+              clipRect(0f, 0f, worldW, worldH) {
+                drawSingleStroke(this, active, colorOverride = null, pathCache = null)
+              }
+            }
+          }
+        }
+      } else {
+        finishedCacheKey.invalidate()
+        withTransform({
+          translate(left = safePanX, top = safePanY)
+          scale(scaleX = safeZoom, scaleY = safeZoom, pivot = Offset.Zero)
+        }) {
+          if (activePdfDocument != null) {
             drawInterleavedFreeCanvasContent(
               drawScope = this,
               strokes = strokes,
@@ -242,7 +338,32 @@ fun FreeCanvasStrokesCanvas(
               cullBounds = viewportWorldBounds,
               worldWidth = worldW,
               worldHeight = worldH,
+              pdfDocument = activePdfDocument,
+              pdfPageBitmapProvider = { pageIndex ->
+                FreeCanvasPdfBitmapCache.getCachedBitmapForPage(
+                  activePdfDocument.pdfFileId,
+                  pageIndex,
+                )
+              },
             )
+          } else {
+            clipRect(0f, 0f, worldW, worldH) {
+              drawInterleavedFreeCanvasContent(
+                drawScope = this,
+                strokes = strokes,
+                activeStroke = activeStroke,
+                textItems = textItems,
+                canvasBackgroundColor = canvasBackgroundColor,
+                context = context,
+                editingTextId = editingTextId,
+                textPaletteColors = textPaletteColors,
+                importedFonts = importedFonts,
+                pathCache = pathCache,
+                cullBounds = viewportWorldBounds,
+                worldWidth = worldW,
+                worldHeight = worldH,
+              )
+            }
           }
         }
       }
@@ -337,7 +458,8 @@ private fun FreeCanvasBackgroundAndPdfLayer(
     remember(activePdfDocument?.pdfFileId, visiblePages, pdfBitmapRevision) {
       val pdfDoc = activePdfDocument ?: return@remember emptyList()
       visiblePages.filter { page ->
-        FreeCanvasPdfBitmapCache.getCachedBitmapForPage(pdfDoc.pdfFileId, page.pageIndex) == null
+        FreeCanvasPdfBitmapCache.getCachedBitmapForPage(pdfDoc.pdfFileId, page.pageIndex) == null &&
+          !FreeCanvasPdfBitmapCache.hasFailedPage(pdfDoc.pdfFileId, page.pageIndex)
       }
     }
 
@@ -776,6 +898,84 @@ internal fun FreeCanvasScrollbars(
         )
       }
     }
+  }
+}
+
+private class FreeCanvasFinishedContentCacheKey {
+  private var valid: Boolean = false
+  private var strokes: List<DrawingStroke> = emptyList()
+  private var textItems: List<FreeCanvasTextItem> = emptyList()
+  private var editingTextId: Long? = null
+  private var canvasBackgroundColor: Color = Color.Unspecified
+  private var panOffset: Offset = Offset.Unspecified
+  private var zoom: Float = Float.NaN
+  private var pdfFileId: String? = null
+  private var pdfBitmapRevision: Long = -1L
+  private var sizeWidth: Float = -1f
+  private var sizeHeight: Float = -1f
+  private var textPaletteColors: List<Color?> = emptyList()
+  private var importedFonts: List<ImportedFontFamily> = emptyList()
+
+  fun matches(
+    strokes: List<DrawingStroke>,
+    textItems: List<FreeCanvasTextItem>,
+    editingTextId: Long?,
+    canvasBackgroundColor: Color,
+    panOffset: Offset,
+    zoom: Float,
+    pdfFileId: String?,
+    pdfBitmapRevision: Long,
+    sizeWidth: Float,
+    sizeHeight: Float,
+    textPaletteColors: List<Color?>,
+    importedFonts: List<ImportedFontFamily>,
+  ): Boolean {
+    return valid &&
+      this.strokes === strokes &&
+      this.textItems === textItems &&
+      this.editingTextId == editingTextId &&
+      this.canvasBackgroundColor == canvasBackgroundColor &&
+      this.panOffset == panOffset &&
+      this.zoom == zoom &&
+      this.pdfFileId == pdfFileId &&
+      this.pdfBitmapRevision == pdfBitmapRevision &&
+      this.sizeWidth == sizeWidth &&
+      this.sizeHeight == sizeHeight &&
+      this.textPaletteColors === textPaletteColors &&
+      this.importedFonts === importedFonts
+  }
+
+  fun update(
+    strokes: List<DrawingStroke>,
+    textItems: List<FreeCanvasTextItem>,
+    editingTextId: Long?,
+    canvasBackgroundColor: Color,
+    panOffset: Offset,
+    zoom: Float,
+    pdfFileId: String?,
+    pdfBitmapRevision: Long,
+    sizeWidth: Float,
+    sizeHeight: Float,
+    textPaletteColors: List<Color?>,
+    importedFonts: List<ImportedFontFamily>,
+  ) {
+    this.valid = true
+    this.strokes = strokes
+    this.textItems = textItems
+    this.editingTextId = editingTextId
+    this.canvasBackgroundColor = canvasBackgroundColor
+    this.panOffset = panOffset
+    this.zoom = zoom
+    this.pdfFileId = pdfFileId
+    this.pdfBitmapRevision = pdfBitmapRevision
+    this.sizeWidth = sizeWidth
+    this.sizeHeight = sizeHeight
+    this.textPaletteColors = textPaletteColors
+    this.importedFonts = importedFonts
+  }
+
+  fun invalidate() {
+    valid = false
   }
 }
 

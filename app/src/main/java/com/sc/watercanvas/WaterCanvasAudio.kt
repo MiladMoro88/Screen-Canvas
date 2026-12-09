@@ -935,6 +935,153 @@ internal object WaterCanvasAudio {
     return out
   }
 
+  internal class FlowingWaterSynthState(
+    private val sampleRate: Int = SAMPLE_RATE,
+  ) {
+    private companion object {
+      const val VOICE_COUNT = 10
+    }
+
+    private var prng: Int = 0x6D2B79F5
+    var env: Float = 0f
+      private set
+    private var sampleClock: Long = 0L
+
+    // Pinkish noise approximation state + warm bandpass stages
+    private var b0 = 0f
+    private var b1 = 0f
+    private var b2 = 0f
+    private var lpSub = 0f
+    private var lpBody = 0f
+    private var lpCrisp = 0f
+    private var prevSplash = 0f
+
+    // Non-periodic organic turbulence envelopes (no periodic sine LFO)
+    private var turbEnv = 0.65f
+    private var turbTarget = 0.65f
+    private var turbCounter = 0
+    private var crestEnv = 0.40f
+    private var crestTarget = 0.40f
+    private var crestCounter = 0
+
+    // Polyphonic Minnaert resonant bubble voices with upward pitch chirp
+    private val vActive = BooleanArray(VOICE_COUNT)
+    private val vPhaseRad = FloatArray(VOICE_COUNT)
+    private val vFreqHz = FloatArray(VOICE_COUNT)
+    private val vChirpHzPerSample = FloatArray(VOICE_COUNT)
+    private val vAmp = FloatArray(VOICE_COUNT)
+    private val vDecay = FloatArray(VOICE_COUNT)
+    private val vAge = IntArray(VOICE_COUNT)
+    private var nextBubbleSamples = 180
+    private var roundRobinVoice = 0
+
+    private fun nextRand01(): Float {
+      var x = prng
+      x = x xor (x shl 13)
+      x = x xor (x ushr 17)
+      x = x xor (x shl 5)
+      prng = x
+      return ((x ushr 8) and 0xFFFF) / 65535.0f
+    }
+
+    private fun spawnBubble(intensity: Float) {
+      val idx = roundRobinVoice
+      roundRobinVoice = (roundRobinVoice + 1) % VOICE_COUNT
+      val rFreq = nextRand01()
+      val rDur = nextRand01()
+      val rAmp = nextRand01()
+      // Natural warm stream/pour bubble pitch distribution (460 Hz .. 1950 Hz)
+      val baseHz = 460f + rFreq * rFreq * 1490f
+      val durSec = 0.014f + rDur * 0.026f
+      val durSamples = (durSec * sampleRate).coerceAtLeast(180f)
+      val chirpSpanHz = baseHz * (0.16f + 0.22f * nextRand01())
+
+      vActive[idx] = true
+      vPhaseRad[idx] = 0f
+      vFreqHz[idx] = baseHz
+      vChirpHzPerSample[idx] = chirpSpanHz / durSamples
+      vAmp[idx] = (0.08f + 0.13f * rAmp) * (0.45f + 0.55f * intensity)
+      vDecay[idx] = exp(-4.8f / durSamples)
+      vAge[idx] = 0
+    }
+
+    fun renderChunk(
+      out: ShortArray,
+      count: Int,
+      rawTarget: Float,
+      effectiveVol: Float,
+      maxGain: Float = MAX_FLOWING_WATER_GAIN,
+    ) {
+      val clampedTarget = rawTarget.coerceIn(0f, 1f)
+      val targetEnv = if (clampedTarget > 0.02f) clampedTarget * effectiveVol.coerceIn(0f, 1f) else 0f
+      val twoPiOverSr = (2.0 * PI / sampleRate.toDouble()).toFloat()
+
+      for (i in 0 until count) {
+        env += (targetEnv - env) * 0.0042f
+        val white = nextRand01() * 2f - 1f
+
+        // Paul Kellet 3-pole pinking filter gives rich, smooth liquid noise spectrum
+        b0 = 0.99765f * b0 + white * 0.0990460f
+        b1 = 0.96300f * b1 + white * 0.2965164f
+        b2 = 0.57000f * b2 + white * 1.0526913f
+        val pink = (b0 + b1 + b2 + white * 0.1848f) * 0.14f
+
+        // Band-shaped brook rush: warm body (~220-1200 Hz) + delicate aerated trickle (~1200-3400 Hz)
+        lpSub += (pink - lpSub) * 0.06f
+        lpBody += (pink - lpBody) * 0.30f
+        lpCrisp += (pink - lpCrisp) * 0.62f
+        val warmRush = lpBody - lpSub * 0.85f
+        val splashSpray = (lpCrisp - lpBody) * 0.45f + (lpCrisp - prevSplash) * 0.12f
+        prevSplash = lpCrisp
+
+        if (turbCounter-- <= 0) {
+          turbTarget = 0.42f + 0.58f * nextRand01()
+          turbCounter = 900 + (nextRand01() * 1900f).roundToInt()
+        }
+        turbEnv += (turbTarget - turbEnv) * 0.0022f
+
+        if (crestCounter-- <= 0) {
+          crestTarget = 0.25f + 0.75f * nextRand01()
+          crestCounter = 450 + (nextRand01() * 1100f).roundToInt()
+        }
+        crestEnv += (crestTarget - crestEnv) * 0.0038f
+
+        if (clampedTarget > 0.04f && nextBubbleSamples-- <= 0) {
+          spawnBubble(clampedTarget)
+          // Mean spawn interval scales naturally from ~75ms at low flow to ~18ms at rapid cascade
+          val minGap = (180 + (1f - clampedTarget) * 900f).roundToInt()
+          val jitterSpan = (480 + (1f - clampedTarget) * 1450f).roundToInt()
+          nextBubbleSamples = minGap + (nextRand01() * jitterSpan).roundToInt()
+        }
+
+        var bubblesSum = 0f
+        for (v in 0 until VOICE_COUNT) {
+          if (vActive[v]) {
+            val age = vAge[v]++
+            val onset = if (age < 44) age / 44f else 1f
+            val freq = vFreqHz[v]
+            val phase = vPhaseRad[v] + freq * twoPiOverSr
+            vPhaseRad[v] = if (phase > (2.0 * PI).toFloat()) phase - (2.0 * PI).toFloat() else phase
+            vFreqHz[v] = freq + vChirpHzPerSample[v]
+            val sampleAmp = vAmp[v]
+            bubblesSum += sin(vPhaseRad[v]) * sampleAmp * onset
+            val nextAmp = sampleAmp * vDecay[v]
+            if (nextAmp < 0.0008f) {
+              vActive[v] = false
+            } else {
+              vAmp[v] = nextAmp
+            }
+          }
+        }
+
+        val waterMix = warmRush * (0.58f * turbEnv) + splashSpray * (0.34f * crestEnv) + bubblesSum
+        val scaled = (waterMix * env * maxGain).coerceIn(-0.92f, 0.92f)
+        out[i] = (scaled * Short.MAX_VALUE).roundToInt().toShort()
+        sampleClock++
+      }
+    }
+  }
+
   private fun runFlowingWaterLoop() {
     val minBufBytes =
       runCatching {
@@ -972,13 +1119,7 @@ internal object WaterCanvasAudio {
         .getOrNull() ?: return
 
     val pcmChunk = ShortArray(chunkSamples)
-    var prng = 0x6D2B79F5
-    var lpLow = 0f
-    var lpMid = 0f
-    var lpHigh = 0f
-    var bubbleEnv = 0f
-    var env = 0f
-    var sampleClock = 0L
+    val synth = FlowingWaterSynthState(SAMPLE_RATE)
 
     try {
       track.play()
@@ -987,40 +1128,17 @@ internal object WaterCanvasAudio {
         val sfxVol = sfxVolumeFraction.coerceIn(0f, 1f)
         val effectiveVol =
           if (sfxVol <= 0.001f) 0f else Math.pow(sfxVol.toDouble(), 0.65).toFloat().coerceIn(0f, 1f)
-        val targetEnv = if (rawTarget > 0.02f) rawTarget * effectiveVol else 0f
-        if (targetEnv <= 0.001f && env <= 0.003f) {
+        if (rawTarget <= 0.02f && synth.env <= 0.003f) {
           break
         }
 
-        for (i in 0 until chunkSamples) {
-          env += (targetEnv - env) * 0.0035f
-          // Xorshift32 noise
-          prng = prng xor (prng shl 13)
-          prng = prng xor (prng ushr 17)
-          prng = prng xor (prng shl 5)
-          val white = ((prng and 0xFFFF) / 32768.0f) - 1.0f
-
-          val t = sampleClock++.toFloat() / SAMPLE_RATE.toFloat()
-          // Multi-band water rush + soft trickle modulation
-          lpLow += (white - lpLow) * 0.11f
-          lpMid += (white - lpMid) * 0.28f
-          lpHigh += (white - lpHigh) * 0.54f
-          val bandRush = lpMid - lpLow * 0.72f
-          val trickleBand = lpHigh - lpMid
-
-          val lfoA = 0.65f + 0.35f * sin(2.0 * PI * 4.7 * t).toFloat()
-          val lfoB = 0.60f + 0.40f * sin(2.0 * PI * 7.9 * t + 1.1).toFloat()
-          if ((sampleClock % 320L) == 0L && (prng and 0x7) == 0) {
-            bubbleEnv = 0.55f + 0.45f * (((prng ushr 8) and 0xFF) / 255f)
-          }
-          bubbleEnv *= 0.9965f
-          val dropletTone =
-            sin(2.0 * PI * (680.0 + 340.0 * lfoA) * t).toFloat() * bubbleEnv * 0.16f
-
-          val waterMix = bandRush * 0.68f * lfoA + trickleBand * 0.42f * lfoB + dropletTone
-          val scaled = (waterMix * env * MAX_FLOWING_WATER_GAIN).coerceIn(-0.92f, 0.92f)
-          pcmChunk[i] = (scaled * Short.MAX_VALUE).roundToInt().toShort()
-        }
+        synth.renderChunk(
+          out = pcmChunk,
+          count = chunkSamples,
+          rawTarget = rawTarget,
+          effectiveVol = effectiveVol,
+          maxGain = MAX_FLOWING_WATER_GAIN,
+        )
 
         val written = runCatching { track.write(pcmChunk, 0, chunkSamples) }.getOrDefault(-1)
         if (written < 0) break

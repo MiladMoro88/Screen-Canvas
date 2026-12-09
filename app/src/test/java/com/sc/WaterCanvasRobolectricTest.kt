@@ -6,7 +6,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -43,6 +46,7 @@ import com.sc.watercanvas.WaterCanvasRepository
 import com.sc.watercanvas.WaterGamePhase
 import com.sc.watercanvas.WaterParticle
 import com.sc.watercanvas.WaterStroke
+import com.sc.watercanvas.renderWaterCanvasSnapshotBitmap
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -994,5 +998,66 @@ class WaterCanvasRobolectricTest {
     WaterCanvasAudio.setFlowingWaterIntensity(flowingStep.flowingSoundIntensity)
     assertEquals(flowingStep.flowingSoundIntensity.coerceIn(0f, 1f), WaterCanvasAudio.lastFlowingWaterIntensityForTest, 0.001f)
     WaterCanvasAudio.setFlowingWaterIntensity(0f)
+  }
+
+  @Test
+  fun `pre11 FlowingWaterSynthState generates natural stream and bubble PCM while renderWaterCanvasSnapshotBitmap produces static menu backdrop`() {
+    // 1. FlowingWaterSynthState produces realistic non-silent, varied stream + bubble waveforms
+    val synth = WaterCanvasAudio.FlowingWaterSynthState(sampleRate = 44_100)
+    val silentBuf = ShortArray(2048)
+    synth.renderChunk(silentBuf, count = silentBuf.size, rawTarget = 0f, effectiveVol = 1f)
+    assertTrue("Zero flowing intensity must remain silent", silentBuf.all { it.toInt() == 0 })
+
+    val gentleBuf = ShortArray(8192)
+    synth.renderChunk(gentleBuf, count = gentleBuf.size, rawTarget = 0.45f, effectiveVol = 0.85f)
+    val rushingBuf = ShortArray(8192)
+    synth.renderChunk(rushingBuf, count = rushingBuf.size, rawTarget = 0.95f, effectiveVol = 0.85f)
+    val gentlePeak = gentleBuf.maxOf { abs(it.toInt()) }
+    val rushingPeak = rushingBuf.maxOf { abs(it.toInt()) }
+    assertTrue("Gentle water stream must produce audible signal (peak=$gentlePeak)", gentlePeak > 40)
+    assertTrue("Rushing water stream ($rushingPeak) must exceed gentle stream ($gentlePeak)", rushingPeak > gentlePeak)
+
+    // 2. renderWaterCanvasSnapshotBitmap renders 1 static frame offscreen without mounting live simulation
+    val repo = WaterCanvasRepository.createForTesting()
+    val snap =
+      renderWaterCanvasSnapshotBitmap(
+        widthPx = 412,
+        heightPx = 915,
+        density = Density(1f),
+        layoutDirection = LayoutDirection.Ltr,
+        uiState = repo.state.value,
+        primaryObstacleColor = Color(0xFF4F46E5),
+        onSurfaceColor = Color(0xFF1E293B),
+        surfaceContainerHighColor = Color(0xFFE2E8F0),
+        surfaceContainerHighestColor = Color(0xFFCBD5E1),
+        errorColor = Color(0xFFDC2626),
+        tertiaryColor = Color(0xFF0D9488),
+        outlineVariantColor = Color(0xFF94A3B8),
+      )!!
+    assertTrue("Snapshot width must be positive", snap.width in 64..412)
+    assertTrue("Snapshot height must be positive", snap.height in 64..915)
+
+    // 3. 1:1 liveBackdropBlur renders cleanly without crash
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        val backdrop = rememberBackdropCaptureState()
+        Box(
+          modifier =
+            Modifier.size(200.dp)
+              .captureBackdrop(state = backdrop, active = true),
+        ) {
+          Box(
+            modifier =
+              Modifier.fillMaxSize()
+                .liveBackdropBlur(
+                  backdrop = backdrop,
+                  enabled = true,
+                  shape = RoundedCornerShape(16.dp),
+                ),
+          )
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
   }
 }

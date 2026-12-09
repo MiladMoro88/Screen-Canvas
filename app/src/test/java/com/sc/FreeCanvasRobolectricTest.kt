@@ -1118,8 +1118,12 @@ class FreeCanvasRobolectricTest {
     composeTestRule.waitForIdle()
     assertEquals("Diagram A", freeRepo.state.value.saveSlots[0].name)
 
-    // Switch back to an un-slotted drawing, then tap filled non-active Slot 0 -> prompts Overwrite? -> No cancels
+    // Draw into Slot 0 ("Diagram A") so it is a filled save, then switch to un-slotted drawing and tap it -> Overwrite? -> No
     composeTestRule.runOnUiThread {
+      freeRepo.startStrokeAtCanvasPoint(Offset(1300f, 1300f))
+      freeRepo.appendCanvasPoints(listOf(Offset(1380f, 1360f)))
+      freeRepo.finishStroke()
+      freeRepo.saveToSlot(0, customName = "Diagram A")
       freeRepo.resetToEmptyCanvas()
       freeRepo.startStrokeAtCanvasPoint(Offset(1400f, 1400f))
       freeRepo.appendCanvasPoints(listOf(Offset(1520f, 1480f)))
@@ -1520,6 +1524,9 @@ class FreeCanvasRobolectricTest {
   @Test
   fun `importSaveSlots names from filename, falls back to Slot x on overlap, and only auto-opens when openFirst is true`() {
     val repo = FreeCanvasRepository.createForTesting()
+    repo.startStrokeAtCanvasPoint(Offset(100f, 100f))
+    repo.appendCanvasPoints(listOf(Offset(200f, 200f)))
+    repo.finishStroke()
     repo.saveToSlot(0, customName = "Notes")
 
     // Active canvas currently empty
@@ -1576,6 +1583,11 @@ class FreeCanvasRobolectricTest {
     }
     val dcfFile = File(exportDir, "Meeting Sketch.dcf")
     dcfFile.writeText(FreeCanvasDcfCodec.encodeDcf(slot))
+    runCatching {
+      val sCacheField = FileProvider::class.java.getDeclaredField("sCache")
+      sCacheField.isAccessible = true
+      (sCacheField.get(null) as? MutableMap<*, *>)?.clear()
+    }
     val fileUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", dcfFile)
     val decodedFromFile = readAndDecodeDcfUri(context, fileUri)
     assertNotNull(decodedFromFile)
@@ -1646,11 +1658,12 @@ class FreeCanvasRobolectricTest {
 
     // Dispatch incoming ACTION_SEND into MainActivity and verify it saves & opens Free Canvas
     val repo = FreeCanvasRepository.getInstance(context)
-    val initialSlotCount = repo.state.value.saveSlots.size
+    kotlinx.coroutines.runBlocking { repo.awaitInitialLoad() }
     val mainController = Robolectric.buildActivity(MainActivity::class.java, sendIntent).setup()
-    val deadlineMs = System.currentTimeMillis() + 2000L
+    val deadlineMs = System.currentTimeMillis() + 3000L
     while (
-      repo.state.value.saveSlots.size <= initialSlotCount &&
+      (repo.state.value.saveSlots.none { it.name == "Meeting Sketch" } ||
+        repo.state.value.strokes.isEmpty()) &&
         System.currentTimeMillis() < deadlineMs
     ) {
       Shadows.shadowOf(Looper.getMainLooper()).idleFor(50L, TimeUnit.MILLISECONDS)
@@ -1659,7 +1672,7 @@ class FreeCanvasRobolectricTest {
     Shadows.shadowOf(Looper.getMainLooper()).idle()
     val mainActivity = mainController.get()
     assertFalse(mainActivity.isFinishing)
-    assertTrue(repo.state.value.saveSlots.size > initialSlotCount)
+    assertTrue(repo.state.value.saveSlots.any { it.name == "Meeting Sketch" })
     assertEquals(1, repo.state.value.strokes.size)
     mainController.pause().stop().destroy()
 
@@ -3496,10 +3509,19 @@ class FreeCanvasRobolectricTest {
     val newBtnBounds =
       composeTestRule.onNodeWithTag("free_canvas_new_canvas_button").getBoundsInRoot()
     val modalWidth = modalBounds.right - modalBounds.left
-    val footerSpan = newBtnBounds.right - resetBtnBounds.left
+    val resetWidth = resetBtnBounds.right - resetBtnBounds.left
+    val newWidth = newBtnBounds.right - newBtnBounds.left
     assertTrue(
-      "Footer Reset + New row ($footerSpan) should span save modal width ($modalWidth)",
-      footerSpan >= modalWidth - 48.dp,
+      "Footer Reset Canvas button ($resetWidth) should span save modal width ($modalWidth)",
+      resetWidth >= modalWidth - 48.dp,
+    )
+    assertTrue(
+      "Footer New button ($newWidth) should span save modal width ($modalWidth)",
+      newWidth >= modalWidth - 48.dp,
+    )
+    assertTrue(
+      "Footer New button must stack vertically below Reset Canvas button",
+      newBtnBounds.top >= resetBtnBounds.bottom,
     )
 
     composeTestRule.onNodeWithTag("free_canvas_new_canvas_button").performClick()
@@ -4407,7 +4429,10 @@ class FreeCanvasRobolectricTest {
       assertNotNull(decodedPkg)
       assertEquals(1, decodedPkg!!.payloads.size)
       val decodedPayload = decodedPkg.payloads.single()
-      assertTrue((decodedPayload.embeddedPdfBytes?.size ?: 0) > 0)
+      val streamedPdfSize =
+        decodedPayload.embeddedPdfTempFilePath?.let { File(it).length().toInt() }
+          ?: (decodedPayload.embeddedPdfBytes?.size ?: 0)
+      assertTrue(streamedPdfSize > 0)
       assertEquals(1, decodedPayload.strokes.size)
       assertEquals("Notewithcontrol", decodedPayload.textItems.single().text)
 
@@ -4441,7 +4466,12 @@ class FreeCanvasRobolectricTest {
       val wrappedPkg =
         com.sc.freecanvas.readAndDecodeDcfPackageUri(context, android.net.Uri.fromFile(wrappedFile))
       assertNotNull(wrappedPkg)
-      assertTrue((wrappedPkg!!.payloads.single().embeddedPdfBytes?.size ?: 0) == pdfBytes.size)
+      val wrappedPayload = wrappedPkg!!.payloads.single()
+      val wrappedPdfSize =
+        wrappedPayload.embeddedPdfTempFilePath?.let { File(it).length().toInt() }
+          ?: (wrappedPayload.embeddedPdfBytes?.size ?: 0)
+      assertTrue(wrappedPdfSize == pdfBytes.size)
+      com.sc.freecanvas.FreeCanvasDcfCodec.cleanupTempPdfFiles(wrappedPkg.payloads)
 
       // 3. Test raw uncompressed XML .dcf with BOM
       val rawXmlDcfFile = File(context.cacheDir, "pre9_raw_xml.dcf")
@@ -4461,6 +4491,7 @@ class FreeCanvasRobolectricTest {
   }
 
   @Test
+  @org.robolectric.annotation.Config(qualifiers = "w412dp-h915dp")
   fun `pre10 embeds icon png in dcf, registers share and view intent filters, and delivers Saves New, Reset Canvas, active quick-save, and static PDF icon`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     kotlinx.coroutines.runBlocking {
@@ -4501,7 +4532,12 @@ class FreeCanvasRobolectricTest {
       val reDecoded =
         com.sc.freecanvas.readAndDecodeDcfPackageUri(context, android.net.Uri.fromFile(pdfOut))
       assertNotNull(reDecoded)
-      assertTrue((reDecoded!!.payloads.single().embeddedPdfBytes?.size ?: 0) == pdfBytes.size)
+      val reDecodedPayload = reDecoded!!.payloads.single()
+      val reDecodedPdfSize =
+        reDecodedPayload.embeddedPdfTempFilePath?.let { File(it).length().toInt() }
+          ?: (reDecodedPayload.embeddedPdfBytes?.size ?: 0)
+      assertTrue(reDecodedPdfSize == pdfBytes.size)
+      com.sc.freecanvas.FreeCanvasDcfCodec.cleanupTempPdfFiles(reDecoded.payloads)
 
       // 2. Verify AndroidManifest declares ACTION_VIEW and ACTION_SEND for Screen Canvas on .dcf
       val pm = context.packageManager
@@ -4589,7 +4625,7 @@ class FreeCanvasRobolectricTest {
 
       composeTestRule.onNodeWithTag("free_canvas_save_button").performClick()
       composeTestRule.waitForIdle()
-      composeTestRule.onNodeWithTag("free_canvas_save_slot_$activeSlotIdx").performClick()
+      composeTestRule.onNodeWithTag("free_canvas_save_slot_$activeSlotIdx").performScrollTo().performClick()
       composeTestRule.waitForIdle()
 
       composeTestRule.onNodeWithTag("free_canvas_overwrite_dialog").assertDoesNotExist()
@@ -4597,6 +4633,134 @@ class FreeCanvasRobolectricTest {
         .assertExists()
         .assert(hasAnyDescendant(hasText(context.getString(R.string.free_canvas_saved_active_toast))))
     } finally {
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
+
+  @Test
+  fun `pre11 boots with Slot 1 active for Auto Save, silently deletes unloaded empty Canvas saves, streams PDF DCF temp files, and falls back PDF icon cleanly`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+    }
+    try {
+      // 1. Launching FreeCanvasRepository with context creates and activates "Slot 1" immediately
+      val freeRepo = FreeCanvasRepository.createForTesting(context)
+      kotlinx.coroutines.runBlocking { freeRepo.awaitInitialLoad() }
+      freeRepo.updateViewportSize(IntSize(1080, 1920))
+
+      assertEquals(1, freeRepo.state.value.saveSlots.size)
+      val slot1 = freeRepo.state.value.saveSlots.single()
+      assertEquals("Slot 1", slot1.name)
+      assertEquals(slot1.id, freeRepo.state.value.activeSaveSlotId)
+
+      // Drawing on fresh start automatically triggers Auto Save into Slot 1
+      freeRepo.startStrokeAtCanvasPoint(Offset(1200f, 1200f))
+      freeRepo.appendCanvasPoints(listOf(Offset(1450f, 1300f)))
+      freeRepo.finishStroke()
+      assertTrue(freeRepo.state.value.hasUnsavedChanges)
+      assertTrue(freeRepo.autoSaveActiveSlotIfNeeded())
+      assertEquals(1, freeRepo.state.value.saveSlots.single().strokes.size)
+
+      // 2. Creating a New Empty Canvas creates Slot 2 active; unloading empty Slot 2 silently deletes it with no toast
+      val slot2 = freeRepo.createNewEmptyCanvasSlot()
+      assertEquals("Slot 2", slot2.name)
+      assertEquals(2, freeRepo.state.value.saveSlots.size)
+      assertEquals(slot2.id, freeRepo.state.value.activeSaveSlotId)
+
+      freeRepo.clearHudMessage()
+      freeRepo.loadFromSlot(0) // unloads empty Slot 2 -> silently deleted!
+      assertEquals(1, freeRepo.state.value.saveSlots.size)
+      assertEquals("Slot 1", freeRepo.state.value.saveSlots.single().name)
+      assertNull("Silent deletion of empty slot must NOT show a toast", freeRepo.state.value.gestureHudMessage)
+
+      // Importing a PDF while an empty Slot 2 is active silently deletes empty Slot 2 and never deletes non-empty Slot 1 or PDF
+      val emptySlot2 = freeRepo.createNewEmptyCanvasSlot()
+      assertEquals(2, freeRepo.state.value.saveSlots.size)
+      val pdfBytes = com.sc.freecanvas.FreeCanvasPdfStorage.createTestPdfBytes(listOf(400 to 600))
+      val tempPdf = File(context.cacheDir, "pre11_pdf_stream.pdf").apply { writeBytes(pdfBytes) }
+      val pdfSlot =
+        kotlinx.coroutines.runBlocking {
+          freeRepo.importPdfFromUri(context, android.net.Uri.fromFile(tempPdf))
+        }!!
+      assertEquals("Empty Slot 2 should be silently pruned on PDF import", 2, freeRepo.state.value.saveSlots.size)
+      assertFalse(freeRepo.state.value.saveSlots.any { it.id == emptySlot2.id })
+      assertTrue(freeRepo.state.value.saveSlots.any { it.name == "Slot 1" })
+
+      // Unloading the PDF slot must NEVER auto-delete it even with 0 strokes
+      freeRepo.resetToEmptyCanvas()
+      assertTrue(freeRepo.state.value.saveSlots.any { it.id == pdfSlot.id })
+
+      // 3. Streamed PDF-in-DCF temp-file import cleans up temp file and renders valid/fallback icon.png
+      val dcfFile = File(context.cacheDir, "pre11_streamed.dcf")
+      val exportResult =
+        com.sc.freecanvas.exportFreeCanvasSlotToDcf(
+          context = context,
+          slot = pdfSlot,
+          uiState = freeRepo.state.value,
+        )
+      // Also write directly into cache so ZipFile test does not depend on external MediaStore
+      dcfFile.outputStream().use { fos ->
+        val fallbackIcon = context.resources.openRawResource(R.raw.pdf_icon).use { it.readBytes() }
+        val thumbOrFallback =
+          com.sc.freecanvas.generatePdfDcfIconPngBytes(context, pdfSlot, freeRepo.state.value)
+            ?: fallbackIcon
+        assertTrue(thumbOrFallback.isNotEmpty())
+        FreeCanvasDcfCodec.writeDcfZipToStream(
+          outputStream = fos,
+          slot = pdfSlot,
+          pdfFileProvider = { id -> com.sc.freecanvas.FreeCanvasPdfStorage.pdfFileForId(context, id) },
+          iconBytesProvider = { thumbOrFallback },
+        )
+      }
+      // On synthetic minimal PDF without PDFium bitmap support, generatePdfDcfIconPngBytes returns null so R.raw.pdf_icon fallback kicks in
+      assertNull(com.sc.freecanvas.generatePdfDcfIconPngBytes(context, pdfSlot, freeRepo.state.value))
+      assertTrue(exportResult.displayName == null || exportResult.displayName.endsWith(".dcf"))
+
+      val decoded =
+        com.sc.freecanvas.readAndDecodeDcfPackageUri(context, android.net.Uri.fromFile(dcfFile))!!
+      val streamedTempPath = decoded.payloads.single().embeddedPdfTempFilePath
+      assertNotNull("Large-safe URI decode must stream PDF to a temp file", streamedTempPath)
+      assertTrue(File(streamedTempPath!!).exists())
+
+      freeRepo.beginDcfPackageImport(context, listOf(decoded), openFirst = true)
+      assertFalse("Temp PDF file must be moved/cleaned after importSaveSlots", File(streamedTempPath).exists())
+      val importedPdfId = freeRepo.state.value.activePdfDocument?.pdfFileId
+      assertNotNull(importedPdfId)
+      assertTrue(com.sc.freecanvas.FreeCanvasPdfStorage.pdfFileForId(context, importedPdfId!!).exists())
+
+      // Failed page render marks failedPagesByPdf instead of leaving spinner forever
+      val corruptedId = "corrupted_pre11_pdf"
+      com.sc.freecanvas.FreeCanvasPdfStorage.writePdfBytes(context, corruptedId, "not-a-pdf".toByteArray())
+      val dummyPage = com.sc.freecanvas.FreeCanvasPdfPage(0, 0f, 0f, 400f, 600f)
+      var notifyCount = 0
+      com.sc.freecanvas.FreeCanvasPdfBitmapCache.getOrRequestPageBitmap(
+        context = context,
+        pdfFileId = corruptedId,
+        page = dummyPage,
+        desiredWidthPx = 400f,
+        onBitmapReady = { notifyCount++ },
+      )
+      val deadlineMs = System.currentTimeMillis() + 2000L
+      while (!com.sc.freecanvas.FreeCanvasPdfBitmapCache.hasFailedPage(corruptedId, 0) &&
+        System.currentTimeMillis() < deadlineMs
+      ) {
+        Thread.sleep(25L)
+      }
+      assertTrue(
+        "Unrenderable PDF page must mark failedPagesByPdf so loading spinner terminates",
+        com.sc.freecanvas.FreeCanvasPdfBitmapCache.hasFailedPage(corruptedId, 0),
+      )
+      com.sc.freecanvas.FreeCanvasPdfBitmapCache.clearForPdf(corruptedId)
+      com.sc.freecanvas.FreeCanvasPdfStorage.deletePdfFileIfExists(context, corruptedId)
+    } finally {
+      runCatching {
+        val sCacheField = FileProvider::class.java.getDeclaredField("sCache")
+        sCacheField.isAccessible = true
+        (sCacheField.get(null) as? MutableMap<*, *>)?.clear()
+      }
       kotlinx.coroutines.runBlocking {
         context.freeCanvasDataStore.edit { it.clear() }
       }

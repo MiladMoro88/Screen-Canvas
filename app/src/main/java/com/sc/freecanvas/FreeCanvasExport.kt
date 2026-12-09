@@ -24,6 +24,7 @@ import androidx.core.content.FileProvider
 import com.sc.R
 import com.sc.ui.components.drawInterleavedFreeCanvasContent
 import com.sc.ui.components.drawWorldRegionPageDecoration
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
@@ -98,7 +99,36 @@ internal fun renderSlotToBitmap(
   importedFonts: List<ImportedFontFamily> = emptyList(),
   fallbackDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
   targetPdfPageIndex: Int? = null,
-): Bitmap {
+): Bitmap =
+  renderSlotToBitmapInternal(
+    slot = slot,
+    fallbackBackgroundColor = fallbackBackgroundColor,
+    fallbackDecoration = fallbackDecoration,
+    isDarkTheme = isDarkTheme,
+    preserveBackground = preserveBackground,
+    context = context,
+    textPaletteColors = textPaletteColors,
+    importedFonts = importedFonts,
+    fallbackDecorationType = fallbackDecorationType,
+    targetPdfPageIndex = targetPdfPageIndex,
+    maxOutputPx = 2048,
+    failIfPdfPageMissing = false,
+  )!!
+
+private fun renderSlotToBitmapInternal(
+  slot: FreeCanvasSaveSlot,
+  fallbackBackgroundColor: Color,
+  fallbackDecoration: FreeCanvasPageDecoration,
+  isDarkTheme: Boolean,
+  preserveBackground: Boolean,
+  context: Context? = null,
+  textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
+  importedFonts: List<ImportedFontFamily> = emptyList(),
+  fallbackDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
+  targetPdfPageIndex: Int? = null,
+  maxOutputPx: Int = 2048,
+  failIfPdfPageMissing: Boolean = false,
+): Bitmap? {
   val useSavedBg = preserveBackground && slot.hasSavedBackground
   val bgColor =
     if (useSavedBg) slot.resolvedBackgroundColor(isDarkTheme) else fallbackBackgroundColor
@@ -250,11 +280,13 @@ internal fun renderSlotToBitmap(
     }
   }
 
+  val safeMaxOut = maxOutputPx.coerceIn(128, 2048)
+  val safeMinOut = minOf(256, safeMaxOut)
   val cropW = (cropRight - cropLeft).coerceAtLeast(1f)
   val cropH = (cropBottom - cropTop).coerceAtLeast(1f)
-  val scale = minOf(if (pdfDoc != null) 2.5f else 1f, 2048f / maxOf(cropW, cropH))
-  val outW = (cropW * scale).roundToInt().coerceIn(256, 2048)
-  val outH = (cropH * scale).roundToInt().coerceIn(256, 2048)
+  val scale = minOf(if (pdfDoc != null) 2.5f else 1f, safeMaxOut.toFloat() / maxOf(cropW, cropH))
+  val outW = (cropW * scale).roundToInt().coerceIn(safeMinOut, safeMaxOut)
+  val outH = (cropH * scale).roundToInt().coerceIn(safeMinOut, safeMaxOut)
 
   val outBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
   val baseComposeBitmap = outBitmap.asImageBitmap()
@@ -323,6 +355,9 @@ internal fun renderSlotToBitmap(
       if (renderedPage != null) {
         renderedPdfPages[targetPdfPage.pageIndex] = renderedPage
         androidCanvas.drawBitmap(renderedPage, null, dstRect, null)
+      } else if (failIfPdfPageMissing) {
+        outBitmap.recycle()
+        return null
       } else {
         val fallbackPaint =
           android.graphics.Paint().apply {
@@ -417,6 +452,47 @@ internal fun exportFreeCanvasSlotToPng(
   }
 }
 
+internal fun generatePdfDcfIconPngBytes(
+  context: Context,
+  slot: FreeCanvasSaveSlot,
+  uiState: FreeCanvasUiState,
+): ByteArray? {
+  if (!slot.isPdfDocument) return null
+  val pdfDoc = FreeCanvasPdfDocument.parseFromSchemaMetadataJson(slot.schemaMetadataJson) ?: return null
+  if (pdfDoc.pages.isEmpty()) return null
+  val bmp =
+    runCatching {
+      renderSlotToBitmapInternal(
+        slot = slot,
+        fallbackBackgroundColor = uiState.canvasBackgroundColor,
+        fallbackDecoration = uiState.pageDecoration,
+        isDarkTheme = uiState.isDarkTheme,
+        preserveBackground = false,
+        context = context,
+        textPaletteColors = uiState.textPaletteColors,
+        importedFonts = uiState.importedFonts,
+        fallbackDecorationType = uiState.pageDecorationType,
+        targetPdfPageIndex = 0,
+        maxOutputPx = 384,
+        failIfPdfPageMissing = true,
+      )
+    }.getOrNull() ?: return null
+  return try {
+    val out = ByteArrayOutputStream()
+    if (!bmp.compress(Bitmap.CompressFormat.PNG, 100, out)) return null
+    out.toByteArray().takeIf { it.isNotEmpty() }
+  } catch (_: Throwable) {
+    null
+  } finally {
+    if (!bmp.isRecycled) bmp.recycle()
+  }
+}
+
+private fun readFallbackPdfIconBytes(context: Context): ByteArray? =
+  runCatching {
+    context.resources.openRawResource(R.raw.pdf_icon).use { it.readBytes() }
+  }.getOrNull()
+
 internal fun exportFreeCanvasSlotToDcf(
   context: Context,
   slot: FreeCanvasSaveSlot,
@@ -446,9 +522,11 @@ internal fun exportFreeCanvasSlotToDcf(
             ?.let { file -> runCatching { file.readBytes() }.getOrNull() }
         },
         iconBytesProvider = {
-          runCatching {
-            context.resources.openRawResource(R.raw.pdf_icon).use { it.readBytes() }
-          }.getOrNull()
+          if (slot.isPdfDocument) {
+            generatePdfDcfIconPngBytes(context, slot, uiState) ?: readFallbackPdfIconBytes(context)
+          } else {
+            readFallbackPdfIconBytes(context)
+          }
         },
         onProgress = onProgress,
       )

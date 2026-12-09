@@ -96,13 +96,18 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import android.graphics.Bitmap
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -120,7 +125,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -809,6 +816,146 @@ private fun WaterCanvasHostBody(
 }
 
 private fun colorPickerTargetIsOpen(target: PaletteEditTarget?): Boolean = target != null
+
+internal fun renderWaterCanvasSnapshotBitmap(
+  widthPx: Int,
+  heightPx: Int,
+  density: Density,
+  layoutDirection: LayoutDirection,
+  uiState: WaterCanvasUiState,
+  primaryObstacleColor: Color,
+  onSurfaceColor: Color,
+  surfaceContainerHighColor: Color,
+  surfaceContainerHighestColor: Color,
+  errorColor: Color,
+  tertiaryColor: Color,
+  outlineVariantColor: Color,
+): ImageBitmap? {
+  if (widthPx <= 0 || heightPx <= 0) return null
+  val maxSide = 1280
+  val scaleDown = minOf(1f, maxSide.toFloat() / maxOf(widthPx, heightPx).coerceAtLeast(1))
+  val outW = (widthPx * scaleDown).roundToInt().coerceIn(32, maxSide)
+  val outH = (heightPx * scaleDown).roundToInt().coerceIn(32, maxSide)
+  val scaledDensity = Density(density = (density.density * scaleDown).coerceAtLeast(0.5f), fontScale = density.fontScale)
+  return runCatching {
+    val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+    val composeBitmap = bmp.asImageBitmap()
+    val drawScope = CanvasDrawScope()
+    val size = Size(outW.toFloat(), outH.toFloat())
+    val topReservePx = with(scaledDensity) { 104.dp.toPx() }
+    val bottomReservePx = with(scaledDensity) { 132.dp.toPx() }
+    val horizPadPx = with(scaledDensity) { 10.dp.toPx() }
+    val worldTransform =
+      computeWaterWorldTransform(
+        viewWidth = size.width.coerceAtLeast(100f),
+        viewHeight = size.height.coerceAtLeast(160f),
+        topReservePx = topReservePx,
+        bottomReservePx = bottomReservePx,
+        horizontalPadPx = horizPadPx,
+      )
+    val glassStrokeColor =
+      if (uiState.canvasBackgroundColor.luminance() < 0.45f) Color(0xFFE2E8F0)
+      else Color(0xFF334155)
+    val glassFillTint = Color(0x3093C5FD)
+
+    drawScope.draw(
+      density = scaledDensity,
+      layoutDirection = layoutDirection,
+      canvas = androidx.compose.ui.graphics.Canvas(composeBitmap),
+      size = size,
+    ) {
+      drawRect(color = uiState.canvasBackgroundColor, size = size)
+      val lineColor = freeCanvasPageDecorationColor(uiState.canvasBackgroundColor)
+      val safeScale = worldTransform.scale.coerceAtLeast(0.15f)
+      withTransform({
+        translate(left = worldTransform.offsetX, top = worldTransform.offsetY)
+        scale(scaleX = safeScale, scaleY = safeScale, pivot = Offset.Zero)
+      }) {
+        drawWorldRegionPageDecoration(
+          decoration = uiState.pageDecoration,
+          lineColor = lineColor,
+          visLeft = -worldTransform.offsetX / safeScale,
+          visTop = -worldTransform.offsetY / safeScale,
+          visRight = (size.width - worldTransform.offsetX) / safeScale,
+          visBottom = (size.height - worldTransform.offsetY) / safeScale,
+          patternStrokeWidth = (1.25.dp.toPx() / safeScale).coerceAtLeast(1f),
+          clampToFreeCanvasSheet = false,
+          decorationType = uiState.pageDecorationType,
+        )
+      }
+
+      drawWaterArenaWorld(
+        uiState = uiState,
+        transform = worldTransform,
+        wobblePhaseRad = 0f,
+        glassVanishProgress = if (uiState.glassRemovedFromPhysics) 1f else 0f,
+        primaryObstacleColor = primaryObstacleColor,
+        boxWallColor = onSurfaceColor.copy(alpha = 0.85f),
+        glassWallColor = glassStrokeColor,
+        glassFillTint = glassFillTint,
+      )
+
+      // Draw static bottom ink bar & control pill silhouette so blurred/peek transitions match live UI cleanly
+      val pillBottomPad = 20.dp.toPx()
+      val pillH = 56.dp.toPx()
+      val pillW = minOf(280.dp.toPx(), size.width - 32.dp.toPx()).coerceAtLeast(80f)
+      val pillLeft = (size.width - pillW) * 0.5f
+      val pillTop = (size.height - pillBottomPad - pillH).coerceAtLeast(0f)
+      val pillRadius = CornerRadius(pillH * 0.5f, pillH * 0.5f)
+      drawRoundRect(
+        color = surfaceContainerHighColor.copy(alpha = 0.86f),
+        topLeft = Offset(pillLeft, pillTop),
+        size = Size(pillW, pillH),
+        cornerRadius = pillRadius,
+      )
+      drawRoundRect(
+        color = outlineVariantColor.copy(alpha = 0.55f),
+        topLeft = Offset(pillLeft, pillTop),
+        size = Size(pillW, pillH),
+        cornerRadius = pillRadius,
+        style = Stroke(width = 1.dp.toPx()),
+      )
+      val circleR = 18.dp.toPx()
+      val gap = (pillW - 24.dp.toPx()) / 4f
+      for (i in 0 until 4) {
+        val cx = pillLeft + 12.dp.toPx() + gap * (i + 0.5f)
+        val cy = pillTop + pillH * 0.5f
+        val dotColor = if (i == 3) primaryObstacleColor else surfaceContainerHighestColor
+        drawCircle(color = dotColor, radius = circleR, center = Offset(cx, cy))
+      }
+
+      val inkBarW = minOf(214.dp.toPx(), size.width - 48.dp.toPx()).coerceAtLeast(60f)
+      val inkBarH = 14.dp.toPx()
+      val inkBarLeft = (size.width - inkBarW) * 0.5f
+      val inkBarTop = (pillTop - 8.dp.toPx() - inkBarH).coerceAtLeast(0f)
+      val inkRadius = CornerRadius(inkBarH * 0.5f, inkBarH * 0.5f)
+      drawRoundRect(
+        color = surfaceContainerHighColor.copy(alpha = 0.86f),
+        topLeft = Offset(inkBarLeft, inkBarTop),
+        size = Size(inkBarW, inkBarH),
+        cornerRadius = inkRadius,
+      )
+      val inkFrac = uiState.remainingInkFraction.coerceIn(0f, 1f)
+      val inkFillColor =
+        when {
+          inkFrac <= 0.16f -> errorColor
+          inkFrac <= 0.35f -> tertiaryColor
+          else -> uiState.activeBrushColor
+        }
+      val innerPad = 2.5.dp.toPx()
+      val innerW = ((inkBarW - innerPad * 2f) * inkFrac).coerceAtLeast(0f)
+      if (innerW > 1f) {
+        drawRoundRect(
+          color = inkFillColor,
+          topLeft = Offset(inkBarLeft + innerPad, inkBarTop + innerPad),
+          size = Size(innerW, (inkBarH - innerPad * 2f).coerceAtLeast(2f)),
+          cornerRadius = inkRadius,
+        )
+      }
+    }
+    composeBitmap
+  }.getOrNull()
+}
 
 private fun DrawScope.drawWaterArenaWorld(
   uiState: WaterCanvasUiState,

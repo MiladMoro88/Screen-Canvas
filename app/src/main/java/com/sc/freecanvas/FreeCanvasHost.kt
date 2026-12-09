@@ -264,6 +264,12 @@ internal fun FreeCanvasHost(
   val backProgress = remember { Animatable(0f) }
   val coroutineScope = rememberCoroutineScope()
 
+  LaunchedEffect(visible) {
+    if (visible) {
+      repository.ensureInitialSlotOnOpen()
+    }
+  }
+
   LaunchedEffect(visible, openDirectlyToken, predictiveBackActive) {
     if (visible) {
       if (predictiveBackActive) return@LaunchedEffect

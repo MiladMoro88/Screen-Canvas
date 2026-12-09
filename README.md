@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.0.0-pre10` |
-| **Version Code** | `53` |
+| **Version Name** | `2.0.0-pre11` |
+| **Version Code** | `54` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.0.0-pre10.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.0.0-pre11.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -472,7 +472,7 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 
 ---
 
-## 8. Version History Summary (Beta 5 → 2.0.0-pre10)
+## 8. Version History Summary (Beta 5 → 2.0.0-pre11)
 
 - **2.0.0-beta6**: Unified bordered switch card visuals (`SettingsToggleCard`) across all toggles; added 2-option Export dialog (`Export as image` `.png` vs `Export as file` `.dcf`) with Share popup (`Intent.ACTION_SEND`) and `name (1).ext` duplicate numbering; added floating `Import Canvas` batch `.dcf` picker + external Android Share/Open `.dcf` intent support; blocked rename on empty save slots; structured `.dcf` schema v1 with future multi-page & PDF layout preservation.
 - **2.0.0-beta7**: Implemented functional Free Canvas Text tool (`T` button → bordered editable box with `"Type Anything"`, auto-contrast default color, long-press quick settings popup, Settings `Text` group with size slider, 5-color strip, and 7 bundled fonts, tap to select, double-tap to edit, 2F pinch resize / move / rotate with 4-axis 90° snapping); preserved Free Canvas drawing across close/back without discarding active canvas; added 8-axis 45° straight line snapping.
@@ -512,7 +512,7 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
   - **Semi-Transparent Overlay Default**: Updated the Screen Canvas overlay default transparency (`DrawingUiState.overlayTransparency`) from `Opaque` to `Semi-Transparent`.
 - **2.0.0-pre6** (`versionCode = 49`):
   - **Free Canvas Full PDF Import, Mixed Page Geometry & Interactive Left Scrollbar**: Added real Android PDF importing via `FreeCanvasPdfStorage` / `FreeCanvasPdfBitmapCache` (`Import a PDF File` spinner with **`Importing...`**, external `application/pdf` `ACTION_VIEW` / `ACTION_SEND` / `%PDF` magic intent handling), preserving every PDF page's exact native dimensions in a centered multi-page workspace + interactive `FreeCanvasPdfScrollbar` on the left edge, locking `Canvas` settings cleanly when viewing a PDF, and preserving the PDF backdrop on `Clear Canvas`.
-  - **ZIP `.dcf` Container (`modifications.xml` v1 + `Assets/PDF/` + Used-Only `Assets/Fonts/`) & Font Prompt**: Upgraded `.dcf` export/import to ZIP archives bundling `modifications.xml` (`version="1"`), embedded PDF files for PDF slots, and **only** imported custom font families actually referenced on the canvas; displays `FreeCanvasDcfFontPromptDialog` (**Install** vs **Use Default Font**) when missing custom fonts arrive and warns if `version >= 2` `.dcf` files contain `<image>` elements.
+  - **ZIP `.dcf` container (`modifications.xml` v1 + `Assets/PDF/` + Used-Only `Assets/Fonts/`) & Font Prompt**: Upgraded `.dcf` export/import to ZIP archives bundling `modifications.xml` (`version="1"`), embedded PDF files for PDF slots, and **only** imported custom font families actually referenced on the canvas; displays `FreeCanvasDcfFontPromptDialog` (**Install** vs **Use Default Font**) when missing custom fonts arrive and warns if `version >= 2` `.dcf` files contain `<image>` elements.
   - **Free Canvas 30-Second Auto Save & Collapsed Canvas Settings**: Added `Auto Save` (default `ON`, toggleable in Settings → `Saves`) that persists unsaved active-slot changes every 30s without interrupting live text keyboard focus, and collapsed `Canvas` settings by default.
   - **Water Canvas `Extreme` Tier, Cup Behavior, Fixed Ink & 3-Minute Ambient Music**: Restored counting water in the glass on `Easy`/`Normal`/`Hard` while introducing **`Extreme`** (`90%` win threshold, `4..6` obstacles, solid cup on `Proceed`, and in-glass fluid excluded; `Easy`/`Normal` disappear the cup cleanly on `Proceed`), switched to fixed `550f` base ink scaling with `1..3` obstacles on regular difficulties, added a `Learn more` (`WaterDifficultyInfoDialog`) explainer under `Game`, collapsed all 4 `WaterCanvasSettingsModal` groups by default, and replaced the loop with a curated 3-minute (`180s`) 6-movement multi-timbre ambient soundtrack (`2.0s` fade-out).
 - **2.0.0-pre7** (`versionCode = 50`):
@@ -530,4 +530,9 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
   - **Free Canvas Saves UI Redesign (`New` & `Reset Canvas`)**: Removed the trailing `"Empty slot"` card in favor of a clear `"No save files found..."` empty-state card; made tapping the active slot perform an immediate in-place save (`"Saved."` toast with save icon) without prompting overwrite; replaced live PDF save-slot decoding with a dedicated static PDF icon graphic (`img_pdf_save_icon.png`); and introduced a split **`Reset Canvas`** (conditional `Yes`/`No` or `Save changes`/`Discard changes`/`Cancel` modal) + **`New`** (**`New Empty Canvas`**, **`Importing PDF`**, **`Importing Drawing Canvas File`** with inline spinners and progress bar) workflow.
   - **Water Canvas Capacity Box, Cross-Obstacle Strokes, Rich Obstacles & Flowing-Water SFX**: Scaled `TargetCatchBox` height dynamically (`148..260 px` via `computeTargetCatchBoxHeight`) so narrow difficulty boxes match their exact dashed threshold fill volume; allowed continuous strokes dragged across obstacles/circles/glass to resume cleanly on the far side as one undoable drag; expanded procedural generation across L1–L60+ (`1-in-30` zero-obstacle roll, `CurvedObstacle` Bezier curves, `1..3` `CircleObstacle`s, `>= 30°` angular separation, L46+ horizontally oscillating catch boxes with swept clearance); and added dynamic flowing-water synthesized SFX (`setFlowingWaterIntensity`).
   - **Rendering & Blur Performance**: Downsampled `liveBackdropBlur` offscreen capture (`0.375f`), eliminated idle frame-polling during import states, pruned stroke `pathCache` lazily past thresholds, skipped unnecessary PDF page scans via `visiblePages`, and removed per-frame allocations inside `DrawingCanvasView`.
+- **2.0.0-pre11** (`versionCode = 54`):
+  - **Crisp Backdrop Blur, GPU Layer Drawing Cache & Static Water Canvas Snapshot Backdrop**: Reverted `pre10`'s sluggish downsampled backdrop blur back to crisp 1:1 `BlurEffect` capture (`BackdropBlur.kt`), cached committed Free Canvas strokes and text into a RenderNode `GraphicsLayer` so active finger strokes stay O(1) (`DrawingCanvasView.kt`), and stopped running `WaterCanvasHost` physics/animations/audio on the main menu or during overscroll/fling/open-close transitions by rendering & blurring a lightweight cached 1-frame `ImageBitmap` snapshot (`renderWaterCanvasSnapshotBitmap`) until the game is actually entered.
+  - **Realistic Flowing Water Audio**: Upgraded `WaterCanvasAudio.kt` (`FlowingWaterSynthState`) with a continuous multi-band Paul Kellet pink-noise stream turbulence synth paired with a 10-voice Minnaert resonant upward-pitch-chirp bubble chorus.
+  - **Huge PDF-in-`.dcf` Streaming, Open `PdfRenderer` Session Reuse & Page-1 Thumbnail `icon.png`**: Streamed `*.pdf` entries directly from `.dcf` archives into cache temp files (`embeddedPdfTempFilePath` + `importTempPdfFile`), reused open `PdfRenderer` sessions across sequential page draws (`MAX_OPEN_RENDERER_SESSIONS = 2`) on a serialized single-thread PDF render executor, guarded fallback raw scans >32 MB, stopped infinite PDF page loading spinners on failed pages (`hasFailedPage`), and generated PDF `.dcf` `icon.png` archives from **page 1 + drawings & text** (`generatePdfDcfIconPngBytes`) using `R.raw.pdf_icon` only as fallback.
+  - **Free Canvas Slot 1 Bootstrap, Silent Empty-Save Auto-Cleanup & Wide Saves Footer**: Automatically creates and activates `Slot 1` when starting Free Canvas (`init` + `ensureInitialSlotOnOpen`) so 30s Auto Save captures edits immediately, silently auto-deletes empty non-PDF Canvas saves when unloaded (`loadFromSlot`, `createNewEmptyCanvasSlot`, `resetToEmptyCanvas`, `importSaveSlots(openFirst=true)`) with zero prompts or toasts, and stacks `Reset Canvas` and `New` in the Saves modal footer as two full-width buttons.
 

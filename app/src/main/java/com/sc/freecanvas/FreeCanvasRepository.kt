@@ -48,6 +48,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   private var nextGestureFeedbackId = 1L
   private var nextSaveSlotId = 1L
   @Volatile private var prefsLoaded = false
+  @Volatile private var userResetWorkspaceExplicitly = false
   private val initialLoadDeferred = CompletableDeferred<Unit>()
   private var isStrokeErasingGesture = false
   private var lastStrokeEraserPoint: Offset? = null
@@ -80,10 +81,6 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       scope.launch {
         try {
           val prefs = ctx.freeCanvasDataStore.data.first()
-          if (prefs.asMap().isEmpty()) {
-            prefsLoaded = true
-            return@launch
-          }
           val savedLightBgArgb = prefs[FreeCanvasPrefKeys.LIGHT_BG_COLOR]
           val savedDarkBgArgb = prefs[FreeCanvasPrefKeys.DARK_BG_COLOR]
           val savedBgOverrideArgb = prefs[FreeCanvasPrefKeys.BG_OVERRIDE_COLOR]
@@ -221,12 +218,13 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           val savedLastThemeIsDark = prefs[FreeCanvasPrefKeys.LAST_THEME_IS_DARK]
           var adaptedSlotsAfterLoad: List<FreeCanvasSaveSlot>? = null
           var syncedThemeValue = false
+          var bootstrapSlotCreatedId: Long? = null
           _state.update { current ->
             val resolvedBrush = savedBrush ?: current.savedBrushThicknessPx
             val resolvedHighlight = savedHighlight ?: current.savedHighlightThicknessPx
             val themeChangedSinceLastSave =
               savedLastThemeIsDark != null && savedLastThemeIsDark != current.isDarkTheme
-            val syncedSlots =
+            val themeAdaptedSlots =
               if (themeChangedSinceLastSave) {
                 loadedSaveSlots
                   .map { slot ->
@@ -243,6 +241,24 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               } else {
                 loadedSaveSlots
               }
+            val syncedSlots =
+              if (
+                themeAdaptedSlots.isEmpty() &&
+                  current.saveSlots.isEmpty() &&
+                  current.activeSaveSlotId == null &&
+                  current.activePdfDocument == null &&
+                  current.strokes.isEmpty() &&
+                  current.textItems.isEmpty() &&
+                  !userResetWorkspaceExplicitly
+              ) {
+                val bootstrapSlot1 = buildEmptyDefaultSlot(name = "Slot 1")
+                bootstrapSlotCreatedId = bootstrapSlot1.id
+                listOf(bootstrapSlot1).also { adaptedSlotsAfterLoad = it }
+              } else {
+                themeAdaptedSlots
+              }
+            val nextActiveSlotId =
+              bootstrapSlotCreatedId ?: current.activeSaveSlotId
             syncedThemeValue = current.isDarkTheme
             current.copy(
               lightBackgroundColor =
@@ -253,6 +269,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               pageDecoration = savedPageDecoration ?: current.pageDecoration,
               pageDecorationType = savedPageDecorationType ?: current.pageDecorationType,
               saveSlots = syncedSlots,
+              activeSaveSlotId = nextActiveSlotId,
               exportTreeUri = savedExportTreeUri,
               exportLocationDisplay = savedExportLocationDisplay,
               preserveCanvasBackground = savedPreserveBg ?: current.preserveCanvasBackground,
@@ -2157,45 +2174,114 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     }
   }
 
+  private fun buildEmptyDefaultSlot(
+    name: String = "Slot 1",
+    nowMs: Long = System.currentTimeMillis(),
+    preserveBg: Boolean = false,
+    lightBg: Color = FreeCanvasBackgroundPresets.defaultLightColor,
+    darkBg: Color = FreeCanvasBackgroundPresets.defaultDarkColor,
+    overrideBg: Color? = null,
+    decoration: FreeCanvasPageDecoration = FreeCanvasPageDecoration.BLANK,
+    decorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
+  ): FreeCanvasSaveSlot =
+    FreeCanvasSaveSlot(
+      id = nextSaveSlotId++,
+      name = name,
+      strokes = emptyList(),
+      textItems = emptyList(),
+      lightBackgroundColor = if (preserveBg) lightBg else FreeCanvasBackgroundPresets.defaultLightColor,
+      darkBackgroundColor = if (preserveBg) darkBg else FreeCanvasBackgroundPresets.defaultDarkColor,
+      activeBackgroundOverride = if (preserveBg) overrideBg else null,
+      pageDecoration = if (preserveBg) decoration else FreeCanvasPageDecoration.BLANK,
+      pageDecorationType = if (preserveBg) decorationType else FreeCanvasPageDecorationType.SOLID,
+      hasSavedBackground = preserveBg,
+      updatedAtMs = nowMs,
+      schemaMetadataJson = null,
+    )
+
+  private fun nextAvailableDefaultSlotName(slots: List<FreeCanvasSaveSlot>): String {
+    val usedNames = slots.mapTo(HashSet(slots.size)) { it.name.trim().lowercase() }
+    var candidateIdx = 1
+    while (true) {
+      val candidate = "Slot $candidateIdx"
+      if (candidate.lowercase() !in usedNames) return candidate
+      candidateIdx++
+    }
+  }
+
+  private fun isEmptyCanvasSaveToPruneOnUnload(
+    slot: FreeCanvasSaveSlot,
+    liveStrokes: List<DrawingStroke>,
+    liveTextItems: List<FreeCanvasTextItem>,
+  ): Boolean {
+    if (slot.isPdfDocument) return false
+    val savedEmpty = slot.strokes.isEmpty() && slot.textItems.none { it.text.isNotBlank() }
+    val liveEmpty = liveStrokes.isEmpty() && liveTextItems.none { it.text.isNotBlank() }
+    return savedEmpty && liveEmpty
+  }
+
+  fun ensureInitialSlotOnOpen() {
+    if (appContext == null || userResetWorkspaceExplicitly) return
+    var createdSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
+    var currentDarkTheme = false
+    val nowMs = System.currentTimeMillis()
+    _state.update { current ->
+      if (
+        current.activeSaveSlotId != null ||
+          current.activePdfDocument != null ||
+          current.strokes.isNotEmpty() ||
+          current.textItems.any { it.text.isNotBlank() }
+      ) {
+        return@update current
+      }
+      val resolvedName = nextAvailableDefaultSlotName(current.saveSlots)
+      val slot = buildEmptyDefaultSlot(name = resolvedName, nowMs = nowMs)
+      val nextSlots = current.saveSlots + slot
+      createdSlotsSnapshot = nextSlots
+      currentDarkTheme = current.isDarkTheme
+      current.copy(
+        saveSlots = nextSlots,
+        activeSaveSlotId = slot.id,
+        hasUnsavedChanges = false,
+      )
+    }
+    createdSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
+  }
+
   fun createNewEmptyCanvasSlot(): FreeCanvasSaveSlot {
     commitOrClearTextFocus()
     clearEraseTracking()
     preEditTextSnapshot = null
     preTransformTextSnapshot = null
     draggingTextPointerView = null
+    userResetWorkspaceExplicitly = false
     var createdSlot: FreeCanvasSaveSlot? = null
     var updatedSlotsSnapshot: List<FreeCanvasSaveSlot> = emptyList()
     var currentDarkTheme = false
     val nowMs = System.currentTimeMillis()
     _state.update { current ->
       val targetList = current.saveSlots.toMutableList()
-      val usedNames = targetList.map { it.name.trim().lowercase() }.toSet()
-      var candidateIdx = targetList.size + 1
-      var resolvedName = "Slot $candidateIdx"
-      while (resolvedName.lowercase() in usedNames) {
-        candidateIdx++
-        resolvedName = "Slot $candidateIdx"
+      val previousActiveId = current.activeSaveSlotId
+      if (previousActiveId != null) {
+        val activeSlot = targetList.firstOrNull { it.id == previousActiveId }
+        if (activeSlot != null &&
+          isEmptyCanvasSaveToPruneOnUnload(activeSlot, current.strokes, current.textItems)
+        ) {
+          targetList.removeAll { it.id == previousActiveId }
+        }
       }
+      val resolvedName = nextAvailableDefaultSlotName(targetList)
       val preserveBg = current.preserveCanvasBackground
       val newSlot =
-        FreeCanvasSaveSlot(
-          id = nextSaveSlotId++,
+        buildEmptyDefaultSlot(
           name = resolvedName,
-          strokes = emptyList(),
-          textItems = emptyList(),
-          lightBackgroundColor =
-            if (preserveBg) current.lightBackgroundColor
-            else FreeCanvasBackgroundPresets.defaultLightColor,
-          darkBackgroundColor =
-            if (preserveBg) current.darkBackgroundColor
-            else FreeCanvasBackgroundPresets.defaultDarkColor,
-          activeBackgroundOverride = if (preserveBg) current.activeBackgroundOverride else null,
-          pageDecoration = if (preserveBg) current.pageDecoration else FreeCanvasPageDecoration.BLANK,
-          pageDecorationType =
-            if (preserveBg) current.pageDecorationType else FreeCanvasPageDecorationType.SOLID,
-          hasSavedBackground = preserveBg,
-          updatedAtMs = nowMs,
-          schemaMetadataJson = null,
+          nowMs = nowMs,
+          preserveBg = preserveBg,
+          lightBg = current.lightBackgroundColor,
+          darkBg = current.darkBackgroundColor,
+          overrideBg = current.activeBackgroundOverride,
+          decoration = current.pageDecoration,
+          decorationType = current.pageDecorationType,
         )
       targetList.add(newSlot)
       createdSlot = newSlot
@@ -2245,7 +2331,24 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     preEditTextSnapshot = null
     preTransformTextSnapshot = null
     draggingTextPointerView = null
+    userResetWorkspaceExplicitly = true
+    var prunedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
+    var currentDarkTheme = false
     _state.update { current ->
+      val targetList = current.saveSlots.toMutableList()
+      val previousActiveId = current.activeSaveSlotId
+      var nextSlots = current.saveSlots
+      if (previousActiveId != null) {
+        val activeSlot = targetList.firstOrNull { it.id == previousActiveId }
+        if (activeSlot != null &&
+          isEmptyCanvasSaveToPruneOnUnload(activeSlot, current.strokes, current.textItems)
+        ) {
+          targetList.removeAll { it.id == previousActiveId }
+          nextSlots = targetList.toList()
+          prunedSlotsSnapshot = nextSlots
+          currentDarkTheme = current.isDarkTheme
+        }
+      }
       val hasViewport = current.viewportSize.width > 0 && current.viewportSize.height > 0
       val centeredPan =
         if (hasViewport) {
@@ -2257,6 +2360,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           Offset.Zero
         }
       current.copy(
+        saveSlots = nextSlots,
         strokes = emptyList(),
         textItems = emptyList(),
         selectedTextId = null,
@@ -2279,6 +2383,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         shapeCorrectionSparkle = null,
       )
     }
+    prunedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
   }
 
   fun saveActiveSlotDirect(): FreeCanvasSaveSlot? {
@@ -2495,6 +2600,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     clearEraseTracking()
     preEditTextSnapshot = null
     preTransformTextSnapshot = null
+    userResetWorkspaceExplicitly = false
     var loadedSlot: FreeCanvasSaveSlot? = null
     var persistedLightBg: Color? = null
     var persistedDarkBg: Color? = null
@@ -2502,9 +2608,25 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     var persistedOverrideWasApplied = false
     var persistedDecoration: FreeCanvasPageDecoration? = null
     var persistedDecorationType: FreeCanvasPageDecorationType? = null
+    var prunedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
+    var currentDarkTheme = false
     _state.update { current ->
       val slot = current.saveSlots.getOrNull(slotIndex) ?: return@update current
       loadedSlot = slot
+      val mutableSlots = current.saveSlots.toMutableList()
+      val previousActiveId = current.activeSaveSlotId
+      var nextSaveSlots = current.saveSlots
+      if (previousActiveId != null && previousActiveId != slot.id) {
+        val activeSlot = mutableSlots.firstOrNull { it.id == previousActiveId }
+        if (activeSlot != null &&
+          isEmptyCanvasSaveToPruneOnUnload(activeSlot, current.strokes, current.textItems)
+        ) {
+          mutableSlots.removeAll { it.id == previousActiveId }
+          nextSaveSlots = mutableSlots.toList()
+          prunedSlotsSnapshot = nextSaveSlots
+          currentDarkTheme = current.isDarkTheme
+        }
+      }
       val (normalizedStrokes, normalizedTextItems) =
         FreeCanvasDcfCodec.normalizeInterleavedZOrders(
           slot.strokes.map { s -> s.copy(points = s.points.toList()) },
@@ -2555,6 +2677,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           centeredPan to 1f
         }
       current.copy(
+        saveSlots = nextSaveSlots,
         strokes = loadedStrokes,
         textItems = loadedTextItems,
         selectedTextId = null,
@@ -2581,6 +2704,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         panZoomRevision = current.panZoomRevision + 1,
       )
     }
+    prunedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
     if (persistedOverrideWasApplied) {
       appContext?.let { ctx ->
         scope.launch {
@@ -2614,6 +2738,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       val mutable = current.saveSlots.toMutableList()
       removedSlot = mutable.removeAt(slotIndex)
       val nextSlots = mutable.toList()
+      if (nextSlots.isEmpty()) {
+        userResetWorkspaceExplicitly = true
+      }
       updatedSlotsSnapshot = nextSlots
       currentDarkTheme = current.isDarkTheme
       val deletedWasActive = removedSlot?.id == current.activeSaveSlotId
@@ -2779,6 +2906,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           .map { it.parsedDisplayName ?: it.familyFolderName }
           .filter { it.isNotBlank() }
           .distinct()
+      val previousPending = _state.value.pendingDcfFontImport
       _state.update {
         it.copy(
           pendingDcfFontImport =
@@ -2791,6 +2919,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             )
         )
       }
+      previousPending?.let { FreeCanvasDcfCodec.cleanupTempPdfFiles(it.payloads) }
       return true
     }
 
@@ -2880,90 +3009,128 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     var currentDarkTheme = false
     val ctx = context?.applicationContext ?: appContext
 
-    _state.update { current ->
-      val targetList = current.saveSlots.toMutableList()
-      val usedNames =
-        targetList.map { it.name.trim().lowercase() }.toMutableSet()
-      val added = ArrayList<FreeCanvasSaveSlot>(payloads.size)
-
-      payloads.forEach { payload ->
-        val rawName = payload.name.trim()
-        val overlaps =
-          rawName.isEmpty() || rawName.lowercase() in usedNames
-        val resolvedName =
-          if (!overlaps) {
-            rawName
-          } else {
-            var candidateIndex = targetList.size + 1
-            var candidate = "Slot $candidateIndex"
-            while (candidate.lowercase() in usedNames) {
-              candidateIndex++
-              candidate = "Slot $candidateIndex"
-            }
-            candidate
+    try {
+      _state.update { current ->
+        val targetList = current.saveSlots.toMutableList()
+        if (openFirst && current.activeSaveSlotId != null) {
+          val activeSlot = targetList.firstOrNull { it.id == current.activeSaveSlotId }
+          if (activeSlot != null &&
+            isEmptyCanvasSaveToPruneOnUnload(activeSlot, current.strokes, current.textItems)
+          ) {
+            targetList.removeAll { it.id == current.activeSaveSlotId }
           }
-        usedNames.add(resolvedName.lowercase())
-
-        val resolvedSchemaJson =
-          if (ctx != null && payload.embeddedPdfBytes != null && payload.embeddedPdfBytes.isNotEmpty()) {
-            val newPdfFileId = FreeCanvasPdfStorage.allocatePdfFileId()
-            val writtenFile =
-              FreeCanvasPdfStorage.writePdfBytes(ctx, newPdfFileId, payload.embeddedPdfBytes)
-            val existingSchema = payload.schemaMetadataJson
-            if (FreeCanvasPdfDocument.parseFromSchemaMetadataJson(existingSchema) != null) {
-              FreeCanvasPdfDocument.withReplacedPdfFileId(existingSchema, newPdfFileId)
-            } else {
-              val pageSizes = FreeCanvasPdfStorage.parsePdfPageSizes(writtenFile)
-              if (!pageSizes.isNullOrEmpty()) {
-                FreeCanvasPdfDocument.buildFromPageSizes(
-                  pdfFileId = newPdfFileId,
-                  pageSizes = pageSizes,
-                  sourceFileName = "$resolvedName.pdf",
-                ).toSchemaMetadataJson()
-              } else {
-                existingSchema
-              }
-            }
-          } else {
-            payload.schemaMetadataJson
-          }
-
-        val remappedStrokes =
-          payload.strokes.map { stroke ->
-            stroke.copy(
-              id = nextStrokeId++,
-              points = stroke.points.toList(),
-            )
-          }
-        val remappedTextItems =
-          payload.textItems.map { item -> item.copy(id = nextTextId++) }
-        val newSlot =
-          payload.toSaveSlot(id = nextSaveSlotId++).copy(
-            name = resolvedName,
-            strokes = remappedStrokes,
-            textItems = remappedTextItems,
-            updatedAtMs =
-              if (payload.updatedAtMs > 0L) payload.updatedAtMs else System.currentTimeMillis(),
-            schemaMetadataJson = resolvedSchemaJson,
-          )
-        if (firstImportedIndex < 0) {
-          firstImportedIndex = targetList.size
         }
-        targetList.add(newSlot)
-        added.add(newSlot)
+        val usedNames =
+          targetList.map { it.name.trim().lowercase() }.toMutableSet()
+        val added = ArrayList<FreeCanvasSaveSlot>(payloads.size)
+
+        payloads.forEach { payload ->
+          val rawName = payload.name.trim()
+          val overlaps =
+            rawName.isEmpty() || rawName.lowercase() in usedNames
+          val resolvedName =
+            if (!overlaps) {
+              rawName
+            } else {
+              var candidateIndex = targetList.size + 1
+              var candidate = "Slot $candidateIndex"
+              while (candidate.lowercase() in usedNames) {
+                candidateIndex++
+                candidate = "Slot $candidateIndex"
+              }
+              candidate
+            }
+          usedNames.add(resolvedName.lowercase())
+
+          val tempPdfFile =
+            payload.embeddedPdfTempFilePath
+              ?.let { File(it) }
+              ?.takeIf { it.isFile && it.length() >= 8L }
+          val resolvedSchemaJson =
+            if (ctx != null && tempPdfFile != null) {
+              val newPdfFileId = FreeCanvasPdfStorage.allocatePdfFileId()
+              val writtenFile = FreeCanvasPdfStorage.importTempPdfFile(ctx, tempPdfFile, newPdfFileId)
+              if (writtenFile != null) {
+                val existingSchema = payload.schemaMetadataJson
+                if (FreeCanvasPdfDocument.parseFromSchemaMetadataJson(existingSchema) != null) {
+                  FreeCanvasPdfDocument.withReplacedPdfFileId(existingSchema, newPdfFileId)
+                } else {
+                  val pageSizes = FreeCanvasPdfStorage.parsePdfPageSizes(writtenFile)
+                  if (!pageSizes.isNullOrEmpty()) {
+                    FreeCanvasPdfDocument.buildFromPageSizes(
+                      pdfFileId = newPdfFileId,
+                      pageSizes = pageSizes,
+                      sourceFileName = "$resolvedName.pdf",
+                    ).toSchemaMetadataJson()
+                  } else {
+                    existingSchema
+                  }
+                }
+              } else {
+                payload.schemaMetadataJson
+              }
+            } else if (ctx != null && payload.embeddedPdfBytes != null && payload.embeddedPdfBytes.isNotEmpty()) {
+              val newPdfFileId = FreeCanvasPdfStorage.allocatePdfFileId()
+              val writtenFile =
+                FreeCanvasPdfStorage.writePdfBytes(ctx, newPdfFileId, payload.embeddedPdfBytes)
+              val existingSchema = payload.schemaMetadataJson
+              if (FreeCanvasPdfDocument.parseFromSchemaMetadataJson(existingSchema) != null) {
+                FreeCanvasPdfDocument.withReplacedPdfFileId(existingSchema, newPdfFileId)
+              } else {
+                val pageSizes = FreeCanvasPdfStorage.parsePdfPageSizes(writtenFile)
+                if (!pageSizes.isNullOrEmpty()) {
+                  FreeCanvasPdfDocument.buildFromPageSizes(
+                    pdfFileId = newPdfFileId,
+                    pageSizes = pageSizes,
+                    sourceFileName = "$resolvedName.pdf",
+                  ).toSchemaMetadataJson()
+                } else {
+                  existingSchema
+                }
+              }
+            } else {
+              payload.schemaMetadataJson
+            }
+
+          val remappedStrokes =
+            payload.strokes.map { stroke ->
+              stroke.copy(
+                id = nextStrokeId++,
+                points = stroke.points.toList(),
+              )
+            }
+          val remappedTextItems =
+            payload.textItems.map { item -> item.copy(id = nextTextId++) }
+          val newSlot =
+            payload.toSaveSlot(id = nextSaveSlotId++).copy(
+              name = resolvedName,
+              strokes = remappedStrokes,
+              textItems = remappedTextItems,
+              updatedAtMs =
+                if (payload.updatedAtMs > 0L) payload.updatedAtMs else System.currentTimeMillis(),
+              schemaMetadataJson = resolvedSchemaJson,
+            )
+          if (firstImportedIndex < 0) {
+            firstImportedIndex = targetList.size
+          }
+          targetList.add(newSlot)
+          added.add(newSlot)
+        }
+
+        importedResult = added
+        updatedSlotsSnapshot = targetList.toList()
+        currentDarkTheme = current.isDarkTheme
+        current.copy(saveSlots = updatedSlotsSnapshot)
       }
 
-      importedResult = added
-      updatedSlotsSnapshot = targetList.toList()
-      currentDarkTheme = current.isDarkTheme
-      current.copy(saveSlots = updatedSlotsSnapshot)
+      persistSaveSlots(updatedSlotsSnapshot, currentDarkTheme)
+      if (openFirst && firstImportedIndex >= 0) {
+        loadFromSlot(firstImportedIndex)
+      }
+      return importedResult
+    } finally {
+      FreeCanvasDcfCodec.cleanupTempPdfFiles(payloads)
     }
-
-    persistSaveSlots(updatedSlotsSnapshot, currentDarkTheme)
-    if (openFirst && firstImportedIndex >= 0) {
-      loadFromSlot(firstImportedIndex)
-    }
-    return importedResult
   }
 
   fun resetAllSettings() {

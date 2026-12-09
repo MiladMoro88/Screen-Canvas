@@ -973,9 +973,9 @@ internal fun FreeCanvasSaveModal(
               }
 
               val resetSpin = remember { Animatable(0f) }
-              Row(
+              Column(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
               ) {
                 val resetInteraction = remember { MutableInteractionSource() }
                 val resetTactile = rememberTactileMotion(resetInteraction, pressedScale = 0.96f)
@@ -1001,9 +1001,9 @@ internal fun FreeCanvasSaveModal(
                       containerColor = MaterialTheme.colorScheme.secondaryContainer,
                       contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     ),
-                  contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                  contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
                   modifier =
-                    Modifier.weight(1f)
+                    Modifier.fillMaxWidth()
                       .heightIn(min = 52.dp)
                       .tactileScale(resetTactile)
                       .testTag("free_canvas_reset_canvas_button"),
@@ -1044,9 +1044,9 @@ internal fun FreeCanvasSaveModal(
                       defaultElevation = 4.dp,
                       pressedElevation = 1.dp,
                     ),
-                  contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+                  contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
                   modifier =
-                    Modifier.weight(1f)
+                    Modifier.fillMaxWidth()
                       .heightIn(min = 52.dp)
                       .tactileScale(newTactile)
                       .testTag("free_canvas_new_canvas_button"),

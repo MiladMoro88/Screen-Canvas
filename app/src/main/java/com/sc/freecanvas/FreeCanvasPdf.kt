@@ -16,6 +16,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -320,6 +321,81 @@ internal fun computePdfInitialPanAndZoom(
 
 object FreeCanvasPdfStorage {
   private const val PDF_DIR_NAME = "pdf_slots"
+  private const val MAX_OPEN_RENDERER_SESSIONS = 2
+  private const val MAX_FALLBACK_TEXT_SCAN_BYTES = 32L * 1024L * 1024L
+
+  private data class OpenPdfRendererSession(
+    val path: String,
+    val fileLength: Long,
+    val lastModified: Long,
+    val pfd: ParcelFileDescriptor,
+    val renderer: PdfRenderer,
+  ) {
+    fun closeQuietly() {
+      runCatching { renderer.close() }
+      runCatching { pfd.close() }
+    }
+  }
+
+  private val rendererLock = Any()
+  private val openSessions = ArrayDeque<OpenPdfRendererSession>()
+
+  private fun <T> withPdfRendererLocked(file: File, block: (PdfRenderer) -> T): T? {
+    if (!file.isFile || !file.canRead() || file.length() <= 0L) return null
+    val path = file.absolutePath
+    val fileLen = file.length()
+    val modTime = file.lastModified()
+    synchronized(rendererLock) {
+      for (attempt in 0 until 2) {
+        var session =
+          openSessions.firstOrNull {
+            it.path == path && it.fileLength == fileLen && it.lastModified == modTime
+          }
+        if (session == null) {
+          val stale = openSessions.firstOrNull { it.path == path }
+          if (stale != null) {
+            openSessions.remove(stale)
+            stale.closeQuietly()
+          }
+          while (openSessions.size >= MAX_OPEN_RENDERER_SESSIONS) {
+            openSessions.removeFirst().closeQuietly()
+          }
+          val pfd =
+            runCatching {
+              ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            }.getOrNull() ?: return null
+          val renderer =
+            runCatching { PdfRenderer(pfd) }.getOrElse {
+              runCatching { pfd.close() }
+              return null
+            }
+          session = OpenPdfRendererSession(path, fileLen, modTime, pfd, renderer)
+          openSessions.addLast(session)
+        } else {
+          openSessions.remove(session)
+          openSessions.addLast(session)
+        }
+        try {
+          return block(session.renderer)
+        } catch (_: Throwable) {
+          openSessions.remove(session)
+          session.closeQuietly()
+        }
+      }
+      return null
+    }
+  }
+
+  fun closeRendererForFile(file: File) {
+    val path = file.absolutePath
+    synchronized(rendererLock) {
+      val matches = openSessions.filter { it.path == path }
+      matches.forEach {
+        openSessions.remove(it)
+        it.closeQuietly()
+      }
+    }
+  }
 
   fun pdfDirectory(context: Context): File =
     File(context.filesDir, PDF_DIR_NAME).apply { mkdirs() }
@@ -334,12 +410,45 @@ object FreeCanvasPdfStorage {
 
   fun writePdfBytes(context: Context, pdfFileId: String, bytes: ByteArray): File {
     val file = pdfFileForId(context, pdfFileId)
+    closeRendererForFile(file)
     file.parentFile?.mkdirs()
     FileOutputStream(file).use { out ->
       out.write(bytes)
       out.flush()
     }
     return file
+  }
+
+  fun importTempPdfFile(context: Context, srcFile: File, pdfFileId: String): File? {
+    if (!srcFile.isFile || srcFile.length() < 8L) {
+      runCatching { srcFile.delete() }
+      return null
+    }
+    val destFile = pdfFileForId(context, pdfFileId)
+    closeRendererForFile(destFile)
+    destFile.parentFile?.mkdirs()
+    if (destFile.exists()) {
+      runCatching { destFile.delete() }
+    }
+    if (runCatching { srcFile.renameTo(destFile) }.getOrDefault(false) && destFile.isFile) {
+      return destFile
+    }
+    val copied =
+      runCatching {
+        FileInputStream(srcFile).use { input ->
+          FileOutputStream(destFile).use { output ->
+            input.copyTo(output, bufferSize = 64 * 1024)
+            output.flush()
+          }
+        }
+        destFile.isFile && destFile.length() >= 8L
+      }.getOrDefault(false)
+    runCatching { srcFile.delete() }
+    if (!copied) {
+      runCatching { destFile.delete() }
+      return null
+    }
+    return destFile
   }
 
   fun readPdfBytes(context: Context, pdfFileId: String): ByteArray? {
@@ -350,6 +459,7 @@ object FreeCanvasPdfStorage {
 
   fun deletePdfFileIfExists(context: Context, pdfFileId: String): Boolean {
     val file = pdfFileForId(context, pdfFileId)
+    closeRendererForFile(file)
     return if (file.exists()) runCatching { file.delete() }.getOrDefault(false) else false
   }
 
@@ -359,11 +469,12 @@ object FreeCanvasPdfStorage {
     pdfFileId: String,
   ): File? {
     val destFile = pdfFileForId(context, pdfFileId)
+    closeRendererForFile(destFile)
     destFile.parentFile?.mkdirs()
     return runCatching {
       context.contentResolver.openInputStream(uri)?.use { input ->
         FileOutputStream(destFile).use { output ->
-          input.copyTo(output, bufferSize = 16 * 1024)
+          input.copyTo(output, bufferSize = 64 * 1024)
           output.flush()
         }
       } ?: return null
@@ -404,26 +515,26 @@ object FreeCanvasPdfStorage {
   fun parsePdfPageSizes(file: File): List<Pair<Float, Float>>? {
     if (!file.isFile || file.length() <= 0L) return null
     val rendererResult =
-      runCatching {
-        ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-          PdfRenderer(pfd).use { renderer ->
-            val count = renderer.pageCount
-            if (count <= 0) return null
-            val sizes = ArrayList<Pair<Float, Float>>(count)
-            for (i in 0 until count) {
-              renderer.openPage(i).use { page ->
-                sizes.add(page.width.toFloat().coerceAtLeast(32f) to page.height.toFloat().coerceAtLeast(32f))
-              }
-            }
-            sizes
+      withPdfRendererLocked(file) { renderer ->
+        val count = renderer.pageCount
+        if (count <= 0) return@withPdfRendererLocked null
+        val sizes = ArrayList<Pair<Float, Float>>(count)
+        for (i in 0 until count) {
+          renderer.openPage(i).use { page ->
+            sizes.add(
+              page.width.toFloat().coerceAtLeast(32f) to
+                page.height.toFloat().coerceAtLeast(32f)
+            )
           }
         }
-      }.getOrNull()
+        sizes
+      }
     if (!rendererResult.isNullOrEmpty()) return rendererResult
     return parsePdfPageSizesFallback(file)
   }
 
   private fun parsePdfPageSizesFallback(file: File): List<Pair<Float, Float>>? {
+    if (file.length() > MAX_FALLBACK_TEXT_SCAN_BYTES) return null
     val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
     if (bytes.size < 8) return null
     val header = String(bytes, 0, minOf(16, bytes.size), Charsets.US_ASCII)
@@ -462,24 +573,25 @@ object FreeCanvasPdfStorage {
     if (!file.isFile || pageIndex < 0) return null
     val safeW = targetWidthPx.coerceIn(32, 2048)
     val safeH = targetHeightPx.coerceIn(32, 2400)
-    return runCatching {
-      ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-        PdfRenderer(pfd).use { renderer ->
-          if (pageIndex >= renderer.pageCount) return null
-          val bitmap = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
-          bitmap.eraseColor(AndroidColor.WHITE)
-          renderer.openPage(pageIndex).use { page ->
-            page.render(
-              bitmap,
-              Rect(0, 0, safeW, safeH),
-              null,
-              PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY,
-            )
-          }
-          bitmap
+    return withPdfRendererLocked(file) { renderer ->
+      if (pageIndex >= renderer.pageCount) return@withPdfRendererLocked null
+      val bitmap = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
+      try {
+        bitmap.eraseColor(AndroidColor.WHITE)
+        renderer.openPage(pageIndex).use { page ->
+          page.render(
+            bitmap,
+            Rect(0, 0, safeW, safeH),
+            null,
+            PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY,
+          )
         }
+        bitmap
+      } catch (t: Throwable) {
+        bitmap.recycle()
+        throw t
       }
-    }.getOrNull()
+    }
   }
 
   internal fun createTestPdfBytes(pageSizes: List<Pair<Int, Int>>): ByteArray {
@@ -521,7 +633,7 @@ object FreeCanvasPdfStorage {
 internal object FreeCanvasPdfBitmapCache {
   private const val CACHE_SIZE_BYTES = 64 * 1024 * 1024 // 64 MB LRU cap
   private val WIDTH_TIERS = intArrayOf(320, 560, 880, 1280)
-  private val renderDispatcher = Executors.newFixedThreadPool(3).asCoroutineDispatcher()
+  private val renderDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
   private val renderScope = CoroutineScope(SupervisorJob() + renderDispatcher)
   private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
@@ -537,6 +649,7 @@ internal object FreeCanvasPdfBitmapCache {
     }
   private val inFlightRenders = HashMap<String, InFlightRender>()
   private val visiblePagesByPdf = HashMap<String, Set<Int>>()
+  private val failedPagesByPdf = HashMap<String, MutableSet<Int>>()
   private val lock = Any()
 
   private fun cacheKey(pdfFileId: String, pageIndex: Int, bucketWidthPx: Int): String =
@@ -544,6 +657,9 @@ internal object FreeCanvasPdfBitmapCache {
 
   private fun fallbackKeyPrefix(pdfFileId: String, pageIndex: Int): String =
     "$pdfFileId|$pageIndex|"
+
+  fun hasFailedPage(pdfFileId: String, pageIndex: Int): Boolean =
+    synchronized(lock) { failedPagesByPdf[pdfFileId]?.contains(pageIndex) == true }
 
   fun quantizeRenderWidth(desiredWidthPx: Float, pageWidth: Float, pageHeight: Float): Pair<Int, Int> {
     val aspect = (pageHeight / pageWidth.coerceAtLeast(1f)).coerceIn(0.15f, 8f)
@@ -610,7 +726,8 @@ internal object FreeCanvasPdfBitmapCache {
     synchronized(lock) {
       val allowedVisible = visiblePagesByPdf[pdfFileId]
       val pageIsVisible = allowedVisible == null || page.pageIndex in allowedVisible
-      if (pageIsVisible && key !in inFlightRenders) {
+      val alreadyFailed = failedPagesByPdf[pdfFileId]?.contains(page.pageIndex) == true
+      if (pageIsVisible && !alreadyFailed && key !in inFlightRenders) {
         jobToLaunch = true
       }
     }
@@ -650,6 +767,12 @@ internal object FreeCanvasPdfBitmapCache {
               } else {
                 rendered.recycle()
               }
+            } else if (isActive) {
+              synchronized(lock) {
+                failedPagesByPdf.getOrPut(pdfFileId) { HashSet() }.add(page.pageIndex)
+              }
+              runCatching { mainHandler.post { onBitmapReady() } }
+                .onFailure { onBitmapReady() }
             }
           } finally {
             synchronized(lock) {
@@ -676,6 +799,7 @@ internal object FreeCanvasPdfBitmapCache {
     val toCancel = ArrayList<Job>()
     synchronized(lock) {
       visiblePagesByPdf.remove(pdfFileId)
+      failedPagesByPdf.remove(pdfFileId)
       val it = inFlightRenders.entries.iterator()
       while (it.hasNext()) {
         val entry = it.next()
