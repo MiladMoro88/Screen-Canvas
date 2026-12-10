@@ -250,12 +250,8 @@ fun ScreenCanvasScreen(
         forgetConfirmActive ||
         stickyTopBarActive ||
         isWaterTransitionChrome)
-  var backdropRequested by remember(uiState.disableBlur) { mutableStateOf(false) }
-  if (captureScreenForOverlayChrome && !backdropRequested) {
-    backdropRequested = true
-  }
   val screenBackdrop =
-    if (backdropRequested) rememberBackdropCaptureState() else null
+    if (!uiState.disableBlur) rememberBackdropCaptureState() else null
 
   LaunchedEffect(modalConsumerRefreshRunning, screenBackdrop) {
     if (modalConsumerRefreshRunning && screenBackdrop != null) {
@@ -346,23 +342,10 @@ fun ScreenCanvasScreen(
     }
   }
 
-  val nearBottomForWaterPreload by remember(mainScrollState) {
-    derivedStateOf {
-      mainScrollState.maxValue > 0 &&
-        mainScrollState.value >= (mainScrollState.maxValue - 420).coerceAtLeast(0)
-    }
-  }
-  LaunchedEffect(
-    easterEggActive,
-    nearBottomForWaterPreload,
-    mainScrollState.isScrollInProgress,
-    waterSnapshotKey,
-  ) {
+  LaunchedEffect(easterEggActive) {
     if (!easterEggActive) {
       cachedWaterSnapshot = null
       cachedWaterSnapshotKey = null
-    } else if (!mainScrollState.isScrollInProgress && nearBottomForWaterPreload && !waterCanvasInteractive) {
-      refreshWaterSnapshot(false)
     }
   }
 

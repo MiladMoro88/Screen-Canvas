@@ -1,5 +1,6 @@
 package com.sc.freecanvas
 
+import android.content.Context
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -137,14 +138,17 @@ private val PlacedTextAccelerateEasing = CubicBezierEasing(0.32f, 0f, 0.58f, 1f)
 
 @Composable
 internal fun fontOptionDisplayLabel(fontOption: FreeCanvasFontOption): String =
+  fontOptionDisplayLabel(LocalContext.current, fontOption)
+
+internal fun fontOptionDisplayLabel(context: Context, fontOption: FreeCanvasFontOption): String =
   when (fontOption) {
-    FreeCanvasFontOption.SYSTEM_FONT -> stringResource(R.string.font_system)
-    FreeCanvasFontOption.COMIC_SANS -> stringResource(R.string.font_comic_sans)
-    FreeCanvasFontOption.VERDANA -> stringResource(R.string.font_verdana)
-    FreeCanvasFontOption.MONTSERRAT -> stringResource(R.string.font_montserrat)
-    FreeCanvasFontOption.PLAYFAIR_DISPLAY -> stringResource(R.string.font_playfair)
-    FreeCanvasFontOption.ROBOTO_MONO -> stringResource(R.string.font_roboto_mono)
-    FreeCanvasFontOption.LOBSTER_TWO -> stringResource(R.string.font_lobster_two)
+    FreeCanvasFontOption.SYSTEM_FONT -> context.getString(R.string.font_system)
+    FreeCanvasFontOption.COMIC_SANS -> context.getString(R.string.font_comic_sans)
+    FreeCanvasFontOption.VERDANA -> context.getString(R.string.font_verdana)
+    FreeCanvasFontOption.MONTSERRAT -> context.getString(R.string.font_montserrat)
+    FreeCanvasFontOption.PLAYFAIR_DISPLAY -> context.getString(R.string.font_playfair)
+    FreeCanvasFontOption.ROBOTO_MONO -> context.getString(R.string.font_roboto_mono)
+    FreeCanvasFontOption.LOBSTER_TWO -> context.getString(R.string.font_lobster_two)
   }
 
 @Composable
@@ -152,24 +156,46 @@ internal fun FreeCanvasFontDropdown(
   selectedFont: FreeCanvasFontOption,
   selectedCustomFontId: String? = null,
   importedFonts: List<ImportedFontFamily> = emptyList(),
+  fallbackFontOption: FreeCanvasFontOption = selectedFont,
+  fallbackCustomFontId: String? = null,
   onSelectFont: (FreeCanvasFontOption, String?) -> Unit,
+  onDeleteCustomFont: ((ImportedFontFamily) -> Unit)? = null,
   triggerTestTag: String,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
   var expanded by remember { mutableStateOf(false) }
   val normalImportedFonts = remember(importedFonts) { importedFonts.filter { it.hasNormal } }
-  val selectedCustomFamily =
-    remember(selectedCustomFontId, normalImportedFonts) {
-      selectedCustomFontId?.let { id -> normalImportedFonts.firstOrNull { it.id == id } }
+  val directCustomFamily =
+    remember(selectedCustomFontId, normalImportedFonts, context) {
+      selectedCustomFontId?.let { id ->
+        normalImportedFonts.firstOrNull { it.id == id }?.takeIf { fam ->
+          FreeCanvasFontStorage.tryComposeFontFamily(context, fam) != null
+        }
+      }
     }
-  val selectedLabel = selectedCustomFamily?.displayName ?: fontOptionDisplayLabel(selectedFont)
+  val usingFallback = !selectedCustomFontId.isNullOrBlank() && directCustomFamily == null
+  val fallbackCustomFamily =
+    remember(usingFallback, fallbackCustomFontId, normalImportedFonts, context) {
+      if (!usingFallback) null
+      else {
+        fallbackCustomFontId?.let { id ->
+          normalImportedFonts.firstOrNull { it.id == id }?.takeIf { fam ->
+            FreeCanvasFontStorage.tryComposeFontFamily(context, fam) != null
+          }
+        }
+      }
+    }
+  val effectiveCustomFamily = directCustomFamily ?: fallbackCustomFamily
+  val effectiveFontOption = if (usingFallback) fallbackFontOption else selectedFont
+  val selectedLabel = effectiveCustomFamily?.displayName ?: fontOptionDisplayLabel(effectiveFontOption)
   val selectedFamily =
-    remember(selectedFont, selectedCustomFamily, context) {
-      if (selectedCustomFamily != null) {
-        FreeCanvasFontStorage.composeFontFamily(context, selectedCustomFamily)
+    remember(effectiveFontOption, effectiveCustomFamily, context) {
+      if (effectiveCustomFamily != null) {
+        FreeCanvasFontStorage.tryComposeFontFamily(context, effectiveCustomFamily)
+          ?: effectiveFontOption.composeFontFamily()
       } else {
-        selectedFont.composeFontFamily()
+        effectiveFontOption.composeFontFamily()
       }
     }
   val triggerInteraction = remember { MutableInteractionSource() }
@@ -237,7 +263,7 @@ internal fun FreeCanvasFontDropdown(
       modifier = Modifier.widthIn(min = 220.dp, max = 320.dp),
     ) {
       FreeCanvasFontOption.entries.forEach { fontOption ->
-        val selected = selectedCustomFamily == null && fontOption == selectedFont
+        val selected = effectiveCustomFamily == null && fontOption == effectiveFontOption
         val labelText = fontOptionDisplayLabel(fontOption)
         val itemFontFamily = remember(fontOption) { fontOption.composeFontFamily() }
         DropdownMenuItem(
@@ -279,7 +305,7 @@ internal fun FreeCanvasFontDropdown(
           modifier = Modifier.padding(vertical = 4.dp),
         )
         normalImportedFonts.forEach { customFamily ->
-          val selected = selectedCustomFamily?.id == customFamily.id
+          val selected = effectiveCustomFamily?.id == customFamily.id
           val itemFontFamily =
             remember(customFamily, context) {
               FreeCanvasFontStorage.composeFontFamily(context, customFamily)
@@ -296,17 +322,45 @@ internal fun FreeCanvasFontDropdown(
                 color =
                   if (selected) MaterialTheme.colorScheme.primary
                   else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
               )
             },
             trailingIcon =
-              if (selected) {
+              if (selected || onDeleteCustomFont != null) {
                 {
-                  Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                  )
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                  ) {
+                    if (selected) {
+                      Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                      )
+                    }
+                    if (onDeleteCustomFont != null) {
+                      val deleteFontCd = stringResource(R.string.cd_delete_custom_font, customFamily.displayName)
+                      IconButton(
+                        onClick = {
+                          expanded = false
+                          onDeleteCustomFont(customFamily)
+                        },
+                        modifier =
+                          Modifier.size(48.dp)
+                            .testTag("text_font_delete_${customFamily.id}"),
+                      ) {
+                        Icon(
+                          imageVector = Icons.Rounded.DeleteOutline,
+                          contentDescription = deleteFontCd,
+                          tint = MaterialTheme.colorScheme.error,
+                          modifier = Modifier.size(20.dp),
+                        )
+                      }
+                    }
+                  }
                 }
               } else null,
             onClick = {
@@ -331,6 +385,8 @@ internal fun FreeCanvasPlacedTextModal(
   pageDecoration: FreeCanvasPageDecoration = FreeCanvasPageDecoration.BLANK,
   pageDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
   importedFonts: List<ImportedFontFamily> = emptyList(),
+  defaultTextFont: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+  defaultCustomFontId: String? = null,
   disableBlur: Boolean,
   canvasBackdrop: BackdropCaptureState?,
   onDismiss: () -> Unit,
@@ -362,11 +418,28 @@ internal fun FreeCanvasPlacedTextModal(
     lastItem = item
   }
   val activeItem = item ?: lastItem ?: return
-  val supportsBold = activeItem.supportsBoldStyle(importedFonts)
-  val supportsItalic = activeItem.supportsItalicStyle(importedFonts)
+  val supportsBold =
+    activeItem.supportsBoldStyle(
+      importedFonts = importedFonts,
+      fallbackFontOption = defaultTextFont,
+      fallbackCustomFontId = defaultCustomFontId,
+      context = context,
+    )
+  val supportsItalic =
+    activeItem.supportsItalicStyle(
+      importedFonts = importedFonts,
+      fallbackFontOption = defaultTextFont,
+      fallbackCustomFontId = defaultCustomFontId,
+      context = context,
+    )
   val activeFontDisplayName =
-    activeItem.findImportedFamily(importedFonts)?.displayName
-      ?: fontOptionDisplayLabel(activeItem.fontOption)
+    activeItem.resolveEffectiveDisplayName(
+      importedFonts = importedFonts,
+      fallbackFontOption = defaultTextFont,
+      fallbackCustomFontId = defaultCustomFontId,
+      context = context,
+      optionLabel = { fontOptionDisplayLabel(context, it) },
+    )
 
   LaunchedEffect(visible) {
     if (visible) {
@@ -576,7 +649,13 @@ internal fun FreeCanvasPlacedTextModal(
                         text = activeItem.text.replace('\n', ' '),
                         style =
                           MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = activeItem.resolveComposeFontFamily(context, importedFonts),
+                            fontFamily =
+                              activeItem.resolveComposeFontFamily(
+                                context = context,
+                                importedFonts = importedFonts,
+                                fallbackFontOption = defaultTextFont,
+                                fallbackCustomFontId = defaultCustomFontId,
+                              ),
                             fontWeight =
                               if (activeItem.isBold && supportsBold) FontWeight.Bold
                               else FontWeight.Normal,
@@ -637,6 +716,8 @@ internal fun FreeCanvasPlacedTextModal(
                 pageDecorationType = pageDecorationType,
                 textPaletteColors = textPaletteColors,
                 importedFonts = importedFonts,
+                defaultTextFont = defaultTextFont,
+                defaultCustomFontId = defaultCustomFontId,
               )
 
               // Font Size Slider (max 250px by default; latches to opened size when > 250px so sliding down is smooth)
@@ -749,6 +830,8 @@ internal fun FreeCanvasPlacedTextModal(
                   selectedFont = activeItem.fontOption,
                   selectedCustomFontId = activeItem.customFontId,
                   importedFonts = importedFonts,
+                  fallbackFontOption = defaultTextFont,
+                  fallbackCustomFontId = defaultCustomFontId,
                   onSelectFont = { font, customId -> onSelectFont(activeItem.id, font, customId) },
                   triggerTestTag = "placed_text_font_dropdown",
                 )
@@ -1109,6 +1192,8 @@ private fun PlacedTextPreviewCard(
   pageDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
   textPaletteColors: List<Color?>,
   importedFonts: List<ImportedFontFamily>,
+  defaultTextFont: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+  defaultCustomFontId: String? = null,
 ) {
   val context = LocalContext.current
   val patternColor = freeCanvasPageDecorationColor(canvasBackgroundColor)
@@ -1134,7 +1219,14 @@ private fun PlacedTextPreviewCard(
     Canvas(modifier = Modifier.fillMaxSize()) {
       clipRect(0f, 0f, size.width, size.height) {
         drawRect(color = canvasBackgroundColor)
-        val box = measureTextItemWorldBox(displayItem, context, importedFonts)
+        val box =
+          measureTextItemWorldBox(
+            item = displayItem,
+            context = context,
+            importedFonts = importedFonts,
+            fallbackFontOption = defaultTextFont,
+            fallbackCustomFontId = defaultCustomFontId,
+          )
         val rad = displayItem.rotationDegrees * (PI.toFloat() / 180f)
         val absC = abs(cos(rad))
         val absS = abs(sin(rad))
@@ -1182,6 +1274,8 @@ private fun PlacedTextPreviewCard(
             context = context,
             textPaletteColors = textPaletteColors,
             importedFonts = importedFonts,
+            fallbackFontOption = defaultTextFont,
+            fallbackCustomFontId = defaultCustomFontId,
           )
         }
       }

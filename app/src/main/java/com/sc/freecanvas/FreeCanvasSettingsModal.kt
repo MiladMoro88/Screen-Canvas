@@ -1,5 +1,6 @@
 package com.sc.freecanvas
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -17,6 +18,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -57,6 +60,7 @@ import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ColorLens
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FormatColorFill
@@ -71,6 +75,7 @@ import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.ZoomIn
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -85,8 +90,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -110,6 +117,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -181,6 +189,7 @@ internal fun FreeCanvasSettingsModal(
   onClickTextPaletteSlot: (Int) -> Unit = {},
   onSelectTextFont: (FreeCanvasFontOption, String?) -> Unit = { _, _ -> },
   onImportFontClick: () -> Unit = {},
+  onDeleteImportedFont: (String) -> Unit = {},
   onEraserSizeChange: (Float) -> Unit,
   onToggleStrokeEraser: (Boolean) -> Unit,
   onToggleRelativeSizeScaling: (Boolean) -> Unit,
@@ -200,14 +209,27 @@ internal fun FreeCanvasSettingsModal(
   val swipeState = rememberSwipeDownDismissState(resetKey = visible, onDismiss = onDismiss)
   val swipeNestedScroll = rememberSwipeDownNestedScrollConnection(swipeState)
 
+  var pendingDeleteFont by remember { mutableStateOf<ImportedFontFamily?>(null) }
+  var lastPendingDeleteFont by remember { mutableStateOf<ImportedFontFamily?>(null) }
+  if (pendingDeleteFont != null) {
+    lastPendingDeleteFont = pendingDeleteFont
+  }
+  val deleteFontVisibleState = remember { MutableTransitionState(false) }
+  deleteFontVisibleState.targetState = pendingDeleteFont != null
+  val deleteFontDialogActive =
+    deleteFontVisibleState.currentState || deleteFontVisibleState.targetState
+
   LaunchedEffect(visible) {
     if (visible) {
       backProgress.snapTo(0f)
+    } else {
+      pendingDeleteFont = null
     }
   }
   LaunchedEffect(modalShowing) {
     if (!modalShowing) {
       backProgress.snapTo(0f)
+      pendingDeleteFont = null
     }
   }
 
@@ -236,7 +258,7 @@ internal fun FreeCanvasSettingsModal(
   }
 
   if (LocalOnBackPressedDispatcherOwner.current != null) {
-    PredictiveBackHandler(enabled = visible) { progress ->
+    PredictiveBackHandler(enabled = visible && pendingDeleteFont == null) { progress ->
       try {
         progress.collect { backEvent ->
           backProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
@@ -259,6 +281,17 @@ internal fun FreeCanvasSettingsModal(
           )
         }
         throw e
+      }
+    }
+    BackHandler(enabled = visible && pendingDeleteFont != null) {
+      pendingDeleteFont = null
+    }
+  } else {
+    BackHandler(enabled = visible) {
+      if (pendingDeleteFont != null) {
+        pendingDeleteFont = null
+      } else {
+        onDismiss()
       }
     }
   }
@@ -580,6 +613,7 @@ internal fun FreeCanvasSettingsModal(
                     importedFonts = uiState.importedFonts,
                     onSelectFont = onSelectTextFont,
                     onImportFontClick = onImportFontClick,
+                    onRequestDeleteFont = { fam -> pendingDeleteFont = fam },
                   )
                 }
 
@@ -680,6 +714,197 @@ internal fun FreeCanvasSettingsModal(
                     switchTag = "relative_size_scaling_switch",
                     onToggle = onToggleRelativeSizeScaling,
                   )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (deleteFontDialogActive) {
+      val fontToDelete = pendingDeleteFont ?: lastPendingDeleteFont
+      if (fontToDelete != null) {
+        AnimatedVisibility(
+          visibleState = deleteFontVisibleState,
+          enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+          exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
+        ) {
+          Box(
+            modifier =
+              Modifier.fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.44f))
+                .clickable(
+                  interactionSource = remember { MutableInteractionSource() },
+                  indication = null,
+                  onClick = { pendingDeleteFont = null },
+                )
+          )
+        }
+
+        AnimatedVisibility(
+          visibleState = deleteFontVisibleState,
+          enter =
+            fadeIn(tween(160, easing = LinearOutSlowInEasing)) +
+              scaleIn(
+                initialScale = 0.92f,
+                animationSpec =
+                  spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = 440f,
+                  ),
+              ),
+          exit =
+            fadeOut(tween(130, easing = FastOutSlowInEasing)) +
+              scaleOut(targetScale = 0.94f, animationSpec = tween(130, easing = FastOutSlowInEasing)),
+          modifier = Modifier.fillMaxSize(),
+        ) {
+          val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+          val mutedRedYesBg = if (isDarkSurface) Color(0xFF8C3B3E) else Color(0xFFB3261E)
+          val mutedRedYesContent = if (isDarkSurface) Color(0xFFFFDAD9) else Color.White
+          val dialogShape = RoundedCornerShape(28.dp)
+          val dialogTint =
+            MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+              alpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 1f
+            )
+
+          Box(
+            modifier = Modifier.fillMaxSize().padding(24.dp),
+            contentAlignment = Alignment.Center,
+          ) {
+            Surface(
+              shape = dialogShape,
+              color = Color.Transparent,
+              border =
+                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+              tonalElevation = if (blurEnabled) 0.dp else 8.dp,
+              shadowElevation = if (blurEnabled) 0.dp else 12.dp,
+              modifier =
+                Modifier.widthIn(max = 350.dp)
+                  .fillMaxWidth()
+                  .pointerInput(Unit) { detectTapGestures {} }
+                  .testTag("settings_delete_font_dialog"),
+            ) {
+              Column(
+                modifier =
+                  Modifier.liveBackdropBlur(
+                    backdrop = canvasBackdrop,
+                    enabled = blurEnabled,
+                    shape = dialogShape,
+                  )
+                    .background(dialogTint)
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = mutedRedYesBg.copy(alpha = 0.16f),
+                    contentColor = mutedRedYesBg,
+                    modifier = Modifier.size(38.dp),
+                  ) {
+                    Box(contentAlignment = Alignment.Center) {
+                      Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                      )
+                    }
+                  }
+                  Text(
+                    text = stringResource(R.string.settings_delete_font_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                }
+
+                Text(
+                  text =
+                    stringResource(
+                      R.string.settings_delete_font_message,
+                      fontToDelete.displayName,
+                    ),
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.testTag("settings_delete_font_message"),
+                )
+
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  val cancelInteraction = remember { MutableInteractionSource() }
+                  val cancelTactile = rememberTactileMotion(cancelInteraction, pressedScale = 0.94f)
+                  OutlinedButton(
+                    onClick = {
+                      cancelTactile.triggerClickBounce()
+                      pendingDeleteFont = null
+                    },
+                    interactionSource = cancelInteraction,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    colors =
+                      ButtonDefaults.outlinedButtonColors(
+                        containerColor = Color.Transparent,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                      ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier =
+                      Modifier.weight(1f)
+                        .heightIn(min = 48.dp)
+                        .tactileScale(cancelTactile)
+                        .testTag("settings_delete_font_cancel_button"),
+                  ) {
+                    SingleLineAutoSizeText(
+                      text = stringResource(R.string.action_cancel),
+                      style = MaterialTheme.typography.labelLarge,
+                      fontWeight = FontWeight.SemiBold,
+                      textAlign = TextAlign.Center,
+                      modifier = Modifier.fillMaxWidth(),
+                    )
+                  }
+
+                  val confirmInteraction = remember { MutableInteractionSource() }
+                  val confirmTactile =
+                    rememberTactileMotion(confirmInteraction, pressedScale = 0.94f)
+                  Button(
+                    onClick = {
+                      confirmTactile.triggerClickBounce()
+                      pendingDeleteFont = null
+                      onDeleteImportedFont(fontToDelete.id)
+                    },
+                    interactionSource = confirmInteraction,
+                    shape = CircleShape,
+                    colors =
+                      ButtonDefaults.buttonColors(
+                        containerColor = mutedRedYesBg,
+                        contentColor = mutedRedYesContent,
+                      ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier =
+                      Modifier.weight(1f)
+                        .heightIn(min = 48.dp)
+                        .tactileScale(confirmTactile)
+                        .testTag("settings_delete_font_confirm_button"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.DeleteOutline,
+                      contentDescription = null,
+                      modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    SingleLineAutoSizeText(
+                      text = stringResource(R.string.free_canvas_action_delete),
+                      style = MaterialTheme.typography.labelLarge,
+                      fontWeight = FontWeight.Bold,
+                      textAlign = TextAlign.Center,
+                      modifier = Modifier.weight(1f, fill = false),
+                    )
+                  }
                 }
               }
             }
@@ -883,6 +1108,7 @@ private fun TextDefaultFontSection(
   importedFonts: List<ImportedFontFamily>,
   onSelectFont: (FreeCanvasFontOption, String?) -> Unit,
   onImportFontClick: () -> Unit,
+  onRequestDeleteFont: (ImportedFontFamily) -> Unit = {},
 ) {
   val animScope = rememberCoroutineScope()
   val importIconScale = remember { Animatable(1f) }
@@ -904,6 +1130,7 @@ private fun TextDefaultFontSection(
       selectedCustomFontId = selectedCustomFontId,
       importedFonts = importedFonts,
       onSelectFont = onSelectFont,
+      onDeleteCustomFont = onRequestDeleteFont,
       triggerTestTag = "text_default_font_dropdown",
     )
 

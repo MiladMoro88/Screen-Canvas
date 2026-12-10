@@ -182,6 +182,10 @@
     <string name="text_imported_font_multi_toast">Imported %1$d fonts</string>
     <string name="text_imported_font_variants_toast">Installed variants for %1$s (import normal weight to list)</string>
     <string name="text_import_font_failed_toast">No valid font file selected (.ttf, .otf, .ttc, .woff)</string>
+    <string name="cd_delete_custom_font">Delete %1$s font</string>
+    <string name="settings_delete_font_title">Delete Font</string>
+    <string name="settings_delete_font_message">Are you sure that you want to delete %1$s font?</string>
+    <string name="text_deleted_font_toast">Deleted %1$s font</string>
     <string name="cd_text_style_bold">Bold</string>
     <string name="cd_text_style_italic">Italic</string>
     <string name="cd_text_style_underline">Underline</string>
@@ -259,6 +263,9 @@
     <string name="free_canvas_dcf_font_prompt_body">This file includes custom font(s): %1$s. Install them to keep text styling, or use the default font?</string>
     <string name="free_canvas_dcf_font_install">Install Fonts</string>
     <string name="free_canvas_dcf_font_fallback">Use Default Font</string>
+    <string name="free_canvas_imported_single_with_fonts_toast">Imported %1$s • Installed font(s): %2$s</string>
+    <string name="free_canvas_imported_multi_with_fonts_toast">Imported %1$d canvases • Installed font(s): %2$s</string>
+    <string name="free_canvas_dcf_images_ignored_with_fonts_toast">Installed font(s): %1$s • Images are ignored</string>
     <string name="free_canvas_auto_saved_toast">Auto-saved!</string>
     <string name="free_canvas_exporting_toast">Exporting...</string>
     <string name="free_canvas_saved_active_toast">Saved.</string>

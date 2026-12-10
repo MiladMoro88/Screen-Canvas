@@ -766,19 +766,12 @@ private fun FreeCanvasWorkspace(
     }
   }
 
-  var lastPendingDcfFontImport by remember { mutableStateOf<PendingDcfFontImport?>(null) }
-  if (uiState.pendingDcfFontImport != null) {
-    lastPendingDcfFontImport = uiState.pendingDcfFontImport
-  }
-
   val settingsVisibleState = remember { MutableTransitionState(false) }
   settingsVisibleState.targetState = showSettingsModal
   val saveVisibleState = remember { MutableTransitionState(false) }
   saveVisibleState.targetState = showSaveModal
   val shareVisibleState = remember { MutableTransitionState(false) }
   shareVisibleState.targetState = pendingShareResult != null
-  val dcfFontPromptVisibleState = remember { MutableTransitionState(false) }
-  dcfFontPromptVisibleState.targetState = uiState.pendingDcfFontImport != null
   val gestureVisibleState = remember { MutableTransitionState(false) }
   gestureVisibleState.targetState = showGestureConfigurator
   val colorPickerVisibleState = remember { MutableTransitionState(false) }
@@ -792,8 +785,6 @@ private fun FreeCanvasWorkspace(
     saveVisibleState.currentState || saveVisibleState.targetState
   val shareModalActive =
     shareVisibleState.currentState || shareVisibleState.targetState
-  val dcfFontPromptActive =
-    dcfFontPromptVisibleState.currentState || dcfFontPromptVisibleState.targetState
   val colorPickerActive =
     colorPickerVisibleState.currentState || colorPickerVisibleState.targetState
   val gestureModalActive =
@@ -805,7 +796,6 @@ private fun FreeCanvasWorkspace(
     showSettingsModal ||
       showSaveModal ||
       pendingShareResult != null ||
-      uiState.pendingDcfFontImport != null ||
       showGestureConfigurator ||
       editingPaletteTarget != null ||
       editingPlacedTextId != null ||
@@ -831,7 +821,6 @@ private fun FreeCanvasWorkspace(
         !showSettingsModal &&
         !showSaveModal &&
         pendingShareResult == null &&
-        uiState.pendingDcfFontImport == null &&
         !showGestureConfigurator &&
         editingPaletteTarget == null &&
         editingPlacedTextId == null
@@ -860,12 +849,6 @@ private fun FreeCanvasWorkspace(
       shareBackProgress.snapTo(0f)
     }
   }
-  val dcfFontPromptBackProgress = remember { Animatable(0f) }
-  LaunchedEffect(dcfFontPromptActive) {
-    if (!dcfFontPromptActive) {
-      dcfFontPromptBackProgress.snapTo(0f)
-    }
-  }
   if (LocalOnBackPressedDispatcherOwner.current != null) {
     PredictiveBackHandler(enabled = pendingShareResult != null) { progress ->
       try {
@@ -890,40 +873,9 @@ private fun FreeCanvasWorkspace(
         throw e
       }
     }
-
-    PredictiveBackHandler(enabled = uiState.pendingDcfFontImport != null) { progress ->
-      try {
-        progress.collect { backEvent ->
-          dcfFontPromptBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
-          settingsBackdrop?.invalidateConsumers()
-        }
-        coroutineScope.launch {
-          dcfFontPromptBackProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
-          )
-        }
-        coroutineScope.launch {
-          repository.resolvePendingDcfFontImport(context, installFonts = false)
-        }
-      } catch (e: CancellationException) {
-        coroutineScope.launch {
-          dcfFontPromptBackProgress.animateTo(
-            targetValue = 0f,
-            animationSpec = tween(durationMillis = 150, easing = TopBarDecelerateEasing),
-          )
-        }
-        throw e
-      }
-    }
   } else {
     BackHandler(enabled = pendingShareResult != null) {
       pendingShareResult = null
-    }
-    BackHandler(enabled = uiState.pendingDcfFontImport != null) {
-      coroutineScope.launch {
-        repository.resolvePendingDcfFontImport(context, installFonts = false)
-      }
     }
   }
 
@@ -948,9 +900,7 @@ private fun FreeCanvasWorkspace(
     (settingsVisibleState.currentState != settingsVisibleState.targetState) ||
       (saveVisibleState.currentState != saveVisibleState.targetState) ||
       (shareVisibleState.currentState != shareVisibleState.targetState) ||
-      (dcfFontPromptVisibleState.currentState != dcfFontPromptVisibleState.targetState) ||
       shareBackProgress.isRunning ||
-      dcfFontPromptBackProgress.isRunning ||
       (colorPickerVisibleState.currentState != colorPickerVisibleState.targetState) ||
       (gestureVisibleState.currentState != gestureVisibleState.targetState) ||
       (placedTextVisibleState.currentState != placedTextVisibleState.targetState)
@@ -1082,7 +1032,6 @@ private fun FreeCanvasWorkspace(
                   (settingsModalActive ||
                     saveModalActive ||
                     shareModalActive ||
-                    dcfFontPromptActive ||
                     placedTextModalActive ||
                     colorPickerActive ||
                     gestureModalActive),
@@ -1111,6 +1060,8 @@ private fun FreeCanvasWorkspace(
             editingTextId = uiState.editingTextId,
             textPaletteColors = uiState.textPaletteColors,
             importedFonts = uiState.importedFonts,
+            defaultTextFont = uiState.defaultTextFont,
+            defaultCustomFontId = uiState.defaultCustomFontId,
             eraserCursorViewportPosition = uiState.eraserCursorViewportPosition,
             eraserCursorViewportDiameterPx =
               uiState.effectiveToolWorldThicknessPx(DrawingTool.ERASER) * uiState.zoom,
@@ -1127,6 +1078,8 @@ private fun FreeCanvasWorkspace(
             canvasBackgroundColor = uiState.canvasBackgroundColor,
             textPaletteColors = uiState.textPaletteColors,
             importedFonts = uiState.importedFonts,
+            fallbackFontOption = uiState.defaultTextFont,
+            fallbackCustomFontId = uiState.defaultCustomFontId,
             activePdfDocument = uiState.activePdfDocument,
             pdfPageBitmapProvider = { pageIndex ->
               uiState.activePdfDocument?.let { doc ->
@@ -1607,6 +1560,7 @@ private fun FreeCanvasWorkspace(
           },
           onSelectTextFont = repository::setDefaultFontSelection,
           onImportFontClick = { importFontsLauncher.launch(arrayOf("*/*")) },
+          onDeleteImportedFont = repository::deleteImportedFont,
           onEraserSizeChange = repository::setAppEraserThickness,
           onToggleStrokeEraser = repository::setStrokeEraserEnabled,
           onToggleRelativeSizeScaling = repository::setRelativeSizeScaling,
@@ -1632,6 +1586,8 @@ private fun FreeCanvasWorkspace(
           pageDecoration = uiState.pageDecoration,
           pageDecorationType = uiState.pageDecorationType,
           importedFonts = uiState.importedFonts,
+          defaultTextFont = uiState.defaultTextFont,
+          defaultCustomFontId = uiState.defaultCustomFontId,
           disableBlur = disableBlur,
           canvasBackdrop = settingsBackdrop,
           onDismiss = {
@@ -1698,8 +1654,9 @@ private fun FreeCanvasWorkspace(
             )
           },
           onExportSlotAsImage = { slotIndex ->
-            val slot = uiState.saveSlots.getOrNull(slotIndex)
-            val stateSnapshot = uiState
+            val prepared = repository.prepareSlotSnapshotForExport(slotIndex)
+            val slot = prepared?.first
+            val stateSnapshot = prepared?.second ?: uiState
             showSaveModal = false
             if (slot != null) {
               val activePdfPageIndex =
@@ -1741,8 +1698,9 @@ private fun FreeCanvasWorkspace(
             }
           },
           onExportSlotAsFile = { slotIndex ->
-            val slot = uiState.saveSlots.getOrNull(slotIndex)
-            val stateSnapshot = uiState
+            val prepared = repository.prepareSlotSnapshotForExport(slotIndex)
+            val slot = prepared?.first
+            val stateSnapshot = prepared?.second ?: uiState
             showSaveModal = false
             if (slot != null) {
               coroutineScope.launch {
@@ -1881,70 +1839,6 @@ private fun FreeCanvasWorkspace(
                   runCatching { context.startActivity(chooser) }
                 }
                 pendingShareResult = null
-              },
-            )
-          }
-        }
-      }
-
-      if (dcfFontPromptActive) {
-        val activeFontImport = uiState.pendingDcfFontImport ?: lastPendingDcfFontImport
-        if (activeFontImport != null) {
-          AnimatedVisibility(
-            visibleState = dcfFontPromptVisibleState,
-            enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
-            exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
-          ) {
-            val backVal = dcfFontPromptBackProgress.value.coerceIn(0f, 1f)
-            Box(
-              modifier =
-                Modifier.fillMaxSize()
-                  .background(
-                    Color.Black.copy(alpha = (0.40f * (1f - 0.72f * backVal)).coerceIn(0f, 0.40f))
-                  )
-                  .pointerInput(Unit) {
-                    detectTapGestures {
-                      coroutineScope.launch {
-                        repository.resolvePendingDcfFontImport(context, installFonts = false)
-                      }
-                    }
-                  }
-            )
-          }
-
-          AnimatedVisibility(
-            visibleState = dcfFontPromptVisibleState,
-            enter =
-              slideInVertically(
-                initialOffsetY = { it },
-                animationSpec =
-                  spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = 400f,
-                    visibilityThreshold = IntOffset.VisibilityThreshold,
-                  ),
-              ),
-            exit =
-              slideOutVertically(
-                targetOffsetY = { it },
-                animationSpec = tween(180, easing = FastOutSlowInEasing),
-              ),
-            modifier = Modifier.fillMaxSize(),
-          ) {
-            FreeCanvasDcfFontPromptDialog(
-              fontNames = activeFontImport.missingFontNames,
-              disableBlur = disableBlur,
-              backdrop = settingsBackdrop,
-              backProgress = dcfFontPromptBackProgress.value.coerceIn(0f, 1f),
-              onFallbackDefault = {
-                coroutineScope.launch {
-                  repository.resolvePendingDcfFontImport(context, installFonts = false)
-                }
-              },
-              onInstallFonts = {
-                coroutineScope.launch {
-                  repository.resolvePendingDcfFontImport(context, installFonts = true)
-                }
               },
             )
           }

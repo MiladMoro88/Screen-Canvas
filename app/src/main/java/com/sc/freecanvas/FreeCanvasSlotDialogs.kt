@@ -110,6 +110,8 @@ internal fun FreeCanvasSlotPreview(
   isEmptySlot: Boolean,
   textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
   importedFonts: List<ImportedFontFamily> = emptyList(),
+  fallbackTextFont: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+  fallbackCustomFontId: String? = null,
   previewSize: Dp = 72.dp,
   modifier: Modifier = Modifier,
 ) {
@@ -283,6 +285,8 @@ internal fun FreeCanvasSlotPreview(
             context = context,
             textPaletteColors = textPaletteColors,
             importedFonts = importedFonts,
+            defaultTextFont = fallbackTextFont,
+            defaultCustomFontId = fallbackCustomFontId,
             pathCache = null,
             cullBounds = null,
             worldWidth = worldW,
@@ -748,6 +752,8 @@ internal fun FreeCanvasSlotActionsDialog(
             isEmptySlot = slot == null,
             textPaletteColors = uiState.textPaletteColors,
             importedFonts = uiState.importedFonts,
+            fallbackTextFont = uiState.defaultTextFont,
+            fallbackCustomFontId = uiState.defaultCustomFontId,
             previewSize = 48.dp,
           )
           Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {

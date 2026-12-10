@@ -23,6 +23,110 @@ internal object StrokeEraseHelper {
     return strokes.filterNot { strokeIntersectsEraserCapsule(it, segA, segB, eraserRadius) }
   }
 
+  fun eraseTouchedStrokesBatch(
+    strokes: List<DrawingStroke>,
+    initialAnchor: Offset,
+    points: List<Offset>,
+    eraserRadius: Float,
+  ): List<DrawingStroke> {
+    if (strokes.isEmpty() || points.isEmpty()) return strokes
+    if (points.size == 1) {
+      return eraseTouchedStrokes(strokes, initialAnchor, points[0], eraserRadius)
+    }
+
+    var batchMinX = initialAnchor.x
+    var batchMaxX = initialAnchor.x
+    var batchMinY = initialAnchor.y
+    var batchMaxY = initialAnchor.y
+    for (pt in points) {
+      if (pt.x < batchMinX) batchMinX = pt.x
+      if (pt.x > batchMaxX) batchMaxX = pt.x
+      if (pt.y < batchMinY) batchMinY = pt.y
+      if (pt.y > batchMaxY) batchMaxY = pt.y
+    }
+
+    var kept: ArrayList<DrawingStroke>? = null
+    for (idx in strokes.indices) {
+      val stroke = strokes[idx]
+      val hit =
+        strokeIntersectsAnySegmentInBatch(
+          stroke = stroke,
+          batchMinX = batchMinX,
+          batchMaxX = batchMaxX,
+          batchMinY = batchMinY,
+          batchMaxY = batchMaxY,
+          initialAnchor = initialAnchor,
+          points = points,
+          eraserRadius = eraserRadius,
+        )
+      if (hit) {
+        if (kept == null) {
+          kept = ArrayList<DrawingStroke>(strokes.size - 1)
+          for (prevIdx in 0 until idx) {
+            kept.add(strokes[prevIdx])
+          }
+        }
+      } else {
+        kept?.add(stroke)
+      }
+    }
+    return kept ?: strokes
+  }
+
+  private fun strokeIntersectsAnySegmentInBatch(
+    stroke: DrawingStroke,
+    batchMinX: Float,
+    batchMaxX: Float,
+    batchMinY: Float,
+    batchMaxY: Float,
+    initialAnchor: Offset,
+    points: List<Offset>,
+    eraserRadius: Float,
+  ): Boolean {
+    if (stroke.isEraser || stroke.points.isEmpty()) return false
+    val hitRadius = eraserRadius + (stroke.strokeWidthPx * 0.5f).coerceAtLeast(0.5f)
+    var sMinX = Float.POSITIVE_INFINITY
+    var sMaxX = Float.NEGATIVE_INFINITY
+    var sMinY = Float.POSITIVE_INFINITY
+    var sMaxY = Float.NEGATIVE_INFINITY
+    for (pt in stroke.points) {
+      if (pt.x < sMinX) sMinX = pt.x
+      if (pt.x > sMaxX) sMaxX = pt.x
+      if (pt.y < sMinY) sMinY = pt.y
+      if (pt.y > sMaxY) sMaxY = pt.y
+    }
+    if (
+      sMaxX < batchMinX - hitRadius ||
+        sMinX > batchMaxX + hitRadius ||
+        sMaxY < batchMinY - hitRadius ||
+        sMinY > batchMaxY + hitRadius
+    ) {
+      return false
+    }
+
+    val hitRadiusSq = hitRadius * hitRadius
+    var segA = initialAnchor
+    for (pt in points) {
+      val segB = pt
+      val capMinX = min(segA.x, segB.x) - hitRadius
+      val capMaxX = max(segA.x, segB.x) + hitRadius
+      val capMinY = min(segA.y, segB.y) - hitRadius
+      val capMaxY = max(segA.y, segB.y) + hitRadius
+      if (
+        sMaxX >= capMinX &&
+          sMinX <= capMaxX &&
+          sMaxY >= capMinY &&
+          sMinY <= capMaxY
+      ) {
+        if (strokeGeometryIntersectsSegment(stroke, segA, segB, hitRadiusSq)) {
+          return true
+        }
+      }
+      segA = segB
+    }
+    return false
+  }
+
   fun strokeIntersectsEraserCapsule(
     stroke: DrawingStroke,
     segA: Offset,
@@ -52,6 +156,15 @@ internal object StrokeEraseHelper {
       return false
     }
 
+    return strokeGeometryIntersectsSegment(stroke, segA, segB, hitRadiusSq)
+  }
+
+  private fun strokeGeometryIntersectsSegment(
+    stroke: DrawingStroke,
+    segA: Offset,
+    segB: Offset,
+    hitRadiusSq: Float,
+  ): Boolean {
     if (stroke.points.size == 1) {
       return pointToSegmentDistSq(stroke.points[0], segA, segB) <= hitRadiusSq
     }

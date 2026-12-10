@@ -110,6 +110,7 @@ internal class OverlayCanvasContainer(
 
     when (ev.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
+        runCatching { requestUnbufferedDispatch(ev) }
         val startPt = Offset(ev.x, ev.y)
         trackingSingleStroke = true
         shapeCorrectedThisStroke = false

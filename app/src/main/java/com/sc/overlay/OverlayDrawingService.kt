@@ -94,6 +94,20 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private val BUTTERY_EASE_OUT = PathInterpolator(0.22f, 1f, 0.36f, 1f)
+private val OVERLAY_HISTORY_NONEMPTY_MARKER = listOf(emptyList<com.sc.drawing.DrawingStroke>())
+
+private fun com.sc.drawing.DrawingUiState.forOverlayChrome(): com.sc.drawing.DrawingUiState =
+  copy(
+    strokes = emptyList(),
+    undoHistory = if (undoHistory.isNotEmpty()) OVERLAY_HISTORY_NONEMPTY_MARKER else emptyList(),
+    redoHistory = if (redoHistory.isNotEmpty()) OVERLAY_HISTORY_NONEMPTY_MARKER else emptyList(),
+    activeStroke = null,
+    eraserCursorPosition = null,
+    shapeCorrectionSparkle = null,
+    gestureFeedback = null,
+    gestureHudMessage = null,
+    gestureHudTimestamp = 0L,
+  )
 
 class OverlayDrawingService : Service() {
 
@@ -349,7 +363,14 @@ class OverlayDrawingService : Service() {
         setViewTreeSavedStateRegistryOwner(owner)
         setContent {
           ScreenCanvasTheme {
-            val uiState by repository.state.collectAsStateWithLifecycle()
+            val chromeFlow =
+              remember(repository) {
+                repository.state.map { it.forOverlayChrome() }.distinctUntilChanged()
+              }
+            val uiState by
+              chromeFlow.collectAsStateWithLifecycle(
+                initialValue = repository.state.value.forOverlayChrome()
+              )
             val visible by pillVisibleState
             val readyToReveal by pillReadyToRevealState
             val isCollapsed by pillCollapsedState
@@ -734,7 +755,14 @@ class OverlayDrawingService : Service() {
         setViewTreeSavedStateRegistryOwner(owner)
         setContent {
           ScreenCanvasTheme {
-            val uiState by repository.state.collectAsStateWithLifecycle()
+            val chromeFlow =
+              remember(repository) {
+                repository.state.map { it.forOverlayChrome() }.distinctUntilChanged()
+              }
+            val uiState by
+              chromeFlow.collectAsStateWithLifecycle(
+                initialValue = repository.state.value.forOverlayChrome()
+              )
             val visible by popoverVisibleState
             val activePopover by openPopoverState
             var lastActivePopover by remember { mutableStateOf(OverlayPopover.NONE) }

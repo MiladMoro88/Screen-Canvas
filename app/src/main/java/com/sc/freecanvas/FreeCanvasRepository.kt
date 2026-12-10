@@ -80,6 +80,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     } else {
       scope.launch {
         try {
+          FreeCanvasDcfCacheCleaner.pruneStaleCacheFiles(ctx.cacheDir, minAgeMs = 0L)
           val prefs = ctx.freeCanvasDataStore.data.first()
           val savedLightBgArgb = prefs[FreeCanvasPrefKeys.LIGHT_BG_COLOR]
           val savedDarkBgArgb = prefs[FreeCanvasPrefKeys.DARK_BG_COLOR]
@@ -995,9 +996,32 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             if (item.id == targetId) {
               val nextItem = item.copy(fontOption = fontOption, customFontId = validatedCustomId)
               nextItem.copy(
-                isBold = if (nextItem.supportsBoldStyle(current.importedFonts)) nextItem.isBold else false,
+                isBold =
+                  if (
+                    nextItem.supportsBoldStyle(
+                      importedFonts = current.importedFonts,
+                      fallbackFontOption = fontOption,
+                      fallbackCustomFontId = validatedCustomId,
+                      context = appContext,
+                    )
+                  ) {
+                    nextItem.isBold
+                  } else {
+                    false
+                  },
                 isItalic =
-                  if (nextItem.supportsItalicStyle(current.importedFonts)) nextItem.isItalic else false,
+                  if (
+                    nextItem.supportsItalicStyle(
+                      importedFonts = current.importedFonts,
+                      fallbackFontOption = fontOption,
+                      fallbackCustomFontId = validatedCustomId,
+                      context = appContext,
+                    )
+                  ) {
+                    nextItem.isItalic
+                  } else {
+                    false
+                  },
               )
             } else {
               item
@@ -1078,6 +1102,38 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     }
   }
 
+  fun deleteImportedFont(familyId: String) {
+    val target = _state.value.importedFonts.firstOrNull { it.id == familyId } ?: return
+    appContext?.let { ctx ->
+      FreeCanvasFontStorage.deleteImportedFontFiles(ctx.filesDir, familyId)
+    } ?: FreeCanvasFontStorage.evictCachesForFamily(familyId)
+
+    var updatedFamilies: List<ImportedFontFamily> = emptyList()
+    var clearedDefaultCustom = false
+    _state.update { current ->
+      val nextFamilies = current.importedFonts.filterNot { it.id == familyId }
+      updatedFamilies = nextFamilies
+      val clearDefault = current.defaultCustomFontId == familyId
+      clearedDefaultCustom = clearDefault
+      current.copy(
+        importedFonts = nextFamilies,
+        defaultCustomFontId = if (clearDefault) null else current.defaultCustomFontId,
+      )
+    }
+    val encoded = FreeCanvasFontStorage.encodeImportedFontsJson(updatedFamilies)
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.freeCanvasDataStore.edit { prefs ->
+          prefs[FreeCanvasPrefKeys.IMPORTED_FONTS_JSON] = encoded
+          if (clearedDefaultCustom) {
+            prefs.remove(FreeCanvasPrefKeys.TEXT_CUSTOM_FONT_ID)
+          }
+        }
+      }
+      showHudMessage(ctx.getString(com.sc.R.string.text_deleted_font_toast, target.displayName))
+    } ?: showHudMessage("Deleted ${target.displayName} font")
+  }
+
   fun beginPlacedTextSliderEdit(textId: Long) {
     val current = _state.value
     if (current.textItems.none { it.id == textId }) return
@@ -1143,9 +1199,32 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           if (item.id == textId) {
             val withFont = item.copy(fontOption = font, customFontId = validatedCustomId)
             withFont.copy(
-              isBold = if (withFont.supportsBoldStyle(current.importedFonts)) withFont.isBold else false,
+              isBold =
+                if (
+                  withFont.supportsBoldStyle(
+                    importedFonts = current.importedFonts,
+                    fallbackFontOption = current.defaultTextFont,
+                    fallbackCustomFontId = current.defaultCustomFontId,
+                    context = appContext,
+                  )
+                ) {
+                  withFont.isBold
+                } else {
+                  false
+                },
               isItalic =
-                if (withFont.supportsItalicStyle(current.importedFonts)) withFont.isItalic else false,
+                if (
+                  withFont.supportsItalicStyle(
+                    importedFonts = current.importedFonts,
+                    fallbackFontOption = current.defaultTextFont,
+                    fallbackCustomFontId = current.defaultCustomFontId,
+                    context = appContext,
+                  )
+                ) {
+                  withFont.isItalic
+                } else {
+                  false
+                },
             )
           } else {
             item
@@ -1164,7 +1243,16 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     prePlacedSliderSnapshot = null
     _state.update { current ->
       val existing = current.textItems.firstOrNull { it.id == textId } ?: return@update current
-      if (!existing.supportsBoldStyle(current.importedFonts)) return@update current
+      if (
+        !existing.supportsBoldStyle(
+          importedFonts = current.importedFonts,
+          fallbackFontOption = current.defaultTextFont,
+          fallbackCustomFontId = current.defaultCustomFontId,
+          context = appContext,
+        )
+      ) {
+        return@update current
+      }
       val baseline = current.textItems.toList()
       val updated =
         current.textItems.map { item ->
@@ -1183,7 +1271,16 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     prePlacedSliderSnapshot = null
     _state.update { current ->
       val existing = current.textItems.firstOrNull { it.id == textId } ?: return@update current
-      if (!existing.supportsItalicStyle(current.importedFonts)) return@update current
+      if (
+        !existing.supportsItalicStyle(
+          importedFonts = current.importedFonts,
+          fallbackFontOption = current.defaultTextFont,
+          fallbackCustomFontId = current.defaultCustomFontId,
+          context = appContext,
+        )
+      ) {
+        return@update current
+      }
       val baseline = current.textItems.toList()
       val updated =
         current.textItems.map { item ->
@@ -1536,7 +1633,14 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       return true
     }
     if (pointerView != null && (pointerView - trashCenter).getDistance() <= hitRadius) {
-      val box = measureTextItemWorldBox(item, appContext, current.importedFonts)
+      val box =
+        measureTextItemWorldBox(
+          item = item,
+          context = appContext,
+          importedFonts = current.importedFonts,
+          fallbackFontOption = current.defaultTextFont,
+          fallbackCustomFontId = current.defaultCustomFontId,
+        )
       val dx = (trashCenter.x - textCenterView.x) / safeZoom
       val dy = (trashCenter.y - textCenterView.y) / safeZoom
       val rad = -item.rotationDegrees * (kotlin.math.PI.toFloat() / 180f)
@@ -1882,12 +1986,13 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       _state.update { current ->
         val eraserRadius =
           (current.effectiveToolWorldThicknessPx(DrawingTool.ERASER) * 0.5f).coerceAtLeast(0.5f)
-        var remaining = current.strokes
-        var segStart = prevAnchor
-        for (pt in newPoints) {
-          remaining = StrokeEraseHelper.eraseTouchedStrokes(remaining, segStart, pt, eraserRadius)
-          segStart = pt
-        }
+        val remaining =
+          StrokeEraseHelper.eraseTouchedStrokesBatch(
+            strokes = current.strokes,
+            initialAnchor = prevAnchor,
+            points = newPoints,
+            eraserRadius = eraserRadius,
+          )
         current.copy(
           strokes = remaining,
           eraserCursorCanvasPosition = nextCursor,
@@ -2579,6 +2684,38 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     return didAutoSave
   }
 
+  fun prepareSlotSnapshotForExport(slotIndex: Int): Pair<FreeCanvasSaveSlot, FreeCanvasUiState>? {
+    commitOrClearTextFocus()
+    val snapshot = _state.value
+    val existingSlot = snapshot.saveSlots.getOrNull(slotIndex) ?: return null
+    if (existingSlot.id != snapshot.activeSaveSlotId) {
+      return existingSlot to snapshot
+    }
+    val snapshotStrokes = snapshot.strokes.map { stroke -> stroke.copy(points = stroke.points.toList()) }
+    val snapshotTextItems = snapshot.textItems.filter { it.text.isNotBlank() }
+    val isPdfSlot = snapshot.activePdfDocument != null || existingSlot.isPdfDocument
+    val preserveBg = !isPdfSlot && snapshot.preserveCanvasBackground
+    val mergedSlot =
+      existingSlot.copy(
+        strokes = snapshotStrokes,
+        textItems = snapshotTextItems,
+        lightBackgroundColor =
+          if (preserveBg) snapshot.lightBackgroundColor else existingSlot.lightBackgroundColor,
+        darkBackgroundColor =
+          if (preserveBg) snapshot.darkBackgroundColor else existingSlot.darkBackgroundColor,
+        activeBackgroundOverride =
+          if (preserveBg) snapshot.activeBackgroundOverride else existingSlot.activeBackgroundOverride,
+        pageDecoration =
+          if (preserveBg) snapshot.pageDecoration else existingSlot.pageDecoration,
+        pageDecorationType =
+          if (preserveBg) snapshot.pageDecorationType else existingSlot.pageDecorationType,
+        hasSavedBackground = if (isPdfSlot) false else (existingSlot.hasSavedBackground || preserveBg),
+        schemaMetadataJson =
+          snapshot.activePdfDocument?.toSchemaMetadataJson() ?: existingSlot.schemaMetadataJson,
+      )
+    return mergedSlot to snapshot
+  }
+
   fun saveToSlot(slotIndex: Int, customName: String? = null): FreeCanvasSaveSlot? {
     commitOrClearTextFocus()
     var savedResult: FreeCanvasSaveSlot? = null
@@ -2955,8 +3092,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     val hasUnsupportedImages = packages.any { it.hasUnsupportedImages }
     val allEmbeddedFonts = packages.flatMap { it.embeddedFonts }
 
-    val currentFamilies = _state.value.importedFonts
     val ctx = appContext ?: context.applicationContext
+    val currentFamilies = _state.value.importedFonts
     val missingFonts =
       allEmbeddedFonts
         .filter { emb ->
@@ -2971,46 +3108,61 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         }
         .distinctBy { "${it.parsedFamilyId}|${it.parsedRoleFileName ?: it.fileName}" }
 
-    if (missingFonts.isNotEmpty()) {
-      val missingFontNames =
-        missingFonts
-          .map { it.parsedDisplayName ?: it.familyFolderName }
-          .filter { it.isNotBlank() }
-          .distinct()
-      val previousPending = _state.value.pendingDcfFontImport
-      _state.update {
-        it.copy(
-          pendingDcfFontImport =
-            PendingDcfFontImport(
-              payloads = allPayloads,
-              embeddedFontsToInstall = missingFonts,
-              missingFontNames = missingFontNames,
-              hasUnsupportedImages = hasUnsupportedImages,
-              openFirst = openFirst,
-            )
-        )
-      }
-      previousPending?.let { FreeCanvasDcfCodec.cleanupTempPdfFiles(it.payloads) }
-      return true
+    val previousPending = _state.value.pendingDcfFontImport
+    if (previousPending != null) {
+      _state.update { it.copy(pendingDcfFontImport = null) }
+      FreeCanvasDcfCodec.cleanupTempPdfFiles(previousPending.payloads)
     }
 
-    val installedIds = currentFamilies.map { it.id }.toSet()
-    val resolvedPayloads =
-      allPayloads.map { payload ->
-        val updatedTexts =
-          payload.textItems.map { item ->
-            if (item.customFontId != null && item.customFontId !in installedIds) {
-              item.copy(customFontId = null, fontOption = FreeCanvasFontOption.SYSTEM_FONT)
-            } else {
-              item
+    val installedFontNames =
+      if (missingFonts.isNotEmpty()) {
+        val batch =
+          importFontPayloads(
+            filesDir = ctx.filesDir,
+            payloads = missingFonts.map { it.fileName to it.bytes },
+          )
+        if (batch.importedFileCount > 0) {
+          missingFonts
+            .mapNotNull { emb ->
+              val famId = emb.parsedFamilyId ?: return@mapNotNull null
+              val roleName = emb.parsedRoleFileName ?: return@mapNotNull null
+              if (FreeCanvasFontStorage.variantFile(ctx.filesDir, famId, roleName).isFile) {
+                emb.parsedDisplayName ?: emb.familyFolderName
+              } else {
+                null
+              }
             }
-          }
-        payload.copy(textItems = updatedTexts)
+            .filter { it.isNotBlank() }
+            .distinct()
+        } else {
+          emptyList()
+        }
+      } else {
+        emptyList()
       }
-    val imported = importSaveSlots(resolvedPayloads, openFirst = openFirst, context = ctx)
+
+    // Preserve each text box's customFontId even if not installed so dynamic fallback to Settings Default Font works cleanly.
+    val imported = importSaveSlots(allPayloads, openFirst = openFirst, context = ctx)
     if (imported.isNotEmpty()) {
+      val fontsLabel = installedFontNames.joinToString(", ")
       val msg =
-        if (hasUnsupportedImages) {
+        if (installedFontNames.isNotEmpty()) {
+          if (hasUnsupportedImages) {
+            context.getString(com.sc.R.string.free_canvas_dcf_images_ignored_with_fonts_toast, fontsLabel)
+          } else if (imported.size == 1) {
+            context.getString(
+              com.sc.R.string.free_canvas_imported_single_with_fonts_toast,
+              imported.first().name,
+              fontsLabel,
+            )
+          } else {
+            context.getString(
+              com.sc.R.string.free_canvas_imported_multi_with_fonts_toast,
+              imported.size,
+              fontsLabel,
+            )
+          }
+        } else if (hasUnsupportedImages) {
           context.getString(com.sc.R.string.free_canvas_dcf_images_ignored_toast)
         } else if (imported.size == 1) {
           context.getString(com.sc.R.string.free_canvas_imported_single_toast, imported.first().name)
@@ -3020,52 +3172,6 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       showHudMessage(msg)
     }
     return false
-  }
-
-  suspend fun resolvePendingDcfFontImport(
-    context: Context,
-    installFonts: Boolean,
-  ): List<FreeCanvasSaveSlot> {
-    val pending = _state.value.pendingDcfFontImport ?: return emptyList()
-    _state.update { it.copy(pendingDcfFontImport = null) }
-
-    val ctx = appContext ?: context.applicationContext
-    if (installFonts && pending.embeddedFontsToInstall.isNotEmpty()) {
-      withContext(Dispatchers.IO) {
-        importFontPayloads(
-          filesDir = ctx.filesDir,
-          payloads = pending.embeddedFontsToInstall.map { it.fileName to it.bytes },
-        )
-      }
-    }
-
-    val installedIds = _state.value.importedFonts.map { it.id }.toSet()
-    val preparedPayloads =
-      pending.payloads.map { payload ->
-        val updatedTexts =
-          payload.textItems.map { item ->
-            if (item.customFontId != null && item.customFontId !in installedIds) {
-              item.copy(customFontId = null, fontOption = FreeCanvasFontOption.SYSTEM_FONT)
-            } else {
-              item
-            }
-          }
-        payload.copy(textItems = updatedTexts)
-      }
-
-    val imported = importSaveSlots(preparedPayloads, openFirst = pending.openFirst, context = ctx)
-    if (imported.isNotEmpty()) {
-      val msg =
-        if (pending.hasUnsupportedImages) {
-          context.getString(com.sc.R.string.free_canvas_dcf_images_ignored_toast)
-        } else if (imported.size == 1) {
-          context.getString(com.sc.R.string.free_canvas_imported_single_toast, imported.first().name)
-        } else {
-          context.getString(com.sc.R.string.free_canvas_imported_multi_toast, imported.size)
-        }
-      showHudMessage(msg)
-    }
-    return imported
   }
 
   fun importSaveSlots(

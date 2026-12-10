@@ -291,46 +291,176 @@ data class FreeCanvasTextItem(
   val effectiveFontId: String
     get() = customFontId?.takeIf { it.isNotBlank() } ?: fontOption.id
 
-  fun findImportedFamily(importedFonts: List<ImportedFontFamily>): ImportedFontFamily? =
-    customFontId?.let { id -> importedFonts.firstOrNull { it.id == id } }
+  private fun isImportedFamilyRetrievable(
+    context: Context?,
+    family: ImportedFontFamily,
+  ): Boolean {
+    if (!family.hasNormal) return false
+    if (context == null) return true
+    val fileName = family.normalFileName ?: return false
+    val f = FreeCanvasFontStorage.variantFile(context.filesDir, family.id, fileName)
+    return f.isFile && f.length() > 0L
+  }
 
-  fun supportsBoldStyle(importedFonts: List<ImportedFontFamily>): Boolean =
-    if (customFontId.isNullOrBlank()) true else findImportedFamily(importedFonts)?.supportsBold == true
+  fun findImportedFamily(
+    importedFonts: List<ImportedFontFamily>,
+    context: Context? = null,
+  ): ImportedFontFamily? =
+    customFontId?.let { id ->
+      importedFonts.firstOrNull { it.id == id }?.takeIf { isImportedFamilyRetrievable(context, it) }
+    }
 
-  fun supportsItalicStyle(importedFonts: List<ImportedFontFamily>): Boolean =
-    if (customFontId.isNullOrBlank()) true else findImportedFamily(importedFonts)?.supportsItalic == true
+  private fun resolveFallbackFamilyOrOption(
+    importedFonts: List<ImportedFontFamily>,
+    fallbackFontOption: FreeCanvasFontOption,
+    fallbackCustomFontId: String?,
+    context: Context? = null,
+  ): Pair<ImportedFontFamily?, FreeCanvasFontOption> {
+    val fbCustom =
+      fallbackCustomFontId
+        ?.takeIf { it.isNotBlank() && it != customFontId }
+        ?.let { fbId ->
+          importedFonts
+            .firstOrNull { it.id == fbId }
+            ?.takeIf { isImportedFamilyRetrievable(context, it) }
+        }
+    return fbCustom to fallbackFontOption
+  }
+
+  fun resolveEffectiveDisplayName(
+    importedFonts: List<ImportedFontFamily>,
+    fallbackFontOption: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+    fallbackCustomFontId: String? = null,
+    context: Context? = null,
+    optionLabel: (FreeCanvasFontOption) -> String,
+  ): String {
+    if (!customFontId.isNullOrBlank()) {
+      val direct = findImportedFamily(importedFonts, context)
+      if (direct != null) return direct.displayName
+      val (fbCustom, fbOption) =
+        resolveFallbackFamilyOrOption(
+          importedFonts = importedFonts,
+          fallbackFontOption = fallbackFontOption,
+          fallbackCustomFontId = fallbackCustomFontId,
+          context = context,
+        )
+      return fbCustom?.displayName ?: optionLabel(fbOption)
+    }
+    return optionLabel(fontOption)
+  }
+
+  fun supportsBoldStyle(
+    importedFonts: List<ImportedFontFamily>,
+    fallbackFontOption: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+    fallbackCustomFontId: String? = null,
+    context: Context? = null,
+  ): Boolean {
+    if (customFontId.isNullOrBlank()) return true
+    val direct = findImportedFamily(importedFonts, context)
+    if (direct != null) return direct.supportsBold
+    val (fbCustom, _) =
+      resolveFallbackFamilyOrOption(
+        importedFonts = importedFonts,
+        fallbackFontOption = fallbackFontOption,
+        fallbackCustomFontId = fallbackCustomFontId,
+        context = context,
+      )
+    return fbCustom?.supportsBold ?: true
+  }
+
+  fun supportsItalicStyle(
+    importedFonts: List<ImportedFontFamily>,
+    fallbackFontOption: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+    fallbackCustomFontId: String? = null,
+    context: Context? = null,
+  ): Boolean {
+    if (customFontId.isNullOrBlank()) return true
+    val direct = findImportedFamily(importedFonts, context)
+    if (direct != null) return direct.supportsItalic
+    val (fbCustom, _) =
+      resolveFallbackFamilyOrOption(
+        importedFonts = importedFonts,
+        fallbackFontOption = fallbackFontOption,
+        fallbackCustomFontId = fallbackCustomFontId,
+        context = context,
+      )
+    return fbCustom?.supportsItalic ?: true
+  }
 
   fun resolveComposeFontFamily(
     context: Context?,
     importedFonts: List<ImportedFontFamily> = emptyList(),
+    fallbackFontOption: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+    fallbackCustomFontId: String? = null,
   ): FontFamily {
-    val custom = findImportedFamily(importedFonts)
-    return if (custom != null) {
-      FreeCanvasFontStorage.composeFontFamily(context, custom)
-    } else {
-      fontOption.composeFontFamily()
+    if (!customFontId.isNullOrBlank()) {
+      val direct = findImportedFamily(importedFonts, context)
+      if (direct != null) {
+        val loaded = FreeCanvasFontStorage.tryComposeFontFamily(context, direct)
+        if (loaded != null) return loaded
+      }
+      val (fbCustom, fbOption) =
+        resolveFallbackFamilyOrOption(
+          importedFonts = importedFonts,
+          fallbackFontOption = fallbackFontOption,
+          fallbackCustomFontId = fallbackCustomFontId,
+          context = context,
+        )
+      if (fbCustom != null) {
+        val fbLoaded = FreeCanvasFontStorage.tryComposeFontFamily(context, fbCustom)
+        if (fbLoaded != null) return fbLoaded
+      }
+      return fbOption.composeFontFamily()
     }
+    return fontOption.composeFontFamily()
   }
 
   fun resolveAndroidTypeface(
     context: Context?,
     importedFonts: List<ImportedFontFamily> = emptyList(),
+    fallbackFontOption: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+    fallbackCustomFontId: String? = null,
   ): Typeface {
-    val custom = findImportedFamily(importedFonts)
-    return if (custom != null) {
-      FreeCanvasFontStorage.loadAndroidTypeface(
-        context = context,
-        family = custom,
-        isBold = isBold,
-        isItalic = isItalic,
-      )
-    } else {
-      fontOption.loadAndroidTypeface(
+    if (!customFontId.isNullOrBlank()) {
+      val direct = findImportedFamily(importedFonts, context)
+      if (direct != null) {
+        val loaded =
+          FreeCanvasFontStorage.tryLoadAndroidTypeface(
+            context = context,
+            family = direct,
+            isBold = isBold,
+            isItalic = isItalic,
+          )
+        if (loaded != null) return loaded
+      }
+      val (fbCustom, fbOption) =
+        resolveFallbackFamilyOrOption(
+          importedFonts = importedFonts,
+          fallbackFontOption = fallbackFontOption,
+          fallbackCustomFontId = fallbackCustomFontId,
+          context = context,
+        )
+      if (fbCustom != null) {
+        val fbLoaded =
+          FreeCanvasFontStorage.tryLoadAndroidTypeface(
+            context = context,
+            family = fbCustom,
+            isBold = isBold,
+            isItalic = isItalic,
+          )
+        if (fbLoaded != null) return fbLoaded
+      }
+      return fbOption.loadAndroidTypeface(
         context = context,
         isBold = isBold,
         isItalic = isItalic,
       )
     }
+    return fontOption.loadAndroidTypeface(
+      context = context,
+      isBold = isBold,
+      isItalic = isItalic,
+    )
   }
 
   fun resolvedColor(
@@ -390,11 +520,19 @@ private fun createTextPaintForWorld(
   colorArgb: Int,
   context: Context?,
   importedFonts: List<ImportedFontFamily> = emptyList(),
+  fallbackFontOption: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+  fallbackCustomFontId: String? = null,
 ): TextPaint {
   return TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
     color = colorArgb
     textSize = item.fontSizeWorld.coerceAtLeast(6f)
-    typeface = item.resolveAndroidTypeface(context, importedFonts)
+    typeface =
+      item.resolveAndroidTypeface(
+        context = context,
+        importedFonts = importedFonts,
+        fallbackFontOption = fallbackFontOption,
+        fallbackCustomFontId = fallbackCustomFontId,
+      )
     isUnderlineText = item.isUnderline
     isStrikeThruText = item.isStrikethrough
   }
@@ -422,10 +560,20 @@ internal fun measureTextItemWorldBox(
   item: FreeCanvasTextItem,
   context: Context?,
   importedFonts: List<ImportedFontFamily> = emptyList(),
+  fallbackFontOption: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+  fallbackCustomFontId: String? = null,
 ): MeasuredTextWorldBox {
   val displayText =
     if (item.text.isEmpty()) FreeCanvasTextPalette.DEFAULT_TEXT_PLACEHOLDER else item.text
-  val paint = createTextPaintForWorld(item, android.graphics.Color.BLACK, context, importedFonts)
+  val paint =
+    createTextPaintForWorld(
+      item = item,
+      colorArgb = android.graphics.Color.BLACK,
+      context = context,
+      importedFonts = importedFonts,
+      fallbackFontOption = fallbackFontOption,
+      fallbackCustomFontId = fallbackCustomFontId,
+    )
   val maxWidth = max(600, (item.fontSizeWorld * 14f).roundToInt())
   val layout = buildWorldStaticLayout(displayText, paint, maxWidth)
   var widest = 0f
@@ -448,6 +596,8 @@ internal fun computeTextItemsWorldBounds(
   items: List<FreeCanvasTextItem>,
   context: Context?,
   importedFonts: List<ImportedFontFamily> = emptyList(),
+  fallbackFontOption: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+  fallbackCustomFontId: String? = null,
 ): RectF? {
   if (items.isEmpty()) return null
   var minX = Float.POSITIVE_INFINITY
@@ -455,7 +605,14 @@ internal fun computeTextItemsWorldBounds(
   var maxX = Float.NEGATIVE_INFINITY
   var maxY = Float.NEGATIVE_INFINITY
   for (item in items) {
-    val box = measureTextItemWorldBox(item, context, importedFonts)
+    val box =
+      measureTextItemWorldBox(
+        item = item,
+        context = context,
+        importedFonts = importedFonts,
+        fallbackFontOption = fallbackFontOption,
+        fallbackCustomFontId = fallbackCustomFontId,
+      )
     val hw = box.totalWidthWorld * 0.5f
     val hh = box.totalHeightWorld * 0.5f
     val rad = item.rotationDegrees * (PI.toFloat() / 180f)
@@ -488,11 +645,20 @@ internal fun hitTestTextItemsWorld(
   zoom: Float,
   extraScreenPaddingPx: Float = 22f,
   importedFonts: List<ImportedFontFamily> = emptyList(),
+  fallbackFontOption: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+  fallbackCustomFontId: String? = null,
 ): FreeCanvasTextItem? {
   val safeZoom = zoom.coerceAtLeast(0.05f)
   val extraWorld = extraScreenPaddingPx / safeZoom
   for (item in items.sortedByDescending { it.zOrder }) {
-    val box = measureTextItemWorldBox(item, context, importedFonts)
+    val box =
+      measureTextItemWorldBox(
+        item = item,
+        context = context,
+        importedFonts = importedFonts,
+        fallbackFontOption = fallbackFontOption,
+        fallbackCustomFontId = fallbackCustomFontId,
+      )
     val local = worldPointToLocalTextSpace(item, worldPt)
     if (
       abs(local.x) <= box.totalWidthWorld * 0.5f + extraWorld &&
@@ -511,10 +677,19 @@ internal fun isPointNearSelectedTextWorld(
   zoom: Float,
   extraMarginScreenPx: Float = 72f,
   importedFonts: List<ImportedFontFamily> = emptyList(),
+  fallbackFontOption: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+  fallbackCustomFontId: String? = null,
 ): Boolean {
   val safeZoom = zoom.coerceAtLeast(0.05f)
   val extraWorld = extraMarginScreenPx / safeZoom
-  val box = measureTextItemWorldBox(item, context, importedFonts)
+  val box =
+    measureTextItemWorldBox(
+      item = item,
+      context = context,
+      importedFonts = importedFonts,
+      fallbackFontOption = fallbackFontOption,
+      fallbackCustomFontId = fallbackCustomFontId,
+    )
   val local = worldPointToLocalTextSpace(item, worldPt)
   return abs(local.x) <= box.totalWidthWorld * 0.5f + extraWorld &&
     abs(local.y) <= box.totalHeightWorld * 0.5f + extraWorld
@@ -527,6 +702,8 @@ internal fun drawSingleFreeCanvasTextItemOnAndroidCanvas(
   context: Context?,
   textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
   importedFonts: List<ImportedFontFamily> = emptyList(),
+  fallbackFontOption: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+  fallbackCustomFontId: String? = null,
   pdfDocument: FreeCanvasPdfDocument? = null,
   pdfPageBitmapProvider: ((Int) -> Bitmap?)? = null,
 ) {
@@ -538,7 +715,15 @@ internal fun drawSingleFreeCanvasTextItemOnAndroidCanvas(
       pdfDocument = pdfDocument,
       pdfPageBitmapProvider = pdfPageBitmapProvider,
     ).toArgb()
-  val paint = createTextPaintForWorld(item, textColor, context, importedFonts)
+  val paint =
+    createTextPaintForWorld(
+      item = item,
+      colorArgb = textColor,
+      context = context,
+      importedFonts = importedFonts,
+      fallbackFontOption = fallbackFontOption,
+      fallbackCustomFontId = fallbackCustomFontId,
+    )
   val maxWidth = max(600, (item.fontSizeWorld * 14f).roundToInt())
   val layout = buildWorldStaticLayout(item.text, paint, maxWidth)
   canvas.save()
@@ -559,6 +744,8 @@ internal fun drawFreeCanvasTextItemsOnAndroidCanvas(
   skipEditingId: Long? = null,
   textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
   importedFonts: List<ImportedFontFamily> = emptyList(),
+  fallbackFontOption: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+  fallbackCustomFontId: String? = null,
   pdfDocument: FreeCanvasPdfDocument? = null,
   pdfPageBitmapProvider: ((Int) -> Bitmap?)? = null,
 ) {
@@ -571,6 +758,8 @@ internal fun drawFreeCanvasTextItemsOnAndroidCanvas(
       context = context,
       textPaletteColors = textPaletteColors,
       importedFonts = importedFonts,
+      fallbackFontOption = fallbackFontOption,
+      fallbackCustomFontId = fallbackCustomFontId,
       pdfDocument = pdfDocument,
       pdfPageBitmapProvider = pdfPageBitmapProvider,
     )
@@ -587,6 +776,8 @@ internal fun FreeCanvasTextLayer(
   canvasBackgroundColor: Color,
   textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
   importedFonts: List<ImportedFontFamily> = emptyList(),
+  fallbackFontOption: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+  fallbackCustomFontId: String? = null,
   activePdfDocument: FreeCanvasPdfDocument? = null,
   pdfPageBitmapProvider: ((Int) -> Bitmap?)? = null,
   renderCommittedText: Boolean = true,
@@ -637,6 +828,8 @@ internal fun FreeCanvasTextLayer(
             skipEditingId = editingTextId,
             textPaletteColors = textPaletteColors,
             importedFonts = importedFonts,
+            fallbackFontOption = fallbackFontOption,
+            fallbackCustomFontId = fallbackCustomFontId,
             pdfDocument = activePdfDocument,
             pdfPageBitmapProvider = pdfPageBitmapProvider,
           )
@@ -649,7 +842,14 @@ internal fun FreeCanvasTextLayer(
             null
           }
         if (selectedItem != null) {
-          val box = measureTextItemWorldBox(selectedItem, context, importedFonts)
+          val box =
+            measureTextItemWorldBox(
+              item = selectedItem,
+              context = context,
+              importedFonts = importedFonts,
+              fallbackFontOption = fallbackFontOption,
+              fallbackCustomFontId = fallbackCustomFontId,
+            )
           val invZoom = 1f / zoom.coerceAtLeast(0.05f)
           val strokeW = (2.dp.toPx() * invZoom)
           val dashOn = (6.dp.toPx() * invZoom)
@@ -698,10 +898,25 @@ internal fun FreeCanvasTextLayer(
                 pdfPageBitmapProvider = pdfPageBitmapProvider,
               )
             val fadedColor = baseColor.copy(alpha = baseColor.alpha * alpha)
-            val paint = createTextPaintForWorld(item, fadedColor.toArgb(), context, importedFonts)
+            val paint =
+              createTextPaintForWorld(
+                item = item,
+                colorArgb = fadedColor.toArgb(),
+                context = context,
+                importedFonts = importedFonts,
+                fallbackFontOption = fallbackFontOption,
+                fallbackCustomFontId = fallbackCustomFontId,
+              )
             val maxWidth = max(600, (item.fontSizeWorld * 14f).roundToInt())
             val layout = buildWorldStaticLayout(displayString, paint, maxWidth)
-            val box = measureTextItemWorldBox(item, context, importedFonts)
+            val box =
+              measureTextItemWorldBox(
+                item = item,
+                context = context,
+                importedFonts = importedFonts,
+                fallbackFontOption = fallbackFontOption,
+                fallbackCustomFontId = fallbackCustomFontId,
+              )
             val invZoom = 1f / zoom.coerceAtLeast(0.05f)
             val strokeW = (2.dp.toPx() * invZoom)
             val dashOn = (6.dp.toPx() * invZoom)
@@ -786,15 +1001,48 @@ internal fun FreeCanvasTextLayer(
           pdfPageBitmapProvider = pdfPageBitmapProvider,
         )
       val fontFamily =
-        remember(editingItem.fontOption, editingItem.customFontId, importedFonts) {
-          editingItem.resolveComposeFontFamily(context, importedFonts)
+        remember(
+          editingItem.fontOption,
+          editingItem.customFontId,
+          importedFonts,
+          fallbackFontOption,
+          fallbackCustomFontId,
+        ) {
+          editingItem.resolveComposeFontFamily(
+            context = context,
+            importedFonts = importedFonts,
+            fallbackFontOption = fallbackFontOption,
+            fallbackCustomFontId = fallbackCustomFontId,
+          )
         }
       val effectiveWeight =
-        if (editingItem.isBold && editingItem.supportsBoldStyle(importedFonts)) FontWeight.Bold
-        else FontWeight.Normal
+        if (
+          editingItem.isBold &&
+            editingItem.supportsBoldStyle(
+              importedFonts = importedFonts,
+              fallbackFontOption = fallbackFontOption,
+              fallbackCustomFontId = fallbackCustomFontId,
+              context = context,
+            )
+        ) {
+          FontWeight.Bold
+        } else {
+          FontWeight.Normal
+        }
       val effectiveStyle =
-        if (editingItem.isItalic && editingItem.supportsItalicStyle(importedFonts)) FontStyle.Italic
-        else FontStyle.Normal
+        if (
+          editingItem.isItalic &&
+            editingItem.supportsItalicStyle(
+              importedFonts = importedFonts,
+              fallbackFontOption = fallbackFontOption,
+              fallbackCustomFontId = fallbackCustomFontId,
+              context = context,
+            )
+        ) {
+          FontStyle.Italic
+        } else {
+          FontStyle.Normal
+        }
       val effectiveDecoration =
         when {
           editingItem.isUnderline && editingItem.isStrikethrough ->
@@ -900,6 +1148,8 @@ internal fun FreeCanvasPreviewTextOverlay(
   centerOffsetY: Float,
   textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
   importedFonts: List<ImportedFontFamily> = emptyList(),
+  fallbackFontOption: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+  fallbackCustomFontId: String? = null,
   modifier: Modifier = Modifier,
 ) {
   if (textItems.isEmpty()) return
@@ -921,6 +1171,8 @@ internal fun FreeCanvasPreviewTextOverlay(
         skipEditingId = null,
         textPaletteColors = textPaletteColors,
         importedFonts = importedFonts,
+        fallbackFontOption = fallbackFontOption,
+        fallbackCustomFontId = fallbackCustomFontId,
       )
     }
   }

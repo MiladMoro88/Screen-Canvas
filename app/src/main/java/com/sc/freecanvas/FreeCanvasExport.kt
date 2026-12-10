@@ -97,6 +97,8 @@ internal fun renderSlotToBitmap(
   context: Context? = null,
   textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
   importedFonts: List<ImportedFontFamily> = emptyList(),
+  fallbackTextFont: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+  fallbackCustomFontId: String? = null,
   fallbackDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
   targetPdfPageIndex: Int? = null,
 ): Bitmap =
@@ -109,6 +111,8 @@ internal fun renderSlotToBitmap(
     context = context,
     textPaletteColors = textPaletteColors,
     importedFonts = importedFonts,
+    fallbackTextFont = fallbackTextFont,
+    fallbackCustomFontId = fallbackCustomFontId,
     fallbackDecorationType = fallbackDecorationType,
     targetPdfPageIndex = targetPdfPageIndex,
     maxOutputPx = 2048,
@@ -124,6 +128,8 @@ private fun renderSlotToBitmapInternal(
   context: Context? = null,
   textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
   importedFonts: List<ImportedFontFamily> = emptyList(),
+  fallbackTextFont: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+  fallbackCustomFontId: String? = null,
   fallbackDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
   targetPdfPageIndex: Int? = null,
   maxOutputPx: Int = 2048,
@@ -188,7 +194,14 @@ private fun renderSlotToBitmapInternal(
     visibleTextItemsForRender =
       slot.textItems.filter { item ->
         if (item.text.isEmpty()) return@filter false
-        val itemBounds = computeTextItemsWorldBounds(listOf(item), context, importedFonts)
+        val itemBounds =
+          computeTextItemsWorldBounds(
+            items = listOf(item),
+            context = context,
+            importedFonts = importedFonts,
+            fallbackFontOption = fallbackTextFont,
+            fallbackCustomFontId = fallbackCustomFontId,
+          )
         if (itemBounds != null) {
           itemBounds.bottom >= bandTop && itemBounds.top <= bandBottom
         } else {
@@ -216,6 +229,8 @@ private fun renderSlotToBitmapInternal(
         items = visibleTextItemsForRender,
         context = context,
         importedFonts = importedFonts,
+        fallbackFontOption = fallbackTextFont,
+        fallbackCustomFontId = fallbackCustomFontId,
       )
     if (bandTextBounds != null) {
       pMinX = minOf(pMinX, bandTextBounds.left - 32f)
@@ -248,6 +263,8 @@ private fun renderSlotToBitmapInternal(
         items = visibleTextItemsForRender,
         context = context,
         importedFonts = importedFonts,
+        fallbackFontOption = fallbackTextFont,
+        fallbackCustomFontId = fallbackCustomFontId,
       )
     if (textBounds != null) {
       hasPoint = true
@@ -389,6 +406,8 @@ private fun renderSlotToBitmapInternal(
               context = context,
               textPaletteColors = textPaletteColors,
               importedFonts = importedFonts,
+              defaultTextFont = fallbackTextFont,
+              defaultCustomFontId = fallbackCustomFontId,
               pathCache = null,
               cullBounds = null,
               worldWidth = worldW,
@@ -430,6 +449,8 @@ internal fun exportFreeCanvasSlotToPng(
       context = context,
       textPaletteColors = uiState.textPaletteColors,
       importedFonts = uiState.importedFonts,
+      fallbackTextFont = uiState.defaultTextFont,
+      fallbackCustomFontId = uiState.defaultCustomFontId,
       fallbackDecorationType = uiState.pageDecorationType,
       targetPdfPageIndex = targetPdfPageIndex,
     )
@@ -471,6 +492,8 @@ internal fun generatePdfDcfIconPngBytes(
         context = context,
         textPaletteColors = uiState.textPaletteColors,
         importedFonts = uiState.importedFonts,
+        fallbackTextFont = uiState.defaultTextFont,
+        fallbackCustomFontId = uiState.defaultCustomFontId,
         fallbackDecorationType = uiState.pageDecorationType,
         targetPdfPageIndex = 0,
         maxOutputPx = 384,
@@ -815,6 +838,11 @@ private fun exportToLegacyDownloads(
       .getOrElse {
         runCatching {
           val cacheDir = File(context.cacheDir, "exports").apply { mkdirs() }
+          cacheDir.listFiles()?.forEach { oldFile ->
+            if (oldFile.name != fileName) {
+              runCatching { oldFile.deleteRecursively() }
+            }
+          }
           val cacheFile = File(cacheDir, fileName)
           outFile.copyTo(cacheFile, overwrite = true)
           FileProvider.getUriForFile(context, authority, cacheFile)

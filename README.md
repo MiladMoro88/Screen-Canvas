@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.0.0-pre12` |
-| **Version Code** | `55` |
+| **Version Name** | `2.0.0-pre13` |
+| **Version Code** | `56` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.0.0-pre12.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.0.0-pre13.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -472,7 +472,7 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 
 ---
 
-## 8. Version History Summary (Beta 5 → 2.0.0-pre12)
+## 8. Version History Summary (Beta 5 → 2.0.0-pre13)
 
 - **2.0.0-beta6**: Unified bordered switch card visuals (`SettingsToggleCard`) across all toggles; added 2-option Export dialog (`Export as image` `.png` vs `Export as file` `.dcf`) with Share popup (`Intent.ACTION_SEND`) and `name (1).ext` duplicate numbering; added floating `Import Canvas` batch `.dcf` picker + external Android Share/Open `.dcf` intent support; blocked rename on empty save slots; structured `.dcf` schema v1 with future multi-page & PDF layout preservation.
 - **2.0.0-beta7**: Implemented functional Free Canvas Text tool (`T` button → bordered editable box with `"Type Anything"`, auto-contrast default color, long-press quick settings popup, Settings `Text` group with size slider, 5-color strip, and 7 bundled fonts, tap to select, double-tap to edit, 2F pinch resize / move / rotate with 4-axis 90° snapping); preserved Free Canvas drawing across close/back without discarding active canvas; added 8-axis 45° straight line snapping.
@@ -539,4 +539,10 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
   - **Silent Empty Non-PDF Canvas Cleanup on Close & App Exit**: Prevented duplicate empty `Slot 1` / `Slot 2` accumulation when entering Free Canvas and closing Free Canvas or backgrounding/closing the app (`FreeCanvasRepository.pruneEmptyCanvasSavesOnClose`, `pruneEmptyCanvasSavesOnAppStop`, `FreeCanvasHost`, and `MainActivity.onStop`); keeps initial empty `Slot 1` strictly in-memory until ink/text is added, strips stale empty non-PDF saves on startup/theme sync, and preserves all empty PDF canvases cleanly without prompts or toasts.
   - **Highlighter & Eraser Size Updates**: Set default Highlighter thickness to **`50px`** (up from `40px`) across Overlay and Free Canvas, raised Highlighter slider max to **`120px`** (`DrawingRepository.MAX_HIGHLIGHT_THICKNESS_PX`), and raised Eraser slider max to **`160px`** (`DrawingRepository.MAX_ERASER_THICKNESS_PX`).
   - **Stability & Performance Optimizations**: Replaced `LruCache.snapshot()` map cloning in `FreeCanvasPdfBitmapCache.getCachedBitmapForPage` with O(1) resolution-tier lookups, added O(log N) binary search for vertical PDF page culling and page indicator tracking (`FreeCanvasPdfDocument.visiblePagesInWorldYRange`, `currentPageNumberAtWorldY`) plus keyed `CircularProgressIndicator` state (`DrawingCanvasView`), cached sanitized gesture maps and reused pointer scratch lists in `FreeCanvasTouchView` and `OverlayCanvasTouchContainer`, cached `bottomCurvedTopBarBorder` `Path` geometry via `drawWithCache` (`BackdropBlur.kt`), remembered `waterSnapshotKey` across recompositions (`ScreenCanvasScreen.kt`), and eliminated per-substep `GlassBody` / `Path` allocations inside `WaterCanvasPhysics` and `WaterCanvasHost`.
+- **2.0.0-pre13** (`versionCode = 56`):
+  - **Smooth Erasing & Responsive Screen Overlay Drawing**: Enabled unbuffered touch dispatch (`requestUnbufferedDispatch`) on `OverlayCanvasTouchContainer` and `FreeCanvasTouchView`, isolated active-stroke GPU path updates with incremental tail extension (`ActiveStrokePathCache`), batched stroke-eraser touch hits per `ACTION_MOVE` (`StrokeEraseHelper.eraseTouchedStrokesBatch`), and filtered `OverlayDrawingService` pill/popover updates via `DrawingUiState.forOverlayChrome()` so ink/eraser gestures never recompose overlay UI controls.
+  - **Main Menu Scroll Restored & Save-Slot Cache Cleanup**: Reverted `pre12`'s degrading `bottomCurvedTopBarBorder` `drawWithCache` and `ScreenCanvasScreen` backdrop snapshot triggers back to clean `pre11`/`pre12` responsiveness while keeping save slots strictly in DataStore/`filesDir` and pruning stale `cacheDir` import/export temp files (`FreeCanvasDcfCacheCleaner.pruneStaleCacheFiles`).
+  - **Full-Resolution Tiling for Tall 1-Page PDFs**: Upgraded `FreeCanvasPdfBitmapCache` and `FreeCanvasBackgroundAndPdfLayer` (`FreeCanvasPdf.kt`, `DrawingCanvasView.kt`) with viewport-clipped vertical tile rendering (`renderPdfPageTileToBitmapSync`, `1440px` tiles up to `40,000px` tall) so tall single-page PDFs render at full crisp width resolution instead of downscaling to a blurry 2048px height cap.
+  - **`.dcf` Embedded Fonts, Auto-Install Toast, Settings Font Deletion & Dynamic Fallback**: Flushed live active-slot strokes and textboxes prior to export (`FreeCanvasRepository.prepareSlotSnapshotForExport`) so `.dcf` packages reliably bundle `/Assets/Fonts/<font>.ttf` for every used custom font; switched `.dcf` font import to silent auto-installation with an informative HUD toast; added per-entry trash icons with an `"Are you sure that you want to delete [name] font?"` confirmation dialog in Settings → `Text` (`FreeCanvasSettingsModal` / `FreeCanvasFontDropdown`); and added disk-validated dynamic fallback (`tryComposeFontFamily`, `tryLoadAndroidTypeface`, `FreeCanvasText.kt`) so missing or deleted custom fonts automatically fall back everywhere to the Settings Default Font without mutating saved item font IDs.
+
 

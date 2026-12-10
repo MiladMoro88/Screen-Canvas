@@ -131,28 +131,29 @@ fun Modifier.bottomCurvedTopBarBorder(
   cornerRadius: Dp = 24.dp,
   strokeWidth: Dp = 1.dp,
 ): Modifier =
-  this.drawWithCache {
+  this.drawWithContent {
+    drawContent()
     val strokePx = strokeWidth.toPx()
-    val borderPath =
-      if (strokePx > 0f && size.width > 0f && size.height > 0f) {
-        val halfStroke = strokePx * 0.5f
-        val r = cornerRadius.toPx().coerceAtMost(size.width * 0.5f).coerceAtMost(size.height)
-        Path().apply {
-          if (r > halfStroke) {
-            val leftRect =
-              Rect(
-                left = halfStroke,
-                top = size.height - 2f * r + halfStroke,
-                right = 2f * r - halfStroke,
-                bottom = size.height - halfStroke,
-              )
-            val rightRect =
-              Rect(
-                left = size.width - 2f * r + halfStroke,
-                top = size.height - 2f * r + halfStroke,
-                right = size.width - halfStroke,
-                bottom = size.height - halfStroke,
-              )
+    if (strokePx > 0f && color.alpha > 0f && size.width > 0f && size.height > 0f) {
+      val halfStroke = strokePx * 0.5f
+      val r = cornerRadius.toPx().coerceAtMost(size.width * 0.5f).coerceAtMost(size.height)
+      if (r > halfStroke) {
+        val leftRect =
+          Rect(
+            left = halfStroke,
+            top = size.height - 2f * r + halfStroke,
+            right = 2f * r - halfStroke,
+            bottom = size.height - halfStroke,
+          )
+        val rightRect =
+          Rect(
+            left = size.width - 2f * r + halfStroke,
+            top = size.height - 2f * r + halfStroke,
+            right = size.width - halfStroke,
+            bottom = size.height - halfStroke,
+          )
+        val borderPath =
+          Path().apply {
             arcTo(
               rect = leftRect,
               startAngleDegrees = 180f,
@@ -166,22 +167,20 @@ fun Modifier.bottomCurvedTopBarBorder(
               sweepAngleDegrees = -90f,
               forceMoveTo = false,
             )
-          } else {
-            val y = size.height - halfStroke
-            moveTo(0f, y)
-            lineTo(size.width, y)
           }
-        }
-      } else {
-        null
-      }
-    onDrawWithContent {
-      drawContent()
-      if (borderPath != null && color.alpha > 0f) {
         drawPath(
           path = borderPath,
           color = color,
           style = Stroke(width = strokePx, cap = StrokeCap.Butt),
+        )
+      } else {
+        val y = size.height - halfStroke
+        drawLine(
+          color = color,
+          start = Offset(0f, y),
+          end = Offset(size.width, y),
+          strokeWidth = strokePx,
+          cap = StrokeCap.Butt,
         )
       }
     }

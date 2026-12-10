@@ -3960,7 +3960,7 @@ class FreeCanvasRobolectricTest {
       entryNames.any { it.contains("lobster", ignoreCase = true) || it.contains("system_font", ignoreCase = true) },
     )
 
-    // Decode into a clean repository where Brand Display is not yet installed -> prompts Install vs Default
+    // Decode into a clean repository where Brand Display is not yet installed -> auto-installs with toast
     val decodedPkg = FreeCanvasDcfCodec.decodeDcfPackage(zipBytes, fallbackSlotName = "WorksheetAnnotated")!!
     assertFalse(decodedPkg.hasUnsupportedImages)
     assertEquals(1, decodedPkg.payloads.single().strokes.size)
@@ -3975,41 +3975,16 @@ class FreeCanvasRobolectricTest {
       }
     val receiverRepo = FreeCanvasRepository.createForTesting()
     val prompted = receiverRepo.beginDcfPackageImport(cleanCtx, listOf(decodedPkg), openFirst = true)
-    assertTrue("Missing embedded custom font should trigger Install vs Default prompt", prompted)
-    val pending = receiverRepo.state.value.pendingDcfFontImport!!
-    assertTrue(pending.missingFontNames.contains("Brand Display"))
-
-    // Verify UI dialog displays missing font names and Install / Use Default Font buttons
-    composeTestRule.setContent {
-      ScreenCanvasTheme {
-        com.sc.freecanvas.FreeCanvasDcfFontPromptDialog(
-          fontNames = pending.missingFontNames,
-          disableBlur = true,
-          backdrop = null,
-          backProgress = 0f,
-          onFallbackDefault = {},
-          onInstallFonts = {},
-        )
-      }
-    }
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("free_canvas_dcf_font_prompt_dialog").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("free_canvas_dcf_font_fallback_button").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("free_canvas_dcf_font_install_button").assertIsDisplayed()
-
-    // Test 1: Resolving with installFonts = false falls back custom font text to SYSTEM_FONT without installing
-    kotlinx.coroutines.runBlocking { receiverRepo.resolvePendingDcfFontImport(cleanCtx, installFonts = false) }
-    assertTrue(receiverRepo.state.value.importedFonts.isEmpty())
-    val fallbackSlot = receiverRepo.state.value.saveSlots.single()
-    assertTrue(fallbackSlot.isPdfDocument)
-    assertTrue(fallbackSlot.textItems.all { it.customFontId == null })
-
-    // Test 2: Resolving with installFonts = true installs the font and preserves customFontId
-    val installRepo = FreeCanvasRepository.createForTesting()
-    installRepo.beginDcfPackageImport(cleanCtx, listOf(decodedPkg), openFirst = true)
-    kotlinx.coroutines.runBlocking { installRepo.resolvePendingDcfFontImport(cleanCtx, installFonts = true) }
-    assertTrue(installRepo.state.value.importedFonts.any { it.id == brandFamily.id })
-    assertTrue(installRepo.state.value.saveSlots.single().textItems.any { it.customFontId == brandFamily.id })
+    assertFalse("DCF import must auto-install embedded fonts without a confirmation prompt", prompted)
+    assertNull(receiverRepo.state.value.pendingDcfFontImport)
+    assertTrue(receiverRepo.state.value.importedFonts.any { it.id == brandFamily.id })
+    val importedSlot = receiverRepo.state.value.saveSlots.single()
+    assertTrue(importedSlot.isPdfDocument)
+    assertTrue(importedSlot.textItems.any { it.customFontId == brandFamily.id })
+    assertTrue(
+      "Auto-installed font toast should mention installed font name",
+      receiverRepo.state.value.gestureHudMessage?.contains("Brand Display") == true,
+    )
 
     // Verify XML version=2 image rule: no images -> false; actual <image/> -> true
     val v2NoImagesXml =
@@ -4884,4 +4859,265 @@ class FreeCanvasRobolectricTest {
       }
     }
   }
+
+  @Test
+  fun `pre13 exports active-slot multi-custom-fonts in dcf, deletes imported fonts via Settings confirmation with dynamic fallback, tiles tall 1-page PDFs at full res, and batches stroke erase`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+    }
+    var alphaFontIdForCleanup: String? = null
+    var betaFontIdForCleanup: String? = null
+    val tallPdfId = "tall_pre13_pdf"
+    try {
+      val alphaBytes =
+        context.resources.openRawResource(R.font.lobster_two).use { it.readBytes() }
+      val betaBytes =
+        context.resources.openRawResource(R.font.roboto_mono).use { it.readBytes() }
+
+      val repo = FreeCanvasRepository.createForTesting(context)
+      kotlinx.coroutines.runBlocking { repo.awaitInitialLoad() }
+      repo.updateViewportSize(IntSize(1080, 1920))
+
+      val importRes =
+        repo.importFontPayloads(
+          filesDir = context.filesDir,
+          payloads =
+            listOf(
+              "LobsterCustom-Regular.ttf" to alphaBytes,
+              "MonoCustom-Regular.ttf" to betaBytes,
+            ),
+        )
+      assertEquals(2, importRes.newlyVisibleFamilies.size)
+      val alphaFont = repo.state.value.importedFonts.first { it.displayName.contains("Lobster", ignoreCase = true) }
+      val betaFont = repo.state.value.importedFonts.first { it.displayName.contains("Roboto", ignoreCase = true) }
+      alphaFontIdForCleanup = alphaFont.id
+      betaFontIdForCleanup = betaFont.id
+
+      // Set alphaFont as default and add two unsaved textboxes on active Slot 1 (one alpha, one beta)
+      repo.setDefaultFontSelection(FreeCanvasFontOption.SYSTEM_FONT, alphaFont.id)
+      repo.placeNewTextAtViewportCenter()
+      val id1 = repo.state.value.editingTextId!!
+      repo.updateEditingText(id1, "Hello Alpha")
+      repo.commitOrClearTextFocus()
+
+      repo.setDefaultFontSelection(FreeCanvasFontOption.SYSTEM_FONT, betaFont.id)
+      repo.placeNewTextAtViewportCenter()
+      val id2 = repo.state.value.editingTextId!!
+      repo.updateEditingText(id2, "Hello Beta")
+      repo.commitOrClearTextFocus()
+
+      // Before pre13, exporting active Slot 1 right away would miss live unsaved text items.
+      // prepareSlotSnapshotForExport must flush live textboxes so BOTH fonts appear under Assets/Fonts/.
+      val prepared = repo.prepareSlotSnapshotForExport(0)!!
+      assertEquals(2, prepared.first.textItems.size)
+
+      val dcfBytes =
+        ByteArrayOutputStream().also { baos ->
+          FreeCanvasDcfCodec.writeDcfZipToStream(
+            outputStream = baos,
+            slot = prepared.first,
+            importedFonts = prepared.second.importedFonts,
+            fontBytesProvider = { fid, fname ->
+              com.sc.freecanvas.FreeCanvasFontStorage.variantFile(context.filesDir, fid, fname)
+                .takeIf { it.isFile }
+                ?.readBytes()
+            },
+          )
+        }.toByteArray()
+
+      val zipEntries = mutableListOf<String>()
+      java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(dcfBytes)).use { zis ->
+        var entry = zis.nextEntry
+        while (entry != null) {
+          zipEntries += entry.name
+          entry = zis.nextEntry
+        }
+      }
+      assertTrue(
+        "DCF archive must contain Assets/Fonts/ for ${alphaFont.displayName}",
+        zipEntries.any { it.startsWith("Assets/Fonts/${alphaFont.displayName}/") },
+      )
+      assertTrue(
+        "DCF archive must contain Assets/Fonts/ for ${betaFont.displayName}",
+        zipEntries.any { it.startsWith("Assets/Fonts/${betaFont.displayName}/") },
+      )
+
+      // Open Settings modal, expand Default Font dropdown, click trash icon for Beta Script, confirm deletion
+      var deletedIdFromUi: String? = null
+      val settingsState = repo.state.value
+      val visibleState = androidx.compose.animation.core.MutableTransitionState(true)
+      composeTestRule.setContent {
+        ScreenCanvasTheme {
+          com.sc.freecanvas.FreeCanvasSettingsModal(
+            visible = true,
+            visibleState = visibleState,
+            uiState = settingsState,
+            disableBlur = true,
+            canvasBackdrop = null,
+            onDismiss = {},
+            onSelectCanvasBackground = {},
+            onOpenCustomBackgroundPicker = {},
+            onSelectPageDecoration = {},
+            onSelectDirection = {},
+            onToggleHorizontalLtr = {},
+            onSelectSize = {},
+            onSelectTransparency = {},
+            onBrushSizeChange = {},
+            onClickBrushPaletteSlot = {},
+            onHighlightSizeChange = {},
+            onHighlightOpacityChange = {},
+            onClickHighlightPaletteSlot = {},
+            onSelectTextFont = { _, _ -> },
+            onDeleteImportedFont = { fid ->
+              deletedIdFromUi = fid
+              repo.deleteImportedFont(fid)
+            },
+            onEraserSizeChange = {},
+            onToggleStrokeEraser = {},
+            onToggleRelativeSizeScaling = {},
+            onOpenGestureConfigurator = {},
+            onToggleShapeAutoCorrection = {},
+          )
+        }
+      }
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_settings_group_text_header").performScrollTo().performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("text_default_font_dropdown").performScrollTo().performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("text_font_delete_${betaFont.id}").performScrollTo().assertIsDisplayed().performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("settings_delete_font_dialog").assertIsDisplayed()
+      val expectedPrompt =
+        context.getString(R.string.settings_delete_font_message, betaFont.displayName)
+      assertEquals("Are you sure that you want to delete ${betaFont.displayName} font?", expectedPrompt)
+      composeTestRule.onNodeWithText(expectedPrompt).assertIsDisplayed()
+      composeTestRule.onNodeWithTag("settings_delete_font_confirm_button").performClick()
+      composeTestRule.waitForIdle()
+
+      assertEquals(betaFont.id, deletedIdFromUi)
+      assertFalse(repo.state.value.importedFonts.any { it.id == betaFont.id })
+      assertFalse(
+        File(com.sc.freecanvas.FreeCanvasFontStorage.importedFontsDir(context.filesDir), betaFont.id).exists()
+      )
+      assertEquals(FreeCanvasFontOption.SYSTEM_FONT, repo.state.value.defaultTextFont)
+      assertNull(repo.state.value.defaultCustomFontId)
+
+      // Deleting betaFont keeps item.customFontId intact, and dynamically falls back to Settings Default Font!
+      val betaItem = repo.state.value.textItems.first { it.id == id2 }
+      assertEquals(betaFont.id, betaItem.customFontId)
+
+      val fallbackDisplay =
+        betaItem.resolveEffectiveDisplayName(
+          importedFonts = repo.state.value.importedFonts,
+          fallbackFontOption = FreeCanvasFontOption.PLAYFAIR_DISPLAY,
+          fallbackCustomFontId = null,
+          context = context,
+          optionLabel = { com.sc.freecanvas.fontOptionDisplayLabel(context, it) },
+        )
+      assertEquals(
+        com.sc.freecanvas.fontOptionDisplayLabel(context, FreeCanvasFontOption.PLAYFAIR_DISPLAY),
+        fallbackDisplay,
+      )
+
+      val fallbackCustomDisplay =
+        betaItem.resolveEffectiveDisplayName(
+          importedFonts = repo.state.value.importedFonts,
+          fallbackFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+          fallbackCustomFontId = alphaFont.id,
+          context = context,
+          optionLabel = { com.sc.freecanvas.fontOptionDisplayLabel(context, it) },
+        )
+      assertEquals(alphaFont.displayName, fallbackCustomDisplay)
+      val expectedPlayfairTypeface =
+        FreeCanvasFontOption.PLAYFAIR_DISPLAY.loadAndroidTypeface(
+          context = context,
+          isBold = betaItem.isBold,
+          isItalic = betaItem.isItalic,
+        )
+      val actualFallbackTypeface =
+        betaItem.resolveAndroidTypeface(
+          context = context,
+          importedFonts = repo.state.value.importedFonts,
+          fallbackFontOption = FreeCanvasFontOption.PLAYFAIR_DISPLAY,
+          fallbackCustomFontId = null,
+        )
+      assertEquals(expectedPlayfairTypeface, actualFallbackTypeface)
+
+      // Tall 1-page PDF full-resolution vertical tiling (e.g. 400 x 6000 document scaled to 1080px wide -> 16200px tall)
+      val tallFullSize =
+        com.sc.freecanvas.FreeCanvasPdfBitmapCache.computeFullTargetSize(
+          desiredWidthPx = 1080f,
+          pageWidth = 400f,
+          pageHeight = 6000f,
+        )
+      assertEquals(1080, tallFullSize.first)
+      assertEquals(16200, tallFullSize.second)
+      val tileCount = com.sc.freecanvas.FreeCanvasPdfBitmapCache.tileCountForFullHeight(tallFullSize.second)
+      assertEquals(12, tileCount)
+      val tallPage =
+        com.sc.freecanvas.FreeCanvasPdfPage(
+          pageIndex = 0,
+          width = 400f,
+          height = 6000f,
+          left = 0f,
+          top = 0f,
+        )
+      val visTiles =
+        com.sc.freecanvas.FreeCanvasPdfBitmapCache.visibleTileRange(
+          page = tallPage,
+          fullHeightPx = tallFullSize.second,
+          visTopWorld = 2000f,
+          visBotWorld = 3000f,
+        )
+      assertEquals(2..6, visTiles)
+
+      val tallPdfBytes = com.sc.freecanvas.FreeCanvasPdfStorage.createTestPdfBytes(listOf(400 to 6000))
+      com.sc.freecanvas.FreeCanvasPdfStorage.writePdfBytes(context, tallPdfId, tallPdfBytes)
+      val tallPdfFile = com.sc.freecanvas.FreeCanvasPdfStorage.pdfFileForId(context, tallPdfId)
+      val tileBmp =
+        com.sc.freecanvas.FreeCanvasPdfStorage.renderPdfPageTileToBitmapSync(
+          file = tallPdfFile,
+          pageIndex = 0,
+          fullWidthPx = 800,
+          fullHeightPx = 12000,
+          tileTopPx = 1440,
+          tileHeightPx = 1440,
+        )
+      if (tileBmp != null) {
+        assertEquals(800, tileBmp.width)
+        assertEquals(1440, tileBmp.height)
+        tileBmp.recycle()
+      }
+
+      // Batch stroke eraser & cache cleaner checks
+      val s1 = DrawingStroke(id = 1L, points = listOf(Offset(0f, 0f), Offset(100f, 0f)), color = Color.Black, strokeWidthPx = 6f)
+      val s2 = DrawingStroke(id = 2L, points = listOf(Offset(500f, 500f), Offset(600f, 500f)), color = Color.Black, strokeWidthPx = 6f)
+      val remaining =
+        com.sc.drawing.StrokeEraseHelper.eraseTouchedStrokesBatch(
+          strokes = listOf(s1, s2),
+          initialAnchor = Offset(30f, 2f),
+          points = listOf(Offset(40f, 2f), Offset(60f, 2f)),
+          eraserRadius = 10f,
+        )
+      assertEquals(listOf(s2), remaining)
+
+      val staleTemp = File(context.cacheDir, "dcf_import_stale_pre13.dcf").apply { writeText("junk") }
+      com.sc.freecanvas.FreeCanvasDcfCacheCleaner.pruneStaleCacheFiles(context.cacheDir, minAgeMs = 0L)
+      assertFalse(staleTemp.exists())
+    } finally {
+      alphaFontIdForCleanup?.let {
+        com.sc.freecanvas.FreeCanvasFontStorage.deleteImportedFontFiles(context.filesDir, it)
+      }
+      betaFontIdForCleanup?.let {
+        com.sc.freecanvas.FreeCanvasFontStorage.deleteImportedFontFiles(context.filesDir, it)
+      }
+      com.sc.freecanvas.FreeCanvasPdfStorage.deletePdfFileIfExists(context, tallPdfId)
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
 }
+

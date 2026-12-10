@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -58,6 +59,7 @@ import com.sc.freecanvas.FREE_CANVAS_MIN_ZOOM
 import com.sc.freecanvas.FREE_CANVAS_WORLD_HEIGHT
 import com.sc.freecanvas.FREE_CANVAS_WORLD_WIDTH
 import com.sc.freecanvas.FreeCanvasBackgroundPresets
+import com.sc.freecanvas.FreeCanvasFontOption
 import com.sc.freecanvas.FreeCanvasPageDecoration
 import com.sc.freecanvas.FreeCanvasPageDecorationType
 import com.sc.freecanvas.FreeCanvasPdfBitmapCache
@@ -87,6 +89,7 @@ fun DrawingStrokesCanvas(
   modifier: Modifier = Modifier,
 ) {
   val renderCache = remember { FinishedStrokesRenderCache() }
+  val activePathCache = remember { ActiveStrokePathCache() }
 
   Box(modifier = modifier.fillMaxSize()) {
     Canvas(
@@ -102,8 +105,17 @@ fun DrawingStrokesCanvas(
       } else {
         renderCache.resetOnClear()
       }
-      activeStroke?.let { active ->
-        drawSingleStroke(this, active, colorOverride = null, pathCache = null)
+      val active = activeStroke
+      if (active != null) {
+        drawSingleStroke(
+          drawScope = this,
+          stroke = active,
+          colorOverride = null,
+          pathCache = null,
+          activePathCache = activePathCache,
+        )
+      } else {
+        activePathCache.reset()
       }
     }
 
@@ -145,6 +157,8 @@ fun FreeCanvasStrokesCanvas(
   editingTextId: Long? = null,
   textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
   importedFonts: List<ImportedFontFamily> = emptyList(),
+  defaultTextFont: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+  defaultCustomFontId: String? = null,
   activePdfDocument: FreeCanvasPdfDocument? = null,
   minZoom: Float = FREE_CANVAS_MIN_ZOOM,
   eraserCursorViewportPosition: Offset? = null,
@@ -153,6 +167,7 @@ fun FreeCanvasStrokesCanvas(
 ) {
   val context = LocalContext.current
   val pathCache = remember { IdentityHashMap<DrawingStroke, Path>() }
+  val activePathCache = remember { ActiveStrokePathCache() }
   val finishedContentLayer = rememberGraphicsLayer()
   val finishedCacheKey = remember { FreeCanvasFinishedContentCacheKey() }
   var pdfBitmapRevision by remember { mutableLongStateOf(0L) }
@@ -234,6 +249,8 @@ fun FreeCanvasStrokesCanvas(
               sizeHeight = size.height,
               textPaletteColors = textPaletteColors,
               importedFonts = importedFonts,
+              defaultTextFont = defaultTextFont,
+              defaultCustomFontId = defaultCustomFontId,
             )
           if (!matchesCache) {
             finishedContentLayer.record(size = IntSize(wPx, hPx)) {
@@ -252,6 +269,8 @@ fun FreeCanvasStrokesCanvas(
                     editingTextId = editingTextId,
                     textPaletteColors = textPaletteColors,
                     importedFonts = importedFonts,
+                    defaultTextFont = defaultTextFont,
+                    defaultCustomFontId = defaultCustomFontId,
                     pathCache = pathCache,
                     cullBounds = viewportWorldBounds,
                     worldWidth = worldW,
@@ -276,6 +295,8 @@ fun FreeCanvasStrokesCanvas(
                       editingTextId = editingTextId,
                       textPaletteColors = textPaletteColors,
                       importedFonts = importedFonts,
+                      defaultTextFont = defaultTextFont,
+                      defaultCustomFontId = defaultCustomFontId,
                       pathCache = pathCache,
                       cullBounds = viewportWorldBounds,
                       worldWidth = worldW,
@@ -298,25 +319,42 @@ fun FreeCanvasStrokesCanvas(
               sizeHeight = size.height,
               textPaletteColors = textPaletteColors,
               importedFonts = importedFonts,
+              defaultTextFont = defaultTextFont,
+              defaultCustomFontId = defaultCustomFontId,
             )
           }
           drawLayer(finishedContentLayer)
         } else {
           finishedCacheKey.invalidate()
         }
-        activeStroke?.let { active ->
+        val active = activeStroke
+        if (active != null) {
           withTransform({
             translate(left = safePanX, top = safePanY)
             scale(scaleX = safeZoom, scaleY = safeZoom, pivot = Offset.Zero)
           }) {
             if (activePdfDocument != null) {
-              drawSingleStroke(this, active, colorOverride = null, pathCache = null)
+              drawSingleStroke(
+                drawScope = this,
+                stroke = active,
+                colorOverride = null,
+                pathCache = null,
+                activePathCache = activePathCache,
+              )
             } else {
               clipRect(0f, 0f, worldW, worldH) {
-                drawSingleStroke(this, active, colorOverride = null, pathCache = null)
+                drawSingleStroke(
+                  drawScope = this,
+                  stroke = active,
+                  colorOverride = null,
+                  pathCache = null,
+                  activePathCache = activePathCache,
+                )
               }
             }
           }
+        } else {
+          activePathCache.reset()
         }
       } else {
         finishedCacheKey.invalidate()
@@ -335,7 +373,10 @@ fun FreeCanvasStrokesCanvas(
               editingTextId = editingTextId,
               textPaletteColors = textPaletteColors,
               importedFonts = importedFonts,
+              defaultTextFont = defaultTextFont,
+              defaultCustomFontId = defaultCustomFontId,
               pathCache = pathCache,
+              activePathCache = activePathCache,
               cullBounds = viewportWorldBounds,
               worldWidth = worldW,
               worldHeight = worldH,
@@ -359,7 +400,10 @@ fun FreeCanvasStrokesCanvas(
                 editingTextId = editingTextId,
                 textPaletteColors = textPaletteColors,
                 importedFonts = importedFonts,
+                defaultTextFont = defaultTextFont,
+                defaultCustomFontId = defaultCustomFontId,
                 pathCache = pathCache,
+                activePathCache = activePathCache,
                 cullBounds = viewportWorldBounds,
                 worldWidth = worldW,
                 worldHeight = worldH,
@@ -455,12 +499,22 @@ private fun FreeCanvasBackgroundAndPdfLayer(
     }
   }
 
+  val visWorldTop = (-safePanY) / safeZoom
+  val visWorldBottom =
+    if (viewportSize.height > 0) (viewportSize.height.toFloat() - safePanY) / safeZoom
+    else visWorldTop + 1920f
+
   val loadingPages =
-    remember(activePdfDocument?.pdfFileId, visiblePages, pdfBitmapRevision) {
+    remember(activePdfDocument?.pdfFileId, visiblePages, pdfBitmapRevision, safeZoom, safePanY, viewportSize) {
       val pdfDoc = activePdfDocument ?: return@remember emptyList()
       visiblePages.filter { page ->
-        FreeCanvasPdfBitmapCache.getCachedBitmapForPage(pdfDoc.pdfFileId, page.pageIndex) == null &&
-          !FreeCanvasPdfBitmapCache.hasFailedPage(pdfDoc.pdfFileId, page.pageIndex)
+        !FreeCanvasPdfBitmapCache.hasCachedRenderForVisibleSlice(
+          pdfFileId = pdfDoc.pdfFileId,
+          page = page,
+          desiredWidthPx = page.width * safeZoom,
+          visTopWorld = visWorldTop,
+          visBotWorld = visWorldBottom,
+        ) && !FreeCanvasPdfBitmapCache.hasFailedPage(pdfDoc.pdfFileId, page.pageIndex)
       }
     }
 
@@ -477,41 +531,103 @@ private fun FreeCanvasBackgroundAndPdfLayer(
       if (activePdfDocument != null) {
         @Suppress("UNUSED_VARIABLE")
         val revSnapshot = pdfBitmapRevision
+        val drawVisTop = ((-safePanY) / safeZoom) - 48f
+        val drawVisBottom = ((size.height - safePanY) / safeZoom) + 48f
         withTransform({
           translate(left = safePanX, top = safePanY)
           scale(scaleX = safeZoom, scaleY = safeZoom, pivot = Offset.Zero)
         }) {
           val borderStroke = (1.5.dp.toPx() / safeZoom).coerceAtLeast(0.5f)
           visiblePages.forEach { page ->
-            val pageBmp =
-              FreeCanvasPdfBitmapCache.getOrRequestPageBitmap(
-                context = context,
-                pdfFileId = activePdfDocument.pdfFileId,
-                page = page,
-                desiredWidthPx = page.width * safeZoom,
-                onBitmapReady = onPdfBitmapReady,
+            val desiredW = page.width * safeZoom
+            val (fullW, fullH) =
+              FreeCanvasPdfBitmapCache.computeFullTargetSize(
+                desiredWidthPx = desiredW,
+                pageWidth = page.width,
+                pageHeight = page.height,
               )
-            if (pageBmp != null && !pageBmp.isRecycled) {
+            if (fullH <= FreeCanvasPdfBitmapCache.MAX_SINGLE_PAGE_HEIGHT_PX) {
+              val pageBmp =
+                FreeCanvasPdfBitmapCache.getOrRequestPageBitmap(
+                  context = context,
+                  pdfFileId = activePdfDocument.pdfFileId,
+                  page = page,
+                  desiredWidthPx = desiredW,
+                  onBitmapReady = onPdfBitmapReady,
+                )
+              if (pageBmp != null && !pageBmp.isRecycled) {
+                drawRect(
+                  color = Color.White,
+                  topLeft = Offset(page.left, page.top),
+                  size = Size(page.width, page.height),
+                )
+                drawImage(
+                  image = pageBmp.asImageBitmap(),
+                  dstOffset = IntOffset(page.left.roundToInt(), page.top.roundToInt()),
+                  dstSize =
+                    IntSize(
+                      page.width.roundToInt().coerceAtLeast(1),
+                      page.height.roundToInt().coerceAtLeast(1),
+                    ),
+                )
+              } else {
+                drawRect(
+                  color = placeholderPageColor,
+                  topLeft = Offset(page.left, page.top),
+                  size = Size(page.width, page.height),
+                )
+              }
+            } else {
+              val tileRange =
+                FreeCanvasPdfBitmapCache.visibleTileRange(
+                  page = page,
+                  fullHeightPx = fullH,
+                  visTopWorld = maxOf(page.top, drawVisTop),
+                  visBotWorld = minOf(page.bottom, drawVisBottom),
+                  padTiles = 1,
+                )
               drawRect(
                 color = Color.White,
                 topLeft = Offset(page.left, page.top),
                 size = Size(page.width, page.height),
               )
-              drawImage(
-                image = pageBmp.asImageBitmap(),
-                dstOffset = IntOffset(page.left.roundToInt(), page.top.roundToInt()),
-                dstSize =
-                  IntSize(
-                    page.width.roundToInt().coerceAtLeast(1),
-                    page.height.roundToInt().coerceAtLeast(1),
-                  ),
-              )
-            } else {
-              drawRect(
-                color = placeholderPageColor,
-                topLeft = Offset(page.left, page.top),
-                size = Size(page.width, page.height),
-              )
+              val pageLeftInt = page.left.roundToInt()
+              val pageWidthInt = page.width.roundToInt().coerceAtLeast(1)
+              for (tileIdx in tileRange) {
+                val tileTopPx = tileIdx * FreeCanvasPdfBitmapCache.TILE_HEIGHT_PX
+                val tileH =
+                  minOf(FreeCanvasPdfBitmapCache.TILE_HEIGHT_PX, fullH - tileTopPx).coerceAtLeast(1)
+                val tileWorldTop = page.top + (tileTopPx.toFloat() / fullH.toFloat()) * page.height
+                val tileWorldBot =
+                  page.top + ((tileTopPx + tileH).toFloat() / fullH.toFloat()) * page.height
+                val dstTopInt = tileWorldTop.roundToInt()
+                val dstBotInt = tileWorldBot.roundToInt().coerceAtLeast(dstTopInt + 1)
+                val tileBmp =
+                  FreeCanvasPdfBitmapCache.getOrRequestPageTileBitmap(
+                    context = context,
+                    pdfFileId = activePdfDocument.pdfFileId,
+                    page = page,
+                    fullWidthPx = fullW,
+                    fullHeightPx = fullH,
+                    tileIndex = tileIdx,
+                    tileTopPx = tileTopPx,
+                    tileHeightPx = tileH,
+                    onBitmapReady = onPdfBitmapReady,
+                  )
+                if (tileBmp != null && !tileBmp.isRecycled) {
+                  drawImage(
+                    image = tileBmp.asImageBitmap(),
+                    dstOffset = IntOffset(pageLeftInt, dstTopInt),
+                    dstSize = IntSize(pageWidthInt, (dstBotInt - dstTopInt).coerceAtLeast(1)),
+                  )
+                } else {
+                  drawRect(
+                    color = placeholderPageColor,
+                    topLeft = Offset(page.left, tileWorldTop),
+                    size = Size(page.width, (tileWorldBot - tileWorldTop).coerceAtLeast(1f)),
+                  )
+                }
+              }
             }
             drawRect(
               color = sheetBorderColor,
@@ -564,7 +680,12 @@ private fun FreeCanvasBackgroundAndPdfLayer(
         if (screenW >= indicatorHalfPx * 2f && screenH >= indicatorHalfPx * 2f) {
           key(page.pageIndex) {
             val centerX = (page.left + page.width * 0.5f) * safeZoom + safePanX
-            val centerY = (page.top + page.height * 0.5f) * safeZoom + safePanY
+            val sliceTop = maxOf(page.top, visWorldTop)
+            val sliceBot = minOf(page.bottom, visWorldBottom)
+            val sliceCenterWorldY =
+              if (sliceBot > sliceTop) (sliceTop + sliceBot) * 0.5f
+              else page.top + page.height * 0.5f
+            val centerY = sliceCenterWorldY * safeZoom + safePanY
             CircularProgressIndicator(
               modifier =
                 Modifier
@@ -918,6 +1039,8 @@ private class FreeCanvasFinishedContentCacheKey {
   private var sizeHeight: Float = -1f
   private var textPaletteColors: List<Color?> = emptyList()
   private var importedFonts: List<ImportedFontFamily> = emptyList()
+  private var defaultTextFont: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT
+  private var defaultCustomFontId: String? = null
 
   fun matches(
     strokes: List<DrawingStroke>,
@@ -932,6 +1055,8 @@ private class FreeCanvasFinishedContentCacheKey {
     sizeHeight: Float,
     textPaletteColors: List<Color?>,
     importedFonts: List<ImportedFontFamily>,
+    defaultTextFont: FreeCanvasFontOption,
+    defaultCustomFontId: String?,
   ): Boolean {
     return valid &&
       this.strokes === strokes &&
@@ -945,7 +1070,9 @@ private class FreeCanvasFinishedContentCacheKey {
       this.sizeWidth == sizeWidth &&
       this.sizeHeight == sizeHeight &&
       this.textPaletteColors === textPaletteColors &&
-      this.importedFonts === importedFonts
+      this.importedFonts === importedFonts &&
+      this.defaultTextFont == defaultTextFont &&
+      this.defaultCustomFontId == defaultCustomFontId
   }
 
   fun update(
@@ -961,6 +1088,8 @@ private class FreeCanvasFinishedContentCacheKey {
     sizeHeight: Float,
     textPaletteColors: List<Color?>,
     importedFonts: List<ImportedFontFamily>,
+    defaultTextFont: FreeCanvasFontOption,
+    defaultCustomFontId: String?,
   ) {
     this.valid = true
     this.strokes = strokes
@@ -975,6 +1104,8 @@ private class FreeCanvasFinishedContentCacheKey {
     this.sizeHeight = sizeHeight
     this.textPaletteColors = textPaletteColors
     this.importedFonts = importedFonts
+    this.defaultTextFont = defaultTextFont
+    this.defaultCustomFontId = defaultCustomFontId
   }
 
   fun invalidate() {
@@ -1047,7 +1178,6 @@ private class FinishedStrokesRenderCache {
           drawStrokeList(this, strokes, pathCache)
         }
       }
-      targetBitmap.prepareToDraw()
       bakedStrokes = strokes
     }
 
@@ -1105,6 +1235,8 @@ internal fun drawStrokeList(
   strokes: List<DrawingStroke>,
   pathCache: IdentityHashMap<DrawingStroke, Path>?,
   cullBounds: Rect? = null,
+  activeStroke: DrawingStroke? = null,
+  activePathCache: ActiveStrokePathCache? = null,
 ) {
   var index = 0
   while (index < strokes.size) {
@@ -1142,7 +1274,13 @@ internal fun drawStrokeList(
             for (k in index..end) {
               val stroke = strokes[k]
               if (cullBounds == null || strokeIntersectsRect(stroke, cullBounds)) {
-                drawSingleStroke(drawScope, stroke, colorOverride = opaqueColor, pathCache = pathCache)
+                drawSingleStroke(
+                  drawScope = drawScope,
+                  stroke = stroke,
+                  colorOverride = opaqueColor,
+                  pathCache = pathCache,
+                  activePathCache = if (stroke === activeStroke) activePathCache else null,
+                )
               }
             }
             canvas.restore()
@@ -1150,13 +1288,25 @@ internal fun drawStrokeList(
         }
       } else {
         if (cullBounds == null || strokeIntersectsRect(first, cullBounds)) {
-          drawSingleStroke(drawScope, first, colorOverride = null, pathCache = pathCache)
+          drawSingleStroke(
+            drawScope = drawScope,
+            stroke = first,
+            colorOverride = null,
+            pathCache = pathCache,
+            activePathCache = if (first === activeStroke) activePathCache else null,
+          )
         }
       }
       index = end + 1
     } else {
       if (cullBounds == null || strokeIntersectsRect(first, cullBounds)) {
-        drawSingleStroke(drawScope, first, colorOverride = null, pathCache = pathCache)
+        drawSingleStroke(
+          drawScope = drawScope,
+          stroke = first,
+          colorOverride = null,
+          pathCache = pathCache,
+          activePathCache = if (first === activeStroke) activePathCache else null,
+        )
       }
       index++
     }
@@ -1173,7 +1323,10 @@ internal fun drawInterleavedFreeCanvasContent(
   editingTextId: Long? = null,
   textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
   importedFonts: List<ImportedFontFamily> = emptyList(),
+  defaultTextFont: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+  defaultCustomFontId: String? = null,
   pathCache: IdentityHashMap<DrawingStroke, Path>? = null,
+  activePathCache: ActiveStrokePathCache? = null,
   cullBounds: Rect? = null,
   worldWidth: Float = FREE_CANVAS_WORLD_WIDTH,
   worldHeight: Float = FREE_CANVAS_WORLD_HEIGHT,
@@ -1194,7 +1347,13 @@ internal fun drawInterleavedFreeCanvasContent(
       drawStrokeList(drawScope, strokes, pathCache, cullBounds = cullBounds)
     }
     activeStroke?.let { active ->
-      drawSingleStroke(drawScope, active, colorOverride = null, pathCache = null)
+      drawSingleStroke(
+        drawScope = drawScope,
+        stroke = active,
+        colorOverride = null,
+        pathCache = null,
+        activePathCache = activePathCache,
+      )
     }
     return
   }
@@ -1242,10 +1401,18 @@ internal fun drawInterleavedFreeCanvasContent(
             strokes = bandStrokes,
             pathCache = pathCache,
             cullBounds = cullBounds,
+            activeStroke = activeStroke,
+            activePathCache = activePathCache,
           )
           for (eraser in laterErasers) {
             if (cullBounds == null || strokeIntersectsRect(eraser, cullBounds)) {
-              drawSingleStroke(drawScope, eraser, colorOverride = null, pathCache = pathCache)
+              drawSingleStroke(
+                drawScope = drawScope,
+                stroke = eraser,
+                colorOverride = null,
+                pathCache = pathCache,
+                activePathCache = if (eraser === activeStroke) activePathCache else null,
+              )
             }
           }
           canvas.restore()
@@ -1256,6 +1423,8 @@ internal fun drawInterleavedFreeCanvasContent(
           strokes = bandStrokes,
           pathCache = pathCache,
           cullBounds = cullBounds,
+          activeStroke = activeStroke,
+          activePathCache = activePathCache,
         )
       }
     }
@@ -1270,6 +1439,8 @@ internal fun drawInterleavedFreeCanvasContent(
           context = context,
           textPaletteColors = textPaletteColors,
           importedFonts = importedFonts,
+          fallbackFontOption = defaultTextFont,
+          fallbackCustomFontId = defaultCustomFontId,
           pdfDocument = pdfDocument,
           pdfPageBitmapProvider = pdfPageBitmapProvider,
         )
@@ -1334,11 +1505,105 @@ private fun computeStrokesBounds(
   return Rect(minX - pad, minY - pad, maxX + pad, maxY + pad)
 }
 
+internal class ActiveStrokePathCache {
+  private var cachedId: Long = Long.MIN_VALUE
+  private var cachedUseSharp: Boolean = false
+  private var cachedPointCount: Int = 0
+  private val basePath: Path = Path()
+  private val renderPath: Path = Path()
+
+  fun reset() {
+    if (cachedPointCount != 0 || cachedId != Long.MIN_VALUE) {
+      cachedId = Long.MIN_VALUE
+      cachedPointCount = 0
+      basePath.reset()
+      renderPath.reset()
+    }
+  }
+
+  fun pathForStandardStroke(stroke: DrawingStroke): Path {
+    val points = stroke.points
+    val count = points.size
+    val isClosedLoop =
+      stroke.useSharpSegments && count >= 4 && points.first() == points.last()
+    if (
+      stroke.id != cachedId ||
+        stroke.useSharpSegments != cachedUseSharp ||
+        isClosedLoop ||
+        count < cachedPointCount ||
+        cachedPointCount < 2
+    ) {
+      cachedId = stroke.id
+      cachedUseSharp = stroke.useSharpSegments
+      basePath.reset()
+      basePath.moveTo(points[0].x, points[0].y)
+      if (stroke.useSharpSegments) {
+        if (isClosedLoop) {
+          for (i in 1 until points.lastIndex) {
+            basePath.lineTo(points[i].x, points[i].y)
+          }
+          basePath.close()
+          cachedPointCount = count
+          return basePath
+        }
+        for (i in 1 until count) {
+          basePath.lineTo(points[i].x, points[i].y)
+        }
+        cachedPointCount = count
+        return basePath
+      } else {
+        for (i in 1 until count - 1) {
+          val current = points[i]
+          val next = points[i + 1]
+          basePath.quadraticTo(
+            current.x,
+            current.y,
+            (current.x + next.x) * 0.5f,
+            (current.y + next.y) * 0.5f,
+          )
+        }
+        cachedPointCount = count
+        renderPath.asAndroidPath().set(basePath.asAndroidPath())
+        val last = points.last()
+        renderPath.lineTo(last.x, last.y)
+        return renderPath
+      }
+    }
+
+    if (stroke.useSharpSegments) {
+      for (i in cachedPointCount until count) {
+        basePath.lineTo(points[i].x, points[i].y)
+      }
+      cachedPointCount = count
+      return basePath
+    }
+
+    if (count > cachedPointCount) {
+      for (i in (cachedPointCount - 1) until count - 1) {
+        val current = points[i]
+        val next = points[i + 1]
+        basePath.quadraticTo(
+          current.x,
+          current.y,
+          (current.x + next.x) * 0.5f,
+          (current.y + next.y) * 0.5f,
+        )
+      }
+      cachedPointCount = count
+    }
+    renderPath.asAndroidPath().set(basePath.asAndroidPath())
+    val last = points.last()
+    renderPath.lineTo(last.x, last.y)
+    return renderPath
+  }
+}
+
 internal fun drawSingleStroke(
   drawScope: DrawScope,
   stroke: DrawingStroke,
   colorOverride: Color?,
   pathCache: IdentityHashMap<DrawingStroke, Path>?,
+  activePathCache: ActiveStrokePathCache? = null,
 ) {
   val points = stroke.points
   if (points.isEmpty()) return
@@ -1418,7 +1683,8 @@ internal fun drawSingleStroke(
   }
 
   val path =
-    pathCache?.get(stroke)
+    activePathCache?.pathForStandardStroke(stroke)
+      ?: pathCache?.get(stroke)
       ?: buildStandardStrokePath(stroke = stroke).also { built ->
         pathCache?.put(stroke, built)
       }

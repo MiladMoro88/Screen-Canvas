@@ -1637,8 +1637,35 @@ fun extractUriDisplayBaseName(context: Context, uri: Uri): String? {
   return rawName?.let { stripDcfExtension(it).takeIf { stripped -> stripped.isNotBlank() } }
 }
 
+object FreeCanvasDcfCacheCleaner {
+  private const val STALE_AGE_MS = 10L * 60L * 1000L
+
+  fun pruneStaleCacheFiles(
+    cacheDir: File?,
+    minAgeMs: Long = STALE_AGE_MS,
+    nowMs: Long = System.currentTimeMillis(),
+  ) {
+    if (cacheDir == null || !cacheDir.isDirectory) return
+    val children = cacheDir.listFiles() ?: return
+    for (child in children) {
+      val name = child.name
+      val isDcfTemp = name.startsWith("dcf_import_") || name.startsWith("dcf_pdf_")
+      if (isDcfTemp && (minAgeMs <= 0L || (nowMs - child.lastModified()) >= minAgeMs)) {
+        runCatching { child.delete() }
+      } else if (child.isDirectory && name == "exports") {
+        child.listFiles()?.forEach { exp ->
+          if (minAgeMs <= 0L || (nowMs - exp.lastModified()) >= minAgeMs) {
+            runCatching { exp.deleteRecursively() }
+          }
+        }
+      }
+    }
+  }
+}
+
 fun readAndDecodeDcfPackageUri(context: Context, uri: Uri): FreeCanvasDcfPackage? {
   val baseName = extractUriDisplayBaseName(context, uri)
+  FreeCanvasDcfCacheCleaner.pruneStaleCacheFiles(context.cacheDir)
   val tempFile =
     runCatching { File.createTempFile("dcf_import_", ".tmp", context.cacheDir) }.getOrNull()
   if (tempFile != null) {

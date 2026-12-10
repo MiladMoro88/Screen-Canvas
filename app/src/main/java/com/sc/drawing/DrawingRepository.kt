@@ -519,12 +519,13 @@ class DrawingRepository private constructor(private val appContext: Context?) {
       lastStrokeEraserPoint = nextCursor
       _state.update { current ->
         val eraserRadius = (current.eraserThicknessPx * 0.5f).coerceAtLeast(3f)
-        var remaining = current.strokes
-        var segStart = prevAnchor
-        for (pt in newPoints) {
-          remaining = eraseTouchedStrokes(remaining, segStart, pt, eraserRadius)
-          segStart = pt
-        }
+        val remaining =
+          StrokeEraseHelper.eraseTouchedStrokesBatch(
+            strokes = current.strokes,
+            initialAnchor = prevAnchor,
+            points = newPoints,
+            eraserRadius = eraserRadius,
+          )
         current.copy(
           strokes = remaining,
           eraserCursorPosition = nextCursor,

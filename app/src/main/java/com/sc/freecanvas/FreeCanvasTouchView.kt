@@ -277,6 +277,7 @@ internal class FreeCanvasTouchContainer(
 
     when (ev.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
+        runCatching { requestUnbufferedDispatch(ev) }
         resetTwoFingerNav()
         val startPt = Offset(ev.x, ev.y)
         if (!startPt.x.isFinite() || !startPt.y.isFinite()) return true
@@ -298,6 +299,8 @@ internal class FreeCanvasTouchContainer(
             context = context,
             zoom = stateNow.zoom,
             importedFonts = stateNow.importedFonts,
+            fallbackFontOption = stateNow.defaultTextFont,
+            fallbackCustomFontId = stateNow.defaultCustomFontId,
           )
         if (hitItem != null) {
           hitTextIdOnDown = hitItem.id
@@ -534,6 +537,8 @@ internal class FreeCanvasTouchContainer(
       context = context,
       zoom = stateNow.zoom,
       importedFonts = stateNow.importedFonts,
+      fallbackFontOption = stateNow.defaultTextFont,
+      fallbackCustomFontId = stateNow.defaultCustomFontId,
     ) ||
       isPointNearSelectedTextWorld(
         item = selectedItem,
@@ -541,6 +546,8 @@ internal class FreeCanvasTouchContainer(
         context = context,
         zoom = stateNow.zoom,
         importedFonts = stateNow.importedFonts,
+        fallbackFontOption = stateNow.defaultTextFont,
+        fallbackCustomFontId = stateNow.defaultCustomFontId,
       ) ||
       isPointNearSelectedTextWorld(
         item = selectedItem,
@@ -548,6 +555,8 @@ internal class FreeCanvasTouchContainer(
         context = context,
         zoom = stateNow.zoom,
         importedFonts = stateNow.importedFonts,
+        fallbackFontOption = stateNow.defaultTextFont,
+        fallbackCustomFontId = stateNow.defaultCustomFontId,
       )
   }
 

@@ -702,20 +702,30 @@ internal object FreeCanvasFontStorage {
     )
   }
 
-  private fun evictCachesForFamily(familyId: String) {
+  internal fun evictCachesForFamily(familyId: String) {
     ImportedFontCache.fontFamilies.remove(familyId)
     ImportedFontCache.typefaces.keys.removeAll { it.startsWith("$familyId|") }
   }
 
-  @OptIn(ExperimentalTextApi::class)
-  fun composeFontFamily(context: Context?, family: ImportedFontFamily): FontFamily {
-    if (context == null) return FontFamily.Default
-    ImportedFontCache.fontFamilies[family.id]?.let { return it }
+  internal fun deleteImportedFontFiles(filesDir: File, familyId: String) {
+    evictCachesForFamily(familyId)
+    val familyDir = File(importedFontsDir(filesDir), familyId)
+    if (familyDir.exists()) {
+      runCatching { familyDir.deleteRecursively() }
+    }
+  }
 
+  @OptIn(ExperimentalTextApi::class)
+  fun tryComposeFontFamily(context: Context?, family: ImportedFontFamily): FontFamily? {
+    if (context == null) return null
     val filesDir = context.filesDir
     val normalFile =
-      family.normalFileName?.let { variantFile(filesDir, family.id, it) }?.takeIf { it.exists() }
-        ?: return FontFamily.Default
+      family.normalFileName?.let { variantFile(filesDir, family.id, it) }?.takeIf { it.isFile && it.length() > 0L }
+    if (normalFile == null) {
+      evictCachesForFamily(family.id)
+      return null
+    }
+    ImportedFontCache.fontFamilies[family.id]?.let { return it }
 
     val fonts = ArrayList<Font>(6)
     fonts.add(Font(file = normalFile, weight = FontWeight.Normal, style = FontStyle.Normal))
@@ -796,32 +806,41 @@ internal object FreeCanvasFontStorage {
       )
     }
 
-    return FontFamily(fonts).also { ImportedFontCache.fontFamilies[family.id] = it }
+    return runCatching { FontFamily(fonts) }
+      .getOrNull()
+      ?.also { ImportedFontCache.fontFamilies[family.id] = it }
   }
 
-  fun loadAndroidTypeface(
+  fun composeFontFamily(context: Context?, family: ImportedFontFamily): FontFamily =
+    tryComposeFontFamily(context, family) ?: FontFamily.Default
+
+  fun tryLoadAndroidTypeface(
     context: Context?,
     family: ImportedFontFamily,
     isBold: Boolean,
     isItalic: Boolean,
-  ): Typeface {
-    if (context == null) return Typeface.DEFAULT
+  ): Typeface? {
+    if (context == null) return null
+    val filesDir = context.filesDir
+    val normalFile =
+      family.normalFileName?.let { variantFile(filesDir, family.id, it) }?.takeIf { it.isFile && it.length() > 0L }
+    val boldFile =
+      family.boldFileName?.let { variantFile(filesDir, family.id, it) }?.takeIf { it.isFile && it.length() > 0L }
+    val italicFile =
+      family.italicFileName?.let { variantFile(filesDir, family.id, it) }?.takeIf { it.isFile && it.length() > 0L }
+    val boldItalicFile =
+      family.boldItalicFileName?.let { variantFile(filesDir, family.id, it) }?.takeIf { it.isFile && it.length() > 0L }
+    if (normalFile == null && boldFile == null && italicFile == null && boldItalicFile == null) {
+      evictCachesForFamily(family.id)
+      return null
+    }
+
     val effectiveBold = isBold && family.supportsBold
     val effectiveItalic = isItalic && family.supportsItalic
     val cacheKey = "${family.id}|b=$effectiveBold|i=$effectiveItalic"
     ImportedFontCache.typefaces[cacheKey]?.let { return it }
 
-    val filesDir = context.filesDir
-    val normalFile =
-      family.normalFileName?.let { variantFile(filesDir, family.id, it) }?.takeIf { it.exists() }
-    val boldFile =
-      family.boldFileName?.let { variantFile(filesDir, family.id, it) }?.takeIf { it.exists() }
-    val italicFile =
-      family.italicFileName?.let { variantFile(filesDir, family.id, it) }?.takeIf { it.exists() }
-    val boldItalicFile =
-      family.boldItalicFileName?.let { variantFile(filesDir, family.id, it) }?.takeIf { it.exists() }
-
-    val resolved: Typeface =
+    val resolved: Typeface? =
       when {
         effectiveBold && effectiveItalic -> {
           when {
@@ -875,11 +894,20 @@ internal object FreeCanvasFontStorage {
           }
         }
         else -> normalFile?.let { runCatching { Typeface.createFromFile(it) }.getOrNull() }
-      } ?: Typeface.DEFAULT
+      }
 
-    ImportedFontCache.typefaces[cacheKey] = resolved
+    if (resolved != null) {
+      ImportedFontCache.typefaces[cacheKey] = resolved
+    }
     return resolved
   }
+
+  fun loadAndroidTypeface(
+    context: Context?,
+    family: ImportedFontFamily,
+    isBold: Boolean,
+    isItalic: Boolean,
+  ): Typeface = tryLoadAndroidTypeface(context, family, isBold, isItalic) ?: Typeface.DEFAULT
 
   fun encodeImportedFontsJson(families: List<ImportedFontFamily>): String {
     val arr = JSONArray()

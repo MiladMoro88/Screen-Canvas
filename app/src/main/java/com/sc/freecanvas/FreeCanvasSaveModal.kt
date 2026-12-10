@@ -846,6 +846,8 @@ internal fun FreeCanvasSaveModal(
                               isEmptySlot = false,
                               textPaletteColors = uiState.textPaletteColors,
                               importedFonts = uiState.importedFonts,
+                              fallbackTextFont = uiState.defaultTextFont,
+                              fallbackCustomFontId = uiState.defaultCustomFontId,
                               modifier = Modifier.testTag("free_canvas_save_slot_preview_$index"),
                             )
 
