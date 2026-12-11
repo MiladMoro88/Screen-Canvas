@@ -489,20 +489,43 @@ private fun FreeCanvasBackgroundAndPdfLayer(
       }
     }
 
-  LaunchedEffect(activePdfDocument?.pdfFileId, visiblePages) {
-    val pdfDoc = activePdfDocument ?: return@LaunchedEffect
-    if (viewportSize.width > 0 && viewportSize.height > 0) {
-      FreeCanvasPdfBitmapCache.updateVisiblePages(
-        pdfFileId = pdfDoc.pdfFileId,
-        visibleIndices = visiblePages.mapTo(HashSet()) { it.pageIndex },
-      )
-    }
-  }
-
   val visWorldTop = (-safePanY) / safeZoom
   val visWorldBottom =
     if (viewportSize.height > 0) (viewportSize.height.toFloat() - safePanY) / safeZoom
     else visWorldTop + 1920f
+
+  LaunchedEffect(activePdfDocument?.pdfFileId, visiblePages, safeZoom, safePanY, viewportSize) {
+    val pdfDoc = activePdfDocument ?: return@LaunchedEffect
+    if (viewportSize.width > 0 && viewportSize.height > 0) {
+      val drawVisTop = visWorldTop - 48f
+      val drawVisBot = visWorldBottom + 48f
+      val tileRanges = HashMap<Int, IntRange>()
+      visiblePages.forEach { page ->
+        val desiredW = page.width * safeZoom
+        val (_, fullH) =
+          FreeCanvasPdfBitmapCache.computeFullTargetSize(
+            desiredWidthPx = desiredW,
+            pageWidth = page.width,
+            pageHeight = page.height,
+          )
+        if (FreeCanvasPdfBitmapCache.shouldUseTiledRendering(page.width, page.height, fullH)) {
+          tileRanges[page.pageIndex] =
+            FreeCanvasPdfBitmapCache.visibleTileRange(
+              page = page,
+              fullHeightPx = fullH,
+              visTopWorld = maxOf(page.top, drawVisTop),
+              visBotWorld = minOf(page.bottom, drawVisBot),
+              padTiles = 1,
+            )
+        }
+      }
+      FreeCanvasPdfBitmapCache.updateVisiblePages(
+        pdfFileId = pdfDoc.pdfFileId,
+        visibleIndices = visiblePages.mapTo(HashSet()) { it.pageIndex },
+        visibleTileRanges = tileRanges,
+      )
+    }
+  }
 
   val loadingPages =
     remember(activePdfDocument?.pdfFileId, visiblePages, pdfBitmapRevision, safeZoom, safePanY, viewportSize) {
@@ -546,7 +569,7 @@ private fun FreeCanvasBackgroundAndPdfLayer(
                 pageWidth = page.width,
                 pageHeight = page.height,
               )
-            if (fullH <= FreeCanvasPdfBitmapCache.MAX_SINGLE_PAGE_HEIGHT_PX) {
+            if (!FreeCanvasPdfBitmapCache.shouldUseTiledRendering(page.width, page.height, fullH)) {
               val pageBmp =
                 FreeCanvasPdfBitmapCache.getOrRequestPageBitmap(
                   context = context,
@@ -597,9 +620,10 @@ private fun FreeCanvasBackgroundAndPdfLayer(
                 val tileTopPx = tileIdx * FreeCanvasPdfBitmapCache.TILE_HEIGHT_PX
                 val tileH =
                   minOf(FreeCanvasPdfBitmapCache.TILE_HEIGHT_PX, fullH - tileTopPx).coerceAtLeast(1)
-                val tileWorldTop = page.top + (tileTopPx.toFloat() / fullH.toFloat()) * page.height
-                val tileWorldBot =
-                  page.top + ((tileTopPx + tileH).toFloat() / fullH.toFloat()) * page.height
+                val fracTop = tileTopPx.toFloat() / fullH.toFloat()
+                val fracBot = (tileTopPx + tileH).toFloat() / fullH.toFloat()
+                val tileWorldTop = page.top + fracTop * page.height
+                val tileWorldBot = page.top + fracBot * page.height
                 val dstTopInt = tileWorldTop.roundToInt()
                 val dstBotInt = tileWorldBot.roundToInt().coerceAtLeast(dstTopInt + 1)
                 val tileBmp =
@@ -621,11 +645,33 @@ private fun FreeCanvasBackgroundAndPdfLayer(
                     dstSize = IntSize(pageWidthInt, (dstBotInt - dstTopInt).coerceAtLeast(1)),
                   )
                 } else {
-                  drawRect(
-                    color = placeholderPageColor,
-                    topLeft = Offset(page.left, tileWorldTop),
-                    size = Size(page.width, (tileWorldBot - tileWorldTop).coerceAtLeast(1f)),
-                  )
+                  val fallbackSlices =
+                    FreeCanvasPdfBitmapCache.findFallbackTileSlices(
+                      pdfFileId = activePdfDocument.pdfFileId,
+                      page = page,
+                      excludeFullWidthPx = fullW,
+                      fracTop = fracTop,
+                      fracBot = fracBot,
+                    )
+                  if (fallbackSlices.isNotEmpty()) {
+                    fallbackSlices.forEach { piece ->
+                      val pieceTopInt = piece.worldTop.roundToInt()
+                      val pieceBotInt = piece.worldBottom.roundToInt().coerceAtLeast(pieceTopInt + 1)
+                      drawImage(
+                        image = piece.bitmap.asImageBitmap(),
+                        srcOffset = IntOffset(piece.srcOffsetX, piece.srcOffsetY),
+                        srcSize = IntSize(piece.srcWidth, piece.srcHeight),
+                        dstOffset = IntOffset(pageLeftInt, pieceTopInt),
+                        dstSize = IntSize(pageWidthInt, (pieceBotInt - pieceTopInt).coerceAtLeast(1)),
+                      )
+                    }
+                  } else {
+                    drawRect(
+                      color = placeholderPageColor,
+                      topLeft = Offset(page.left, tileWorldTop),
+                      size = Size(page.width, (tileWorldBot - tileWorldTop).coerceAtLeast(1f)),
+                    )
+                  }
                 }
               }
             }
@@ -923,6 +969,7 @@ internal fun FreeCanvasScrollbars(
   worldWidth: Float = FREE_CANVAS_WORLD_WIDTH,
   worldHeight: Float = FREE_CANVAS_WORLD_HEIGHT,
   hideVerticalScrollbar: Boolean = false,
+  topBarLeftPx: Int = 0,
   modifier: Modifier = Modifier,
 ) {
   val thumbAlpha = remember { Animatable(0f) }
@@ -963,8 +1010,9 @@ internal fun FreeCanvasScrollbars(
     val edgeInsetPx = 6.dp.toPx()
     val endReservePx = 18.dp.toPx()
     val safeTopPx = (topBarBottomPx.toFloat() + edgeInsetPx).coerceIn(edgeInsetPx, size.height)
+    val safeLeftPx = (topBarLeftPx.toFloat() + edgeInsetPx).coerceIn(edgeInsetPx, size.width)
     val trackHeight = (size.height - safeTopPx - endReservePx).coerceAtLeast(0f)
-    val trackWidth = (size.width - edgeInsetPx - endReservePx).coerceAtLeast(0f)
+    val trackWidth = (size.width - safeLeftPx - endReservePx).coerceAtLeast(0f)
 
     val thumbColor = thumbBaseColor.copy(alpha = 0.42f * alpha)
     val trackColor = thumbBaseColor.copy(alpha = 0.08f * alpha)
@@ -983,13 +1031,13 @@ internal fun FreeCanvasScrollbars(
         val barY = size.height - edgeInsetPx - thicknessPx
         drawRoundRect(
           color = trackColor,
-          topLeft = Offset(edgeInsetPx, barY),
+          topLeft = Offset(safeLeftPx, barY),
           size = Size(trackWidth, thicknessPx),
           cornerRadius = corner,
         )
         drawRoundRect(
           color = thumbColor,
-          topLeft = Offset(edgeInsetPx + hThumb.startFraction * trackWidth, barY),
+          topLeft = Offset(safeLeftPx + hThumb.startFraction * trackWidth, barY),
           size = Size(hThumb.sizeFraction * trackWidth, thicknessPx),
           cornerRadius = corner,
         )
@@ -1007,7 +1055,7 @@ internal fun FreeCanvasScrollbars(
           isHorizontal = false,
         )
       if (vThumb != null) {
-        val barX = size.width - edgeInsetPx - thicknessPx
+        val barX = safeLeftPx
         drawRoundRect(
           color = trackColor,
           topLeft = Offset(barX, safeTopPx),

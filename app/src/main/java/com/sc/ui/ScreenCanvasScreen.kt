@@ -1,5 +1,6 @@
 package com.sc.ui
 
+import android.content.res.Configuration
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.widget.Toast
@@ -10,12 +11,18 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalOverscrollConfiguration
@@ -27,17 +34,28 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -64,11 +82,14 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -96,6 +117,7 @@ import com.sc.watercanvas.renderWaterCanvasSnapshotBitmap
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -120,6 +142,7 @@ fun ScreenCanvasScreen(
   onEraserSizeChange: (Float) -> Unit = {},
   onSaveGestureBindings: (Map<GestureTrigger, GestureAction>) -> Unit = {},
   onToggleShapeAutoCorrection: (Boolean) -> Unit = {},
+  onToggleAlignToEightAxis: (Boolean) -> Unit = {},
   onToggleDisableBlur: (Boolean) -> Unit = {},
   onUnlockEasterEgg: () -> Unit = {},
   onToggleEasterEgg: (Boolean) -> Unit = {},
@@ -169,6 +192,7 @@ fun ScreenCanvasScreen(
   val view = LocalView.current
   val density = LocalDensity.current
   val layoutDirection = LocalLayoutDirection.current
+  val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
   val hasBackDispatcher = LocalOnBackPressedDispatcherOwner.current != null
 
   val triggerThresholdPx = with(density) { 92.dp.toPx() }
@@ -191,10 +215,31 @@ fun ScreenCanvasScreen(
   var versionTapCount by remember(uiState.easterEggDiscovered) { mutableIntStateOf(0) }
   var lastVersionTapElapsedMs by remember(uiState.easterEggDiscovered) { mutableLongStateOf(0L) }
   var activeEasterEggToast by remember { mutableStateOf<Toast?>(null) }
+  var landscapeBlockedToastSeq by remember { mutableIntStateOf(0) }
+  var showLandscapeBlockedToast by remember { mutableStateOf(false) }
+
+  LaunchedEffect(landscapeBlockedToastSeq) {
+    if (landscapeBlockedToastSeq > 0) {
+      showLandscapeBlockedToast = true
+      delay(2400L)
+      showLandscapeBlockedToast = false
+    }
+  }
+  LaunchedEffect(isLandscape) {
+    if (!isLandscape) {
+      showLandscapeBlockedToast = false
+    }
+  }
 
   val showWaterCanvasLayer = easterEggActive && overscrollMotion.isWaterLayerVisible
   val waterCanvasInteractive = overscrollMotion.isWaterSettledInteractive
   val isWaterTransitionChrome = overscrollMotion.isTransitionChromeActive
+  var waterHostSettled by remember { mutableStateOf(false) }
+  LaunchedEffect(waterCanvasInteractive) {
+    if (!waterCanvasInteractive) {
+      waterHostSettled = false
+    }
+  }
   LaunchedEffect(systemDarkTheme, effectiveWaterCanvasRepo, easterEggActive) {
     if (easterEggActive) {
       effectiveWaterCanvasRepo.updateSystemDarkTheme(systemDarkTheme)
@@ -212,8 +257,9 @@ fun ScreenCanvasScreen(
 
   val mainScrollState = rememberScrollState()
   var headerHeightPx by remember { mutableIntStateOf(0) }
+  var stickyTopBarLeftWidthPx by remember { mutableIntStateOf(0) }
   val defaultTopBarTriggerPx = with(density) { 150.dp.toPx() }
-  val topBarReservePx = with(density) { 84.dp.toPx() }
+  val topBarReservePx = if (isLandscape) 0f else with(density) { 84.dp.toPx() }
   val showStickyTopBar by remember(mainScrollState, headerHeightPx, defaultTopBarTriggerPx) {
     derivedStateOf {
       val threshold =
@@ -249,7 +295,8 @@ fun ScreenCanvasScreen(
         resetConfirmActive ||
         forgetConfirmActive ||
         stickyTopBarActive ||
-        isWaterTransitionChrome)
+        isWaterTransitionChrome ||
+        (waterCanvasInteractive && !waterHostSettled))
   val screenBackdrop =
     if (!uiState.disableBlur) rememberBackdropCaptureState() else null
 
@@ -283,6 +330,10 @@ fun ScreenCanvasScreen(
   val onOpenGestureConfigurator = remember { { showGestureConfigurator = true } }
   var rootWidthPx by remember { mutableIntStateOf(0) }
   var rootHeightPx by remember { mutableIntStateOf(0) }
+  val statusBarTopPx = WindowInsets.statusBars.getTop(density).toFloat()
+  val navBarBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
+  var measuredWaterTopReservePx by remember { mutableStateOf<Float?>(null) }
+  var measuredWaterBottomReservePx by remember { mutableStateOf<Float?>(null) }
 
   var cachedWaterSnapshot by remember { mutableStateOf<ImageBitmap?>(null) }
   var cachedWaterSnapshotKey by remember { mutableStateOf<Any?>(null) }
@@ -290,6 +341,10 @@ fun ScreenCanvasScreen(
     remember(
       rootWidthPx,
       rootHeightPx,
+      statusBarTopPx,
+      navBarBottomPx,
+      measuredWaterTopReservePx,
+      measuredWaterBottomReservePx,
       systemDarkTheme,
       activeWaterCanvasState.levelNumber,
       activeWaterCanvasState.difficulty,
@@ -304,6 +359,10 @@ fun ScreenCanvasScreen(
       listOf(
         rootWidthPx,
         rootHeightPx,
+        statusBarTopPx,
+        navBarBottomPx,
+        measuredWaterTopReservePx,
+        measuredWaterBottomReservePx,
         systemDarkTheme,
         activeWaterCanvasState.levelNumber,
         activeWaterCanvasState.difficulty,
@@ -333,6 +392,10 @@ fun ScreenCanvasScreen(
             errorColor = errorColor,
             tertiaryColor = tertiaryColor,
             outlineVariantColor = outlineVariantColor,
+            statusBarTopPx = statusBarTopPx,
+            navBarBottomPx = navBarBottomPx,
+            topReserveOverridePx = measuredWaterTopReservePx,
+            bottomReserveOverridePx = measuredWaterBottomReservePx,
           )
         if (rendered != null) {
           cachedWaterSnapshot = rendered
@@ -466,6 +529,7 @@ fun ScreenCanvasScreen(
   }
 
   val latestEasterEggActive by rememberUpdatedState(easterEggActive)
+  val latestIsLandscape by rememberUpdatedState(isLandscape)
   val latestHandlePullRelease by rememberUpdatedState(handlePullRelease)
 
   LaunchedEffect(overscrollMotion.target, overscrollMotion.animateTargetSeq) {
@@ -537,10 +601,18 @@ fun ScreenCanvasScreen(
         motion = overscrollMotion,
         view = view,
         isEnabledProvider = {
-          latestEasterEggActive &&
+          !latestIsLandscape &&
+            latestEasterEggActive &&
             overscrollMotion.target == WaterCanvasTarget.MENU &&
             overscrollMotion.transitionAnim.value <= 0.001f
         },
+        isLandscapeBlockedProvider = {
+          latestIsLandscape &&
+            latestEasterEggActive &&
+            overscrollMotion.target == WaterCanvasTarget.MENU &&
+            overscrollMotion.transitionAnim.value <= 0.001f
+        },
+        onBlockedLandscapePull = { landscapeBlockedToastSeq++ },
         onHandleRelease = { latestHandlePullRelease() },
       )
     }
@@ -601,14 +673,14 @@ fun ScreenCanvasScreen(
         if (showWaterCanvasLayer) {
           if (waterCanvasInteractive) {
             Box(
-              modifier = Modifier.fillMaxSize().zIndex(2f),
+              modifier = Modifier.fillMaxSize().zIndex(if (waterHostSettled) 2f else 0.5f),
             ) {
               WaterCanvasHost(
                 visible = true,
                 disableBlur = uiState.disableBlur,
                 animateHostVisibility = false,
                 externalTopBarActive = false,
-                introAllowed = true,
+                introAllowed = waterHostSettled,
                 musicActive = overscrollMotion.target == WaterCanvasTarget.WATER,
                 handleTopLevelBackExternally = hasBackDispatcher && easterEggActive,
                 onOuterBackBlockChanged = { waterSubModalBlockingBack = it },
@@ -618,17 +690,26 @@ fun ScreenCanvasScreen(
                   overscrollMotion.target = WaterCanvasTarget.MENU
                   overscrollMotion.animateTargetSeq++
                 },
+                initialTopReservePx = measuredWaterTopReservePx,
+                initialBottomReservePx = measuredWaterBottomReservePx,
+                onReservesMeasured = { topRes, bottomRes ->
+                  measuredWaterTopReservePx = topRes
+                  measuredWaterBottomReservePx = bottomRes
+                },
+                onFirstFrameReady = { waterHostSettled = true },
                 modifier = Modifier.fillMaxSize(),
               )
             }
-          } else {
-            if (cachedWaterSnapshot == null || cachedWaterSnapshotKey != waterSnapshotKey) {
+          }
+
+          if (!waterCanvasInteractive || !waterHostSettled) {
+            if (!waterCanvasInteractive && (cachedWaterSnapshot == null || cachedWaterSnapshotKey != waterSnapshotKey)) {
               refreshWaterSnapshot(false)
             }
             Box(
               modifier =
                 Modifier.fillMaxSize()
-                  .zIndex(0f)
+                  .zIndex(if (waterCanvasInteractive) 1f else 0f)
                   .graphicsLayer {
                     applyWaterBackdropBlur(
                       disableBlur = uiState.disableBlur,
@@ -654,11 +735,13 @@ fun ScreenCanvasScreen(
               }
             }
 
-            WaterBackdropOverlayScrim(
-              motion = overscrollMotion,
-              fractionProvider = { overscrollMotion.backdropOverlayFraction() },
-              modifier = Modifier.zIndex(0.25f),
-            )
+            if (!waterCanvasInteractive) {
+              WaterBackdropOverlayScrim(
+                motion = overscrollMotion,
+                fractionProvider = { overscrollMotion.backdropOverlayFraction() },
+                modifier = Modifier.zIndex(0.25f),
+              )
+            }
           }
         }
 
@@ -714,6 +797,17 @@ fun ScreenCanvasScreen(
                 .nestedScroll(easterEggNestedScroll)
                 .verticalScroll(mainScrollState, enabled = !overscrollMotion.isTransitionChromeActive && !waterCanvasInteractive),
           ) {
+            val landscapeRailClearanceDp by
+              animateDpAsState(
+                targetValue =
+                  if (isLandscape && stickyTopBarActive) {
+                    with(density) { stickyTopBarLeftWidthPx.toDp() }
+                  } else {
+                    0.dp
+                  },
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                label = "mainMenuLandscapeRailClearance",
+              )
             Column(
               modifier =
                 Modifier.fillMaxWidth()
@@ -728,7 +822,13 @@ fun ScreenCanvasScreen(
                   .background(screenGradientBrush)
                   .statusBarsPadding()
                   .navigationBarsPadding()
-                  .padding(horizontal = 10.dp, vertical = 18.dp),
+                  .then(if (isLandscape) Modifier.displayCutoutPadding() else Modifier)
+                  .padding(
+                    start = 10.dp + landscapeRailClearanceDp,
+                    end = 10.dp,
+                    top = 18.dp,
+                    bottom = 18.dp,
+                  ),
               horizontalAlignment = Alignment.CenterHorizontally,
               verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
@@ -772,6 +872,7 @@ fun ScreenCanvasScreen(
                   onToggleStrokeEraser = onToggleStrokeEraser,
                   onOpenGestureConfigurator = onOpenGestureConfigurator,
                   onToggleShapeAutoCorrection = onToggleShapeAutoCorrection,
+                  onToggleAlignToEightAxis = onToggleAlignToEightAxis,
                   onClickResetSettings = { showResetConfirm = true },
                 )
 
@@ -835,14 +936,16 @@ fun ScreenCanvasScreen(
         }
       }
 
-      if (!waterCanvasInteractive) {
-        if (isWaterTransitionChrome) {
+      if (!waterCanvasInteractive || !waterHostSettled) {
+        if (isWaterTransitionChrome || (waterCanvasInteractive && !waterHostSettled)) {
           Box(
             modifier =
               Modifier.align(Alignment.TopCenter)
                 .zIndex(3f)
                 .graphicsLayer {
-                  alpha = overscrollMotion.transitionTopBarAlpha(showStickyTopBar)
+                  alpha =
+                    if (waterCanvasInteractive) 1f
+                    else overscrollMotion.transitionTopBarAlpha(showStickyTopBar)
                 },
           ) {
             ScrolledTopAppBar(
@@ -863,21 +966,38 @@ fun ScreenCanvasScreen(
           AnimatedVisibility(
             visibleState = stickyTopBarVisibleState,
             enter =
-              slideInVertically(
-                initialOffsetY = { -it },
-                animationSpec = tween(durationMillis = 260, easing = StickyBarDecelerateEasing),
-              ) + fadeIn(tween(durationMillis = 200, easing = LinearOutSlowInEasing)),
+              if (isLandscape) {
+                slideInHorizontally(
+                  initialOffsetX = { -it },
+                  animationSpec = tween(durationMillis = 260, easing = StickyBarDecelerateEasing),
+                ) + fadeIn(tween(durationMillis = 200, easing = LinearOutSlowInEasing))
+              } else {
+                slideInVertically(
+                  initialOffsetY = { -it },
+                  animationSpec = tween(durationMillis = 260, easing = StickyBarDecelerateEasing),
+                ) + fadeIn(tween(durationMillis = 200, easing = LinearOutSlowInEasing))
+              },
             exit =
-              slideOutVertically(
-                targetOffsetY = { -it },
-                animationSpec = tween(durationMillis = 200, easing = StickyBarAccelerateEasing),
-              ) + fadeOut(tween(durationMillis = 150, easing = FastOutSlowInEasing)),
-            modifier = Modifier.align(Alignment.TopCenter).zIndex(3f),
+              if (isLandscape) {
+                slideOutHorizontally(
+                  targetOffsetX = { -it },
+                  animationSpec = tween(durationMillis = 200, easing = StickyBarAccelerateEasing),
+                ) + fadeOut(tween(durationMillis = 150, easing = FastOutSlowInEasing))
+              } else {
+                slideOutVertically(
+                  targetOffsetY = { -it },
+                  animationSpec = tween(durationMillis = 200, easing = StickyBarAccelerateEasing),
+                ) + fadeOut(tween(durationMillis = 150, easing = FastOutSlowInEasing))
+              },
+            modifier =
+              Modifier.align(if (isLandscape) Alignment.CenterStart else Alignment.TopCenter)
+                .zIndex(3f),
           ) {
             ScrolledTopAppBar(
               isOverlayActive = uiState.isOverlayActive,
               hasOverlayPermission = hasOverlayPermission,
               disableBlur = uiState.disableBlur,
+              isLandscape = isLandscape,
               waterMorphActive = false,
               waterLevelNumber = activeWaterCanvasState.levelNumber,
               waterScore = activeWaterCanvasState.score,
@@ -885,6 +1005,57 @@ fun ScreenCanvasScreen(
               scrollOffsetProvider = stageScrollOffsetProvider,
               onToggleOverlay = onToggleOverlay,
               onRequestOverlayPermission = onRequestOverlayPermission,
+              onWidthMeasured = { w -> stickyTopBarLeftWidthPx = w },
+            )
+          }
+        }
+      }
+
+      AnimatedVisibility(
+        visible = showLandscapeBlockedToast && isLandscape,
+        enter =
+          fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+            scaleIn(initialScale = 0.92f, animationSpec = tween(180, easing = FastOutSlowInEasing)) +
+            slideInVertically(
+              initialOffsetY = { -it / 2 },
+              animationSpec = tween(180, easing = FastOutSlowInEasing),
+            ),
+        exit =
+          fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+            scaleOut(targetScale = 0.92f, animationSpec = tween(140, easing = FastOutSlowInEasing)) +
+            slideOutVertically(
+              targetOffsetY = { -it / 2 },
+              animationSpec = tween(140, easing = FastOutSlowInEasing),
+            ),
+        modifier =
+          Modifier.align(Alignment.TopCenter)
+            .statusBarsPadding()
+            .padding(top = 18.dp, start = 16.dp, end = 16.dp)
+            .zIndex(6f),
+      ) {
+        Surface(
+          shape = CircleShape,
+          color = MaterialTheme.colorScheme.surfaceContainerHigh,
+          contentColor = MaterialTheme.colorScheme.onSurface,
+          shadowElevation = 6.dp,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.widthIn(max = 520.dp).testTag("main_menu_hud_toast"),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Warning,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.error,
+              modifier = Modifier.size(18.dp),
+            )
+            Text(
+              text = stringResource(R.string.water_canvas_landscape_menu_toast),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
             )
           }
         }

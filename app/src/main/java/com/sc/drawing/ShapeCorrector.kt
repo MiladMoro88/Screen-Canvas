@@ -51,7 +51,10 @@ object ShapeCorrector {
 
   private const val RESAMPLE_COUNT = 64
 
-  fun refine(rawPoints: List<Offset>): RefinedShapeResult? {
+  fun refine(
+    rawPoints: List<Offset>,
+    alignToEightAxis: Boolean = true,
+  ): RefinedShapeResult? {
     val pts = deduplicate(rawPoints, minDist = 1.5f)
     if (pts.size < 3) return null
 
@@ -82,7 +85,8 @@ object ShapeCorrector {
           maxDev <= maxOf(15f, endDist * 0.085f) &&
           rms <= maxOf(9f, endDist * 0.045f)
       ) {
-        val (snappedStart, snappedEnd) = snapEndpointsTo45DegAxes(start, end)
+        val (snappedStart, snappedEnd) =
+          if (alignToEightAxis) snapEndpointsTo45DegAxes(start, end) else start to end
         val mid =
           Offset((snappedStart.x + snappedEnd.x) * 0.5f, (snappedStart.y + snappedEnd.y) * 0.5f)
         return RefinedShapeResult(
@@ -110,7 +114,7 @@ object ShapeCorrector {
 
     // 3. Open shapes: Arrow, Checkmark, V-corner, conic arch, or smoothed multi-bend curve
     val openResampled = resampleByArcLength(pts, RESAMPLE_COUNT)
-    return refineOpenShape(pts, openResampled, diag)
+    return refineOpenShape(pts, openResampled, diag, alignToEightAxis = alignToEightAxis)
   }
 
   fun refineWithContext(
@@ -118,6 +122,7 @@ object ShapeCorrector {
     existingStrokes: List<DrawingStroke>,
     activeTool: DrawingTool,
     activeColor: Color,
+    alignToEightAxis: Boolean = true,
   ): ContextualRefinedShapeResult? {
     val pts = deduplicate(rawPoints, minDist = 1.5f)
     if (pts.size < 3) return null
@@ -128,7 +133,7 @@ object ShapeCorrector {
       }
     }
 
-    val single = refine(pts) ?: return null
+    val single = refine(pts, alignToEightAxis = alignToEightAxis) ?: return null
     return ContextualRefinedShapeResult(refined = single)
   }
 
@@ -1471,13 +1476,14 @@ object ShapeCorrector {
     rawDedup: List<Offset>,
     resampled: List<Offset>,
     diag: Float,
+    alignToEightAxis: Boolean = true,
   ): RefinedShapeResult {
     val start = resampled.first()
     val end = resampled.last()
     val chord = end - start
     val chordLen = chord.getDistance()
 
-    val arrowCandidate = fitArrowCandidate(rawDedup, diag)
+    val arrowCandidate = fitArrowCandidate(rawDedup, diag, alignToEightAxis = alignToEightAxis)
     if (arrowCandidate != null) {
       return arrowCandidate.result
     }
@@ -1494,7 +1500,11 @@ object ShapeCorrector {
     }
 
     if (conicCandidate != null && conicCandidate.normalizedRms < 0.085f) {
-      return snapCurveChordTo45DegAxes(conicCandidate.result, chordLen)
+      return if (alignToEightAxis) {
+        snapCurveChordTo45DegAxes(conicCandidate.result, chordLen)
+      } else {
+        conicCandidate.result
+      }
     }
 
     val smoothed = smoothOpenCurvePinned(resampled, passes = 7)
@@ -1506,21 +1516,24 @@ object ShapeCorrector {
         smoothed[(smoothed.size * 3) / 4],
         smoothed.last(),
       )
-    return snapCurveChordTo45DegAxes(
-      result =
-        RefinedShapeResult(
-          kind = RefinedShapeKind.SMOOTH_CURVE,
-          points = smoothed,
-          useSharpSegments = false,
-          sparkleAnchors = anchors,
-        ),
-      chordLen = chordLen,
-    )
+    val smoothResult =
+      RefinedShapeResult(
+        kind = RefinedShapeKind.SMOOTH_CURVE,
+        points = smoothed,
+        useSharpSegments = false,
+        sparkleAnchors = anchors,
+      )
+    return if (alignToEightAxis) {
+      snapCurveChordTo45DegAxes(result = smoothResult, chordLen = chordLen)
+    } else {
+      smoothResult
+    }
   }
 
   private fun fitArrowCandidate(
     pts: List<Offset>,
     diag: Float,
+    alignToEightAxis: Boolean = true,
   ): ScoredShape? {
     if (pts.size < 8) return null
     val start = pts.first()
@@ -1603,7 +1616,7 @@ object ShapeCorrector {
     val headRms = sqrt(sqSum / headPts.size).toFloat() / diag
     if (headRms > 0.088f) return null
 
-    val deltaRad = compute45DegAxisSnapDeltaRad(tip - start)
+    val deltaRad = if (alignToEightAxis) compute45DegAxisSnapDeltaRad(tip - start) else null
     val mid = Offset((start.x + tip.x) * 0.5f, (start.y + tip.y) * 0.5f)
     val sStart = if (deltaRad != null) rotateOffsetAround(start, mid, deltaRad) else start
     val sTip = if (deltaRad != null) rotateOffsetAround(tip, mid, deltaRad) else tip

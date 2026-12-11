@@ -8,6 +8,8 @@ import android.view.MotionEvent
 import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,6 +20,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -50,6 +55,7 @@ import com.sc.drawing.DrawingUiState
 import com.sc.drawing.GestureAction
 import com.sc.drawing.GestureFingerGroup
 import com.sc.drawing.GestureTrigger
+import com.sc.drawing.OverlayDirection
 import com.sc.drawing.OverlayTransparency
 import com.sc.drawing.RefinedShapeKind
 import com.sc.drawing.ShapeCorrector
@@ -74,6 +80,7 @@ import com.sc.freecanvas.FreeCanvasSaveSlot
 import com.sc.freecanvas.FreeCanvasTextItem
 import com.sc.freecanvas.FreeCanvasTextPalette
 import com.sc.freecanvas.FreeCanvasTouchContainer
+import com.sc.freecanvas.FreeCanvasUiState
 import com.sc.freecanvas.adaptStrokeColorForThemeChange
 import com.sc.freecanvas.computeFreeCanvasMorphVisualState
 import com.sc.freecanvas.exportFreeCanvasSlotToDcf
@@ -1485,16 +1492,8 @@ class FreeCanvasRobolectricTest {
         updatedAtMs = 1700001234000L,
       )
 
-    val encoded = FreeCanvasDcfCodec.encodeDcf(slot, exportedAtMs = 1700001235000L)
-    val root = org.json.JSONObject(encoded)
-    assertEquals(DCF_FORMAT_ID, root.getString("format"))
-    assertEquals(1, root.getInt("schemaVersion"))
-    val slotObj = root.getJSONObject("slot")
-    assertEquals("free_canvas", slotObj.getString("layoutMode"))
-    assertTrue(slotObj.has("textElements"))
-    assertTrue(slotObj.getJSONArray("pages").length() == 1)
-
-    val decoded = FreeCanvasDcfCodec.decodeDcf(encoded, fallbackSlotName = "Imported Notes")!!
+    val encodedZip = FreeCanvasDcfCodec.encodeDcfZipBytes(slot, exportedAtMs = 1700001235000L)
+    val decoded = FreeCanvasDcfCodec.decodeDcfPackage(encodedZip, fallbackSlotName = "Imported Notes")!!.payloads.single()
     assertEquals("Imported Notes", decoded.name)
     assertEquals(FreeCanvasPageDecoration.SMALL_GRID, decoded.pageDecoration)
     assertEquals(1, decoded.strokes.size)
@@ -1502,23 +1501,26 @@ class FreeCanvasRobolectricTest {
     assertTrue(decoded.strokes.first().useSharpSegments)
 
     // Future-version .dcf with layoutMode, multi-page, textElements, and pdfLayout decodes cleanly & preserves metadata
-    slotObj.put("layoutMode", "pdf_annotated")
-    slotObj.put(
-      "textElements",
-      org.json.JSONArray().put(org.json.JSONObject().put("text", "Header").put("x", 100.0)),
-    )
-    slotObj.getJSONArray("pages").put(org.json.JSONObject().put("pageIndex", 1))
-    slotObj.put("pdfLayout", org.json.JSONObject().put("pageCount", 2).put("fitMode", "width"))
-    val futureDecoded = FreeCanvasDcfCodec.decodeDcf(root.toString())!!
+    val futureSchemaMeta =
+      """{"layoutMode":"pdf_annotated","pages":[{"pageIndex":0,"width":800,"height":1000},{"pageIndex":1,"width":800,"height":1000}],"pdfLayout":{"pageCount":2,"fitMode":"width"}}"""
+    val futureSlot =
+      slot.copy(
+        id = 9L,
+        textItems = listOf(FreeCanvasTextItem(id = 1L, text = "Header", centerX = 100f, centerY = 100f)),
+        schemaMetadataJson = futureSchemaMeta,
+      )
+    val futureEncoded = FreeCanvasDcfCodec.encodeDcfZipBytes(futureSlot)
+    val futureDecoded = FreeCanvasDcfCodec.decodeDcfPackage(futureEncoded)!!.payloads.single()
     assertNotNull(futureDecoded.schemaMetadataJson)
-    val reEncoded = FreeCanvasDcfCodec.encodeDcf(futureDecoded.toSaveSlot(9L))
-    val reSlot = org.json.JSONObject(reEncoded).getJSONObject("slot")
-    assertEquals(2, reSlot.getJSONArray("pages").length())
-    assertEquals(1, reSlot.getJSONArray("textElements").length())
-    assertEquals("width", reSlot.getJSONObject("pdfLayout").getString("fitMode"))
+    val reEncodedZip = FreeCanvasDcfCodec.encodeDcfZipBytes(futureDecoded.toSaveSlot(9L))
+    val reDecoded = FreeCanvasDcfCodec.decodeDcfPackage(reEncodedZip)!!.payloads.single()
+    val reMeta = org.json.JSONObject(reDecoded.schemaMetadataJson!!)
+    assertEquals(2, reMeta.getJSONArray("pages").length())
+    assertEquals(1, reDecoded.textItems.size)
+    assertEquals("width", reMeta.getJSONObject("pdfLayout").getString("fitMode"))
 
-    // Non-DCF JSON is safely rejected
-    assertNull(FreeCanvasDcfCodec.decodeDcf("""{"format":"other_app","schemaVersion":1,"slot":{}}"""))
+    // Non-DCF content is safely rejected
+    assertNull(FreeCanvasDcfCodec.decodeDcfPackage("""{"format":"other_app","schemaVersion":1,"slot":{}}""".toByteArray()))
   }
 
   @Test
@@ -1548,7 +1550,7 @@ class FreeCanvasRobolectricTest {
     val importedManual = repo.importSaveSlots(listOf(payloadA, payloadOverlap), openFirst = false)
     assertEquals(2, importedManual.size)
     assertEquals("Architecture", repo.state.value.saveSlots[1].name)
-    assertEquals("Slot 3", repo.state.value.saveSlots[2].name)
+    assertEquals("Save 3", repo.state.value.saveSlots[2].name)
     assertTrue("Manual import must NOT auto-open into active canvas", repo.state.value.strokes.isEmpty())
 
     // Incoming system Share / Open (openFirst = true) saves slot AND loads it immediately
@@ -1582,7 +1584,7 @@ class FreeCanvasRobolectricTest {
       mkdirs()
     }
     val dcfFile = File(exportDir, "Meeting Sketch.dcf")
-    dcfFile.writeText(FreeCanvasDcfCodec.encodeDcf(slot))
+    dcfFile.writeBytes(FreeCanvasDcfCodec.encodeDcfZipBytes(slot))
     runCatching {
       val sCacheField = FileProvider::class.java.getDeclaredField("sCache")
       sCacheField.isAccessible = true
@@ -1746,8 +1748,8 @@ class FreeCanvasRobolectricTest {
         strokes = emptyList(),
         textItems = freeRepo.state.value.textItems,
       )
-    val encoded = FreeCanvasDcfCodec.encodeDcf(slot)
-    val decoded = FreeCanvasDcfCodec.decodeDcf(encoded)
+    val encoded = FreeCanvasDcfCodec.encodeDcfZipBytes(slot)
+    val decoded = FreeCanvasDcfCodec.decodeDcfPackage(encoded)?.payloads?.singleOrNull()
     assertNotNull(decoded)
     assertEquals(1, decoded!!.textItems.size)
     assertEquals("Beta 7", decoded.textItems.first().text)
@@ -2126,7 +2128,7 @@ class FreeCanvasRobolectricTest {
     composeTestRule.onNodeWithTag("free_canvas_delete_yes_button").performClick()
     composeTestRule.mainClock.advanceTimeBy(250)
 
-    assertEquals("Deleted Slot 1", freeRepo.state.value.gestureHudMessage)
+    assertEquals("Deleted Save 1", freeRepo.state.value.gestureHudMessage)
     composeTestRule.onNodeWithTag("free_canvas_hud_toast").assertIsDisplayed()
 
     // Dismiss Save modal then close Free Canvas immediately before HUD timer expires -> toast must NOT replay on reopen
@@ -2469,8 +2471,8 @@ class FreeCanvasRobolectricTest {
 
     // Verify DCF preserves zOrder roundtrip
     freeRepo.saveToSlot(0, customName = "Interleaved")
-    val encoded = FreeCanvasDcfCodec.encodeDcf(freeRepo.state.value.saveSlots.single())
-    val decoded = FreeCanvasDcfCodec.decodeDcf(encoded)!!
+    val encoded = FreeCanvasDcfCodec.encodeDcfZipBytes(freeRepo.state.value.saveSlots.single())
+    val decoded = FreeCanvasDcfCodec.decodeDcfPackage(encoded)!!.payloads.single()
     assertEquals(stroke1.zOrder, decoded.strokes[0].zOrder)
     assertEquals(placedText.zOrder, decoded.textItems[0].zOrder)
     assertEquals(stroke2.zOrder, decoded.strokes[1].zOrder)
@@ -3189,7 +3191,8 @@ class FreeCanvasRobolectricTest {
         pageDecoration = FreeCanvasPageDecoration.BLANK,
         updatedAtMs = 1L,
       )
-    val decoded = FreeCanvasDcfCodec.decodeDcf(FreeCanvasDcfCodec.encodeDcf(slot))!!
+    val decoded =
+      FreeCanvasDcfCodec.decodeDcfPackage(FreeCanvasDcfCodec.encodeDcfZipBytes(slot))!!.payloads.single()
     val decodedText = decoded.textItems.single()
     assertTrue(decodedText.isBold)
     assertTrue(decodedText.isItalic)
@@ -3428,8 +3431,8 @@ class FreeCanvasRobolectricTest {
     val savedSlot = freeRepo.state.value.saveSlots.single()
     assertEquals(FreeCanvasPageDecorationType.DASHED, savedSlot.pageDecorationType)
 
-    val dcfJson = FreeCanvasDcfCodec.encodeDcf(savedSlot)
-    val decoded = FreeCanvasDcfCodec.decodeDcf(dcfJson)!!
+    val dcfBytes = FreeCanvasDcfCodec.encodeDcfZipBytes(savedSlot)
+    val decoded = FreeCanvasDcfCodec.decodeDcfPackage(dcfBytes)!!.payloads.single()
     assertEquals(FreeCanvasPageDecorationType.DASHED, decoded.pageDecorationType)
     assertEquals(2, decoded.strokes.size)
     assertTrue(decoded.strokes[0].isFilled)
@@ -3646,29 +3649,19 @@ class FreeCanvasRobolectricTest {
     freeRepo.finishStroke()
     freeRepo.saveToSlot(0, customName = "Sketch Sheet")
 
-    val pdfDcfJson =
-      """
-      {
-        "format": "$DCF_FORMAT_ID",
-        "schemaVersion": 1,
-        "appVersionName": "2.0.0-pre4",
-        "exportedAtMs": 1730000000000,
-        "slot": {
-          "name": "Lecture Notes",
-          "lightBg": -264193,
-          "darkBg": -16777216,
-          "decoration": "BLANK",
-          "decorationType": "SOLID",
-          "hasSavedBg": true,
-          "updatedAtMs": 1730000000000,
-          "layoutMode": "pdf",
-          "pdfLayout": { "pageCount": 3 },
-          "strokes": [],
-          "textElements": []
-        }
-      }
-      """.trimIndent()
-    val decodedPdf = FreeCanvasDcfCodec.decodeDcf(pdfDcfJson)!!
+    val pdfSlotTemplate =
+      FreeCanvasSaveSlot(
+        id = 99L,
+        name = "Lecture Notes",
+        strokes = emptyList(),
+        hasSavedBackground = true,
+        updatedAtMs = 1730000000000L,
+        schemaMetadataJson = """{"layoutMode":"pdf","pdfLayout":{"pageCount":3}}""",
+      )
+    val decodedPdf =
+      FreeCanvasDcfCodec.decodeDcfPackage(FreeCanvasDcfCodec.encodeDcfZipBytes(pdfSlotTemplate))!!
+        .payloads
+        .single()
     freeRepo.importSaveSlots(listOf(decodedPdf), openFirst = false)
 
     assertFalse(freeRepo.state.value.saveSlots[0].isPdfDocument)
@@ -3945,11 +3938,12 @@ class FreeCanvasRobolectricTest {
         e = zis.nextEntry
       }
     }
+    assertTrue("ZIP must include metadata.xml", entryNames.contains("metadata.xml"))
     assertTrue("ZIP must include modifications.xml", entryNames.contains("modifications.xml"))
     assertTrue("ZIP must include embedded PDF under Assets/PDF/", entryNames.any { it.startsWith("Assets/PDF/") && it.endsWith(".pdf") })
     assertTrue(
-      "ZIP must include used custom font under Assets/Fonts/",
-      entryNames.any { it.startsWith("Assets/Fonts/Brand Display/") },
+      "ZIP must include used custom font with family display filename under Assets/Fonts/",
+      entryNames.contains("Assets/Fonts/Brand Display/Brand Display-Regular.ttf"),
     )
     assertFalse(
       "ZIP must NOT include unused custom fonts",
@@ -3987,25 +3981,33 @@ class FreeCanvasRobolectricTest {
     )
 
     // Verify XML version=2 image rule: no images -> false; actual <image/> -> true
-    val v2NoImagesXml =
-      """<?xml version="1.0" encoding="UTF-8"?><canvas version="2" format="$DCF_FORMAT_ID"><slot name="Clean"></slot></canvas>"""
+    val v2NoImagesMetaXml =
+      """<?xml version="1.0" encoding="UTF-8"?><metadata version="2" format="$DCF_FORMAT_ID"><slot name="Clean"></slot></metadata>"""
+    val v2NoImagesModsXml =
+      """<?xml version="1.0" encoding="UTF-8"?><modifications version="2" format="$DCF_FORMAT_ID"><strokes/><textElements/></modifications>"""
     val v2NoImgZip =
       ByteArrayOutputStream().also { baos ->
         java.util.zip.ZipOutputStream(baos).use { z ->
+          z.putNextEntry(java.util.zip.ZipEntry("metadata.xml"))
+          z.write(v2NoImagesMetaXml.toByteArray(Charsets.UTF_8))
+          z.closeEntry()
           z.putNextEntry(java.util.zip.ZipEntry("modifications.xml"))
-          z.write(v2NoImagesXml.toByteArray(Charsets.UTF_8))
+          z.write(v2NoImagesModsXml.toByteArray(Charsets.UTF_8))
           z.closeEntry()
         }
       }.toByteArray()
     assertFalse(FreeCanvasDcfCodec.decodeDcfPackage(v2NoImgZip)!!.hasUnsupportedImages)
 
-    val v2WithImageXml =
-      """<?xml version="1.0" encoding="UTF-8"?><canvas version="2" format="$DCF_FORMAT_ID"><slot name="Imgs"><image id="1" /></slot></canvas>"""
+    val v2WithImageModsXml =
+      """<?xml version="1.0" encoding="UTF-8"?><modifications version="2" format="$DCF_FORMAT_ID"><image id="1" /></modifications>"""
     val v2WithImgZip =
       ByteArrayOutputStream().also { baos ->
         java.util.zip.ZipOutputStream(baos).use { z ->
+          z.putNextEntry(java.util.zip.ZipEntry("metadata.xml"))
+          z.write(v2NoImagesMetaXml.toByteArray(Charsets.UTF_8))
+          z.closeEntry()
           z.putNextEntry(java.util.zip.ZipEntry("modifications.xml"))
-          z.write(v2WithImageXml.toByteArray(Charsets.UTF_8))
+          z.write(v2WithImageModsXml.toByteArray(Charsets.UTF_8))
           z.closeEntry()
         }
       }.toByteArray()
@@ -4423,16 +4425,24 @@ class FreeCanvasRobolectricTest {
       // 2. Test wrapper folder + UTF-8 BOM + __MACOSX noise inside a ZIP .dcf
       val wrappedFile = File(context.cacheDir, "pre9_wrapped_macos.dcf")
       java.util.zip.ZipOutputStream(wrappedFile.outputStream()).use { zos ->
+        zos.putNextEntry(java.util.zip.ZipEntry("__MACOSX/._metadata.xml"))
+        zos.write(byteArrayOf(0, 5, 22, 7))
+        zos.closeEntry()
         zos.putNextEntry(java.util.zip.ZipEntry("__MACOSX/._modifications.xml"))
         zos.write(byteArrayOf(0, 5, 22, 7))
         zos.closeEntry()
         zos.putNextEntry(java.util.zip.ZipEntry("__MACOSX/._doc.pdf"))
         zos.write("corrupt".toByteArray())
         zos.closeEntry()
-        zos.putNextEntry(java.util.zip.ZipEntry("MyFolder/modifications.xml"))
-        val rawXml = FreeCanvasDcfCodec.encodeDcfXml(savedPdfSlot)
+        zos.putNextEntry(java.util.zip.ZipEntry("MyFolder/metadata.xml"))
+        val rawMetaXml = FreeCanvasDcfCodec.encodeDcfMetadataXml(savedPdfSlot)
         zos.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))
-        zos.write(rawXml.toByteArray(Charsets.UTF_8))
+        zos.write(rawMetaXml.toByteArray(Charsets.UTF_8))
+        zos.closeEntry()
+        zos.putNextEntry(java.util.zip.ZipEntry("MyFolder/modifications.xml"))
+        val rawModsXml = FreeCanvasDcfCodec.encodeDcfModificationsXml(savedPdfSlot)
+        zos.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))
+        zos.write(rawModsXml.toByteArray(Charsets.UTF_8))
         zos.closeEntry()
         zos.putNextEntry(java.util.zip.ZipEntry("MyFolder/Assets/PDF/source.pdf"))
         zos.write(pdfBytes)
@@ -4442,22 +4452,22 @@ class FreeCanvasRobolectricTest {
         com.sc.freecanvas.readAndDecodeDcfPackageUri(context, android.net.Uri.fromFile(wrappedFile))
       assertNotNull(wrappedPkg)
       val wrappedPayload = wrappedPkg!!.payloads.single()
+      assertEquals(1, wrappedPayload.strokes.size)
       val wrappedPdfSize =
         wrappedPayload.embeddedPdfTempFilePath?.let { File(it).length().toInt() }
           ?: (wrappedPayload.embeddedPdfBytes?.size ?: 0)
       assertTrue(wrappedPdfSize == pdfBytes.size)
       com.sc.freecanvas.FreeCanvasDcfCodec.cleanupTempPdfFiles(wrappedPkg.payloads)
 
-      // 3. Test raw uncompressed XML .dcf with BOM
+      // 3. Raw uncompressed XML (non-ZIP) is rejected cleanly under strict RC1 dual-XML ZIP schema
       val rawXmlDcfFile = File(context.cacheDir, "pre9_raw_xml.dcf")
       rawXmlDcfFile.writeBytes(
         byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) +
-          FreeCanvasDcfCodec.encodeDcfXml(savedPdfSlot).toByteArray(Charsets.UTF_8)
+          FreeCanvasDcfCodec.encodeDcfMetadataXml(savedPdfSlot).toByteArray(Charsets.UTF_8)
       )
       val xmlOnlyPkg =
         com.sc.freecanvas.readAndDecodeDcfPackageUri(context, android.net.Uri.fromFile(rawXmlDcfFile))
-      assertNotNull(xmlOnlyPkg)
-      assertEquals(1, xmlOnlyPkg!!.payloads.single().strokes.size)
+      assertNull(xmlOnlyPkg)
     } finally {
       kotlinx.coroutines.runBlocking {
         context.freeCanvasDataStore.edit { it.clear() }
@@ -4621,17 +4631,17 @@ class FreeCanvasRobolectricTest {
       context.freeCanvasDataStore.edit { it.clear() }
     }
     try {
-      // 1. Launching FreeCanvasRepository with context creates and activates "Slot 1" immediately
+      // 1. Launching FreeCanvasRepository with context creates and activates "Save 1" immediately
       val freeRepo = FreeCanvasRepository.createForTesting(context)
       kotlinx.coroutines.runBlocking { freeRepo.awaitInitialLoad() }
       freeRepo.updateViewportSize(IntSize(1080, 1920))
 
       assertEquals(1, freeRepo.state.value.saveSlots.size)
       val slot1 = freeRepo.state.value.saveSlots.single()
-      assertEquals("Slot 1", slot1.name)
+      assertEquals("Save 1", slot1.name)
       assertEquals(slot1.id, freeRepo.state.value.activeSaveSlotId)
 
-      // Drawing on fresh start automatically triggers Auto Save into Slot 1
+      // Drawing on fresh start automatically triggers Auto Save into Save 1
       freeRepo.startStrokeAtCanvasPoint(Offset(1200f, 1200f))
       freeRepo.appendCanvasPoints(listOf(Offset(1450f, 1300f)))
       freeRepo.finishStroke()
@@ -4639,19 +4649,19 @@ class FreeCanvasRobolectricTest {
       assertTrue(freeRepo.autoSaveActiveSlotIfNeeded())
       assertEquals(1, freeRepo.state.value.saveSlots.single().strokes.size)
 
-      // 2. Creating a New Empty Canvas creates Slot 2 active; unloading empty Slot 2 silently deletes it with no toast
+      // 2. Creating a New Empty Canvas creates Save 2 active; unloading empty Save 2 silently deletes it with no toast
       val slot2 = freeRepo.createNewEmptyCanvasSlot()
-      assertEquals("Slot 2", slot2.name)
+      assertEquals("Save 2", slot2.name)
       assertEquals(2, freeRepo.state.value.saveSlots.size)
       assertEquals(slot2.id, freeRepo.state.value.activeSaveSlotId)
 
       freeRepo.clearHudMessage()
-      freeRepo.loadFromSlot(0) // unloads empty Slot 2 -> silently deleted!
+      freeRepo.loadFromSlot(0) // unloads empty Save 2 -> silently deleted!
       assertEquals(1, freeRepo.state.value.saveSlots.size)
-      assertEquals("Slot 1", freeRepo.state.value.saveSlots.single().name)
+      assertEquals("Save 1", freeRepo.state.value.saveSlots.single().name)
       assertNull("Silent deletion of empty slot must NOT show a toast", freeRepo.state.value.gestureHudMessage)
 
-      // Importing a PDF while an empty Slot 2 is active silently deletes empty Slot 2 and never deletes non-empty Slot 1 or PDF
+      // Importing a PDF while an empty Save 2 is active silently deletes empty Save 2 and never deletes non-empty Save 1 or PDF
       val emptySlot2 = freeRepo.createNewEmptyCanvasSlot()
       assertEquals(2, freeRepo.state.value.saveSlots.size)
       val pdfBytes = com.sc.freecanvas.FreeCanvasPdfStorage.createTestPdfBytes(listOf(400 to 600))
@@ -4660,9 +4670,9 @@ class FreeCanvasRobolectricTest {
         kotlinx.coroutines.runBlocking {
           freeRepo.importPdfFromUri(context, android.net.Uri.fromFile(tempPdf))
         }!!
-      assertEquals("Empty Slot 2 should be silently pruned on PDF import", 2, freeRepo.state.value.saveSlots.size)
+      assertEquals("Empty Save 2 should be silently pruned on PDF import", 2, freeRepo.state.value.saveSlots.size)
       assertFalse(freeRepo.state.value.saveSlots.any { it.id == emptySlot2.id })
-      assertTrue(freeRepo.state.value.saveSlots.any { it.name == "Slot 1" })
+      assertTrue(freeRepo.state.value.saveSlots.any { it.name == "Save 1" })
 
       // Unloading the PDF slot must NEVER auto-delete it even with 0 strokes
       freeRepo.resetToEmptyCanvas()
@@ -4749,36 +4759,36 @@ class FreeCanvasRobolectricTest {
       context.freeCanvasDataStore.edit { it.clear() }
     }
     try {
-      // 1. Entering Free Canvas -> closing -> re-entering keeps just Slot 1 (no Slot 2/Slot 3 duplication)
+      // 1. Entering Free Canvas -> closing -> re-entering keeps just Save 1 (no Save 2/Save 3 duplication)
       val repo1 = FreeCanvasRepository.createForTesting(context)
       kotlinx.coroutines.runBlocking { repo1.awaitInitialLoad() }
       repo1.updateViewportSize(IntSize(1080, 1920))
-      assertEquals(listOf("Slot 1"), repo1.state.value.saveSlots.map { it.name })
+      assertEquals(listOf("Save 1"), repo1.state.value.saveSlots.map { it.name })
 
       repo1.ensureInitialSlotOnOpen()
-      assertEquals(listOf("Slot 1"), repo1.state.value.saveSlots.map { it.name })
+      assertEquals(listOf("Save 1"), repo1.state.value.saveSlots.map { it.name })
 
-      // Closing Free Canvas deletes empty non-PDF Slot 1 silently without any toast
+      // Closing Free Canvas deletes empty non-PDF Save 1 silently without any toast
       repo1.pruneEmptyCanvasSavesOnClose()
       assertTrue(repo1.state.value.saveSlots.isEmpty())
       assertNull(repo1.state.value.activeSaveSlotId)
       assertNull("Silent cleanup on close must NOT emit any toast", repo1.state.value.gestureHudMessage)
 
-      // Re-entering Free Canvas starts cleanly at Slot 1 (never Slot 2)
+      // Re-entering Free Canvas starts cleanly at Save 1 (never Save 2)
       repo1.ensureInitialSlotOnOpen()
-      assertEquals(listOf("Slot 1"), repo1.state.value.saveSlots.map { it.name })
+      assertEquals(listOf("Save 1"), repo1.state.value.saveSlots.map { it.name })
 
-      // Stopping the app while Slot 1 is still empty cleans up and fresh reload STILL starts cleanly at Slot 1
+      // Stopping the app while Save 1 is still empty cleans up and fresh reload STILL starts cleanly at Save 1
       repo1.pruneEmptyCanvasSavesOnAppStop()
       assertTrue(repo1.state.value.saveSlots.isEmpty())
 
       val repo2 = FreeCanvasRepository.createForTesting(context)
       kotlinx.coroutines.runBlocking { repo2.awaitInitialLoad() }
       repo2.updateViewportSize(IntSize(1080, 1920))
-      assertEquals(listOf("Slot 1"), repo2.state.value.saveSlots.map { it.name })
+      assertEquals(listOf("Save 1"), repo2.state.value.saveSlots.map { it.name })
 
       // Also verify an empty non-empty mix + empty PDF preservation on app stop:
-      // Draw on Slot 1 so it becomes non-empty, import an empty PDF, create empty Slot 2, then call pruneEmptyCanvasSavesOnAppStop
+      // Draw on Save 1 so it becomes non-empty, import an empty PDF, create empty Save 2, then call pruneEmptyCanvasSavesOnAppStop
       repo2.startStrokeAtCanvasPoint(Offset(1000f, 1000f))
       repo2.appendCanvasPoints(listOf(Offset(1300f, 1150f)))
       repo2.finishStroke()
@@ -4797,7 +4807,7 @@ class FreeCanvasRobolectricTest {
 
       repo2.pruneEmptyCanvasSavesOnAppStop()
       assertFalse(
-        "Empty non-PDF Slot 2 must be deleted on app stop",
+        "Empty non-PDF Save 2 must be deleted on app stop",
         repo2.state.value.saveSlots.any { it.id == emptySlot2.id },
       )
       assertTrue(
@@ -4805,8 +4815,8 @@ class FreeCanvasRobolectricTest {
         repo2.state.value.saveSlots.any { it.id == pdfSlot.id },
       )
       assertTrue(
-        "Non-empty Slot 1 must be preserved",
-        repo2.state.value.saveSlots.any { it.name == "Slot 1" && it.strokes.size == 1 },
+        "Non-empty Save 1 must be preserved",
+        repo2.state.value.saveSlots.any { it.name == "Save 1" && it.strokes.size == 1 },
       )
 
       // 2. Highlighter default 50px & max 120px, Eraser max 160px across both DrawingRepository & FreeCanvasRepository
@@ -4935,50 +4945,64 @@ class FreeCanvasRobolectricTest {
         }
       }
       assertTrue(
-        "DCF archive must contain Assets/Fonts/ for ${alphaFont.displayName}",
-        zipEntries.any { it.startsWith("Assets/Fonts/${alphaFont.displayName}/") },
+        "DCF archive must contain named Assets/Fonts/ for ${alphaFont.displayName}",
+        zipEntries.contains("Assets/Fonts/${alphaFont.displayName}/${alphaFont.displayName}-Regular.ttf"),
       )
       assertTrue(
-        "DCF archive must contain Assets/Fonts/ for ${betaFont.displayName}",
-        zipEntries.any { it.startsWith("Assets/Fonts/${betaFont.displayName}/") },
+        "DCF archive must contain named Assets/Fonts/ for ${betaFont.displayName}",
+        zipEntries.contains("Assets/Fonts/${betaFont.displayName}/${betaFont.displayName}-Regular.ttf"),
       )
 
-      // Open Settings modal, expand Default Font dropdown, click trash icon for Beta Script, confirm deletion
+      // Open Settings modal, expand Default Font dropdown, click trash icon for Beta font, and request delete dialog
       var deletedIdFromUi: String? = null
+      var requestedDeleteFont by mutableStateOf<com.sc.freecanvas.ImportedFontFamily?>(null)
       val settingsState = repo.state.value
       val visibleState = androidx.compose.animation.core.MutableTransitionState(true)
       composeTestRule.setContent {
         ScreenCanvasTheme {
-          com.sc.freecanvas.FreeCanvasSettingsModal(
-            visible = true,
-            visibleState = visibleState,
-            uiState = settingsState,
-            disableBlur = true,
-            canvasBackdrop = null,
-            onDismiss = {},
-            onSelectCanvasBackground = {},
-            onOpenCustomBackgroundPicker = {},
-            onSelectPageDecoration = {},
-            onSelectDirection = {},
-            onToggleHorizontalLtr = {},
-            onSelectSize = {},
-            onSelectTransparency = {},
-            onBrushSizeChange = {},
-            onClickBrushPaletteSlot = {},
-            onHighlightSizeChange = {},
-            onHighlightOpacityChange = {},
-            onClickHighlightPaletteSlot = {},
-            onSelectTextFont = { _, _ -> },
-            onDeleteImportedFont = { fid ->
-              deletedIdFromUi = fid
-              repo.deleteImportedFont(fid)
-            },
-            onEraserSizeChange = {},
-            onToggleStrokeEraser = {},
-            onToggleRelativeSizeScaling = {},
-            onOpenGestureConfigurator = {},
-            onToggleShapeAutoCorrection = {},
-          )
+          Box(modifier = Modifier.fillMaxSize()) {
+            com.sc.freecanvas.FreeCanvasSettingsModal(
+              visible = true,
+              visibleState = visibleState,
+              uiState = settingsState,
+              disableBlur = true,
+              canvasBackdrop = null,
+              onDismiss = {},
+              onSelectCanvasBackground = {},
+              onOpenCustomBackgroundPicker = {},
+              onSelectPageDecoration = {},
+              onSelectDirection = {},
+              onToggleHorizontalLtr = {},
+              onSelectSize = {},
+              onSelectTransparency = {},
+              onBrushSizeChange = {},
+              onClickBrushPaletteSlot = {},
+              onHighlightSizeChange = {},
+              onHighlightOpacityChange = {},
+              onClickHighlightPaletteSlot = {},
+              onSelectTextFont = { _, _ -> },
+              onRequestDeleteImportedFont = { requestedDeleteFont = it },
+              onEraserSizeChange = {},
+              onToggleStrokeEraser = {},
+              onToggleRelativeSizeScaling = {},
+              onOpenGestureConfigurator = {},
+              onToggleShapeAutoCorrection = {},
+            )
+            requestedDeleteFont?.let { targetFont ->
+              com.sc.freecanvas.FreeCanvasDeleteFontConfirmDialog(
+                font = targetFont,
+                disableBlur = true,
+                backdrop = null,
+                backProgress = 0f,
+                onDismiss = { requestedDeleteFont = null },
+                onConfirmDelete = {
+                  deletedIdFromUi = targetFont.id
+                  repo.deleteImportedFont(targetFont.id)
+                  requestedDeleteFont = null
+                },
+              )
+            }
+          }
         }
       }
       composeTestRule.waitForIdle()
@@ -5118,6 +5142,484 @@ class FreeCanvasRobolectricTest {
         context.freeCanvasDataStore.edit { it.clear() }
       }
     }
+  }
+
+  @Test
+  fun `rc1 exports non-PDF Canvas as single or multi-page PDF, rejects PDF slots, and toggles Export as PDF visibility by slot type`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+    }
+    try {
+      // 1. Single-page Canvas slot exports cleanly to valid %PDF stream with strokes, text, and background
+      val singleSlot =
+        FreeCanvasSaveSlot(
+          id = 10L,
+          name = "Geometry Notes",
+          strokes =
+            listOf(
+              DrawingStroke(
+                id = 1L,
+                points = listOf(Offset(400f, 400f), Offset(900f, 700f)),
+                color = Color.Blue,
+                strokeWidthPx = 12f,
+              )
+            ),
+          textItems =
+            listOf(
+              FreeCanvasTextItem(
+                id = 2L,
+                text = "Summary Title",
+                centerX = 650f,
+                centerY = 520f,
+                fontSizeWorld = 48f,
+              )
+            ),
+          pageDecoration = FreeCanvasPageDecoration.NORMAL_LINES,
+          hasSavedBackground = true,
+        )
+      val uiState = FreeCanvasUiState(saveSlots = listOf(singleSlot))
+      val singlePages =
+        com.sc.freecanvas.buildCanvasPdfExportPages(
+          slot = singleSlot,
+          fallbackBackgroundColor = uiState.canvasBackgroundColor,
+          fallbackDecoration = uiState.pageDecoration,
+          fallbackDecorationType = uiState.pageDecorationType,
+          preserveBackground = true,
+          context = context,
+        )
+      assertEquals(1, singlePages.size)
+      val pdfStream = ByteArrayOutputStream()
+      com.sc.freecanvas.writeSlotAsPdfToStream(
+        outputStream = pdfStream,
+        slot = singleSlot,
+        uiState = uiState,
+        context = context,
+      )
+      val pdfBytes = pdfStream.toByteArray()
+      assertTrue(
+        "Exported PDF must start with %PDF- magic header",
+        pdfBytes.take(5).toByteArray().toString(Charsets.US_ASCII) == "%PDF-",
+      )
+
+      // 2. Multi-page schemaMetadataJson ("pages") produces sequential PDF pages with matching indices
+      val multiSchemaJson =
+        """{"layoutMode":"multi_page","pages":[{"pageIndex":0,"width":800,"height":1000},{"pageIndex":1,"width":800,"height":1000}]}"""
+      val multiSlot =
+        singleSlot.copy(
+          id = 11L,
+          name = "Multi Page Deck",
+          schemaMetadataJson = multiSchemaJson,
+        )
+      val multiPages =
+        com.sc.freecanvas.buildCanvasPdfExportPages(
+          slot = multiSlot,
+          fallbackBackgroundColor = uiState.canvasBackgroundColor,
+          fallbackDecoration = uiState.pageDecoration,
+          fallbackDecorationType = uiState.pageDecorationType,
+          preserveBackground = true,
+          context = context,
+        )
+      assertEquals(2, multiPages.size)
+      assertEquals(listOf(0, 1), multiPages.map { it.pageIndex })
+
+      val multiPdfStream = ByteArrayOutputStream()
+      com.sc.freecanvas.writeSlotAsPdfToStream(
+        outputStream = multiPdfStream,
+        slot = multiSlot,
+        uiState = uiState,
+        context = context,
+      )
+      val multiPdfBytes = multiPdfStream.toByteArray()
+      assertTrue(
+        "Exported multi-page PDF must start with %PDF- magic header",
+        multiPdfBytes.take(5).toByteArray().toString(Charsets.US_ASCII) == "%PDF-",
+      )
+      val tmpMultiPdf = java.io.File.createTempFile("rc1_multi_", ".pdf", context.cacheDir)
+      try {
+        tmpMultiPdf.writeBytes(multiPdfBytes)
+        assertEquals(
+          2,
+          com.sc.freecanvas.FreeCanvasPdfStorage.parsePdfPageSizes(tmpMultiPdf)?.size,
+        )
+      } finally {
+        tmpMultiPdf.delete()
+      }
+
+      // 3. Attempting to export an existing PDF slot via exportFreeCanvasSlotToPdf fails safely
+      val pdfDocSlot =
+        FreeCanvasSaveSlot(
+          id = 12L,
+          name = "Existing PDF",
+          strokes = emptyList(),
+          schemaMetadataJson = """{"layoutMode":"pdf","pdfLayout":{"pdfFileId":"pdf_1"}}""",
+        )
+      val blockedResult = com.sc.freecanvas.exportFreeCanvasSlotToPdf(context, pdfDocSlot, uiState)
+      assertFalse(blockedResult.success)
+
+      // 4. UI: Export Format dialog displays Export as PDF on non-PDF slot and hides it on PDF slot
+      var showPdfSlotDialog by mutableStateOf(false)
+      composeTestRule.setContent {
+        ScreenCanvasTheme {
+          com.sc.freecanvas.FreeCanvasExportFormatDialog(
+            slotName = if (showPdfSlotDialog) "Existing PDF" else "Geometry Notes",
+            isPdfSlot = showPdfSlotDialog,
+            disableBlur = true,
+            backdrop = null,
+            backProgress = 0f,
+            onDismiss = {},
+            onExportAsImage = {},
+            onExportAsPdf = {},
+            onExportAsFile = {},
+          )
+        }
+      }
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_export_as_image_button").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("free_canvas_export_as_pdf_button").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("free_canvas_export_as_file_button").assertIsDisplayed()
+
+      composeTestRule.runOnUiThread { showPdfSlotDialog = true }
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_export_as_image_button").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("free_canvas_export_as_pdf_button").assertDoesNotExist()
+      composeTestRule.onNodeWithTag("free_canvas_export_as_file_button").assertIsDisplayed()
+    } finally {
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
+
+  @Test
+  fun `rc1 MainActivity ACTION_SEND excludes wildcard and video MIME types while resolving dcf and pdf shares`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val pm = context.packageManager
+    val pkg = context.packageName
+
+    val dcfShare =
+      Intent(Intent.ACTION_SEND).apply {
+        type = DCF_MIME_TYPE
+        setPackage(pkg)
+      }
+    assertTrue(pm.queryIntentActivities(dcfShare, 0).isNotEmpty())
+
+    val pdfShare =
+      Intent(Intent.ACTION_SEND).apply {
+        type = "application/pdf"
+        setPackage(pkg)
+      }
+    assertTrue(pm.queryIntentActivities(pdfShare, 0).isNotEmpty())
+
+    for (unrelatedMime in listOf("video/mp4", "image/png", "audio/mpeg", "text/plain")) {
+      val unrelatedShare =
+        Intent(Intent.ACTION_SEND).apply {
+          type = unrelatedMime
+          setPackage(pkg)
+        }
+      assertTrue(
+        "ACTION_SEND with $unrelatedMime must NOT match MainActivity",
+        pm.queryIntentActivities(unrelatedShare, 0).isEmpty(),
+      )
+    }
+
+    val resolvedSendFilters = pm.queryIntentActivities(dcfShare, android.content.pm.PackageManager.GET_RESOLVED_FILTER)
+    assertTrue(resolvedSendFilters.isNotEmpty())
+    resolvedSendFilters.forEach { info ->
+      val declaredTypes = info.filter?.typesIterator()?.asSequence()?.toList().orEmpty()
+      assertFalse(
+        "ACTION_SEND intent filter must never declare */* wildcard MIME type",
+        declaredTypes.any { it == "*" || it == "*/*" },
+      )
+    }
+  }
+
+  @Test
+  @org.robolectric.annotation.Config(qualifiers = "w412dp-h915dp")
+  fun `rc1 Save Viewpoint Location persists pan and zoom, orders Saves settings cleanly, disables background preserve on PDFs, and hides Text Auto swatch`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+    }
+    try {
+      val repo = FreeCanvasRepository.createForTesting(context)
+      kotlinx.coroutines.runBlocking { repo.awaitInitialLoad() }
+      repo.updateViewportSize(IntSize(1080, 1920))
+      assertFalse("Save Viewpoint Location defaults to OFF", repo.state.value.saveViewpointLocationEnabled)
+
+      // Enable Save Viewpoint Location, pan/zoom, draw, and save -> XML carries <viewport saved="true" .../>
+      repo.setSaveViewpointLocationEnabled(true)
+      repo.startStrokeAtCanvasPoint(Offset(2500f, 2500f))
+      repo.appendCanvasPoints(listOf(Offset(2700f, 2600f)))
+      repo.finishStroke()
+      repo.applyTwoFingerTransform(
+        panDelta = Offset(180f, -240f),
+        zoomFactor = 2.0f,
+        focalViewPoint = Offset(540f, 960f),
+      )
+      val savedZoom = repo.state.value.zoom
+      val savedPan = repo.state.value.panOffset
+      val savedSlot = repo.saveToSlot(0, customName = "Zoomed View")!!
+      assertTrue(savedSlot.hasSavedViewport)
+      assertEquals(savedZoom, savedSlot.viewportZoom, 0.01f)
+
+      val metaXml = FreeCanvasDcfCodec.encodeDcfMetadataXml(savedSlot)
+      assertTrue("metadata.xml must store <viewport saved=\"true\" .../>", metaXml.contains("saved=\"true\""))
+
+      val zipBytes = FreeCanvasDcfCodec.encodeDcfZipBytes(savedSlot)
+      val decodedPayload = FreeCanvasDcfCodec.decodeDcfPackage(zipBytes)!!.payloads.single()
+      assertTrue(decodedPayload.hasSavedViewport)
+      assertEquals(savedZoom, decodedPayload.viewportZoom, 0.01f)
+      assertEquals(savedPan.x, decodedPayload.viewportPanX, 0.5f)
+      assertEquals(savedPan.y, decodedPayload.viewportPanY, 0.5f)
+
+      // Reset zoom/pan and reload slot -> restores exact pan/zoom when enabled
+      repo.resetToEmptyCanvas()
+      assertEquals(1f, repo.state.value.zoom, 0.01f)
+      repo.importSaveSlots(listOf(decodedPayload), openFirst = true)
+      assertEquals(savedZoom, repo.state.value.zoom, 0.02f)
+
+      // Verify Settings UI: Saves order, disabled preserve switch on PDF, and hidden text swatch 0
+      var settingsUiState by
+        mutableStateOf(
+          repo.state.value.copy(
+            activePdfDocument =
+              com.sc.freecanvas.FreeCanvasPdfDocument.buildFromPageSizes(
+                pdfFileId = "pdf_settings_check",
+                pageSizes = listOf(400f to 600f),
+              )
+          )
+        )
+      val visibleState = androidx.compose.animation.core.MutableTransitionState(true)
+      composeTestRule.setContent {
+        ScreenCanvasTheme {
+          com.sc.freecanvas.FreeCanvasSettingsModal(
+            visible = true,
+            visibleState = visibleState,
+            uiState = settingsUiState,
+            disableBlur = true,
+            canvasBackdrop = null,
+            onDismiss = {},
+            onSelectCanvasBackground = {},
+            onOpenCustomBackgroundPicker = {},
+            onSelectPageDecoration = {},
+            onSelectDirection = {},
+            onToggleHorizontalLtr = {},
+            onSelectSize = {},
+            onSelectTransparency = {},
+            onBrushSizeChange = {},
+            onClickBrushPaletteSlot = {},
+            onHighlightSizeChange = {},
+            onHighlightOpacityChange = {},
+            onClickHighlightPaletteSlot = {},
+            onSelectTextFont = { _, _ -> },
+            onEraserSizeChange = {},
+            onToggleStrokeEraser = {},
+            onToggleRelativeSizeScaling = {},
+            onOpenGestureConfigurator = {},
+            onToggleShapeAutoCorrection = {},
+            onToggleSaveViewpointLocation = { enabled ->
+              settingsUiState = settingsUiState.copy(saveViewpointLocationEnabled = enabled)
+            },
+          )
+        }
+      }
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_settings_group_text_header").performScrollTo().performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("text_default_color_swatch_0").assertDoesNotExist()
+      composeTestRule.onNodeWithTag("text_default_color_swatch_1").performScrollTo().assertIsDisplayed()
+
+      composeTestRule.onNodeWithTag("free_canvas_settings_group_saves_header").performScrollTo().performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("auto_save_card").performScrollTo().assertIsDisplayed()
+      composeTestRule.onNodeWithTag("save_viewpoint_location_card").performScrollTo().assertIsDisplayed()
+      composeTestRule.onNodeWithTag("save_viewpoint_location_switch").assertIsOn()
+      composeTestRule.onNodeWithTag("save_viewpoint_location_switch").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("save_viewpoint_location_switch").assertIsOff()
+      composeTestRule.onNodeWithTag("preserve_canvas_background_card").performScrollTo().assertIsDisplayed()
+      composeTestRule.onNodeWithTag("preserve_canvas_background_switch").assertIsNotEnabled()
+      composeTestRule.onNodeWithTag("save_export_location_card").performScrollTo().assertIsDisplayed()
+
+      val autoTop = composeTestRule.onNodeWithTag("auto_save_card").fetchSemanticsNode().boundsInRoot.top
+      val viewpointTop = composeTestRule.onNodeWithTag("save_viewpoint_location_card").fetchSemanticsNode().boundsInRoot.top
+      val preserveTop = composeTestRule.onNodeWithTag("preserve_canvas_background_card").fetchSemanticsNode().boundsInRoot.top
+      val exportTop = composeTestRule.onNodeWithTag("save_export_location_card").fetchSemanticsNode().boundsInRoot.top
+      assertTrue(autoTop < viewpointTop && viewpointTop < preserveTop && preserveTop < exportTop)
+    } finally {
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
+
+  @Test
+  @org.robolectric.annotation.Config(qualifiers = "w412dp-h915dp")
+  fun `rc1 FreeCanvasHost hoists delete font dialog over Settings, shows active slot title and Saved toast, and adapts dark ink symmetrically`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+    }
+    var customFontIdForCleanup: String? = null
+    try {
+      // 1. Symmetric stroke color theme adaptation (light -> dark -> light and dark -> light -> dark)
+      val darkInk = Color(0xFF121212)
+      val adaptedToDark = com.sc.freecanvas.adaptStrokeColorForThemeChange(darkInk, fromDark = false, toDark = true)
+      val backToLight = com.sc.freecanvas.adaptStrokeColorForThemeChange(adaptedToDark, fromDark = true, toDark = false)
+      assertTrue("Dark ink must lighten for dark mode", adaptedToDark.red > 0.7f)
+      assertTrue("Restored light ink must return dark symmetrically", backToLight.red < 0.25f)
+
+      val lightInk = Color(0xFFFAFAFA)
+      val adaptedToLight = com.sc.freecanvas.adaptStrokeColorForThemeChange(lightInk, fromDark = true, toDark = false)
+      val backToDark = com.sc.freecanvas.adaptStrokeColorForThemeChange(adaptedToLight, fromDark = false, toDark = true)
+      assertTrue("White ink must darken on light paper", adaptedToLight.red < 0.25f)
+      assertTrue("Restored dark ink must brighten symmetrically", backToDark.red > 0.7f)
+
+      // 2. Host dynamic topbar title, Saved toast string, and hoisted delete-font dialog
+      val repo = FreeCanvasRepository.createForTesting(context)
+      kotlinx.coroutines.runBlocking { repo.awaitInitialLoad() }
+      repo.updateViewportSize(IntSize(1080, 1920))
+
+      val robotoBytes = context.resources.openRawResource(R.font.roboto_mono).use { it.readBytes() }
+      repo.importFontPayloads(context.filesDir, listOf("HoistTest-Regular.ttf" to robotoBytes))
+      val customFont = repo.state.value.importedFonts.single()
+      customFontIdForCleanup = customFont.id
+
+      assertEquals("Saved", context.getString(R.string.free_canvas_saved_active_toast))
+
+      composeTestRule.setContent {
+        ScreenCanvasTheme {
+          val state by repo.state.collectAsStateWithLifecycle()
+          com.sc.freecanvas.FreeCanvasHost(
+            visible = true,
+            originBoundsInRoot = null,
+            uiState = state,
+            disableBlur = true,
+            openDirectlyToken = 1,
+            repository = repo,
+            onRequestClose = {},
+          )
+        }
+      }
+      composeTestRule.waitForIdle()
+      // Empty initial Save 1 displays default "Free Canvas" header title
+      composeTestRule.onNodeWithTag("free_canvas_top_bar_title").assertTextEquals(context.getString(R.string.free_canvas_title))
+
+      // Drawing on active Save 1 transitions header title to "Save 1"
+      composeTestRule.runOnUiThread {
+        repo.startStrokeAtCanvasPoint(Offset(2000f, 2000f))
+        repo.appendCanvasPoints(listOf(Offset(2200f, 2100f)))
+        repo.finishStroke()
+      }
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_top_bar_title").assertTextEquals("Save 1")
+
+      // Open Settings -> Text -> Font dropdown -> Trash -> Confirm delete hoisted outside Settings modal
+      composeTestRule.onNodeWithTag("free_canvas_settings_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_settings_group_text_header").performScrollTo().performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("text_default_font_dropdown").performScrollTo().performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("text_font_delete_${customFont.id}").performScrollTo().performClick()
+      composeTestRule.waitForIdle()
+
+      composeTestRule.onNodeWithTag("settings_delete_font_dialog").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("settings_delete_font_confirm_button").performClick()
+      composeTestRule.waitForIdle()
+      assertFalse(repo.state.value.importedFonts.any { it.id == customFont.id })
+    } finally {
+      customFontIdForCleanup?.let {
+        com.sc.freecanvas.FreeCanvasFontStorage.deleteImportedFontFiles(context.filesDir, it)
+      }
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
+
+  @Test
+  @org.robolectric.annotation.Config(qualifiers = "w800dp-h480dp-land")
+  fun `rc1 Free Canvas landscape docks left top bar rail, shows two-line title when empty, clears tool pill, and adds PDF scrollbar gap`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+    }
+    try {
+      val repo = FreeCanvasRepository.createForTesting(context)
+      kotlinx.coroutines.runBlocking { repo.awaitInitialLoad() }
+      repo.updateViewportSize(IntSize(2000, 1080))
+      repo.setOverlayDirection(OverlayDirection.HORIZONTAL)
+
+      composeTestRule.setContent {
+        ScreenCanvasTheme {
+          val state by repo.state.collectAsStateWithLifecycle()
+          com.sc.freecanvas.FreeCanvasHost(
+            visible = true,
+            originBoundsInRoot = null,
+            uiState = state,
+            disableBlur = true,
+            openDirectlyToken = 1,
+            repository = repo,
+            onRequestClose = {},
+          )
+        }
+      }
+      composeTestRule.waitForIdle()
+
+      val topBarBounds = composeTestRule.onNodeWithTag("free_canvas_top_bar").fetchSemanticsNode().boundsInRoot
+      assertTrue("Landscape Free Canvas top bar must dock as a left rail", topBarBounds.width < topBarBounds.height)
+      assertEquals(0f, topBarBounds.left, 2f)
+      composeTestRule.onNodeWithTag("free_canvas_top_bar_title")
+        .assertTextEquals(context.getString(R.string.free_canvas_title_landscape_two_line))
+
+      val pillBounds = composeTestRule.onNodeWithTag("free_canvas_horizontal_pill").fetchSemanticsNode().boundsInRoot
+      assertTrue(
+        "Horizontal Free Canvas tool pill must clear left-docked landscape rail",
+        pillBounds.left >= topBarBounds.right,
+      )
+    } finally {
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
+
+  @Test
+  @org.robolectric.annotation.Config(qualifiers = "w800dp-h480dp-land")
+  fun `rc1 Free Canvas landscape PDF scrollbar clears left rail and separates page bubble from track`() {
+    val twoPagePdf =
+      com.sc.freecanvas.FreeCanvasPdfDocument.buildFromPageSizes(
+        pdfFileId = "rc1_landscape_pdf_bar",
+        pageSizes = listOf(600f to 1600f, 600f to 1600f),
+      )
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        com.sc.freecanvas.FreeCanvasPdfScrollbar(
+          pdfDocument = twoPagePdf,
+          panOffset = Offset(100f, -120f),
+          zoom = 1.0f,
+          viewportSize = IntSize(2000, 1080),
+          viewportCentered = true,
+          panZoomRevision = 1L,
+          topBarBottomPx = 0,
+          topBarLeftPx = 184,
+          canvasBackgroundColor = Color.White,
+          minZoom = 0.25f,
+          maxZoom = 20f,
+          onGrabStart = {},
+          onScrollFractionChange = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    val touchBounds =
+      composeTestRule.onNodeWithTag("free_canvas_pdf_scrollbar_touch_area").fetchSemanticsNode().boundsInRoot
+    val bubbleBounds =
+      composeTestRule.onNodeWithTag("free_canvas_pdf_page_bubble").fetchSemanticsNode().boundsInRoot
+    assertTrue("Scrollbar must start cleanly past topBarLeftPx", touchBounds.left >= 184f)
+    assertTrue("Page bubble must have clear horizontal gap from scrollbar track", bubbleBounds.left > touchBounds.right)
   }
 }
 

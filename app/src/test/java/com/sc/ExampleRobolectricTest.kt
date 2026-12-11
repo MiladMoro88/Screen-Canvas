@@ -103,7 +103,7 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertEquals("Screen Canvas", appName)
-    assertEquals("2.0.0-pre13", BuildConfig.VERSION_NAME)
+    assertEquals("2.0.0-rc1", BuildConfig.VERSION_NAME)
     assertEquals("com.miladmoro88.screencanvas", context.packageName)
   }
 
@@ -5396,5 +5396,150 @@ class ExampleRobolectricTest {
     }
     assertEquals(0f, motion.menuTranslationY(1800f), 0.01f)
     assertEquals(1f, motion.backdropOverlayFraction(), 0.01f)
+  }
+
+  @Test
+  fun `rc1 Align to 8 Axis controls 45 deg snapping and nested toggle state under Shape Auto-Correction`() {
+    // 1. Shallow ~9.5-deg line snaps to 0 deg when alignToEightAxis=true, preserves true diagonal angle when false
+    val shallowDiag =
+      (0..20).map { i ->
+        val t = i / 20f
+        Offset(100f + t * 300f, 300f + t * 50f)
+      }
+    val snapped = ShapeCorrector.refine(shallowDiag, alignToEightAxis = true)!!
+    assertEquals(RefinedShapeKind.LINE, snapped.kind)
+    assertEquals(snapped.points[0].y, snapped.points[1].y, 1.5f)
+
+    val unaligned = ShapeCorrector.refine(shallowDiag, alignToEightAxis = false)!!
+    assertEquals(RefinedShapeKind.LINE, unaligned.kind)
+    assertTrue(
+      "Disabling Align to 8 Axis must keep original diagonal slope (dy=${abs(unaligned.points[1].y - unaligned.points[0].y)})",
+      abs(unaligned.points[1].y - unaligned.points[0].y) > 40f,
+    )
+
+    // Near-45-deg line (~38.6 deg) snaps cleanly to 45 deg when alignToEightAxis=true
+    val near45 =
+      (0..20).map { i ->
+        val t = i / 20f
+        Offset(100f + t * 300f, 300f + t * 240f)
+      }
+    val snapped45 = ShapeCorrector.refine(near45, alignToEightAxis = true)!!
+    assertEquals(RefinedShapeKind.LINE, snapped45.kind)
+    val dx45 = abs(snapped45.points[1].x - snapped45.points[0].x)
+    val dy45 = abs(snapped45.points[1].y - snapped45.points[0].y)
+    assertEquals(dx45, dy45, 2.0f)
+
+    // 2. DrawingRepository default is true and UI nested switch disables cleanly when Shape Auto-Correction is OFF
+    val repo = DrawingRepository.createForTesting()
+    assertTrue(repo.state.value.alignToEightAxisEnabled)
+
+    var shapeAuto by mutableStateOf(true)
+    var alignToEightAxis by mutableStateOf(true)
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        ScreenCanvasScreen(
+          uiState =
+            DrawingUiState(
+              shapeAutoCorrectionEnabled = shapeAuto,
+              alignToEightAxisEnabled = alignToEightAxis,
+            ),
+          hasOverlayPermission = true,
+          onRequestOverlayPermission = {},
+          onToggleOverlay = {},
+          onSelectDirection = {},
+          onToggleHorizontalLtr = {},
+          onSelectSize = {},
+          onSelectTransparency = {},
+          onBrushSizeChange = {},
+          onHighlightSizeChange = {},
+          onHighlightOpacityChange = {},
+          onUpdatePaletteColor = { _, _ -> },
+          onResetPaletteColor = {},
+          onUpdateHighlightPaletteColor = { _, _ -> },
+          onResetHighlightPaletteColor = {},
+          onToggleShapeAutoCorrection = { shapeAuto = it },
+          onToggleAlignToEightAxis = { alignToEightAxis = it },
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("settings_group_tools_header").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("align_to_eight_axis_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("align_to_eight_axis_switch").performClick()
+    composeTestRule.waitForIdle()
+    assertFalse(alignToEightAxis)
+
+    // Disabling parent Shape Auto-Correction disables nested Align to 8 Axis switch
+    composeTestRule.onNodeWithTag("shape_auto_correction_switch").performClick()
+    composeTestRule.waitForIdle()
+    assertFalse(shapeAuto)
+    composeTestRule.onNodeWithTag("align_to_eight_axis_switch").performClick()
+    composeTestRule.waitForIdle()
+    assertFalse("Disabled child switch must remain unchanged on click", alignToEightAxis)
+  }
+
+  @Test
+  @Config(qualifiers = "w800dp-h480dp-land")
+  fun `rc1 Main Menu landscape shows left-docked ScrolledTopAppBar rail and blocks Water Canvas overscroll cleanly`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val drawingRepo = DrawingRepository.createForTesting()
+    drawingRepo.unlockEasterEgg()
+    drawingRepo.setEasterEggEnabled(true)
+    val waterRepo = com.sc.watercanvas.WaterCanvasRepository.createForTesting()
+    var overlayClicks = 0
+
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        val uiState by drawingRepo.state.collectAsStateWithLifecycle()
+        val waterState by waterRepo.state.collectAsStateWithLifecycle()
+        ScreenCanvasScreen(
+          uiState = uiState,
+          hasOverlayPermission = true,
+          onRequestOverlayPermission = {},
+          onToggleOverlay = { overlayClicks++ },
+          onSelectDirection = {},
+          onToggleHorizontalLtr = {},
+          onSelectSize = {},
+          onSelectTransparency = {},
+          onBrushSizeChange = {},
+          onHighlightSizeChange = {},
+          onHighlightOpacityChange = {},
+          onUpdatePaletteColor = { _, _ -> },
+          onResetPaletteColor = {},
+          onUpdateHighlightPaletteColor = { _, _ -> },
+          onResetHighlightPaletteColor = {},
+          onUnlockEasterEgg = drawingRepo::unlockEasterEgg,
+          onToggleEasterEgg = drawingRepo::setEasterEggEnabled,
+          onForgetEasterEgg = drawingRepo::forgetEasterEgg,
+          waterCanvasUiState = waterState,
+          waterCanvasRepository = waterRepo,
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    // Scroll down until left-docked ScrolledTopAppBar slides in on the left edge
+    composeTestRule.onNodeWithTag("settings_group_tools_header").performScrollTo()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("scrolled_top_bar").assertIsDisplayed()
+    val barBounds = composeTestRule.onNodeWithTag("scrolled_top_bar").getUnclippedBoundsInRoot()
+    assertTrue("Landscape ScrolledTopAppBar rail must dock on left (left=${barBounds.left}, width=${barBounds.right - barBounds.left})", barBounds.right - barBounds.left < 140.dp)
+    composeTestRule.onNodeWithTag("scrolled_top_bar_title").assertTextEquals(context.getString(R.string.app_name_landscape_two_line))
+    composeTestRule.onNodeWithTag("scrolled_top_bar_overlay_button").performClick()
+    assertEquals(1, overlayClicks)
+
+    // Attempting to pull up Easter Egg in landscape stays blocked, keeps Water Canvas closed, and shows warning HUD toast
+    composeTestRule.onNodeWithTag("app_version_text").performScrollTo()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_group_tools_header").performTouchInput {
+      down(center)
+      moveBy(Offset(0f, -180.dp.toPx()))
+      up()
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("water_canvas_root").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("main_menu_hud_toast").assertIsDisplayed()
   }
 }

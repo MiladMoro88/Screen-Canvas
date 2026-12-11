@@ -211,10 +211,17 @@ internal fun createEasterEggNestedScrollConnection(
   motion: OverscrollMotionState,
   view: View,
   isEnabledProvider: () -> Boolean,
+  isLandscapeBlockedProvider: () -> Boolean = { false },
+  onBlockedLandscapePull: () -> Unit = {},
   onHandleRelease: () -> Unit,
 ): NestedScrollConnection =
   object : NestedScrollConnection {
+    private var notifiedBlockedPull = false
+
     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+      if (isLandscapeBlockedProvider() && source == NestedScrollSource.UserInput && available.y > 0f) {
+        notifiedBlockedPull = false
+      }
       if (!isEnabledProvider()) return Offset.Zero
       if (
         source == NestedScrollSource.UserInput &&
@@ -237,6 +244,13 @@ internal fun createEasterEggNestedScrollConnection(
       available: Offset,
       source: NestedScrollSource,
     ): Offset {
+      if (isLandscapeBlockedProvider()) {
+        if (source == NestedScrollSource.UserInput && available.y < -6f && !notifiedBlockedPull) {
+          notifiedBlockedPull = true
+          onBlockedLandscapePull()
+        }
+        return Offset.Zero
+      }
       if (!isEnabledProvider()) return Offset.Zero
       if (source == NestedScrollSource.UserInput && available.y < 0f) {
         motion.pullRawPx.floatValue =
@@ -252,6 +266,7 @@ internal fun createEasterEggNestedScrollConnection(
     }
 
     override suspend fun onPreFling(available: Velocity): Velocity {
+      notifiedBlockedPull = false
       if (!isEnabledProvider()) return Velocity.Zero
       if (motion.pullRawPx.floatValue > 0.5f || motion.isUserDraggingPullFlag) {
         onHandleRelease()
@@ -261,6 +276,13 @@ internal fun createEasterEggNestedScrollConnection(
     }
 
     override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+      notifiedBlockedPull = false
+      if (isLandscapeBlockedProvider()) {
+        if (available.y < -380f) {
+          onBlockedLandscapePull()
+        }
+        return Velocity.Zero
+      }
       if (!isEnabledProvider()) return Velocity.Zero
       // Fast upward fling that hits the bottom briefly peeks the egg/backdrop against spring tension
       if (motion.pullRawPx.floatValue <= 0.5f && available.y < -380f) {

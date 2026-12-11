@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.PhotoSizeSelectLarge
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Tonality
@@ -468,12 +469,15 @@ internal fun SettingsToggleCard(
   switchTag: String,
   onToggle: (Boolean) -> Unit,
   modifier: Modifier = Modifier,
+  enabled: Boolean = true,
   iconContent: (@Composable () -> Unit)? = null,
 ) {
   val rowInteraction = remember { MutableInteractionSource() }
   val rowTactile = rememberTactileMotion(rowInteraction, pressedScale = 0.97f)
   Surface(
+    enabled = enabled,
     onClick = {
+      if (!enabled) return@Surface
       rowTactile.triggerClickBounce()
       onToggle(!checked)
     },
@@ -481,7 +485,12 @@ internal fun SettingsToggleCard(
     shape = RoundedCornerShape(20.dp),
     color = MaterialTheme.colorScheme.surfaceContainerHigh,
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)),
-    modifier = modifier.fillMaxWidth().tactileScale(rowTactile).testTag(cardTag),
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
+        .tactileScale(rowTactile)
+        .testTag(cardTag),
   ) {
     Row(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -511,7 +520,9 @@ internal fun SettingsToggleCard(
       }
       Switch(
         checked = checked,
+        enabled = enabled,
         onCheckedChange = { next ->
+          if (!enabled) return@Switch
           rowTactile.triggerClickBounce()
           onToggle(next)
         },
@@ -1425,21 +1436,45 @@ internal fun GesturesSection(
 internal fun ShapeAutoCorrectionSection(
   enabled: Boolean,
   onToggle: (Boolean) -> Unit,
+  alignToEightAxisEnabled: Boolean = true,
+  onToggleAlignToEightAxis: ((Boolean) -> Unit)? = null,
 ) {
-  SettingsToggleCard(
-    title = stringResource(R.string.shape_auto_correction_title),
-    subtitle = stringResource(R.string.shape_auto_correction_subtitle),
-    checked = enabled,
-    cardTag = "shape_auto_correction_card",
-    switchTag = "shape_auto_correction_switch",
-    onToggle = onToggle,
-    iconContent = {
-      Icon(
-        imageVector = Icons.Rounded.AutoAwesome,
-        contentDescription = null,
-        tint = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.size(20.dp),
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+    SettingsToggleCard(
+      title = stringResource(R.string.shape_auto_correction_title),
+      subtitle = stringResource(R.string.shape_auto_correction_subtitle),
+      checked = enabled,
+      cardTag = "shape_auto_correction_card",
+      switchTag = "shape_auto_correction_switch",
+      onToggle = onToggle,
+      iconContent = {
+        Icon(
+          imageVector = Icons.Rounded.AutoAwesome,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(20.dp),
+        )
+      },
+    )
+    if (onToggleAlignToEightAxis != null) {
+      SettingsToggleCard(
+        title = stringResource(R.string.align_to_eight_axis_title),
+        subtitle = stringResource(R.string.align_to_eight_axis_subtitle),
+        checked = alignToEightAxisEnabled,
+        enabled = enabled,
+        cardTag = "align_to_eight_axis_card",
+        switchTag = "align_to_eight_axis_switch",
+        onToggle = onToggleAlignToEightAxis,
+        modifier = Modifier.padding(start = 16.dp),
+        iconContent = {
+          Icon(
+            imageVector = Icons.Rounded.Straighten,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp),
+          )
+        },
       )
-    },
-  )
+    }
+  }
 }

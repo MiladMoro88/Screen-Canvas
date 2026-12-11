@@ -130,6 +130,7 @@ internal fun FreeCanvasToolOverlay(
   openPopover: OverlayPopover,
   backdrop: BackdropCaptureState?,
   topBarBottomPx: Int,
+  topBarLeftPx: Int = 0,
   onDismissPopover: () -> Unit,
   onSelectTool: (DrawingTool) -> Unit,
   onClickTextTool: () -> Unit,
@@ -162,9 +163,13 @@ internal fun FreeCanvasToolOverlay(
     val parentW = constraints.maxWidth.coerceAtLeast(1)
     val parentH = constraints.maxHeight.coerceAtLeast(1)
     val marginPx = with(density) { 10.dp.roundToPx() }
+    val safeLeftPx = topBarLeftPx.coerceAtLeast(0)
+    val minXPx = marginPx + safeLeftPx
     val safeTopPx = (topBarBottomPx + marginPx).coerceAtLeast(marginPx)
+    val usableW = (parentW - safeLeftPx).coerceAtLeast(1)
     val usableH = (parentH - safeTopPx).coerceAtLeast(1)
-    val maxPillW = (maxWidth - 20.dp).coerceAtLeast(64.dp)
+    val maxPillW =
+      (maxWidth - 20.dp - with(density) { safeLeftPx.toDp() }).coerceAtLeast(64.dp)
     val maxPillH =
       with(density) { (usableH - marginPx * 2).coerceAtLeast(100).toDp() }
 
@@ -193,10 +198,10 @@ internal fun FreeCanvasToolOverlay(
     val measuredH = if (pillSize.height > 0) pillSize.height else fallbackH
 
     fun defaultPositionFor(direction: OverlayDirection, w: Int, h: Int): Offset {
-      val maxX = (parentW - w - marginPx).coerceAtLeast(marginPx)
+      val maxX = (parentW - w - marginPx).coerceAtLeast(minXPx)
       val maxY = (parentH - h - marginPx).coerceAtLeast(safeTopPx)
       return if (direction == OverlayDirection.HORIZONTAL) {
-        val x = ((parentW - w) / 2).coerceIn(marginPx, maxX)
+        val x = (safeLeftPx + ((usableW - w) / 2)).coerceIn(minXPx, maxX)
         Offset(x.toFloat(), safeTopPx.toFloat())
       } else {
         val y = (safeTopPx + ((usableH - h) / 2)).coerceIn(safeTopPx, maxY)
@@ -204,9 +209,9 @@ internal fun FreeCanvasToolOverlay(
       }
     }
 
-    LaunchedEffect(pillSize, isHorizontal, parentW, parentH, safeTopPx) {
+    LaunchedEffect(pillSize, isHorizontal, parentW, parentH, safeTopPx, minXPx) {
       if (pillSize.width <= 0 || pillSize.height <= 0) return@LaunchedEffect
-      val maxX = (parentW - pillSize.width - marginPx).coerceAtLeast(marginPx).toFloat()
+      val maxX = (parentW - pillSize.width - marginPx).coerceAtLeast(minXPx).toFloat()
       val maxY = (parentH - pillSize.height - marginPx).coerceAtLeast(safeTopPx).toFloat()
       if (!initializedPlacement) {
         val initial = defaultPositionFor(uiState.overlayDirection, pillSize.width, pillSize.height)
@@ -216,12 +221,12 @@ internal fun FreeCanvasToolOverlay(
         initializedPlacement = true
       } else if (!isDragging) {
         if (!isHorizontal) {
-          pillOffsetX.snapTo(if (anchoredRight) maxX else marginPx.toFloat())
+          pillOffsetX.snapTo(if (anchoredRight) maxX else minXPx.toFloat())
           pillOffsetY.snapTo(pillOffsetY.value.coerceIn(safeTopPx.toFloat(), maxY))
         } else {
           val centerY = pillOffsetY.value + pillSize.height / 2f
           val snappedY = if (centerY > (safeTopPx + parentH) / 2f) maxY else safeTopPx.toFloat()
-          pillOffsetX.snapTo(pillOffsetX.value.coerceIn(marginPx.toFloat(), maxX))
+          pillOffsetX.snapTo(pillOffsetX.value.coerceIn(minXPx.toFloat(), maxX))
           pillOffsetY.snapTo(snappedY)
         }
       }
@@ -383,33 +388,43 @@ internal fun FreeCanvasToolOverlay(
         onToggleCollapse = onToggleCollapse,
         onDragStart = { isDragging = true },
         onDragBy = { dx, dy ->
-          val maxX = (parentW - measuredW - marginPx).coerceAtLeast(marginPx).toFloat()
+          val maxX = (parentW - measuredW - marginPx).coerceAtLeast(minXPx).toFloat()
           val maxY = (parentH - measuredH - marginPx).coerceAtLeast(safeTopPx).toFloat()
           scope.launch {
-            pillOffsetX.snapTo((pillOffsetX.value + dx).coerceIn(marginPx.toFloat(), maxX))
+            pillOffsetX.snapTo((pillOffsetX.value + dx).coerceIn(minXPx.toFloat(), maxX))
             pillOffsetY.snapTo((pillOffsetY.value + dy).coerceIn(safeTopPx.toFloat(), maxY))
           }
         },
         onDragEnd = {
           isDragging = false
+          val relativeStartX = (pillOffsetX.value.roundToInt() - safeLeftPx).coerceAtLeast(0)
           val relativeStartY = (pillOffsetY.value.roundToInt() - safeTopPx).coerceAtLeast(0)
           val snap =
             computeEdgeSnapTarget(
-              startX = pillOffsetX.value.roundToInt(),
+              startX = relativeStartX,
               startY = relativeStartY,
               w = measuredW,
               h = measuredH,
-              usableW = parentW,
+              usableW = usableW,
               usableH = usableH,
               direction = uiState.overlayDirection,
               previousAnchoredRight = anchoredRight,
               resetToDefaultEdge = false,
             )
           anchoredRight = snap.anchoredRight
-          val targetY = (snap.y + safeTopPx).coerceIn(safeTopPx, (parentH - measuredH - marginPx).coerceAtLeast(safeTopPx))
+          val targetX =
+            (snap.x + safeLeftPx).coerceIn(
+              minXPx,
+              (parentW - measuredW - marginPx).coerceAtLeast(minXPx),
+            )
+          val targetY =
+            (snap.y + safeTopPx).coerceIn(
+              safeTopPx,
+              (parentH - measuredH - marginPx).coerceAtLeast(safeTopPx),
+            )
           scope.launch {
             launch {
-              pillOffsetX.animateTo(snap.x.toFloat(), tween(260, easing = FreeCollapseEasing))
+              pillOffsetX.animateTo(targetX.toFloat(), tween(260, easing = FreeCollapseEasing))
             }
             launch {
               pillOffsetY.animateTo(targetY.toFloat(), tween(260, easing = FreeCollapseEasing))
@@ -439,10 +454,10 @@ internal fun FreeCanvasToolOverlay(
       val gapPx = with(density) { 10.dp.roundToPx() }
       val anchorX =
         if (anchoredRight) {
-          (pillOffsetX.value.roundToInt() - menuWidthPx - gapPx).coerceAtLeast(marginPx)
+          (pillOffsetX.value.roundToInt() - menuWidthPx - gapPx).coerceAtLeast(minXPx)
         } else {
           (pillOffsetX.value.roundToInt() + measuredW + gapPx).coerceAtMost(
-            (parentW - menuWidthPx - marginPx).coerceAtLeast(marginPx)
+            (parentW - menuWidthPx - marginPx).coerceAtLeast(minXPx)
           )
         }
       val localOffsetY =

@@ -5,7 +5,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.provider.Settings
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -132,7 +131,6 @@ class MainActivity : ComponentActivity() {
             if (pdfUris.isNotEmpty() && dcfUris.isEmpty()) R.string.free_canvas_import_pdf_failed_toast
             else R.string.free_canvas_import_failed_toast
           repo.showHudMessage(getString(errRes))
-          Toast.makeText(applicationContext, errRes, Toast.LENGTH_SHORT).show()
         }
       } finally {
         repo.setExternalImportLoading(false)
@@ -254,6 +252,7 @@ class MainActivity : ComponentActivity() {
           onResetHighlightPaletteColor = viewModel::resetHighlightPaletteColor,
           onToggleStrokeEraser = viewModel::setStrokeEraserEnabled,
           onToggleShapeAutoCorrection = viewModel::setShapeAutoCorrectionEnabled,
+          onToggleAlignToEightAxis = viewModel::setAlignToEightAxisEnabled,
           onToggleDisableBlur = viewModel::setDisableBlur,
           onUnlockEasterEgg = viewModel::unlockEasterEgg,
           onToggleEasterEgg = viewModel::setEasterEggEnabled,

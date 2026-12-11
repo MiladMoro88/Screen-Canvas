@@ -59,6 +59,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun setShapeAutoCorrectionEnabled(enabled: Boolean) =
     repository.setShapeAutoCorrectionEnabled(enabled)
 
+  fun setAlignToEightAxisEnabled(enabled: Boolean) =
+    repository.setAlignToEightAxisEnabled(enabled)
+
   fun setDisableBlur(enabled: Boolean) = repository.setDisableBlur(enabled)
 
   fun unlockEasterEgg() = repository.unlockEasterEgg()

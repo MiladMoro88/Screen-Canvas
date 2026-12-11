@@ -1,5 +1,6 @@
 package com.sc.watercanvas
 
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.PredictiveBackHandler
@@ -43,18 +44,23 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -69,7 +75,9 @@ import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Draw
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Settings
@@ -117,6 +125,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -125,10 +134,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -145,6 +157,7 @@ import com.sc.ui.components.SingleLineAutoSizeText
 import com.sc.ui.components.bottomCurvedTopBarBorder
 import com.sc.ui.components.captureBackdrop
 import com.sc.ui.components.drawWorldRegionPageDecoration
+import com.sc.ui.components.endCurvedSideBarBorder
 import com.sc.ui.components.freeCanvasPageDecorationColor
 import com.sc.ui.components.liveBackdropBlur
 import com.sc.ui.components.rememberBackdropCaptureState
@@ -214,6 +227,10 @@ internal fun WaterCanvasHost(
   onRequestClose: () -> Unit,
   onPredictiveBackProgress: (Float) -> Unit = {},
   onPredictiveBackCancel: () -> Unit = {},
+  initialTopReservePx: Float? = null,
+  initialBottomReservePx: Float? = null,
+  onReservesMeasured: (Float, Float) -> Unit = { _, _ -> },
+  onFirstFrameReady: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val systemDark = isSystemInDarkTheme()
@@ -310,6 +327,10 @@ internal fun WaterCanvasHost(
         onRequestClose = onRequestClose,
         onPredictiveBackProgress = onPredictiveBackProgress,
         onPredictiveBackCancel = onPredictiveBackCancel,
+        initialTopReservePx = initialTopReservePx,
+        initialBottomReservePx = initialBottomReservePx,
+        onReservesMeasured = onReservesMeasured,
+        onFirstFrameReady = onFirstFrameReady,
         modifier = Modifier.fillMaxSize(),
       )
     }
@@ -325,6 +346,10 @@ internal fun WaterCanvasHost(
       onRequestClose = onRequestClose,
       onPredictiveBackProgress = onPredictiveBackProgress,
       onPredictiveBackCancel = onPredictiveBackCancel,
+      initialTopReservePx = initialTopReservePx,
+      initialBottomReservePx = initialBottomReservePx,
+      onReservesMeasured = onReservesMeasured,
+      onFirstFrameReady = onFirstFrameReady,
       modifier = modifier.fillMaxSize(),
     )
   }
@@ -342,11 +367,16 @@ private fun WaterCanvasHostBody(
   onRequestClose: () -> Unit,
   onPredictiveBackProgress: (Float) -> Unit,
   onPredictiveBackCancel: () -> Unit,
+  initialTopReservePx: Float?,
+  initialBottomReservePx: Float?,
+  onReservesMeasured: (Float, Float) -> Unit,
+  onFirstFrameReady: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val uiState by repository.state.collectAsStateWithLifecycle()
   val view = LocalView.current
   val density = LocalDensity.current
+  val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
   var showSettingsModal by remember { mutableStateOf(false) }
   var showDifficultyInfoDialog by remember { mutableStateOf(false) }
   var editingPaletteTarget by remember { mutableStateOf<PaletteEditTarget?>(null) }
@@ -420,7 +450,6 @@ private fun WaterCanvasHostBody(
 
   val captureCanvasChrome =
     blurEnabled &&
-      introAllowed &&
       (settingsModalActive || colorPickerActive || difficultyInfoActive || !uiState.introSeen || resultDialogActive || visible)
   val captureTopModalBackdrop =
     blurEnabled && (colorPickerActive || difficultyInfoActive)
@@ -444,7 +473,11 @@ private fun WaterCanvasHostBody(
     }
   }
 
-  LaunchedEffect(uiState.phase, repository) {
+  LaunchedEffect(uiState.phase, isLandscape, repository) {
+    if (isLandscape) {
+      WaterCanvasAudio.setFlowingWaterIntensity(0f)
+      return@LaunchedEffect
+    }
     if (uiState.phase == WaterGamePhase.SIMULATING) {
       var lastNanos = 0L
       while (true) {
@@ -508,26 +541,25 @@ private fun WaterCanvasHostBody(
   }
 
   var viewportSize by remember { mutableStateOf(Size.Zero) }
-  var topBarHeightPx by remember { mutableIntStateOf(0) }
+  var topBarSize by remember { mutableStateOf(IntSize.Zero) }
+  val topBarHeightPx = if (isLandscape) 0 else topBarSize.height
   var bottomControlsHeightPx by remember { mutableIntStateOf(0) }
-  val defaultTopReserve = with(density) { 104.dp.toPx() }
-  val defaultBottomReserve = with(density) { 132.dp.toPx() }
+  val statusBarTopPx = WindowInsets.statusBars.getTop(density).toFloat()
+  val navBarBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
+  val defaultTopReserve = initialTopReservePx ?: (statusBarTopPx + with(density) { 80.dp.toPx() })
+  val defaultBottomReserve =
+    initialBottomReservePx ?: (navBarBottomPx + with(density) { 108.dp.toPx() })
   val horizPadPx = with(density) { 10.dp.toPx() }
+  val topReserve = if (topBarHeightPx > 0) topBarHeightPx.toFloat() + 12f else defaultTopReserve
+  val bottomReserve =
+    if (bottomControlsHeightPx > 0) bottomControlsHeightPx.toFloat() + 18f
+    else defaultBottomReserve
 
-  val worldTransform =
-    remember(viewportSize, topBarHeightPx, bottomControlsHeightPx, defaultTopReserve, defaultBottomReserve) {
-      val topReserve = if (topBarHeightPx > 0) topBarHeightPx.toFloat() + 12f else defaultTopReserve
-      val bottomReserve =
-        if (bottomControlsHeightPx > 0) bottomControlsHeightPx.toFloat() + 18f
-        else defaultBottomReserve
-      computeWaterWorldTransform(
-        viewWidth = viewportSize.width.coerceAtLeast(360f),
-        viewHeight = viewportSize.height.coerceAtLeast(640f),
-        topReservePx = topReserve,
-        bottomReservePx = bottomReserve,
-        horizontalPadPx = horizPadPx,
-      )
+  LaunchedEffect(isLandscape, topReserve, bottomReserve, topBarHeightPx, bottomControlsHeightPx) {
+    if (!isLandscape && topBarHeightPx > 0 && bottomControlsHeightPx > 0) {
+      onReservesMeasured(topReserve, bottomReserve)
     }
+  }
 
   val primaryColor = MaterialTheme.colorScheme.primary
   val onSurfaceColor = MaterialTheme.colorScheme.onSurface
@@ -536,12 +568,54 @@ private fun WaterCanvasHostBody(
     else Color(0xFF334155)
   val glassFillTint = Color(0x3093C5FD)
 
-  Box(
+  BoxWithConstraints(
     modifier =
       modifier.fillMaxSize()
         .onSizeChanged { viewportSize = Size(it.width.toFloat(), it.height.toFloat()) }
         .testTag("water_canvas_root"),
   ) {
+    val boundedWidthPx = if (constraints.hasBoundedWidth) constraints.maxWidth.toFloat() else 0f
+    val boundedHeightPx = if (constraints.hasBoundedHeight) constraints.maxHeight.toFloat() else 0f
+    val resolvedWidthPx =
+      if (boundedWidthPx > 0f) boundedWidthPx else viewportSize.width.coerceAtLeast(360f)
+    val resolvedHeightPx =
+      if (boundedHeightPx > 0f) boundedHeightPx else viewportSize.height.coerceAtLeast(640f)
+    val worldTransform =
+      remember(resolvedWidthPx, resolvedHeightPx, topReserve, bottomReserve, horizPadPx) {
+        computeWaterWorldTransform(
+          viewWidth = resolvedWidthPx,
+          viewHeight = resolvedHeightPx,
+          topReservePx = topReserve,
+          bottomReservePx = bottomReserve,
+          horizontalPadPx = horizPadPx,
+        )
+      }
+
+    var hasReportedFirstFrame by remember { mutableStateOf(false) }
+    LaunchedEffect(
+      visible,
+      resolvedWidthPx,
+      resolvedHeightPx,
+      topBarHeightPx,
+      bottomControlsHeightPx,
+    ) {
+      if (!visible) {
+        hasReportedFirstFrame = false
+        return@LaunchedEffect
+      }
+      if (
+        !hasReportedFirstFrame &&
+          resolvedWidthPx > 0f &&
+          resolvedHeightPx > 0f &&
+          topBarHeightPx > 0 &&
+          bottomControlsHeightPx > 0
+      ) {
+        canvasBackdrop?.invalidate()
+        repeat(2) { withFrameNanos {} }
+        hasReportedFirstFrame = true
+        onFirstFrameReady()
+      }
+    }
     if (introAllowed) {
       Box(
         modifier =
@@ -567,7 +641,8 @@ private fun WaterCanvasHostBody(
             ),
       ) {
         val canDraw =
-          uiState.phase == WaterGamePhase.DRAWING &&
+          !isLandscape &&
+            uiState.phase == WaterGamePhase.DRAWING &&
             uiState.introSeen &&
             introAllowed &&
             !showSettingsModal &&
@@ -668,22 +743,25 @@ private fun WaterCanvasHostBody(
         }
       }
 
-      WaterCanvasTopBar(
-        levelNumber = uiState.levelNumber,
-        score = uiState.score,
-        disableBlur = disableBlur,
-        backdrop = canvasBackdrop,
-        hiddenForExternalBar = externalTopBarActive,
-        onCloseClick = onRequestClose,
-        onSettingsClick = { showSettingsModal = true },
-        onHeightMeasured = { h -> if (h > 0) topBarHeightPx = h },
-        modifier = Modifier.align(Alignment.TopCenter),
-      )
+      if (!isLandscape) {
+        WaterCanvasTopBar(
+          levelNumber = uiState.levelNumber,
+          score = uiState.score,
+          disableBlur = disableBlur,
+          backdrop = canvasBackdrop,
+          hiddenForExternalBar = externalTopBarActive,
+          isLandscape = false,
+          onCloseClick = onRequestClose,
+          onSettingsClick = { showSettingsModal = true },
+          onSizeMeasured = { sz -> if (sz.width > 0 && sz.height > 0) topBarSize = sz },
+          modifier = Modifier.align(Alignment.TopCenter),
+        )
+      }
 
       WaterCanvasBottomControls(
         uiState = uiState,
-        disableBlur = disableBlur || !introAllowed,
-        backdrop = if (introAllowed) canvasBackdrop else null,
+        disableBlur = disableBlur,
+        backdrop = canvasBackdrop,
         onProceed = {
           view.performHapticFeedback(AppHaptics.expandCollapseConstant(expanded = true))
           repository.proceedSimulation()
@@ -699,7 +777,7 @@ private fun WaterCanvasHostBody(
       )
 
       val introVisibleState = remember { MutableTransitionState(!uiState.introSeen && introAllowed) }
-      introVisibleState.targetState = !uiState.introSeen && introAllowed
+      introVisibleState.targetState = !uiState.introSeen && introAllowed && !isLandscape
       if (introVisibleState.currentState || introVisibleState.targetState) {
         AnimatedVisibility(
           visibleState = introVisibleState,
@@ -814,6 +892,90 @@ private fun WaterCanvasHostBody(
         },
       )
     }
+
+    if (isLandscape) {
+      val railWidthDp = with(density) { topBarSize.width.toDp() }.coerceAtLeast(92.dp)
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f))
+            .pointerInput(Unit) { detectTapGestures {} }
+            .displayCutoutPadding()
+            .navigationBarsPadding()
+            .padding(start = railWidthDp + 20.dp, end = 24.dp, top = 24.dp, bottom = 24.dp)
+            .testTag("water_canvas_landscape_overlay"),
+        contentAlignment = Alignment.Center,
+      ) {
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+          modifier = Modifier.widthIn(max = 380.dp),
+        ) {
+          Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(56.dp),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Icon(
+                imageVector = Icons.Rounded.ErrorOutline,
+                contentDescription = null,
+                modifier = Modifier.size(28.dp),
+              )
+            }
+          }
+          Text(
+            text = stringResource(R.string.water_canvas_landscape_overlay_title),
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+          )
+          Text(
+            text = stringResource(R.string.water_canvas_landscape_overlay_body),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+          )
+          val quitInteraction = remember { MutableInteractionSource() }
+          val quitTactile = rememberTactileMotion(quitInteraction, pressedScale = 0.94f)
+          Button(
+            onClick = {
+              quitTactile.triggerClickBounce()
+              onRequestClose()
+            },
+            interactionSource = quitInteraction,
+            shape = CircleShape,
+            modifier =
+              Modifier.padding(top = 4.dp)
+                .heightIn(min = 48.dp)
+                .tactileScale(quitTactile)
+                .testTag("water_canvas_landscape_quit_button"),
+          ) {
+            SingleLineAutoSizeText(
+              text = stringResource(R.string.water_canvas_quit),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              textAlign = TextAlign.Center,
+            )
+          }
+        }
+      }
+
+      WaterCanvasTopBar(
+        levelNumber = uiState.levelNumber,
+        score = uiState.score,
+        disableBlur = disableBlur,
+        backdrop = canvasBackdrop,
+        hiddenForExternalBar = false,
+        isLandscape = true,
+        onCloseClick = onRequestClose,
+        onSettingsClick = {},
+        onSizeMeasured = { sz -> if (sz.width > 0 && sz.height > 0) topBarSize = sz },
+        modifier = Modifier.align(Alignment.CenterStart),
+      )
+    }
   }
 }
 
@@ -832,6 +994,10 @@ internal fun renderWaterCanvasSnapshotBitmap(
   errorColor: Color,
   tertiaryColor: Color,
   outlineVariantColor: Color,
+  statusBarTopPx: Float = 0f,
+  navBarBottomPx: Float = 0f,
+  topReserveOverridePx: Float? = null,
+  bottomReserveOverridePx: Float? = null,
 ): ImageBitmap? {
   if (widthPx <= 0 || heightPx <= 0) return null
   val maxSide = 1280
@@ -844,8 +1010,14 @@ internal fun renderWaterCanvasSnapshotBitmap(
     val composeBitmap = bmp.asImageBitmap()
     val drawScope = CanvasDrawScope()
     val size = Size(outW.toFloat(), outH.toFloat())
-    val topReservePx = with(scaledDensity) { 104.dp.toPx() }
-    val bottomReservePx = with(scaledDensity) { 132.dp.toPx() }
+    val scaledStatusTopPx = statusBarTopPx * scaleDown
+    val scaledNavBottomPx = navBarBottomPx * scaleDown
+    val topReservePx =
+      topReserveOverridePx?.let { it * scaleDown }
+        ?: (scaledStatusTopPx + with(scaledDensity) { 80.dp.toPx() })
+    val bottomReservePx =
+      bottomReserveOverridePx?.let { it * scaleDown }
+        ?: (scaledNavBottomPx + with(scaledDensity) { 108.dp.toPx() })
     val horizPadPx = with(scaledDensity) { 10.dp.toPx() }
     val worldTransform =
       computeWaterWorldTransform(
@@ -898,10 +1070,10 @@ internal fun renderWaterCanvasSnapshotBitmap(
         drawScratch = WaterArenaDrawScratch(),
       )
 
-      // Draw static bottom ink bar & control pill silhouette so blurred/peek transitions match live UI cleanly
-      val pillBottomPad = 20.dp.toPx()
-      val pillH = 56.dp.toPx()
-      val pillW = minOf(280.dp.toPx(), size.width - 32.dp.toPx()).coerceAtLeast(80f)
+      // Draw static bottom ink bar & control pill silhouette aligned with WaterCanvasBottomControls insets
+      val pillBottomPad = scaledNavBottomPx + 12.dp.toPx()
+      val pillH = 60.dp.toPx()
+      val pillW = minOf(226.dp.toPx(), size.width - 32.dp.toPx()).coerceAtLeast(80f)
       val pillLeft = (size.width - pillW) * 0.5f
       val pillTop = (size.height - pillBottomPad - pillH).coerceAtLeast(0f)
       val pillRadius = CornerRadius(pillH * 0.5f, pillH * 0.5f)
@@ -1216,13 +1388,16 @@ private fun WaterCanvasTopBar(
   disableBlur: Boolean,
   backdrop: BackdropCaptureState?,
   hiddenForExternalBar: Boolean = false,
+  isLandscape: Boolean = false,
   onCloseClick: () -> Unit,
   onSettingsClick: () -> Unit,
-  onHeightMeasured: (Int) -> Unit,
+  onSizeMeasured: (IntSize) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val blurEnabled = !disableBlur && backdrop != null
-  val barShape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
+  val barShape =
+    if (isLandscape) RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)
+    else RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
   val barTint =
     MaterialTheme.colorScheme.surfaceContainerHigh.copy(
       alpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 1f
@@ -1238,6 +1413,101 @@ private fun WaterCanvasTopBar(
   val closeDesc = stringResource(R.string.cd_water_canvas_close)
   val settingsDesc = stringResource(R.string.cd_water_canvas_settings)
 
+  if (isLandscape) {
+    Surface(
+      shape = barShape,
+      color = Color.Transparent,
+      border = null,
+      tonalElevation = if (blurEnabled) 0.dp else 6.dp,
+      shadowElevation = if (blurEnabled) 0.dp else 6.dp,
+      modifier =
+        modifier.fillMaxHeight()
+          .width(92.dp)
+          .onSizeChanged(onSizeMeasured)
+          .testTag("water_canvas_top_bar"),
+    ) {
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .liveBackdropBlur(
+              backdrop = backdrop,
+              enabled = blurEnabled,
+              shape = barShape,
+            )
+            .background(barTint)
+            .endCurvedSideBarBorder(
+              color = borderColor,
+              cornerRadius = 24.dp,
+              strokeWidth = 1.dp,
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .displayCutoutPadding()
+            .padding(horizontal = 8.dp, vertical = 14.dp),
+      ) {
+        Column(
+          modifier = Modifier.fillMaxSize(),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = MaterialTheme.colorScheme.primaryContainer,
+              modifier = Modifier.size(38.dp).testTag("water_canvas_top_bar_icon"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.WaterDrop,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.fillMaxSize().padding(7.dp),
+              )
+            }
+            Text(
+              text = stringResource(R.string.water_canvas_title_landscape_two_line),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onSurface,
+              textAlign = TextAlign.Center,
+              lineHeight = 16.sp,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.testTag("water_canvas_top_bar_title"),
+            )
+          }
+
+          FilledTonalIconButton(
+            onClick = {
+              closeTactile.triggerClickBounce()
+              onCloseClick()
+            },
+            interactionSource = closeInteraction,
+            colors =
+              IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = MaterialTheme.colorScheme.secondary,
+                contentColor = MaterialTheme.colorScheme.onSecondary,
+              ),
+            modifier =
+              Modifier.size(48.dp)
+                .tactileScale(closeTactile)
+                .semantics { contentDescription = closeDesc }
+                .testTag("water_canvas_close_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Close,
+              contentDescription = null,
+              modifier = Modifier.size(20.dp),
+            )
+          }
+        }
+      }
+    }
+    return
+  }
+
   Surface(
     shape = barShape,
     color = Color.Transparent,
@@ -1246,7 +1516,7 @@ private fun WaterCanvasTopBar(
     shadowElevation = if (blurEnabled || hiddenForExternalBar) 0.dp else 6.dp,
     modifier =
       modifier.fillMaxWidth()
-        .onSizeChanged { onHeightMeasured(it.height) }
+        .onSizeChanged(onSizeMeasured)
         .graphicsLayer { alpha = if (hiddenForExternalBar) 0f else 1f }
         .let { if (hiddenForExternalBar) it else it.testTag("water_canvas_top_bar") },
   ) {

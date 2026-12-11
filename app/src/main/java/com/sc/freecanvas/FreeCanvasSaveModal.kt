@@ -132,6 +132,7 @@ internal fun FreeCanvasSaveModal(
   onSaveActiveSlot: (slotIndex: Int) -> Unit = { idx -> onSaveToSlot(idx, null) },
   onLoadSlot: (slotIndex: Int) -> Unit,
   onExportSlotAsImage: (slotIndex: Int) -> Unit,
+  onExportSlotAsPdf: (slotIndex: Int) -> Unit = {},
   onExportSlotAsFile: (slotIndex: Int) -> Unit,
   onNewEmptyCanvas: () -> Unit = {},
   onResetDiscardChanges: () -> Unit = {},
@@ -1193,7 +1194,7 @@ internal fun FreeCanvasSaveModal(
         onDismiss = { renamingSlotIndex = null },
         onSaveName = { edited ->
           val cleaned = edited.trim()
-          val defaultName = "Slot ${activeRenameIdx + 1}"
+          val defaultName = "Save ${activeRenameIdx + 1}"
           val finalName = cleaned.ifEmpty { defaultName }
           if (activeRenameIdx in uiState.saveSlots.indices) {
             onRenameSlot(activeRenameIdx, finalName)
@@ -1320,6 +1321,7 @@ internal fun FreeCanvasSaveModal(
     ) {
       FreeCanvasExportFormatDialog(
         slotName = activeExportFormatName,
+        isPdfSlot = activeExportFormatSlot?.isPdfDocument == true,
         disableBlur = disableBlur,
         backdrop = saveNestedBackdrop,
         backProgress = exportFormatBackProgress.value.coerceIn(0f, 1f),
@@ -1327,6 +1329,10 @@ internal fun FreeCanvasSaveModal(
         onExportAsImage = {
           exportFormatSlotIndex = null
           onExportSlotAsImage(activeExportFormatIdx)
+        },
+        onExportAsPdf = {
+          exportFormatSlotIndex = null
+          onExportSlotAsPdf(activeExportFormatIdx)
         },
         onExportAsFile = {
           exportFormatSlotIndex = null

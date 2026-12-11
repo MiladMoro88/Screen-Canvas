@@ -249,6 +249,7 @@ data class DrawingUiState(
   val overlayTransparency: OverlayTransparency = OverlayTransparency.SEMI_TRANSPARENT,
   val strokeEraserEnabled: Boolean = true,
   val shapeAutoCorrectionEnabled: Boolean = true,
+  val alignToEightAxisEnabled: Boolean = true,
   val easterEggDiscovered: Boolean = false,
   val easterEggEnabled: Boolean = false,
   val gestureBindings: Map<GestureTrigger, GestureAction> = GestureDefaults.defaultBindings,

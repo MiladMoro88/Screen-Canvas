@@ -56,7 +56,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +67,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
@@ -130,18 +133,46 @@ internal fun FreeCanvasSlotPreview(
     remember(slot?.schemaMetadataJson) {
       FreeCanvasPdfDocument.parseFromSchemaMetadataJson(slot?.schemaMetadataJson)
     }
-  val strokesToRender =
-    remember(slot?.strokes, pdfDoc != null) {
+  val pdfPage0 = pdfDoc?.pages?.firstOrNull()
+  var pdfThumbTick by remember(pdfDoc?.pdfFileId) { mutableIntStateOf(0) }
+  val pdfThumbBitmap =
+    remember(pdfDoc?.pdfFileId, pdfDoc?.pages?.size, pdfThumbTick, context) {
       if (pdfDoc != null) {
-        emptyList()
+        FreeCanvasPdfBitmapCache.getOrRequestPdfThumbnail(
+          context = context,
+          pdfDoc = pdfDoc,
+        ) {
+          pdfThumbTick++
+        }
       } else {
-        slot?.strokes?.map { stroke ->
+        null
+      }
+    }
+  val pdfThumbImage =
+    remember(pdfThumbBitmap) {
+      pdfThumbBitmap?.takeIf { !it.isRecycled }?.asImageBitmap()
+    }
+  val strokesToRender =
+    remember(slot?.strokes, pdfDoc, pdfPage0) {
+      val raw = slot?.strokes ?: emptyList()
+      if (pdfDoc != null) {
+        if (pdfPage0 == null) emptyList()
+        else {
+          val bandBot =
+            pdfDoc.pages.getOrNull(1)?.let { (pdfPage0.bottom + it.top) * 0.5f }
+              ?: pdfPage0.bottom
+          raw.filter { s ->
+            s.points.any { pt -> pt.x.isFinite() && pt.y.isFinite() && pt.y <= bandBot + 64f }
+          }
+        }
+      } else {
+        raw.map { stroke ->
           if (!stroke.isEraser && stroke.strokeWidthPx < 30f) {
             stroke.copy(strokeWidthPx = 30f)
           } else {
             stroke
           }
-        } ?: emptyList()
+        }
       }
     }
 
@@ -155,12 +186,71 @@ internal fun FreeCanvasSlotPreview(
         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, previewShape),
   ) {
     if (pdfDoc != null) {
-      Image(
-        painter = painterResource(id = R.drawable.img_pdf_save_icon),
-        contentDescription = stringResource(R.string.cd_pdf_save_slot_icon),
-        contentScale = ContentScale.Crop,
-        modifier = Modifier.fillMaxSize().testTag("free_canvas_slot_pdf_icon"),
-      )
+      if (pdfThumbImage != null && pdfPage0 != null) {
+        Image(
+          bitmap = pdfThumbImage,
+          contentDescription = stringResource(R.string.cd_pdf_save_slot_icon),
+          contentScale = ContentScale.Crop,
+          alignment = Alignment.TopCenter,
+          modifier = Modifier.fillMaxSize().testTag("free_canvas_slot_pdf_thumbnail"),
+        )
+        val page0TextItems =
+          remember(slot?.textItems, pdfPage0) {
+            val nextTop = pdfDoc.pages.getOrNull(1)?.top
+            val bandBot =
+              if (nextTop != null) (pdfPage0.bottom + nextTop) * 0.5f else pdfPage0.bottom
+            slot?.textItems
+              ?.filter { it.text.isNotEmpty() && it.centerY <= bandBot + 64f }
+              .orEmpty()
+          }
+        if (strokesToRender.isNotEmpty() || page0TextItems.isNotEmpty()) {
+          Canvas(
+            modifier =
+              Modifier.fillMaxSize()
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen),
+          ) {
+            val thumbW = pdfThumbImage.width.toFloat().coerceAtLeast(1f)
+            val thumbH = pdfThumbImage.height.toFloat().coerceAtLeast(1f)
+            val scaleCrop = maxOf(size.width / thumbW, size.height / thumbH)
+            val drawnW = thumbW * scaleCrop
+            val dx = (size.width - drawnW) * 0.5f
+            val worldToView = drawnW / pdfPage0.width.coerceAtLeast(1f)
+            withTransform({
+              translate(left = dx, top = 0f)
+              scale(scaleX = worldToView, scaleY = worldToView, pivot = Offset.Zero)
+              translate(left = -pdfPage0.left, top = -pdfPage0.top)
+            }) {
+              drawInterleavedFreeCanvasContent(
+                drawScope = this,
+                strokes = strokesToRender,
+                activeStroke = null,
+                textItems = page0TextItems,
+                canvasBackgroundColor = bgColor,
+                context = context,
+                textPaletteColors = textPaletteColors,
+                importedFonts = importedFonts,
+                defaultTextFont = fallbackTextFont,
+                defaultCustomFontId = fallbackCustomFontId,
+                pathCache = null,
+                cullBounds = null,
+                worldWidth = pdfDoc.totalWidth,
+                worldHeight = pdfDoc.totalHeight,
+                pdfDocument = pdfDoc,
+                pdfPageBitmapProvider = { pageIndex ->
+                  if (pageIndex == pdfPage0.pageIndex) pdfThumbBitmap else null
+                },
+              )
+            }
+          }
+        }
+      } else {
+        Image(
+          painter = painterResource(id = R.drawable.img_pdf_save_icon),
+          contentDescription = stringResource(R.string.cd_pdf_save_slot_icon),
+          contentScale = ContentScale.Crop,
+          modifier = Modifier.fillMaxSize().testTag("free_canvas_slot_pdf_icon"),
+        )
+      }
     } else {
       Canvas(modifier = Modifier.fillMaxSize()) {
         val w = size.width
@@ -1054,11 +1144,13 @@ internal fun FreeCanvasDeleteConfirmDialog(
 @Composable
 internal fun FreeCanvasExportFormatDialog(
   slotName: String,
+  isPdfSlot: Boolean = false,
   disableBlur: Boolean,
   backdrop: BackdropCaptureState?,
   backProgress: Float,
   onDismiss: () -> Unit,
   onExportAsImage: () -> Unit,
+  onExportAsPdf: () -> Unit = {},
   onExportAsFile: () -> Unit,
 ) {
   val blurEnabled = !disableBlur && backdrop != null
@@ -1179,6 +1271,37 @@ internal fun FreeCanvasExportFormatDialog(
           )
         }
 
+        if (!isPdfSlot) {
+          val pdfInteraction = remember { MutableInteractionSource() }
+          val pdfTactile = rememberTactileMotion(pdfInteraction, pressedScale = 0.95f)
+          FilledTonalButton(
+            onClick = {
+              pdfTactile.triggerClickBounce()
+              onExportAsPdf()
+            },
+            interactionSource = pdfInteraction,
+            shape = RoundedCornerShape(18.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            modifier =
+              Modifier.fillMaxWidth()
+                .heightIn(min = 50.dp)
+                .tactileScale(pdfTactile)
+                .testTag("free_canvas_export_as_pdf_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.PictureAsPdf,
+              contentDescription = null,
+              modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            SingleLineAutoSizeText(
+              text = stringResource(R.string.free_canvas_export_as_pdf),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        }
+
         val fileInteraction = remember { MutableInteractionSource() }
         val fileTactile = rememberTactileMotion(fileInteraction, pressedScale = 0.95f)
         Button(
@@ -1217,6 +1340,7 @@ internal fun FreeCanvasExportShareDialog(
   fileName: String,
   destinationDisplay: String,
   isImage: Boolean = false,
+  isPdf: Boolean = false,
   disableBlur: Boolean,
   backdrop: BackdropCaptureState?,
   backProgress: Float,
@@ -1289,7 +1413,12 @@ internal fun FreeCanvasExportShareDialog(
           ) {
             Box(contentAlignment = Alignment.Center) {
               Icon(
-                imageVector = if (isImage) Icons.Rounded.Image else Icons.Rounded.Description,
+                imageVector =
+                  when {
+                    isImage -> Icons.Rounded.Image
+                    isPdf -> Icons.Rounded.PictureAsPdf
+                    else -> Icons.Rounded.Description
+                  },
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
               )
@@ -1298,8 +1427,11 @@ internal fun FreeCanvasExportShareDialog(
           Text(
             text =
               stringResource(
-                if (isImage) R.string.free_canvas_share_image_title
-                else R.string.free_canvas_share_file_title
+                when {
+                  isImage -> R.string.free_canvas_share_image_title
+                  isPdf -> R.string.free_canvas_share_pdf_title
+                  else -> R.string.free_canvas_share_file_title
+                }
               ),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
@@ -1814,6 +1946,182 @@ internal fun FreeCanvasResetConfirmDialog(
                 fontWeight = FontWeight.SemiBold,
               )
             }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+internal fun FreeCanvasDeleteFontConfirmDialog(
+  font: ImportedFontFamily,
+  disableBlur: Boolean,
+  backdrop: BackdropCaptureState?,
+  backProgress: Float,
+  onDismiss: () -> Unit,
+  onConfirmDelete: () -> Unit,
+) {
+  val blurEnabled = !disableBlur && backdrop != null
+  val dialogShape = RoundedCornerShape(28.dp)
+  val dialogTint =
+    MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+      alpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 1f
+    )
+  val swipeState = rememberSwipeDownDismissState(resetKey = font.id, onDismiss = onDismiss)
+
+  LaunchedEffect(blurEnabled, swipeState.isDragging, swipeState.offsetPx) {
+    if (blurEnabled && (swipeState.isDragging || swipeState.offsetPx > 0.5f)) {
+      while (true) {
+        withFrameNanos { backdrop.invalidateConsumers() }
+      }
+    }
+  }
+
+  val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+  val mutedRedYesBg = if (isDarkSurface) Color(0xFF8C3B3E) else Color(0xFFB3261E)
+  val mutedRedYesContent = if (isDarkSurface) Color(0xFFFFDAD9) else Color.White
+
+  Box(
+    modifier = Modifier.fillMaxSize().padding(24.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Surface(
+      shape = dialogShape,
+      color = Color.Transparent,
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+      tonalElevation = if (blurEnabled) 0.dp else 8.dp,
+      shadowElevation = if (blurEnabled) 0.dp else 12.dp,
+      modifier =
+        Modifier.widthIn(max = 350.dp)
+          .fillMaxWidth()
+          .graphicsLayer {
+            val dy = swipeState.offsetPx
+            val totalY = (if (backProgress > 0f) backProgress * size.height * 0.45f else 0f) + dy
+            if (totalY > 0.01f) translationY = totalY
+            if (dy > 0.01f) {
+              val fadeT = (dy / (swipeState.dismissThresholdPx * 2.5f)).coerceIn(0f, 1f)
+              alpha = (1f - 0.16f * fadeT).coerceIn(0.6f, 1f)
+            }
+          }
+          .pointerInput(Unit) { detectTapGestures {} }
+          .testTag("settings_delete_font_dialog"),
+    ) {
+      Column(
+        modifier =
+          Modifier.liveBackdropBlur(
+            backdrop = backdrop,
+            enabled = blurEnabled,
+            shape = dialogShape,
+          )
+            .background(dialogTint)
+            .swipeDownDismissHandle(swipeState)
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        PopupDragHandleBar(verticalPadding = 0.dp)
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = mutedRedYesBg.copy(alpha = 0.16f),
+            contentColor = mutedRedYesBg,
+            modifier = Modifier.size(38.dp),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Icon(
+                imageVector = Icons.Rounded.DeleteOutline,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+              )
+            }
+          }
+          Text(
+            text = stringResource(R.string.settings_delete_font_title),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+        }
+
+        Text(
+          text = stringResource(R.string.settings_delete_font_message, font.displayName),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.testTag("settings_delete_font_message"),
+        )
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          val cancelInteraction = remember { MutableInteractionSource() }
+          val cancelTactile = rememberTactileMotion(cancelInteraction, pressedScale = 0.94f)
+          OutlinedButton(
+            onClick = {
+              cancelTactile.triggerClickBounce()
+              onDismiss()
+            },
+            interactionSource = cancelInteraction,
+            shape = CircleShape,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            colors =
+              ButtonDefaults.outlinedButtonColors(
+                containerColor = Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+              ),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            modifier =
+              Modifier.weight(1f)
+                .heightIn(min = 48.dp)
+                .tactileScale(cancelTactile)
+                .testTag("settings_delete_font_cancel_button"),
+          ) {
+            SingleLineAutoSizeText(
+              text = stringResource(R.string.action_cancel),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+              textAlign = TextAlign.Center,
+              modifier = Modifier.fillMaxWidth(),
+            )
+          }
+
+          val confirmInteraction = remember { MutableInteractionSource() }
+          val confirmTactile = rememberTactileMotion(confirmInteraction, pressedScale = 0.94f)
+          Button(
+            onClick = {
+              confirmTactile.triggerClickBounce()
+              onConfirmDelete()
+            },
+            interactionSource = confirmInteraction,
+            shape = CircleShape,
+            colors =
+              ButtonDefaults.buttonColors(
+                containerColor = mutedRedYesBg,
+                contentColor = mutedRedYesContent,
+              ),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            modifier =
+              Modifier.weight(1f)
+                .heightIn(min = 48.dp)
+                .tactileScale(confirmTactile)
+                .testTag("settings_delete_font_confirm_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.DeleteOutline,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            SingleLineAutoSizeText(
+              text = stringResource(R.string.free_canvas_action_delete),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              textAlign = TextAlign.Center,
+              modifier = Modifier.weight(1f, fill = false),
+            )
           }
         }
       }

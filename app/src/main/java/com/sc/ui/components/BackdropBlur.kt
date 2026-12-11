@@ -61,11 +61,20 @@ class BackdropCaptureState(
     blurTick++
   }
 
-  internal fun requestConsumerRefreshIfContentChanged(currentScrollOffset: Int) {
-    val scrollChanged = currentScrollOffset != lastObservedScrollOffset
+  internal fun requestConsumerRefreshIfContentChanged(
+    currentScrollOffset: Int,
+    hasScrollOffsetProvider: Boolean = true,
+  ) {
+    val prevScrollOffset = lastObservedScrollOffset
     lastObservedScrollOffset = currentScrollOffset
-    // When scroll offset changed, consumers sharing the same scrollOffsetProvider already redraw in this frame.
-    if (scrollChanged) return
+    // When scroll offset changed after initial capture, consumers sharing scrollOffsetProvider already redraw in this frame.
+    if (
+      hasScrollOffsetProvider &&
+        prevScrollOffset != Int.MIN_VALUE &&
+        currentScrollOffset != prevScrollOffset
+    ) {
+      return
+    }
     requestConsumerRefresh()
   }
 
@@ -117,7 +126,10 @@ fun Modifier.captureBackdrop(
       }
       drawLayer(state.layer)
       // Only post a coalesced consumer refresh when static content changed outside scroll updates.
-      state.requestConsumerRefreshIfContentChanged(scrollOffset)
+      state.requestConsumerRefreshIfContentChanged(
+        currentScrollOffset = scrollOffset,
+        hasScrollOffsetProvider = scrollOffsetProvider != null,
+      )
     }
 }
 
@@ -179,6 +191,66 @@ fun Modifier.bottomCurvedTopBarBorder(
           color = color,
           start = Offset(0f, y),
           end = Offset(size.width, y),
+          strokeWidth = strokePx,
+          cap = StrokeCap.Butt,
+        )
+      }
+    }
+  }
+
+fun Modifier.endCurvedSideBarBorder(
+  color: Color,
+  cornerRadius: Dp = 24.dp,
+  strokeWidth: Dp = 1.dp,
+): Modifier =
+  this.drawWithContent {
+    drawContent()
+    val strokePx = strokeWidth.toPx()
+    if (strokePx > 0f && color.alpha > 0f && size.width > 0f && size.height > 0f) {
+      val halfStroke = strokePx * 0.5f
+      val r = cornerRadius.toPx().coerceAtMost(size.height * 0.5f).coerceAtMost(size.width)
+      if (r > halfStroke) {
+        val topRect =
+          Rect(
+            left = size.width - 2f * r + halfStroke,
+            top = halfStroke,
+            right = size.width - halfStroke,
+            bottom = 2f * r - halfStroke,
+          )
+        val bottomRect =
+          Rect(
+            left = size.width - 2f * r + halfStroke,
+            top = size.height - 2f * r + halfStroke,
+            right = size.width - halfStroke,
+            bottom = size.height - halfStroke,
+          )
+        val borderPath =
+          Path().apply {
+            arcTo(
+              rect = topRect,
+              startAngleDegrees = 270f,
+              sweepAngleDegrees = 90f,
+              forceMoveTo = true,
+            )
+            lineTo(size.width - halfStroke, size.height - r)
+            arcTo(
+              rect = bottomRect,
+              startAngleDegrees = 0f,
+              sweepAngleDegrees = 90f,
+              forceMoveTo = false,
+            )
+          }
+        drawPath(
+          path = borderPath,
+          color = color,
+          style = Stroke(width = strokePx, cap = StrokeCap.Butt),
+        )
+      } else {
+        val x = size.width - halfStroke
+        drawLine(
+          color = color,
+          start = Offset(x, 0f),
+          end = Offset(x, size.height),
           strokeWidth = strokePx,
           cap = StrokeCap.Butt,
         )

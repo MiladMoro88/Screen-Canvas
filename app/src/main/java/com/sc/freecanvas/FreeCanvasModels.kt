@@ -61,6 +61,10 @@ data class FreeCanvasSaveSlot(
   val pageDecoration: FreeCanvasPageDecoration = FreeCanvasPageDecoration.BLANK,
   val pageDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
   val hasSavedBackground: Boolean = true,
+  val hasSavedViewport: Boolean = false,
+  val viewportPanX: Float = 0f,
+  val viewportPanY: Float = 0f,
+  val viewportZoom: Float = 1f,
   val updatedAtMs: Long = 0L,
   val schemaMetadataJson: String? = null,
 ) {
@@ -132,6 +136,12 @@ object FreeCanvasGestureDefaults {
     }
 }
 
+data class PendingFreeCanvasViewportRestore(
+  val panX: Float,
+  val panY: Float,
+  val zoom: Float,
+)
+
 data class FreeCanvasUiState(
   val lightBackgroundColor: Color = FreeCanvasBackgroundPresets.defaultLightColor,
   val darkBackgroundColor: Color = FreeCanvasBackgroundPresets.defaultDarkColor,
@@ -160,6 +170,7 @@ data class FreeCanvasUiState(
   val activeSaveSlotId: Long? = null,
   val hasUnsavedChanges: Boolean = false,
   val autoSaveEnabled: Boolean = true,
+  val saveViewpointLocationEnabled: Boolean = false,
   val activePdfDocument: FreeCanvasPdfDocument? = null,
   val exportTreeUri: String? = null,
   val exportLocationDisplay: String = DEFAULT_EXPORT_LOCATION_DISPLAY,
@@ -182,11 +193,13 @@ data class FreeCanvasUiState(
   val overlayTransparency: OverlayTransparency = OverlayTransparency.SEMI_TRANSPARENT,
   val strokeEraserEnabled: Boolean = true,
   val shapeAutoCorrectionEnabled: Boolean = true,
+  val alignToEightAxisEnabled: Boolean = true,
   val gestureBindings: Map<GestureTrigger, GestureAction> = FreeCanvasGestureDefaults.defaultBindings,
   val panOffset: Offset = Offset.Zero,
   val zoom: Float = 1f,
   val viewportSize: IntSize = IntSize.Zero,
   val viewportCentered: Boolean = false,
+  val pendingRestoreViewport: PendingFreeCanvasViewportRestore? = null,
   val panZoomRevision: Long = 0L,
   val shapeCorrectionSparkle: ShapeCorrectionSparkle? = null,
   val eraserCursorCanvasPosition: Offset? = null,
@@ -343,18 +356,12 @@ internal fun adaptStrokeColorForThemeChange(
   val lum = color.luminance()
 
   val targetL: Float? =
-    if (fromDark && !toDark) {
-      when {
-        l >= 0.66f -> (1f - l).coerceIn(0f, 0.34f)
-        lum >= 0.62f -> (0.86f - lum * 0.56f).coerceIn(0.22f, 0.35f)
-        else -> null
-      }
-    } else {
-      when {
-        l <= 0.34f -> (1f - l).coerceIn(0.66f, 1f)
-        lum <= 0.10f && l < 0.50f -> (1f - l).coerceIn(0.66f, 0.90f)
-        else -> null
-      }
+    when {
+      l >= 0.66f -> (1f - l).coerceIn(0f, 0.34f)
+      lum >= 0.62f -> (0.86f - lum * 0.56f).coerceIn(0.22f, 0.35f)
+      l <= 0.34f -> (1f - l).coerceIn(0.66f, 1f)
+      lum <= 0.10f && l < 0.50f -> (1f - l).coerceIn(0.66f, 0.90f)
+      else -> null
     }
 
   if (targetL == null) return color

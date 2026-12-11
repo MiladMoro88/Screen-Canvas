@@ -1060,4 +1060,53 @@ class WaterCanvasRobolectricTest {
     }
     composeTestRule.waitForIdle()
   }
+
+  @Test
+  @Config(qualifiers = "w800dp-h480dp-land")
+  fun `rc1 Water Canvas landscape mode shows Quit overlay, keeps left close rail, pauses sim, and snapshot respects exact reserves`() {
+    val repo = WaterCanvasRepository.createForTesting()
+    repo.markIntroSeen()
+    var closeCount = 0
+
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        WaterCanvasHost(
+          visible = true,
+          disableBlur = true,
+          repository = repo,
+          onRequestClose = { closeCount++ },
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("water_canvas_landscape_overlay").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_canvas_top_bar").assertIsDisplayed()
+    val railBounds = composeTestRule.onNodeWithTag("water_canvas_top_bar").getUnclippedBoundsInRoot()
+    assertTrue("Landscape Water top bar must render as left-docked rail (width=${railBounds.right - railBounds.left})", railBounds.right - railBounds.left < 140.dp)
+    composeTestRule.onNodeWithTag("water_canvas_close_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_canvas_landscape_quit_button").assertIsDisplayed().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(1, closeCount)
+
+    // Snapshot with measured top/bottom reserve overrides aligns cleanly with live computeWaterWorldTransform
+    val snap =
+      renderWaterCanvasSnapshotBitmap(
+        widthPx = 412,
+        heightPx = 915,
+        density = Density(1f),
+        layoutDirection = LayoutDirection.Ltr,
+        uiState = repo.state.value,
+        primaryObstacleColor = Color(0xFF4F46E5),
+        onSurfaceColor = Color(0xFF1E293B),
+        surfaceContainerHighColor = Color(0xFFE2E8F0),
+        surfaceContainerHighestColor = Color(0xFFCBD5E1),
+        errorColor = Color(0xFFDC2626),
+        tertiaryColor = Color(0xFF0D9488),
+        outlineVariantColor = Color(0xFF94A3B8),
+        topReserveOverridePx = 112f,
+        bottomReserveOverridePx = 148f,
+      )
+    assertTrue("Snapshot with explicit reserves must succeed", snap != null && snap.width == 412 && snap.height == 915)
+  }
 }

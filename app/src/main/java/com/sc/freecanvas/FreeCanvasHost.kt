@@ -1,7 +1,11 @@
 package com.sc.freecanvas
 
+import android.app.Activity
 import android.content.ClipData
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.view.HapticFeedbackConstants
@@ -27,7 +31,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -37,9 +43,12 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -117,6 +126,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -133,6 +143,10 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.sc.R
 import com.sc.drawing.DrawingTool
 import com.sc.drawing.GestureAction
@@ -153,6 +167,7 @@ import com.sc.ui.components.PaletteEditTarget
 import com.sc.ui.components.SingleLineAutoSizeText
 import com.sc.ui.components.bottomCurvedTopBarBorder
 import com.sc.ui.components.captureBackdrop
+import com.sc.ui.components.endCurvedSideBarBorder
 import com.sc.ui.components.liveBackdropBlur
 import com.sc.ui.components.rememberBackdropCaptureState
 import com.sc.ui.components.rememberTactileMotion
@@ -249,6 +264,13 @@ internal enum class FreeCanvasLaunchPhase {
   MORPHING_CLOSED,
 }
 
+private tailrec fun Context.findActivity(): Activity? =
+  when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+  }
+
 @Composable
 internal fun FreeCanvasHost(
   visible: Boolean,
@@ -293,6 +315,34 @@ internal fun FreeCanvasHost(
     }
     lifecycleOwner.lifecycle.addObserver(observer)
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+
+  val isLandscapeHost = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+  val hostContext = LocalContext.current
+  val hostView = LocalView.current
+  val hideSystemStatusBar =
+    isLandscapeHost &&
+      (phase == FreeCanvasLaunchPhase.OPEN || phase == FreeCanvasLaunchPhase.MORPHING_OPEN)
+  DisposableEffect(hideSystemStatusBar, hostContext, hostView) {
+    val window = hostContext.findActivity()?.window
+    val controller =
+      if (window != null) {
+        runCatching { WindowCompat.getInsetsController(window, hostView) }.getOrNull()
+      } else {
+        null
+      }
+    if (hideSystemStatusBar && controller != null) {
+      runCatching {
+        controller.systemBarsBehavior =
+          WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.statusBars())
+      }
+    }
+    onDispose {
+      if (hideSystemStatusBar && controller != null) {
+        runCatching { controller.show(WindowInsetsCompat.Type.statusBars()) }
+      }
+    }
   }
 
   LaunchedEffect(visible, openDirectlyToken, predictiveBackActive) {
@@ -628,6 +678,7 @@ private fun FreeCanvasWorkspace(
   val context = LocalContext.current
   val view = LocalView.current
   val density = LocalDensity.current
+  val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
   val coroutineScope = rememberCoroutineScope()
   val textSoonText = stringResource(R.string.free_canvas_text_coming_soon)
   val pdfSoonText = stringResource(R.string.free_canvas_import_pdf_coming_soon)
@@ -750,13 +801,28 @@ private fun FreeCanvasWorkspace(
   var showSettingsModal by remember { mutableStateOf(false) }
   var showGestureConfigurator by remember { mutableStateOf(false) }
   var editingPaletteTarget by remember { mutableStateOf<PaletteEditTarget?>(null) }
+  var pendingDeleteFont by remember { mutableStateOf<ImportedFontFamily?>(null) }
+  var lastPendingDeleteFont by remember { mutableStateOf<ImportedFontFamily?>(null) }
   var editingPlacedTextId by remember { mutableStateOf<Long?>(null) }
   var pendingShareResult by remember { mutableStateOf<FreeCanvasExportResult?>(null) }
   var lastShareResult by remember { mutableStateOf<FreeCanvasExportResult?>(null) }
-  var topBarHeightPx by remember { mutableIntStateOf(0) }
+  var topBarSize by remember { mutableStateOf(IntSize.Zero) }
   var topBarMeasured by remember { mutableStateOf(false) }
+  val activeTopBarBottomPx = if (isLandscape) 0 else topBarSize.height
+  val activeTopBarLeftPx = if (isLandscape) topBarSize.width else 0
   val dcfExportProgressFlow = remember { kotlinx.coroutines.flow.MutableStateFlow<Float?>(null) }
   val dcfExportProgress by dcfExportProgressFlow.collectAsState()
+
+  LaunchedEffect(pendingDeleteFont) {
+    if (pendingDeleteFont != null) {
+      lastPendingDeleteFont = pendingDeleteFont
+    }
+  }
+  LaunchedEffect(showSettingsModal) {
+    if (!showSettingsModal) {
+      pendingDeleteFont = null
+    }
+  }
 
   val activePlacedTextItem =
     editingPlacedTextId?.let { targetId -> uiState.textItems.firstOrNull { it.id == targetId } }
@@ -776,6 +842,8 @@ private fun FreeCanvasWorkspace(
   gestureVisibleState.targetState = showGestureConfigurator
   val colorPickerVisibleState = remember { MutableTransitionState(false) }
   colorPickerVisibleState.targetState = editingPaletteTarget != null
+  val deleteFontVisibleState = remember { MutableTransitionState(false) }
+  deleteFontVisibleState.targetState = pendingDeleteFont != null && showSettingsModal
   val placedTextVisibleState = remember { MutableTransitionState(false) }
   placedTextVisibleState.targetState = editingPlacedTextId != null && activePlacedTextItem != null
 
@@ -789,6 +857,8 @@ private fun FreeCanvasWorkspace(
     colorPickerVisibleState.currentState || colorPickerVisibleState.targetState
   val gestureModalActive =
     gestureVisibleState.currentState || gestureVisibleState.targetState
+  val deleteFontActive =
+    deleteFontVisibleState.currentState || deleteFontVisibleState.targetState
   val placedTextModalActive =
     placedTextVisibleState.currentState || placedTextVisibleState.targetState
 
@@ -798,6 +868,7 @@ private fun FreeCanvasWorkspace(
       pendingShareResult != null ||
       showGestureConfigurator ||
       editingPaletteTarget != null ||
+      pendingDeleteFont != null ||
       editingPlacedTextId != null ||
       openPopover != OverlayPopover.NONE
   LaunchedEffect(hasInnerOverlay) { onInnerOverlayStateChanged(hasInnerOverlay) }
@@ -849,6 +920,12 @@ private fun FreeCanvasWorkspace(
       shareBackProgress.snapTo(0f)
     }
   }
+  val deleteFontBackProgress = remember { Animatable(0f) }
+  LaunchedEffect(deleteFontActive) {
+    if (!deleteFontActive) {
+      deleteFontBackProgress.snapTo(0f)
+    }
+  }
   if (LocalOnBackPressedDispatcherOwner.current != null) {
     PredictiveBackHandler(enabled = pendingShareResult != null) { progress ->
       try {
@@ -873,9 +950,35 @@ private fun FreeCanvasWorkspace(
         throw e
       }
     }
+    PredictiveBackHandler(enabled = pendingDeleteFont != null && showSettingsModal) { progress ->
+      try {
+        progress.collect { backEvent ->
+          deleteFontBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+          topModalBackdrop?.invalidateConsumers()
+        }
+        coroutineScope.launch {
+          deleteFontBackProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+          )
+        }
+        pendingDeleteFont = null
+      } catch (e: CancellationException) {
+        coroutineScope.launch {
+          deleteFontBackProgress.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 150, easing = TopBarDecelerateEasing),
+          )
+        }
+        throw e
+      }
+    }
   } else {
     BackHandler(enabled = pendingShareResult != null) {
       pendingShareResult = null
+    }
+    BackHandler(enabled = pendingDeleteFont != null && showSettingsModal) {
+      pendingDeleteFont = null
     }
   }
 
@@ -903,6 +1006,8 @@ private fun FreeCanvasWorkspace(
       shareBackProgress.isRunning ||
       (colorPickerVisibleState.currentState != colorPickerVisibleState.targetState) ||
       (gestureVisibleState.currentState != gestureVisibleState.targetState) ||
+      (deleteFontVisibleState.currentState != deleteFontVisibleState.targetState) ||
+      deleteFontBackProgress.isRunning ||
       (placedTextVisibleState.currentState != placedTextVisibleState.targetState)
   LaunchedEffect(blurActive, stackedOverlayTransitioning) {
     if (blurActive && stackedOverlayTransitioning) {
@@ -1017,7 +1122,7 @@ private fun FreeCanvasWorkspace(
         Modifier.fillMaxSize()
           .captureBackdrop(
             state = topModalBackdrop,
-            active = blurActive && (colorPickerActive || gestureModalActive),
+            active = blurActive && (colorPickerActive || gestureModalActive || deleteFontActive),
             scrollOffsetProvider = { uiState.panZoomRevision.toInt() },
           )
     ) {
@@ -1034,7 +1139,8 @@ private fun FreeCanvasWorkspace(
                     shareModalActive ||
                     placedTextModalActive ||
                     colorPickerActive ||
-                    gestureModalActive),
+                    gestureModalActive ||
+                    deleteFontActive),
               scrollOffsetProvider = { uiState.panZoomRevision.toInt() },
             )
       ) {
@@ -1242,7 +1348,8 @@ private fun FreeCanvasWorkspace(
           viewportSize = uiState.viewportSize,
           viewportCentered = uiState.viewportCentered,
           panZoomRevision = uiState.panZoomRevision,
-          topBarBottomPx = topBarHeightPx,
+          topBarBottomPx = activeTopBarBottomPx,
+          topBarLeftPx = activeTopBarLeftPx,
           canvasBackgroundColor = uiState.canvasBackgroundColor,
           worldWidth = uiState.worldWidth,
           worldHeight = uiState.worldHeight,
@@ -1257,7 +1364,8 @@ private fun FreeCanvasWorkspace(
             viewportSize = uiState.viewportSize,
             viewportCentered = uiState.viewportCentered,
             panZoomRevision = uiState.panZoomRevision,
-            topBarBottomPx = topBarHeightPx,
+            topBarBottomPx = activeTopBarBottomPx,
+            topBarLeftPx = activeTopBarLeftPx,
             canvasBackgroundColor = uiState.canvasBackgroundColor,
             minZoom = uiState.minZoom,
             maxZoom = uiState.maxZoom,
@@ -1275,7 +1383,8 @@ private fun FreeCanvasWorkspace(
           isCollapsed = isPillCollapsed,
           openPopover = openPopover,
           backdrop = canvasBackdrop,
-          topBarBottomPx = topBarHeightPx,
+          topBarBottomPx = activeTopBarBottomPx,
+          topBarLeftPx = activeTopBarLeftPx,
           onDismissPopover = { openPopover = OverlayPopover.NONE },
           onSelectTool = { tool ->
             openPopover = OverlayPopover.NONE
@@ -1339,26 +1448,46 @@ private fun FreeCanvasWorkspace(
           onSelectTransparency = { repository.setOverlayTransparency(it) },
         )
 
-        // Top bar slides in cleanly from top once measured (liveBackdropBlur unless disableBlur)
+        val activeSlotName =
+          if (uiState.activeSaveSlotId != null && (uiState.hasAnyDrawing || uiState.isViewingPdf)) {
+            uiState.saveSlots.firstOrNull { it.id == uiState.activeSaveSlotId }?.name
+          } else {
+            null
+          }
+        val topBarTitle =
+          activeSlotName
+            ?: stringResource(
+              if (isLandscape) R.string.free_canvas_title_landscape_two_line
+              else R.string.free_canvas_title
+            )
+
+        // Top bar slides in cleanly from top (portrait) or left (landscape) once measured (liveBackdropBlur unless disableBlur)
         Box(
           modifier =
-            Modifier.align(Alignment.TopCenter).graphicsLayer {
-              val p = topBarEnterProgress.value
-              val clampedBackExit = overlayBackExitProgress.coerceIn(0f, 1f)
-              val exitFrac = maxOf(1f - p, clampedBackExit)
-              val backAlpha =
-                (1f - ((clampedBackExit - 0.65f).coerceAtLeast(0f) / 0.35f)).coerceIn(0f, 1f)
-              if (!topBarMeasured) {
-                alpha = 0f
-              } else {
-                translationY = -size.height * exitFrac
-                alpha = ((p / 0.55f).coerceIn(0f, 1f)) * backAlpha
+            Modifier.align(if (isLandscape) Alignment.CenterStart else Alignment.TopCenter)
+              .graphicsLayer {
+                val p = topBarEnterProgress.value
+                val clampedBackExit = overlayBackExitProgress.coerceIn(0f, 1f)
+                val exitFrac = maxOf(1f - p, clampedBackExit)
+                val backAlpha =
+                  (1f - ((clampedBackExit - 0.65f).coerceAtLeast(0f) / 0.35f)).coerceIn(0f, 1f)
+                if (!topBarMeasured) {
+                  alpha = 0f
+                } else {
+                  if (isLandscape) {
+                    translationX = -size.width * exitFrac
+                  } else {
+                    translationY = -size.height * exitFrac
+                  }
+                  alpha = ((p / 0.55f).coerceIn(0f, 1f)) * backAlpha
+                }
               }
-            }
         ) {
           FreeCanvasTopBar(
             disableBlur = disableBlur,
             backdrop = canvasBackdrop,
+            isLandscape = isLandscape,
+            titleText = topBarTitle,
             scrollOffsetProvider = { uiState.panZoomRevision.toInt() },
             onSaveClick = {
               openPopover = OverlayPopover.NONE
@@ -1374,9 +1503,9 @@ private fun FreeCanvasWorkspace(
               repository.commitOrClearTextFocus()
               onClose()
             },
-            onHeightMeasured = { h ->
-              if (h > 0) {
-                topBarHeightPx = h
+            onSizeMeasured = { sz ->
+              if (sz.width > 0 && sz.height > 0) {
+                topBarSize = sz
                 topBarMeasured = true
               }
             },
@@ -1522,6 +1651,8 @@ private fun FreeCanvasWorkspace(
           uiState = uiState,
           disableBlur = disableBlur,
           canvasBackdrop = settingsBackdrop,
+          isChildModalOpen =
+            pendingDeleteFont != null || showGestureConfigurator || editingPaletteTarget != null,
           onDismiss = { showSettingsModal = false },
           onSelectCanvasBackground = repository::selectPresetBackgroundColor,
           onOpenCustomBackgroundPicker = {
@@ -1560,7 +1691,7 @@ private fun FreeCanvasWorkspace(
           },
           onSelectTextFont = repository::setDefaultFontSelection,
           onImportFontClick = { importFontsLauncher.launch(arrayOf("*/*")) },
-          onDeleteImportedFont = repository::deleteImportedFont,
+          onRequestDeleteImportedFont = { font -> pendingDeleteFont = font },
           onEraserSizeChange = repository::setAppEraserThickness,
           onToggleStrokeEraser = repository::setStrokeEraserEnabled,
           onToggleRelativeSizeScaling = repository::setRelativeSizeScaling,
@@ -1570,9 +1701,11 @@ private fun FreeCanvasWorkspace(
           },
           onResetExportLocation = { repository.setExportLocation(null, null) },
           onToggleAutoSave = repository::setAutoSaveEnabled,
+          onToggleSaveViewpointLocation = repository::setSaveViewpointLocationEnabled,
           onTogglePreserveCanvasBackground = repository::setPreserveCanvasBackground,
           onOpenGestureConfigurator = { showGestureConfigurator = true },
           onToggleShapeAutoCorrection = repository::setShapeAutoCorrectionEnabled,
+          onToggleAlignToEightAxis = repository::setAlignToEightAxisEnabled,
         )
       }
 
@@ -1684,6 +1817,32 @@ private fun FreeCanvasWorkspace(
                       slot = slot,
                       uiState = stateSnapshot,
                       targetPdfPageIndex = activePdfPageIndex,
+                    )
+                  }
+                if (result.success && result.displayName != null) {
+                  lastShareResult = result
+                  pendingShareResult = result
+                } else {
+                  repository.showHudMessage(
+                    context.getString(R.string.free_canvas_export_failed_toast)
+                  )
+                }
+              }
+            }
+          },
+          onExportSlotAsPdf = { slotIndex ->
+            val prepared = repository.prepareSlotSnapshotForExport(slotIndex)
+            val slot = prepared?.first
+            val stateSnapshot = prepared?.second ?: uiState
+            showSaveModal = false
+            if (slot != null) {
+              coroutineScope.launch {
+                val result =
+                  withContext(Dispatchers.IO) {
+                    exportFreeCanvasSlotToPdf(
+                      context = context,
+                      slot = slot,
+                      uiState = stateSnapshot,
                     )
                   }
                 if (result.success && result.displayName != null) {
@@ -1814,6 +1973,7 @@ private fun FreeCanvasWorkspace(
               destinationDisplay =
                 activeShare.destinationDisplay ?: DEFAULT_EXPORT_LOCATION_DISPLAY,
               isImage = activeShare.isImage,
+              isPdf = activeShare.mimeType == "application/pdf",
               disableBlur = disableBlur,
               backdrop = settingsBackdrop,
               backProgress = shareBackProgress.value.coerceIn(0f, 1f),
@@ -1830,10 +1990,13 @@ private fun FreeCanvasWorkspace(
                       addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
                   val chooserTitle =
-                    if (activeShare.isImage) {
-                      context.getString(R.string.free_canvas_share_image_chooser_title)
-                    } else {
-                      context.getString(R.string.free_canvas_share_chooser_title)
+                    when {
+                      activeShare.isImage ->
+                        context.getString(R.string.free_canvas_share_image_chooser_title)
+                      activeShare.mimeType == "application/pdf" ->
+                        context.getString(R.string.free_canvas_share_pdf_chooser_title)
+                      else ->
+                        context.getString(R.string.free_canvas_share_chooser_title)
                     }
                   val chooser = Intent.createChooser(sendIntent, chooserTitle)
                   runCatching { context.startActivity(chooser) }
@@ -1881,6 +2044,9 @@ private fun FreeCanvasWorkspace(
         }
       }
 
+      val toastStartDp = if (isLandscape) with(density) { activeTopBarLeftPx.toDp() } + 8.dp else 0.dp
+      val toastTopDp = if (isLandscape) 14.dp else 74.dp
+
       // Exporting progress pill toast
       AnimatedVisibility(
         visible = dcfExportProgress != null,
@@ -1892,8 +2058,8 @@ private fun FreeCanvasWorkspace(
             scaleOut(targetScale = 0.92f, animationSpec = tween(130, easing = FastOutSlowInEasing)),
         modifier =
           Modifier.align(Alignment.TopCenter)
-            .statusBarsPadding()
-            .padding(top = 74.dp),
+            .then(if (isLandscape) Modifier.displayCutoutPadding() else Modifier.statusBarsPadding())
+            .padding(start = toastStartDp, top = toastTopDp),
       ) {
         val progVal = (dcfExportProgress ?: 0f).coerceIn(0f, 1f)
         Surface(
@@ -1952,8 +2118,8 @@ private fun FreeCanvasWorkspace(
             ),
         modifier =
           Modifier.align(Alignment.TopCenter)
-            .statusBarsPadding()
-            .padding(top = 74.dp),
+            .then(if (isLandscape) Modifier.displayCutoutPadding() else Modifier.statusBarsPadding())
+            .padding(start = toastStartDp, top = toastTopDp),
       ) {
         val hudAlpha = hudToastContainerAlpha(uiState.overlayTransparency)
         val hudBg by
@@ -2109,6 +2275,61 @@ private fun FreeCanvasWorkspace(
         onSave = repository::setGestureBindings,
       )
     }
+    // Separate Delete Font confirm modal blurs FreeCanvasSettingsModal underneath it
+    if (deleteFontActive) {
+      val targetFont = pendingDeleteFont ?: lastPendingDeleteFont
+      if (targetFont != null) {
+        AnimatedVisibility(
+          visibleState = deleteFontVisibleState,
+          enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+          exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
+        ) {
+          val backVal = deleteFontBackProgress.value.coerceIn(0f, 1f)
+          Box(
+            modifier =
+              Modifier.fillMaxSize()
+                .background(
+                  Color.Black.copy(alpha = (0.42f * (1f - 0.72f * backVal)).coerceIn(0f, 0.42f))
+                )
+                .pointerInput(Unit) {
+                  detectTapGestures { pendingDeleteFont = null }
+                }
+          )
+        }
+
+        AnimatedVisibility(
+          visibleState = deleteFontVisibleState,
+          enter =
+            slideInVertically(
+              initialOffsetY = { it },
+              animationSpec =
+                spring(
+                  dampingRatio = Spring.DampingRatioNoBouncy,
+                  stiffness = 400f,
+                  visibilityThreshold = IntOffset.VisibilityThreshold,
+                ),
+            ),
+          exit =
+            slideOutVertically(
+              targetOffsetY = { it },
+              animationSpec = tween(180, easing = FastOutSlowInEasing),
+            ),
+          modifier = Modifier.fillMaxSize(),
+        ) {
+          FreeCanvasDeleteFontConfirmDialog(
+            font = targetFont,
+            disableBlur = disableBlur,
+            backdrop = topModalBackdrop,
+            backProgress = deleteFontBackProgress.value.coerceIn(0f, 1f),
+            onDismiss = { pendingDeleteFont = null },
+            onConfirmDelete = {
+              repository.deleteImportedFont(targetFont.id)
+              pendingDeleteFont = null
+            },
+          )
+        }
+      }
+    }
   }
 }
 
@@ -2116,14 +2337,18 @@ private fun FreeCanvasWorkspace(
 private fun FreeCanvasTopBar(
   disableBlur: Boolean,
   backdrop: BackdropCaptureState?,
+  isLandscape: Boolean,
+  titleText: String,
   scrollOffsetProvider: () -> Int,
   onSaveClick: () -> Unit,
   onSettingsClick: () -> Unit,
   onCloseClick: () -> Unit,
-  onHeightMeasured: (Int) -> Unit,
+  onSizeMeasured: (IntSize) -> Unit,
 ) {
   val blurEnabled = !disableBlur && backdrop != null
-  val barShape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
+  val barShape =
+    if (isLandscape) RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)
+    else RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
   val barTint =
     MaterialTheme.colorScheme.surfaceContainerHigh.copy(
       alpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 1f
@@ -2138,8 +2363,180 @@ private fun FreeCanvasTopBar(
 
   val saveDesc = stringResource(R.string.cd_canvas_save)
   val settingsDesc = stringResource(R.string.cd_canvas_settings)
-
   val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+  val animScope = rememberCoroutineScope()
+  var saveIconAnimKey by remember { mutableIntStateOf(0) }
+  val settingsGearRot = remember { Animatable(0f) }
+
+  if (isLandscape) {
+    val closeDesc = stringResource(R.string.cd_canvas_close)
+    Surface(
+      shape = barShape,
+      color = Color.Transparent,
+      border = null,
+      tonalElevation = if (blurEnabled) 0.dp else 6.dp,
+      shadowElevation = if (blurEnabled) 0.dp else 6.dp,
+      modifier =
+        Modifier.fillMaxHeight()
+          .width(92.dp)
+          .onSizeChanged(onSizeMeasured)
+          .testTag("free_canvas_top_bar"),
+    ) {
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .liveBackdropBlur(
+              backdrop = backdrop,
+              enabled = blurEnabled,
+              shape = barShape,
+              scrollOffsetProvider = scrollOffsetProvider,
+            )
+            .background(barTint)
+            .endCurvedSideBarBorder(
+              color = borderColor,
+              cornerRadius = 24.dp,
+              strokeWidth = 1.dp,
+            )
+            .displayCutoutPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 8.dp, vertical = 14.dp),
+      ) {
+        Column(
+          modifier = Modifier.fillMaxSize(),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = MaterialTheme.colorScheme.secondaryContainer,
+              modifier = Modifier.size(38.dp),
+            ) {
+              Icon(
+                painter = painterResource(id = R.drawable.ic_launcher_monochrome),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.fillMaxSize().padding(2.dp),
+              )
+            }
+            Text(
+              text = titleText,
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onSurface,
+              textAlign = TextAlign.Center,
+              lineHeight = 16.sp,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.testTag("free_canvas_top_bar_title"),
+            )
+          }
+
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            FilledTonalIconButton(
+              onClick = {
+                saveTactile.triggerClickBounce()
+                saveIconAnimKey++
+                onSaveClick()
+              },
+              interactionSource = saveInteraction,
+              colors =
+                IconButtonDefaults.filledTonalIconButtonColors(
+                  containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                  contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ),
+              modifier =
+                Modifier.size(48.dp)
+                  .tactileScale(saveTactile)
+                  .semantics { contentDescription = saveDesc }
+                  .testTag("free_canvas_save_button"),
+            ) {
+              AnimatedSaveLoadIcon(
+                triggerKey = saveIconAnimKey,
+                modifier = Modifier.size(20.dp),
+              )
+            }
+
+            FilledTonalIconButton(
+              onClick = {
+                settingsTactile.triggerClickBounce()
+                animScope.launch {
+                  settingsGearRot.snapTo(0f)
+                  settingsGearRot.animateTo(360f, tween(200, easing = FastOutSlowInEasing))
+                }
+                onSettingsClick()
+              },
+              interactionSource = settingsInteraction,
+              colors =
+                IconButtonDefaults.filledTonalIconButtonColors(
+                  containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                  contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ),
+              modifier =
+                Modifier.size(48.dp)
+                  .tactileScale(settingsTactile)
+                  .semantics { contentDescription = settingsDesc }
+                  .testTag("free_canvas_settings_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Settings,
+                contentDescription = null,
+                modifier =
+                  Modifier.size(20.dp).graphicsLayer { rotationZ = settingsGearRot.value },
+              )
+            }
+
+            Button(
+              onClick = {
+                closeTactile.triggerClickBounce()
+                onCloseClick()
+              },
+              interactionSource = closeInteraction,
+              shape = RoundedCornerShape(18.dp),
+              colors =
+                ButtonDefaults.buttonColors(
+                  containerColor = MaterialTheme.colorScheme.secondary,
+                  contentColor = MaterialTheme.colorScheme.onSecondary,
+                ),
+              contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
+              modifier =
+                Modifier.fillMaxWidth()
+                  .heightIn(min = 48.dp)
+                  .tactileScale(closeTactile)
+                  .semantics { contentDescription = closeDesc }
+                  .testTag("free_canvas_close_button"),
+            ) {
+              Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Close,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp),
+                )
+                SingleLineAutoSizeText(
+                  text = stringResource(R.string.free_canvas_close),
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.Bold,
+                  textAlign = TextAlign.Center,
+                  minVisualFontSizeSp = 8f,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+    return
+  }
+
   Surface(
     shape = barShape,
     color = Color.Transparent,
@@ -2148,7 +2545,7 @@ private fun FreeCanvasTopBar(
     shadowElevation = if (blurEnabled) 0.dp else 6.dp,
     modifier =
       Modifier.fillMaxWidth()
-        .onSizeChanged { onHeightMeasured(it.height) }
+        .onSizeChanged(onSizeMeasured)
         .testTag("free_canvas_top_bar"),
   ) {
     Box(
@@ -2193,7 +2590,7 @@ private fun FreeCanvasTopBar(
             )
           }
           Text(
-            text = stringResource(R.string.free_canvas_title),
+            text = titleText,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
@@ -2207,10 +2604,6 @@ private fun FreeCanvasTopBar(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-          val animScope = rememberCoroutineScope()
-          var saveIconAnimKey by remember { mutableIntStateOf(0) }
-          val settingsGearRot = remember { Animatable(0f) }
-
           FilledTonalIconButton(
             onClick = {
               saveTactile.triggerClickBounce()

@@ -64,6 +64,7 @@ internal fun FreeCanvasPdfScrollbar(
   viewportCentered: Boolean,
   panZoomRevision: Long,
   topBarBottomPx: Int,
+  topBarLeftPx: Int = 0,
   canvasBackgroundColor: Color,
   minZoom: Float,
   maxZoom: Float,
@@ -118,7 +119,8 @@ internal fun FreeCanvasPdfScrollbar(
   if (barAlpha <= 0.01f && !isDragging && !isBarVisible) return
 
   val activeFraction = if (isDragging) dragFraction else metrics.currentFraction
-  val topMarginDp = with(density) { topBarBottomPx.toDp() } + 10.dp
+  val topMarginDp = if (topBarBottomPx > 0) with(density) { topBarBottomPx.toDp() } + 10.dp else 14.dp
+  val startMarginDp = with(density) { topBarLeftPx.toDp() } + 2.dp
   val bottomMarginDp = 18.dp
   val isLightBg = canvasBackgroundColor.luminance() >= 0.5f
   val trackColor =
@@ -134,7 +136,7 @@ internal fun FreeCanvasPdfScrollbar(
     modifier =
       modifier
         .fillMaxSize()
-        .padding(top = topMarginDp, bottom = bottomMarginDp, start = 2.dp)
+        .padding(top = topMarginDp, bottom = bottomMarginDp, start = startMarginDp)
         .alpha(barAlpha),
     contentAlignment = Alignment.TopStart,
   ) {
@@ -211,6 +213,8 @@ internal fun FreeCanvasPdfScrollbar(
               .testTag("free_canvas_pdf_scrollbar_thumb")
         )
       }
+
+      Spacer(modifier = Modifier.width(8.dp))
 
       // Google Drive-style floating Page X/N pill beside the thumb
       AnimatedVisibility(

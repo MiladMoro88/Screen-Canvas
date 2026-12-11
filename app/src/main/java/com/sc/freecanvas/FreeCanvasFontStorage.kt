@@ -441,9 +441,11 @@ internal object SfntFontMetadataParser {
     val isThinByWeight = (os2?.weightClass ?: 400) in 1..250
     val isThinByText =
       "thin" in styleWords ||
+        "thinitalic" in styleWords ||
         "hairline" in styleWords ||
         "extralight" in styleWords ||
         "ultralight" in styleWords ||
+        fileStem.endsWith("thinitalic") ||
         "thin" in rawFamWords
     val isThin = !explicitRegular && (isThinByWeight || isThinByText)
 

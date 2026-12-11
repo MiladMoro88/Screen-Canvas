@@ -59,6 +59,8 @@ internal object FreeCanvasPrefKeys {
   val TEXT_CUSTOM_FONT_ID = stringPreferencesKey("free_canvas_text_custom_font_id")
   val IMPORTED_FONTS_JSON = stringPreferencesKey("free_canvas_imported_fonts_v1")
   val AUTO_SAVE_ENABLED = booleanPreferencesKey("free_canvas_auto_save_enabled")
+  val SAVE_VIEWPOINT_LOCATION = booleanPreferencesKey("free_canvas_save_viewpoint_location")
+  val ALIGN_TO_EIGHT_AXIS = booleanPreferencesKey("free_canvas_align_to_eight_axis_enabled")
 }
 
 internal object FreeCanvasRepositoryPersistence {
@@ -129,6 +131,12 @@ internal object FreeCanvasRepositoryPersistence {
       obj.put("decoration", slot.pageDecoration.name)
       obj.put("decorationType", slot.pageDecorationType.name)
       obj.put("hasSavedBg", slot.hasSavedBackground)
+      if (slot.hasSavedViewport) {
+        obj.put("hasSavedViewport", true)
+        obj.put("viewportPanX", slot.viewportPanX.toDouble())
+        obj.put("viewportPanY", slot.viewportPanY.toDouble())
+        obj.put("viewportZoom", slot.viewportZoom.toDouble())
+      }
       obj.put("updatedAtMs", slot.updatedAtMs)
       val strokesArr = JSONArray()
       slot.strokes.forEach { stroke ->
@@ -169,7 +177,7 @@ internal object FreeCanvasRepositoryPersistence {
         val obj = arr.optJSONObject(i) ?: continue
         val slotId = obj.optLong("id", (i + 1).toLong())
         onSlotIdObserved(slotId)
-        val name = obj.optString("name", "Slot ${i + 1}").ifBlank { "Slot ${i + 1}" }
+        val name = obj.optString("name", "Save ${i + 1}").ifBlank { "Save ${i + 1}" }
         val lightBg =
           if (obj.has("lightBg")) Color(obj.getInt("lightBg"))
           else FreeCanvasBackgroundPresets.defaultLightColor
@@ -190,6 +198,16 @@ internal object FreeCanvasRepositoryPersistence {
           }.getOrDefault(FreeCanvasPageDecorationType.SOLID)
         val updatedAtMs = obj.optLong("updatedAtMs", 0L)
         val hasSavedBg = obj.optBoolean("hasSavedBg", true)
+        val rawHasSavedViewport = obj.optBoolean("hasSavedViewport", false)
+        val rawVpPanX = obj.optDouble("viewportPanX", 0.0).toFloat()
+        val rawVpPanY = obj.optDouble("viewportPanY", 0.0).toFloat()
+        val rawVpZoom = obj.optDouble("viewportZoom", 1.0).toFloat()
+        val validViewport =
+          rawHasSavedViewport &&
+            rawVpPanX.isFinite() &&
+            rawVpPanY.isFinite() &&
+            rawVpZoom.isFinite() &&
+            rawVpZoom > 0f
         val parsedStrokes =
           FreeCanvasDcfCodec.decodeStrokesArray(obj.optJSONArray("strokes")) { rawStrokeId ->
             onStrokeIdObserved(rawStrokeId)
@@ -216,6 +234,10 @@ internal object FreeCanvasRepositoryPersistence {
             pageDecoration = decoration,
             pageDecorationType = decorationType,
             hasSavedBackground = hasSavedBg,
+            hasSavedViewport = validViewport,
+            viewportPanX = if (validViewport) rawVpPanX else 0f,
+            viewportPanY = if (validViewport) rawVpPanY else 0f,
+            viewportZoom = if (validViewport) rawVpZoom else 1f,
             updatedAtMs = updatedAtMs,
             schemaMetadataJson = futureMeta,
           )

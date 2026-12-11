@@ -104,8 +104,8 @@
     <string name="relative_size_scaling_subtitle">Keep visual size consistent across canvas zoom levels</string>
     <string name="free_canvas_save_modal_title">Save/Load Drawing</string>
     <string name="free_canvas_save_modal_subtitle">Tap a slot to save, tap Load to open, or hold for more options</string>
-    <string name="free_canvas_slot_default_name">Slot %1$d</string>
-    <string name="free_canvas_slot_empty_hint">Empty slot</string>
+    <string name="free_canvas_slot_default_name">Save %1$d</string>
+    <string name="free_canvas_slot_empty_hint">Empty save</string>
     <string name="free_canvas_save_type_canvas">Canvas</string>
     <string name="free_canvas_save_type_pdf">PDF</string>
     <string name="free_canvas_load_label">Load</string>
@@ -118,6 +118,7 @@
     <string name="free_canvas_export_format_title">Export %1$s</string>
     <string name="free_canvas_export_format_subtitle">Choose how to export this saved drawing</string>
     <string name="free_canvas_export_as_image">Export as image</string>
+    <string name="free_canvas_export_as_pdf">Export as PDF</string>
     <string name="free_canvas_export_as_file">Export as file</string>
     <string name="free_canvas_share_file_title">Canvas File Ready</string>
     <string name="free_canvas_share_image_title">Image Ready</string>
@@ -145,8 +146,8 @@
     <string name="free_canvas_action_delete">Delete</string>
     <string name="free_canvas_delete_title">Delete %1$s?</string>
     <string name="free_canvas_delete_subtitle">Are you sure you want to delete this saved drawing? This cannot be undone.</string>
-    <string name="free_canvas_rename_slot_title">Rename Slot</string>
-    <string name="free_canvas_rename_slot_label">Slot Name</string>
+    <string name="free_canvas_rename_slot_title">Rename Save</string>
+    <string name="free_canvas_rename_slot_label">Save Name</string>
     <string name="settings_group_saves">Saves</string>
     <string name="save_export_location_title">Save Export Location</string>
     <string name="save_export_location_default">Downloads/ScreenCanvas</string>
@@ -268,7 +269,7 @@
     <string name="free_canvas_dcf_images_ignored_with_fonts_toast">Installed font(s): %1$s • Images are ignored</string>
     <string name="free_canvas_auto_saved_toast">Auto-saved!</string>
     <string name="free_canvas_exporting_toast">Exporting...</string>
-    <string name="free_canvas_saved_active_toast">Saved.</string>
+    <string name="free_canvas_saved_active_toast">Saved</string>
     <string name="free_canvas_new_button">New</string>
     <string name="free_canvas_reset_canvas_button">Reset Canvas</string>
     <string name="free_canvas_new_dialog_title">New</string>
@@ -286,4 +287,17 @@
     <string name="free_canvas_reset_save_changes">Save changes</string>
     <string name="free_canvas_reset_discard_changes">Discard changes</string>
     <string name="cd_pdf_save_slot_icon">PDF document save slot icon</string>
+    <string name="free_canvas_share_pdf_title">PDF Ready</string>
+    <string name="free_canvas_share_pdf_chooser_title">Share Canvas PDF</string>
+    <string name="save_viewpoint_location_title">Save Viewpoint Location</string>
+    <string name="save_viewpoint_location_subtitle">Save and restore your last pan and zoom position when saving or loading a save</string>
+    <string name="align_to_eight_axis_title">Align to 8 Axis</string>
+    <string name="align_to_eight_axis_subtitle">Snap corrected lines, arrows, and curves to 45° axis angles</string>
+    <string name="app_name_landscape_two_line">Screen\nCanvas</string>
+    <string name="free_canvas_title_landscape_two_line">Free\nCanvas</string>
+    <string name="water_canvas_title_landscape_two_line">Water\nCanvas</string>
+    <string name="water_canvas_landscape_menu_toast">Water Canvas does not support landscape view. Rotate your device into portrait mode to open Water Canvas.</string>
+    <string name="water_canvas_landscape_overlay_title">Landscape Not Supported</string>
+    <string name="water_canvas_landscape_overlay_body">Water Canvas does not support landscape view. Rotate your device into portrait mode to continue playing.</string>
+    <string name="water_canvas_quit">Quit Water Canvas</string>
 </resources>

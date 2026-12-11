@@ -5,6 +5,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
+import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -22,8 +23,10 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.FileProvider
 import com.sc.R
+import com.sc.drawing.DrawingStroke
 import com.sc.ui.components.drawInterleavedFreeCanvasContent
 import com.sc.ui.components.drawWorldRegionPageDecoration
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -239,10 +242,19 @@ private fun renderSlotToBitmapInternal(
       pMaxY = maxOf(pMaxY, bandTextBounds.bottom + 32f)
     }
 
+    val isTallThumbnailCrop = failIfPdfPageMissing && targetPdfPage.height > targetPdfPage.width * 1.6f
+    val maxThumbnailBottom = targetPdfPage.top + targetPdfPage.width * 1.6f
+
     cropLeft = pMinX
     cropTop = maxOf(pMinY, bandTop).let { if (it.isFinite()) it else pMinY }
     cropRight = pMaxX
-    cropBottom = minOf(pMaxY, bandBottom).let { if (it.isFinite()) it else pMaxY }
+    val unboundedCropBottom = minOf(pMaxY, bandBottom).let { if (it.isFinite()) it else pMaxY }
+    cropBottom =
+      if (isTallThumbnailCrop) {
+        minOf(unboundedCropBottom, maxThumbnailBottom).coerceAtLeast(cropTop + 64f)
+      } else {
+        unboundedCropBottom
+      }
   } else {
     strokesForRender = slot.strokes
     visibleTextItemsForRender = slot.textItems.filter { it.text.isNotEmpty() }
@@ -298,7 +310,7 @@ private fun renderSlotToBitmapInternal(
   }
 
   val safeMaxOut = maxOutputPx.coerceIn(128, 2048)
-  val safeMinOut = minOf(256, safeMaxOut)
+  val safeMinOut = if (pdfDoc != null) minOf(64, safeMaxOut) else minOf(256, safeMaxOut)
   val cropW = (cropRight - cropLeft).coerceAtLeast(1f)
   val cropH = (cropBottom - cropTop).coerceAtLeast(1f)
   val scale = minOf(if (pdfDoc != null) 2.5f else 1f, safeMaxOut.toFloat() / maxOf(cropW, cropH))
@@ -357,21 +369,71 @@ private fun renderSlotToBitmapInternal(
       val dstBottom = ((targetPdfPage.bottom - cropTop) * scale).roundToInt()
       val dstRect = android.graphics.Rect(dstLeft, dstTop, dstRight, dstBottom)
       val androidCanvas = AndroidCanvas(outBitmap)
+      val fullPageTargetW = (dstRight - dstLeft).coerceIn(64, 1600)
+      val fullPageTargetH = (dstBottom - dstTop).coerceIn(64, FreeCanvasPdfBitmapCache.MAX_TALL_FULL_HEIGHT_PX)
+      val isCroppedTallThumbnail =
+        failIfPdfPageMissing && targetPdfPage.height > targetPdfPage.width * 1.6f
       val renderedPage =
         if (context != null && pdfDoc != null) {
           val pdfFile = FreeCanvasPdfStorage.pdfFileForId(context, pdfDoc.pdfFileId)
-          FreeCanvasPdfStorage.renderPdfPageToBitmapSync(
-            file = pdfFile,
-            pageIndex = targetPdfPage.pageIndex,
-            targetWidthPx = (dstRight - dstLeft).coerceIn(64, 1600),
-            targetHeightPx = (dstBottom - dstTop).coerceIn(64, 2200),
-          )
+          if (isCroppedTallThumbnail) {
+            val topCropH =
+              ((cropBottom - targetPdfPage.top).coerceAtLeast(64f) * scale)
+                .roundToInt()
+                .coerceIn(64, 2200)
+            FreeCanvasPdfStorage.renderPdfPageTileToBitmapSync(
+              file = pdfFile,
+              pageIndex = targetPdfPage.pageIndex,
+              fullWidthPx = fullPageTargetW,
+              fullHeightPx = fullPageTargetH,
+              tileTopPx = 0,
+              tileHeightPx = topCropH,
+            ) ?: FreeCanvasPdfStorage.renderPdfPageToBitmapSync(
+              file = pdfFile,
+              pageIndex = targetPdfPage.pageIndex,
+              targetWidthPx = fullPageTargetW,
+              targetHeightPx = (dstBottom - dstTop).coerceIn(64, 2200),
+            )
+          } else {
+            FreeCanvasPdfStorage.renderPdfPageToBitmapSync(
+              file = pdfFile,
+              pageIndex = targetPdfPage.pageIndex,
+              targetWidthPx = fullPageTargetW,
+              targetHeightPx = (dstBottom - dstTop).coerceIn(64, 2200),
+            ) ?: FreeCanvasPdfStorage.renderPdfPageTileToBitmapSync(
+              file = pdfFile,
+              pageIndex = targetPdfPage.pageIndex,
+              fullWidthPx = fullPageTargetW,
+              fullHeightPx = fullPageTargetH,
+              tileTopPx = 0,
+              tileHeightPx = (dstBottom - dstTop).coerceIn(64, 2048),
+            )
+          } ?: FreeCanvasPdfBitmapCache.getCachedFullPageBitmap(
+            pdfDoc.pdfFileId,
+            targetPdfPage.pageIndex,
+          )?.let { cachedBmp ->
+            runCatching {
+              val copyConfig = cachedBmp.config ?: Bitmap.Config.ARGB_8888
+              cachedBmp.copy(copyConfig, false)
+            }.getOrNull()
+          }
         } else {
           null
         }
       if (renderedPage != null) {
         renderedPdfPages[targetPdfPage.pageIndex] = renderedPage
-        androidCanvas.drawBitmap(renderedPage, null, dstRect, null)
+        if (isCroppedTallThumbnail && renderedPage.height < dstBottom - dstTop) {
+          val croppedDstRect =
+            android.graphics.Rect(
+              dstLeft,
+              dstTop,
+              dstRight,
+              dstTop + ((cropBottom - targetPdfPage.top).coerceAtLeast(1f) * scale).roundToInt(),
+            )
+          androidCanvas.drawBitmap(renderedPage, null, croppedDstRect, null)
+        } else {
+          androidCanvas.drawBitmap(renderedPage, null, dstRect, null)
+        }
       } else if (failIfPdfPageMissing) {
         outBitmap.recycle()
         return null
@@ -555,6 +617,529 @@ internal fun exportFreeCanvasSlotToDcf(
       )
     },
   )
+}
+
+internal data class CanvasPdfExportPage(
+  val pageIndex: Int,
+  val worldLeft: Float,
+  val worldTop: Float,
+  val worldRight: Float,
+  val worldBottom: Float,
+  val lightBackgroundColor: Color,
+  val darkBackgroundColor: Color,
+  val activeBackgroundOverride: Color?,
+  val pageDecoration: FreeCanvasPageDecoration,
+  val pageDecorationType: FreeCanvasPageDecorationType,
+  val hasSavedBackground: Boolean,
+  val strokes: List<DrawingStroke>,
+  val textItems: List<FreeCanvasTextItem>,
+) {
+  fun resolvedBackgroundColor(isDarkTheme: Boolean): Color =
+    activeBackgroundOverride ?: if (isDarkTheme) darkBackgroundColor else lightBackgroundColor
+}
+
+private fun strokeIntersectsWorldRect(
+  stroke: DrawingStroke,
+  left: Float,
+  top: Float,
+  right: Float,
+  bottom: Float,
+): Boolean {
+  val pad = stroke.strokeWidthPx * 0.5f + 40f
+  for (pt in stroke.points) {
+    if (!pt.x.isFinite() || !pt.y.isFinite()) continue
+    if (pt.x + pad >= left && pt.x - pad <= right && pt.y + pad >= top && pt.y - pad <= bottom) {
+      return true
+    }
+  }
+  return false
+}
+
+internal fun buildCanvasPdfExportPages(
+  slot: FreeCanvasSaveSlot,
+  fallbackBackgroundColor: Color,
+  fallbackDecoration: FreeCanvasPageDecoration,
+  fallbackDecorationType: FreeCanvasPageDecorationType,
+  preserveBackground: Boolean,
+  context: Context? = null,
+  importedFonts: List<ImportedFontFamily> = emptyList(),
+  fallbackTextFont: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+  fallbackCustomFontId: String? = null,
+): List<CanvasPdfExportPage> {
+  if (slot.isPdfDocument) return emptyList()
+
+  val nonBlankTexts = slot.textItems.filter { it.text.isNotEmpty() }
+  val futurePagesArr =
+    slot.schemaMetadataJson?.let { raw ->
+      runCatching { JSONObject(raw).optJSONArray("pages") }.getOrNull()
+    }
+
+  if (futurePagesArr != null && futurePagesArr.length() > 1) {
+    val multiPages = ArrayList<CanvasPdfExportPage>(futurePagesArr.length())
+    var cursorY = 0f
+    for (i in 0 until futurePagesArr.length()) {
+      val pageObj = futurePagesArr.optJSONObject(i) ?: continue
+      val pW =
+        pageObj.optDouble("width", FREE_CANVAS_WORLD_WIDTH.toDouble()).toFloat().coerceAtLeast(128f)
+      val pH =
+        pageObj.optDouble("height", FREE_CANVAS_WORLD_HEIGHT.toDouble()).toFloat().coerceAtLeast(128f)
+      val pLeft =
+        if (pageObj.has("left")) pageObj.optDouble("left", 0.0).toFloat() else 0f
+      val pTop =
+        if (pageObj.has("top")) pageObj.optDouble("top", cursorY.toDouble()).toFloat() else cursorY
+      val pRight = pLeft + pW
+      val pBottom = pTop + pH
+      cursorY = maxOf(cursorY, pBottom)
+
+      val pageLightBg =
+        if (pageObj.has("lightBg")) Color(pageObj.getInt("lightBg")) else slot.lightBackgroundColor
+      val pageDarkBg =
+        if (pageObj.has("darkBg")) Color(pageObj.getInt("darkBg")) else slot.darkBackgroundColor
+      val pageOverrideBg =
+        if (pageObj.has("overrideBg") && !pageObj.isNull("overrideBg")) {
+          Color(pageObj.getInt("overrideBg"))
+        } else {
+          slot.activeBackgroundOverride
+        }
+      val pageDecoration =
+        runCatching {
+          FreeCanvasPageDecoration.valueOf(pageObj.optString("decoration", slot.pageDecoration.name))
+        }.getOrDefault(slot.pageDecoration)
+      val pageDecorationType =
+        runCatching {
+          FreeCanvasPageDecorationType.valueOf(
+            pageObj.optString("decorationType", slot.pageDecorationType.name)
+          )
+        }.getOrDefault(slot.pageDecorationType)
+
+      val pageObjStrokes =
+        FreeCanvasDcfCodec.decodeStrokesArray(pageObj.optJSONArray("strokes"))
+          .takeIf { it.isNotEmpty() }
+      val pageObjTexts =
+        FreeCanvasDcfCodec.decodeTextItemsArray(pageObj.optJSONArray("textElements"))
+          .filter { it.text.isNotEmpty() }
+          .takeIf { it.isNotEmpty() }
+
+      val pageStrokes =
+        pageObjStrokes
+          ?: slot.strokes.filter { stroke ->
+            strokeIntersectsWorldRect(stroke, pLeft, pTop, pRight, pBottom)
+          }
+      val pageTexts =
+        pageObjTexts
+          ?: nonBlankTexts.filter { item ->
+            val bounds =
+              computeTextItemsWorldBounds(
+                items = listOf(item),
+                context = context,
+                importedFonts = importedFonts,
+                fallbackFontOption = fallbackTextFont,
+                fallbackCustomFontId = fallbackCustomFontId,
+              )
+            if (bounds != null) {
+              bounds.right >= pLeft && bounds.left <= pRight && bounds.bottom >= pTop && bounds.top <= pBottom
+            } else {
+              item.centerX in pLeft..pRight && item.centerY in pTop..pBottom
+            }
+          }
+
+      val (normStrokes, normTexts) = FreeCanvasDcfCodec.normalizeInterleavedZOrders(pageStrokes, pageTexts)
+      multiPages.add(
+        CanvasPdfExportPage(
+          pageIndex = pageObj.optInt("pageIndex", i),
+          worldLeft = pLeft,
+          worldTop = pTop,
+          worldRight = pRight,
+          worldBottom = pBottom,
+          lightBackgroundColor = if (preserveBackground) pageLightBg else fallbackBackgroundColor,
+          darkBackgroundColor = if (preserveBackground) pageDarkBg else fallbackBackgroundColor,
+          activeBackgroundOverride = if (preserveBackground) pageOverrideBg else null,
+          pageDecoration = if (preserveBackground && slot.hasSavedBackground) pageDecoration else fallbackDecoration,
+          pageDecorationType =
+            if (preserveBackground && slot.hasSavedBackground) pageDecorationType else fallbackDecorationType,
+          hasSavedBackground = preserveBackground && slot.hasSavedBackground,
+          strokes = normStrokes,
+          textItems = normTexts,
+        )
+      )
+    }
+    if (multiPages.isNotEmpty()) {
+      return multiPages.sortedBy { it.pageIndex }
+    }
+  }
+
+  val defaultSize = 1200f
+  var minX = Float.POSITIVE_INFINITY
+  var minY = Float.POSITIVE_INFINITY
+  var maxX = Float.NEGATIVE_INFINITY
+  var maxY = Float.NEGATIVE_INFINITY
+  var hasPoint = false
+
+  for (stroke in slot.strokes) {
+    val pad = (stroke.strokeWidthPx * 0.5f) + 120f
+    for (pt in stroke.points) {
+      if (!pt.x.isFinite() || !pt.y.isFinite()) continue
+      hasPoint = true
+      if (pt.x - pad < minX) minX = pt.x - pad
+      if (pt.y - pad < minY) minY = pt.y - pad
+      if (pt.x + pad > maxX) maxX = pt.x + pad
+      if (pt.y + pad > maxY) maxY = pt.y + pad
+    }
+  }
+  val textBounds =
+    computeTextItemsWorldBounds(
+      items = nonBlankTexts,
+      context = context,
+      importedFonts = importedFonts,
+      fallbackFontOption = fallbackTextFont,
+      fallbackCustomFontId = fallbackCustomFontId,
+    )
+  if (textBounds != null) {
+    hasPoint = true
+    minX = minOf(minX, textBounds.left - 80f)
+    minY = minOf(minY, textBounds.top - 80f)
+    maxX = maxOf(maxX, textBounds.right + 80f)
+    maxY = maxOf(maxY, textBounds.bottom + 80f)
+  }
+
+  val cropLeft: Float
+  val cropTop: Float
+  val cropRight: Float
+  val cropBottom: Float
+  if (!hasPoint) {
+    val cx = FREE_CANVAS_WORLD_WIDTH * 0.5f
+    val cy = FREE_CANVAS_WORLD_HEIGHT * 0.5f
+    cropLeft = (cx - defaultSize * 0.5f).coerceIn(0f, FREE_CANVAS_WORLD_WIDTH)
+    cropTop = (cy - defaultSize * 0.5f).coerceIn(0f, FREE_CANVAS_WORLD_HEIGHT)
+    cropRight = (cropLeft + defaultSize).coerceAtMost(FREE_CANVAS_WORLD_WIDTH)
+    cropBottom = (cropTop + defaultSize).coerceAtMost(FREE_CANVAS_WORLD_HEIGHT)
+  } else {
+    val rawW = (maxX - minX).coerceAtLeast(defaultSize)
+    val rawH = (maxY - minY).coerceAtLeast(defaultSize)
+    val cx = (minX + maxX) * 0.5f
+    val cy = (minY + maxY) * 0.5f
+    val targetLeft = (cx - rawW * 0.5f).coerceIn(0f, (FREE_CANVAS_WORLD_WIDTH - rawW).coerceAtLeast(0f))
+    val targetTop = (cy - rawH * 0.5f).coerceIn(0f, (FREE_CANVAS_WORLD_HEIGHT - rawH).coerceAtLeast(0f))
+    cropLeft = targetLeft
+    cropTop = targetTop
+    cropRight = (targetLeft + rawW).coerceAtMost(FREE_CANVAS_WORLD_WIDTH)
+    cropBottom = (targetTop + rawH).coerceAtMost(FREE_CANVAS_WORLD_HEIGHT)
+  }
+
+  val useSavedBg = preserveBackground && slot.hasSavedBackground
+  return listOf(
+    CanvasPdfExportPage(
+      pageIndex = 0,
+      worldLeft = cropLeft,
+      worldTop = cropTop,
+      worldRight = cropRight,
+      worldBottom = cropBottom,
+      lightBackgroundColor = if (useSavedBg) slot.lightBackgroundColor else fallbackBackgroundColor,
+      darkBackgroundColor = if (useSavedBg) slot.darkBackgroundColor else fallbackBackgroundColor,
+      activeBackgroundOverride = if (useSavedBg) slot.activeBackgroundOverride else null,
+      pageDecoration = if (useSavedBg) slot.pageDecoration else fallbackDecoration,
+      pageDecorationType = if (useSavedBg) slot.pageDecorationType else fallbackDecorationType,
+      hasSavedBackground = useSavedBg,
+      strokes = slot.strokes,
+      textItems = nonBlankTexts,
+    )
+  )
+}
+
+private fun renderCanvasPdfExportPageToBitmap(
+  page: CanvasPdfExportPage,
+  isDarkTheme: Boolean,
+  context: Context?,
+  textPaletteColors: List<Color?>,
+  importedFonts: List<ImportedFontFamily>,
+  fallbackTextFont: FreeCanvasFontOption,
+  fallbackCustomFontId: String?,
+  maxOutputPx: Int = 2048,
+): Bitmap {
+  val bgColor = page.resolvedBackgroundColor(isDarkTheme)
+  val cropW = (page.worldRight - page.worldLeft).coerceAtLeast(1f)
+  val cropH = (page.worldBottom - page.worldTop).coerceAtLeast(1f)
+  val safeMaxOut = maxOutputPx.coerceIn(256, 2048)
+  val safeMinOut = minOf(256, safeMaxOut)
+  val scale = minOf(1f, safeMaxOut.toFloat() / maxOf(cropW, cropH))
+  val outW = (cropW * scale).roundToInt().coerceIn(safeMinOut, safeMaxOut)
+  val outH = (cropH * scale).roundToInt().coerceIn(safeMinOut, safeMaxOut)
+
+  val outBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+  val drawScope = CanvasDrawScope()
+  val size = Size(outW.toFloat(), outH.toFloat())
+  val density = Density(1f)
+
+  val isLightBg = FreeCanvasBackgroundPresets.isLightColor(bgColor)
+  val patternColor =
+    when {
+      isLightBg -> Color(0xFF64748B).copy(alpha = 0.24f)
+      bgColor.luminance() < 0.1f -> Color(0xFF9CA3AF).copy(alpha = 0.24f)
+      else -> Color(0xFFE2E8F0).copy(alpha = 0.26f)
+    }
+
+  drawScope.draw(
+    density = density,
+    layoutDirection = LayoutDirection.Ltr,
+    canvas = androidx.compose.ui.graphics.Canvas(outBitmap.asImageBitmap()),
+    size = size,
+  ) {
+    drawRect(color = bgColor, size = size)
+    if (page.pageDecoration != FreeCanvasPageDecoration.BLANK) {
+      val lineStroke = (2.2f / scale).coerceIn(1.5f, 4f)
+      withTransform({
+        scale(scaleX = scale, scaleY = scale, pivot = Offset.Zero)
+        translate(left = -page.worldLeft, top = -page.worldTop)
+      }) {
+        drawWorldRegionPageDecoration(
+          decoration = page.pageDecoration,
+          lineColor = patternColor,
+          visLeft = page.worldLeft,
+          visTop = page.worldTop,
+          visRight = page.worldRight,
+          visBottom = page.worldBottom,
+          patternStrokeWidth = lineStroke,
+          clampToFreeCanvasSheet = true,
+          decorationType = page.pageDecorationType,
+        )
+      }
+    }
+  }
+
+  if (page.strokes.isNotEmpty() || page.textItems.isNotEmpty()) {
+    val contentBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+    try {
+      drawScope.draw(
+        density = density,
+        layoutDirection = LayoutDirection.Ltr,
+        canvas = androidx.compose.ui.graphics.Canvas(contentBitmap.asImageBitmap()),
+        size = size,
+      ) {
+        withTransform({
+          scale(scaleX = scale, scaleY = scale, pivot = Offset.Zero)
+          translate(left = -page.worldLeft, top = -page.worldTop)
+        }) {
+          drawInterleavedFreeCanvasContent(
+            drawScope = this,
+            strokes = page.strokes,
+            activeStroke = null,
+            textItems = page.textItems,
+            canvasBackgroundColor = bgColor,
+            context = context,
+            textPaletteColors = textPaletteColors,
+            importedFonts = importedFonts,
+            defaultTextFont = fallbackTextFont,
+            defaultCustomFontId = fallbackCustomFontId,
+            pathCache = null,
+            cullBounds = null,
+            worldWidth = FREE_CANVAS_WORLD_WIDTH,
+            worldHeight = FREE_CANVAS_WORLD_HEIGHT,
+            pdfDocument = null,
+            pdfPageBitmapProvider = { null },
+          )
+        }
+      }
+      AndroidCanvas(outBitmap).drawBitmap(contentBitmap, 0f, 0f, null)
+    } finally {
+      contentBitmap.recycle()
+    }
+  }
+
+  return outBitmap
+}
+
+internal fun writeSlotAsPdfToStream(
+  outputStream: OutputStream,
+  slot: FreeCanvasSaveSlot,
+  uiState: FreeCanvasUiState,
+  context: Context? = null,
+) {
+  require(!slot.isPdfDocument) { "Cannot re-export a PDF canvas via canvas-to-PDF export" }
+  val pages =
+    buildCanvasPdfExportPages(
+      slot = slot,
+      fallbackBackgroundColor = uiState.canvasBackgroundColor,
+      fallbackDecoration = uiState.pageDecoration,
+      fallbackDecorationType = uiState.pageDecorationType,
+      preserveBackground = uiState.preserveCanvasBackground,
+      context = context,
+      importedFonts = uiState.importedFonts,
+      fallbackTextFont = uiState.defaultTextFont,
+      fallbackCustomFontId = uiState.defaultCustomFontId,
+    )
+  require(pages.isNotEmpty()) { "No pages to export" }
+
+  val pdfDocument = PdfDocument()
+  var useFallbackWriter = false
+  try {
+    for (idx in pages.indices) {
+      val page = pages[idx]
+      val pageBitmap =
+        renderCanvasPdfExportPageToBitmap(
+          page = page,
+          isDarkTheme = uiState.isDarkTheme,
+          context = context,
+          textPaletteColors = uiState.textPaletteColors,
+          importedFonts = uiState.importedFonts,
+          fallbackTextFont = uiState.defaultTextFont,
+          fallbackCustomFontId = uiState.defaultCustomFontId,
+        )
+      try {
+        val pageInfo =
+          PdfDocument.PageInfo.Builder(
+            pageBitmap.width.coerceAtLeast(1),
+            pageBitmap.height.coerceAtLeast(1),
+            idx + 1,
+          ).create()
+        val pdfPage =
+          try {
+            pdfDocument.startPage(pageInfo)
+          } catch (e: IllegalStateException) {
+            if (idx == 0) {
+              useFallbackWriter = true
+              null
+            } else {
+              throw e
+            }
+          } catch (e: UnsatisfiedLinkError) {
+            if (idx == 0) {
+              useFallbackWriter = true
+              null
+            } else {
+              throw e
+            }
+          }
+        if (pdfPage == null) break
+        pdfPage.canvas.drawBitmap(pageBitmap, 0f, 0f, null)
+        pdfDocument.finishPage(pdfPage)
+      } finally {
+        if (!pageBitmap.isRecycled) pageBitmap.recycle()
+      }
+    }
+    if (!useFallbackWriter) {
+      pdfDocument.writeTo(outputStream)
+    }
+  } finally {
+    runCatching { pdfDocument.close() }
+  }
+
+  if (useFallbackWriter) {
+    val encodedPages =
+      pages.map { page ->
+        val bmp =
+          renderCanvasPdfExportPageToBitmap(
+            page = page,
+            isDarkTheme = uiState.isDarkTheme,
+            context = context,
+            textPaletteColors = uiState.textPaletteColors,
+            importedFonts = uiState.importedFonts,
+            fallbackTextFont = uiState.defaultTextFont,
+            fallbackCustomFontId = uiState.defaultCustomFontId,
+          )
+        try {
+          val w = bmp.width.coerceAtLeast(1)
+          val h = bmp.height.coerceAtLeast(1)
+          val jpegOut = ByteArrayOutputStream()
+          bmp.compress(Bitmap.CompressFormat.JPEG, 92, jpegOut)
+          Triple(w, h, jpegOut.toByteArray())
+        } finally {
+          if (!bmp.isRecycled) bmp.recycle()
+        }
+      }
+    writeJpegPagesToPdfStream(encodedPages, outputStream)
+  }
+}
+
+private fun writeJpegPagesToPdfStream(
+  pages: List<Triple<Int, Int, ByteArray>>,
+  outputStream: OutputStream,
+) {
+  val docOut = ByteArrayOutputStream()
+  val offsets = ArrayList<Int>(2 + pages.size * 3 + 1)
+  docOut.write("%PDF-1.4\n%\u00E2\u00E3\u00CF\u00D3\n".toByteArray(Charsets.ISO_8859_1))
+
+  // Object 1: Catalog, Object 2: Pages
+  // Per page i (0..n-1): Page = 3 + i*3, Resources/XObject Img = 4 + i*3, Contents = 5 + i*3
+  val pageObjIds = pages.indices.map { i -> 3 + i * 3 }
+
+  offsets.add(docOut.size()) // obj 1
+  docOut.write("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".toByteArray(Charsets.ISO_8859_1))
+
+  offsets.add(docOut.size()) // obj 2
+  val kidsRef = pageObjIds.joinToString(" ") { "$it 0 R" }
+  docOut.write("2 0 obj\n<< /Type /Pages /Kids [ $kidsRef ] /Count ${pages.size} >>\nendobj\n".toByteArray(Charsets.ISO_8859_1))
+
+  pages.forEachIndexed { i, (w, h, jpegBytes) ->
+    val pageId = 3 + i * 3
+    val imgId = 4 + i * 3
+    val contentId = 5 + i * 3
+
+    offsets.add(docOut.size())
+    docOut.write(
+      (
+        "$pageId 0 obj\n" +
+          "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 $w $h] " +
+          "/Resources << /ProcSet [/PDF /ImageC] /XObject << /Im0 $imgId 0 R >> >> " +
+          "/Contents $contentId 0 R >>\nendobj\n"
+      ).toByteArray(Charsets.ISO_8859_1)
+    )
+
+    offsets.add(docOut.size())
+    docOut.write(
+      (
+        "$imgId 0 obj\n" +
+          "<< /Type /XObject /Subtype /Image /Width $w /Height $h " +
+          "/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpegBytes.size} >>\nstream\n"
+      ).toByteArray(Charsets.ISO_8859_1)
+    )
+    docOut.write(jpegBytes)
+    docOut.write("\nendstream\nendobj\n".toByteArray(Charsets.ISO_8859_1))
+
+    val contentStream = "q\n$w 0 0 $h 0 0 cm\n/Im0 Do\nQ\n".toByteArray(Charsets.ISO_8859_1)
+    offsets.add(docOut.size())
+    docOut.write("$contentId 0 obj\n<< /Length ${contentStream.size} >>\nstream\n".toByteArray(Charsets.ISO_8859_1))
+    docOut.write(contentStream)
+    docOut.write("endstream\nendobj\n".toByteArray(Charsets.ISO_8859_1))
+  }
+
+  val xrefOffset = docOut.size()
+  val totalObjs = offsets.size + 1
+  docOut.write("xref\n0 $totalObjs\n0000000000 65535 f \n".toByteArray(Charsets.ISO_8859_1))
+  offsets.forEach { offset ->
+    docOut.write(String.format(java.util.Locale.US, "%010d 00000 n \n", offset).toByteArray(Charsets.ISO_8859_1))
+  }
+  docOut.write("trailer\n<< /Size $totalObjs /Root 1 0 R >>\nstartxref\n$xrefOffset\n%%EOF\n".toByteArray(Charsets.ISO_8859_1))
+  docOut.writeTo(outputStream)
+}
+
+internal fun exportFreeCanvasSlotToPdf(
+  context: Context,
+  slot: FreeCanvasSaveSlot,
+  uiState: FreeCanvasUiState,
+): FreeCanvasExportResult {
+  if (slot.isPdfDocument) {
+    return FreeCanvasExportResult(
+      success = false,
+      errorMessage = "PDF documents cannot be exported as PDF",
+    )
+  }
+  val baseName = sanitizeExportFileBaseName(slot.name, fallback = "Canvas")
+  return exportBytesToDestination(
+    context = context,
+    uiState = uiState,
+    baseName = baseName,
+    extension = "pdf",
+    mimeType = "application/pdf",
+    fallbackMimeType = null,
+    writeContent = { out ->
+      writeSlotAsPdfToStream(
+        outputStream = out,
+        slot = slot,
+        uiState = uiState,
+        context = context,
+      )
+    },
+  ).copy(mimeType = "application/pdf", isImage = false)
 }
 
 private fun exportBytesToDestination(

@@ -84,6 +84,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
             }
           val savedStrokeEraser = prefs[KEY_STROKE_ERASER]
           val savedShapeAutoCorrection = prefs[KEY_SHAPE_AUTO_CORRECTION]
+          val savedAlignToEightAxis = prefs[KEY_ALIGN_TO_EIGHT_AXIS]
           val savedDisableBlur = prefs[KEY_DISABLE_BLUR]
           val pre1EasterEggMigrated = prefs[KEY_PRE1_EASTER_EGG_RESET_MIGRATED] == true
           val savedEasterEggDiscovered =
@@ -143,6 +144,8 @@ class DrawingRepository private constructor(private val appContext: Context?) {
               strokeEraserEnabled = savedStrokeEraser ?: current.strokeEraserEnabled,
               shapeAutoCorrectionEnabled =
                 savedShapeAutoCorrection ?: current.shapeAutoCorrectionEnabled,
+              alignToEightAxisEnabled =
+                savedAlignToEightAxis ?: current.alignToEightAxisEnabled,
               disableBlur = savedDisableBlur ?: current.disableBlur,
               easterEggDiscovered = savedEasterEggDiscovered,
               easterEggEnabled = savedEasterEggEnabled,
@@ -317,6 +320,15 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     appContext?.let { ctx ->
       scope.launch {
         ctx.drawingDataStore.edit { prefs -> prefs[KEY_SHAPE_AUTO_CORRECTION] = enabled }
+      }
+    }
+  }
+
+  fun setAlignToEightAxisEnabled(enabled: Boolean) {
+    _state.update { it.copy(alignToEightAxisEnabled = enabled) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.drawingDataStore.edit { prefs -> prefs[KEY_ALIGN_TO_EIGHT_AXIS] = enabled }
       }
     }
   }
@@ -625,6 +637,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
           existingStrokes = baseStrokes,
           activeTool = active.tool,
           activeColor = active.color,
+          alignToEightAxis = current.alignToEightAxisEnabled,
         ) ?: return@update current
       if (preRefineStrokesSnapshot == null) {
         preRefineStrokesSnapshot = baseStrokes
@@ -1034,6 +1047,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     private val KEY_OVERLAY_TRANSPARENCY = stringPreferencesKey("overlay_transparency")
     private val KEY_STROKE_ERASER = booleanPreferencesKey("stroke_eraser_enabled")
     private val KEY_SHAPE_AUTO_CORRECTION = booleanPreferencesKey("shape_auto_correction_enabled")
+    private val KEY_ALIGN_TO_EIGHT_AXIS = booleanPreferencesKey("align_to_eight_axis_enabled")
     private val KEY_DISABLE_BLUR = booleanPreferencesKey("disable_blur")
     private val KEY_EASTER_EGG_DISCOVERED = booleanPreferencesKey("easter_egg_discovered")
     private val KEY_EASTER_EGG_ENABLED = booleanPreferencesKey("easter_egg_enabled")

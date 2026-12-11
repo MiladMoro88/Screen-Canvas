@@ -29,10 +29,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -73,20 +76,25 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.sc.R
 import com.sc.ui.components.BackdropCaptureState
 import com.sc.ui.components.SettingsToggleCard
 import com.sc.ui.components.SingleLineAutoSizeText
 import com.sc.ui.components.bottomCurvedTopBarBorder
+import com.sc.ui.components.endCurvedSideBarBorder
 import com.sc.ui.components.liveBackdropBlur
 import com.sc.ui.components.rememberTactileMotion
 import com.sc.ui.components.tactileScale
@@ -113,6 +121,7 @@ internal fun ScrolledTopAppBar(
   isOverlayActive: Boolean,
   hasOverlayPermission: Boolean,
   disableBlur: Boolean,
+  isLandscape: Boolean = false,
   waterMorphActive: Boolean = false,
   waterBlendProvider: () -> Float = { 0f },
   waterLevelNumber: Int = 1,
@@ -121,9 +130,12 @@ internal fun ScrolledTopAppBar(
   scrollOffsetProvider: () -> Int,
   onToggleOverlay: () -> Unit,
   onRequestOverlayPermission: () -> Unit,
+  onWidthMeasured: (Int) -> Unit = {},
 ) {
   val blurEnabled = !disableBlur
-  val barShape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
+  val barShape =
+    if (isLandscape) RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)
+    else RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
   val barTint =
     MaterialTheme.colorScheme.surfaceContainerHigh.copy(
       alpha = scrolledTopBarBackgroundAlpha(disableBlur)
@@ -148,13 +160,126 @@ internal fun ScrolledTopAppBar(
   val buttonInteraction = remember { MutableInteractionSource() }
   val buttonTactile = rememberTactileMotion(buttonInteraction, pressedScale = 0.94f)
 
+  if (isLandscape) {
+    val overlayBtnDesc =
+      if (isOverlayActive) stringResource(R.string.hide_overlay)
+      else stringResource(R.string.show_overlay)
+    Surface(
+      shape = barShape,
+      color = Color.Transparent,
+      border = null,
+      tonalElevation = if (blurEnabled) 0.dp else 6.dp,
+      shadowElevation = if (blurEnabled) 0.dp else 6.dp,
+      modifier =
+        Modifier.fillMaxHeight()
+          .width(92.dp)
+          .onSizeChanged { onWidthMeasured(it.width) }
+          .testTag("scrolled_top_bar"),
+    ) {
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .liveBackdropBlur(
+              backdrop = screenBackdrop,
+              enabled = blurEnabled,
+              shape = barShape,
+              scrollOffsetProvider = scrollOffsetProvider,
+            )
+            .background(barTint)
+            .endCurvedSideBarBorder(
+              color = borderColor,
+              cornerRadius = 24.dp,
+              strokeWidth = 1.dp,
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .displayCutoutPadding()
+            .padding(horizontal = 8.dp, vertical = 14.dp),
+      ) {
+        Column(
+          modifier = Modifier.fillMaxSize(),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = MaterialTheme.colorScheme.primaryContainer,
+              modifier = Modifier.size(38.dp).testTag("scrolled_top_bar_icon"),
+            ) {
+              Icon(
+                painter = painterResource(id = R.drawable.ic_launcher_monochrome),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.fillMaxSize().padding(2.dp),
+              )
+            }
+            Text(
+              text = stringResource(R.string.app_name_landscape_two_line),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onSurface,
+              textAlign = TextAlign.Center,
+              lineHeight = 16.sp,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.testTag("scrolled_top_bar_title"),
+            )
+          }
+
+          Button(
+            onClick = {
+              buttonTactile.triggerClickBounce()
+              if (hasOverlayPermission) onToggleOverlay() else onRequestOverlayPermission()
+            },
+            interactionSource = buttonInteraction,
+            shape = RoundedCornerShape(18.dp),
+            colors =
+              ButtonDefaults.buttonColors(
+                containerColor = buttonColor,
+                contentColor = buttonContentColor,
+              ),
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
+            modifier =
+              Modifier.fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .tactileScale(buttonTactile)
+                .semantics { contentDescription = overlayBtnDesc }
+                .testTag("scrolled_top_bar_overlay_button"),
+          ) {
+            Column(
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+              AnimatedPlayStopIcon(isOverlayActive = isOverlayActive, iconSize = 18.dp)
+              SingleLineAutoSizeText(
+                text = overlayBtnDesc,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                minVisualFontSizeSp = 8f,
+              )
+            }
+          }
+        }
+      }
+    }
+    return
+  }
+
   Surface(
     shape = barShape,
     color = Color.Transparent,
     border = null,
     tonalElevation = if (blurEnabled) 0.dp else 6.dp,
     shadowElevation = if (blurEnabled) 0.dp else 6.dp,
-    modifier = Modifier.fillMaxWidth().testTag("scrolled_top_bar"),
+    modifier =
+      Modifier.fillMaxWidth()
+        .onSizeChanged { onWidthMeasured(0) }
+        .testTag("scrolled_top_bar"),
   ) {
     Box(
       modifier =

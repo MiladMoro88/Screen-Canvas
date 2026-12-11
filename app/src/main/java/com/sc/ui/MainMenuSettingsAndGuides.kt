@@ -146,6 +146,7 @@ internal fun SettingsContainerCard(
   onToggleStrokeEraser: (Boolean) -> Unit,
   onOpenGestureConfigurator: () -> Unit,
   onToggleShapeAutoCorrection: (Boolean) -> Unit,
+  onToggleAlignToEightAxis: (Boolean) -> Unit = {},
   onClickResetSettings: () -> Unit,
 ) {
   Surface(
@@ -363,6 +364,8 @@ internal fun SettingsContainerCard(
         ShapeAutoCorrectionSection(
           enabled = uiState.shapeAutoCorrectionEnabled,
           onToggle = onToggleShapeAutoCorrection,
+          alignToEightAxisEnabled = uiState.alignToEightAxisEnabled,
+          onToggleAlignToEightAxis = onToggleAlignToEightAxis,
         )
       }
 

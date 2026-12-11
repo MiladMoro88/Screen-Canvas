@@ -135,6 +135,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             }
           val savedStrokeEraser = prefs[FreeCanvasPrefKeys.STROKE_ERASER]
           val savedShapeAutoCorrection = prefs[FreeCanvasPrefKeys.SHAPE_AUTO_CORRECTION]
+          val savedAlignToEightAxis = prefs[FreeCanvasPrefKeys.ALIGN_TO_EIGHT_AXIS]
           val savedGestureBindings =
             FreeCanvasRepositoryPersistence.parseFreeCanvasGestureBindings(
               prefs[FreeCanvasPrefKeys.GESTURE_BINDINGS]
@@ -192,6 +193,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               ?: DEFAULT_EXPORT_LOCATION_DISPLAY
           val savedPreserveBg = prefs[FreeCanvasPrefKeys.PRESERVE_CANVAS_BACKGROUND]
           val savedAutoSaveEnabled = prefs[FreeCanvasPrefKeys.AUTO_SAVE_ENABLED]
+          val savedSaveViewpointEnabled = prefs[FreeCanvasPrefKeys.SAVE_VIEWPOINT_LOCATION]
           val savedTextFontSize =
             prefs[FreeCanvasPrefKeys.TEXT_FONT_SIZE]?.coerceIn(
               FreeCanvasTextPalette.MIN_FONT_SIZE_WORLD,
@@ -256,7 +258,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
                   current.textItems.none { it.text.isNotBlank() } &&
                   !userResetWorkspaceExplicitly
               ) {
-                val bootstrapSlot1 = buildEmptyDefaultSlot(name = "Slot 1")
+                val bootstrapSlot1 = buildEmptyDefaultSlot(name = "Save 1")
                 bootstrapSlotCreatedId = bootstrapSlot1.id
                 listOf(bootstrapSlot1)
               } else {
@@ -279,6 +281,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               exportLocationDisplay = savedExportLocationDisplay,
               preserveCanvasBackground = savedPreserveBg ?: current.preserveCanvasBackground,
               autoSaveEnabled = savedAutoSaveEnabled ?: current.autoSaveEnabled,
+              saveViewpointLocationEnabled =
+                savedSaveViewpointEnabled ?: current.saveViewpointLocationEnabled,
               textFontSizeWorld = savedTextFontSize ?: current.textFontSizeWorld,
               selectedTextColorIndex = savedTextColorIndex ?: current.selectedTextColorIndex,
               textPaletteColors = savedTextPalette ?: current.textPaletteColors,
@@ -304,6 +308,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               strokeEraserEnabled = savedStrokeEraser ?: current.strokeEraserEnabled,
               shapeAutoCorrectionEnabled =
                 savedShapeAutoCorrection ?: current.shapeAutoCorrectionEnabled,
+              alignToEightAxisEnabled =
+                savedAlignToEightAxis ?: current.alignToEightAxisEnabled,
               gestureBindings = resolvedGestureBindings ?: current.gestureBindings,
             )
           }
@@ -529,8 +535,35 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     if (size.width <= 0 || size.height <= 0) return
     _state.update { current ->
       if (!current.viewportCentered) {
+        val pendingRestore = current.pendingRestoreViewport
         val pdfDoc = current.activePdfDocument
-        if (pdfDoc != null) {
+        if (pendingRestore != null) {
+          val withViewport = current.copy(viewportSize = size)
+          val clampedZoom =
+            if (pendingRestore.zoom.isFinite()) {
+              pendingRestore.zoom.coerceIn(withViewport.minZoom, withViewport.maxZoom)
+            } else {
+              withViewport.minZoom
+            }
+          val clampedPan =
+            clampFreeCanvasPan(
+              pan = Offset(pendingRestore.panX, pendingRestore.panY),
+              zoom = clampedZoom,
+              viewportSize = size,
+              canvasWidth = withViewport.worldWidth,
+              canvasHeight = withViewport.worldHeight,
+              minZoom = withViewport.minZoom,
+              maxZoom = withViewport.maxZoom,
+              isPdf = withViewport.isViewingPdf,
+            )
+          withViewport.copy(
+            panOffset = clampedPan,
+            zoom = clampedZoom,
+            viewportCentered = true,
+            pendingRestoreViewport = null,
+            panZoomRevision = current.panZoomRevision + 1,
+          )
+        } else if (pdfDoc != null) {
           val (initialPan, initialZoom) = computePdfInitialPanAndZoom(pdfDoc, size)
           current.copy(
             viewportSize = size,
@@ -828,6 +861,17 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       scope.launch {
         ctx.freeCanvasDataStore.edit { prefs ->
           prefs[FreeCanvasPrefKeys.SHAPE_AUTO_CORRECTION] = enabled
+        }
+      }
+    }
+  }
+
+  fun setAlignToEightAxisEnabled(enabled: Boolean) {
+    _state.update { it.copy(alignToEightAxisEnabled = enabled) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.freeCanvasDataStore.edit { prefs ->
+          prefs[FreeCanvasPrefKeys.ALIGN_TO_EIGHT_AXIS] = enabled
         }
       }
     }
@@ -2109,6 +2153,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           existingStrokes = baseStrokes,
           activeTool = active.tool,
           activeColor = active.color,
+          alignToEightAxis = current.alignToEightAxisEnabled,
         ) ?: return@update current
       if (preRefineStrokesSnapshot == null) {
         preRefineStrokesSnapshot = baseStrokes
@@ -2275,6 +2320,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         zoom = 1f,
         viewportSize = IntSize.Zero,
         viewportCentered = false,
+        pendingRestoreViewport = null,
         panZoomRevision = it.panZoomRevision + 1,
         eraserCursorCanvasPosition = null,
         shapeCorrectionSparkle = null,
@@ -2286,7 +2332,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   }
 
   private fun buildEmptyDefaultSlot(
-    name: String = "Slot 1",
+    name: String = "Save 1",
     nowMs: Long = System.currentTimeMillis(),
     preserveBg: Boolean = false,
     lightBg: Color = FreeCanvasBackgroundPresets.defaultLightColor,
@@ -2306,6 +2352,10 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       pageDecoration = if (preserveBg) decoration else FreeCanvasPageDecoration.BLANK,
       pageDecorationType = if (preserveBg) decorationType else FreeCanvasPageDecorationType.SOLID,
       hasSavedBackground = preserveBg,
+      hasSavedViewport = false,
+      viewportPanX = 0f,
+      viewportPanY = 0f,
+      viewportZoom = 1f,
       updatedAtMs = nowMs,
       schemaMetadataJson = null,
     )
@@ -2314,7 +2364,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     val usedNames = slots.mapTo(HashSet(slots.size)) { it.name.trim().lowercase() }
     var candidateIdx = 1
     while (true) {
-      val candidate = "Slot $candidateIdx"
+      val candidate = "Save $candidateIdx"
       if (candidate.lowercase() !in usedNames) return candidate
       candidateIdx++
     }
@@ -2491,6 +2541,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         panOffset = centeredPan,
         zoom = 1f,
         viewportCentered = hasViewport,
+        pendingRestoreViewport = null,
         panZoomRevision = current.panZoomRevision + 1,
         eraserCursorCanvasPosition = null,
         shapeCorrectionSparkle = null,
@@ -2553,6 +2604,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         panOffset = centeredPan,
         zoom = 1f,
         viewportCentered = hasViewport,
+        pendingRestoreViewport = null,
         panZoomRevision = current.panZoomRevision + 1,
         eraserCursorCanvasPosition = null,
         shapeCorrectionSparkle = null,
@@ -2623,6 +2675,17 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     }
   }
 
+  fun setSaveViewpointLocationEnabled(enabled: Boolean) {
+    _state.update { it.copy(saveViewpointLocationEnabled = enabled) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.freeCanvasDataStore.edit { prefs ->
+          prefs[FreeCanvasPrefKeys.SAVE_VIEWPOINT_LOCATION] = enabled
+        }
+      }
+    }
+  }
+
   /**
    * Periodically saves changes to the currently loaded/saved slot WITHOUT disrupting any active
    * text editing session or closing the soft keyboard.
@@ -2654,6 +2717,10 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         if (preserveBg) current.pageDecoration else existingSlot.pageDecoration
       val slotDecorationType =
         if (preserveBg) current.pageDecorationType else existingSlot.pageDecorationType
+      val saveViewport = current.saveViewpointLocationEnabled
+      val safeZoom = if (current.zoom.isFinite() && current.zoom > 0f) current.zoom else 1f
+      val safePanX = if (current.panOffset.x.isFinite()) current.panOffset.x else 0f
+      val safePanY = if (current.panOffset.y.isFinite()) current.panOffset.y else 0f
       val updatedSlot =
         existingSlot.copy(
           strokes = snapshotStrokes,
@@ -2664,6 +2731,10 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           pageDecoration = slotDecoration,
           pageDecorationType = slotDecorationType,
           hasSavedBackground = if (isPdfSlot) false else (existingSlot.hasSavedBackground || preserveBg),
+          hasSavedViewport = saveViewport,
+          viewportPanX = if (saveViewport) safePanX else 0f,
+          viewportPanY = if (saveViewport) safePanY else 0f,
+          viewportZoom = if (saveViewport) safeZoom else 1f,
           updatedAtMs = nowMs,
           schemaMetadataJson =
             current.activePdfDocument?.toSchemaMetadataJson() ?: existingSlot.schemaMetadataJson,
@@ -2695,6 +2766,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     val snapshotTextItems = snapshot.textItems.filter { it.text.isNotBlank() }
     val isPdfSlot = snapshot.activePdfDocument != null || existingSlot.isPdfDocument
     val preserveBg = !isPdfSlot && snapshot.preserveCanvasBackground
+    val liveZoom = if (snapshot.zoom.isFinite() && snapshot.zoom > 0f) snapshot.zoom else 1f
+    val livePanX = if (snapshot.panOffset.x.isFinite()) snapshot.panOffset.x else 0f
+    val livePanY = if (snapshot.panOffset.y.isFinite()) snapshot.panOffset.y else 0f
     val mergedSlot =
       existingSlot.copy(
         strokes = snapshotStrokes,
@@ -2710,6 +2784,10 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         pageDecorationType =
           if (preserveBg) snapshot.pageDecorationType else existingSlot.pageDecorationType,
         hasSavedBackground = if (isPdfSlot) false else (existingSlot.hasSavedBackground || preserveBg),
+        hasSavedViewport = true,
+        viewportPanX = livePanX,
+        viewportPanY = livePanY,
+        viewportZoom = liveZoom,
         schemaMetadataJson =
           snapshot.activePdfDocument?.toSchemaMetadataJson() ?: existingSlot.schemaMetadataJson,
       )
@@ -2731,7 +2809,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       val resolvedName =
         customName?.trim()?.takeIf { it.isNotEmpty() }
           ?: existingSlot?.name
-          ?: "Slot ${targetList.size + 1}"
+          ?: "Save ${targetList.size + 1}"
       val isPdfSlot = current.activePdfDocument != null
       val preserveBg = !isPdfSlot && current.preserveCanvasBackground
       val slotLightBg =
@@ -2744,6 +2822,10 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       val slotDecorationType =
         if (preserveBg) current.pageDecorationType else FreeCanvasPageDecorationType.SOLID
       val nextSchemaMeta = current.activePdfDocument?.toSchemaMetadataJson()
+      val saveViewport = current.saveViewpointLocationEnabled
+      val safeZoom = if (current.zoom.isFinite() && current.zoom > 0f) current.zoom else 1f
+      val safePanX = if (current.panOffset.x.isFinite()) current.panOffset.x else 0f
+      val safePanY = if (current.panOffset.y.isFinite()) current.panOffset.y else 0f
       val updatedSlot =
         if (existingSlot != null) {
           val oldPdfId = existingSlot.pdfFileId
@@ -2760,6 +2842,10 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             pageDecoration = slotDecoration,
             pageDecorationType = slotDecorationType,
             hasSavedBackground = preserveBg,
+            hasSavedViewport = saveViewport,
+            viewportPanX = if (saveViewport) safePanX else 0f,
+            viewportPanY = if (saveViewport) safePanY else 0f,
+            viewportZoom = if (saveViewport) safeZoom else 1f,
             updatedAtMs = nowMs,
             schemaMetadataJson = nextSchemaMeta,
           )
@@ -2775,6 +2861,10 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             pageDecoration = slotDecoration,
             pageDecorationType = slotDecorationType,
             hasSavedBackground = preserveBg,
+            hasSavedViewport = saveViewport,
+            viewportPanX = if (saveViewport) safePanX else 0f,
+            viewportPanY = if (saveViewport) safePanY else 0f,
+            viewportZoom = if (saveViewport) safeZoom else 1f,
             updatedAtMs = nowMs,
             schemaMetadataJson = nextSchemaMeta,
           )
@@ -2803,7 +2893,10 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     return savedResult
   }
 
-  fun loadFromSlot(slotIndex: Int): FreeCanvasSaveSlot? {
+  fun loadFromSlot(
+    slotIndex: Int,
+    forceRestoreViewport: Boolean = false,
+  ): FreeCanvasSaveSlot? {
     clearEraseTracking()
     preEditTextSnapshot = null
     preTransformTextSnapshot = null
@@ -2864,8 +2957,48 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         persistedDecorationType = nextDecorationType
       }
       val hasViewport = current.viewportSize.width > 0 && current.viewportSize.height > 0
+      val shouldRestoreViewport =
+        slot.hasSavedViewport && (forceRestoreViewport || current.saveViewpointLocationEnabled)
+      var nextPendingViewport: PendingFreeCanvasViewportRestore? = null
       val (initialPan, initialZoom) =
-        if (loadedPdfDoc != null) {
+        if (shouldRestoreViewport) {
+          if (hasViewport) {
+            val targetWorldW = loadedPdfDoc?.totalWidth ?: FREE_CANVAS_WORLD_WIDTH
+            val targetWorldH = loadedPdfDoc?.totalHeight ?: FREE_CANVAS_WORLD_HEIGHT
+            val fitZoom =
+              if (loadedPdfDoc != null) {
+                ((current.viewportSize.width.toFloat() * 0.94f) / targetWorldW.coerceAtLeast(1f))
+                  .coerceAtLeast(0.03f)
+              } else 1f
+            val targetMinZ =
+              if (loadedPdfDoc != null) minOf(FREE_CANVAS_MIN_ZOOM, fitZoom * 0.5f).coerceAtLeast(0.02f)
+              else FREE_CANVAS_MIN_ZOOM
+            val targetMaxZ =
+              if (loadedPdfDoc != null) maxOf(FREE_CANVAS_MAX_ZOOM, fitZoom * 20f)
+              else FREE_CANVAS_MAX_ZOOM
+            val restoredZoom = slot.viewportZoom.coerceIn(targetMinZ, targetMaxZ)
+            val restoredPan =
+              clampFreeCanvasPan(
+                pan = Offset(slot.viewportPanX, slot.viewportPanY),
+                zoom = restoredZoom,
+                viewportSize = current.viewportSize,
+                canvasWidth = targetWorldW,
+                canvasHeight = targetWorldH,
+                minZoom = targetMinZ,
+                maxZoom = targetMaxZ,
+                isPdf = loadedPdfDoc != null,
+              )
+            restoredPan to restoredZoom
+          } else {
+            nextPendingViewport =
+              PendingFreeCanvasViewportRestore(
+                panX = slot.viewportPanX,
+                panY = slot.viewportPanY,
+                zoom = slot.viewportZoom,
+              )
+            Offset(slot.viewportPanX, slot.viewportPanY) to slot.viewportZoom.coerceIn(0.02f, 200f)
+          }
+        } else if (loadedPdfDoc != null) {
           if (hasViewport) {
             computePdfInitialPanAndZoom(loadedPdfDoc, current.viewportSize)
           } else {
@@ -2908,6 +3041,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         panOffset = initialPan,
         zoom = initialZoom,
         viewportCentered = hasViewport,
+        pendingRestoreViewport = nextPendingViewport,
         panZoomRevision = current.panZoomRevision + 1,
       )
     }
@@ -2990,6 +3124,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           panOffset = centeredPan,
           zoom = 1f,
           viewportCentered = hasViewport,
+          pendingRestoreViewport = null,
           panZoomRevision = current.panZoomRevision + 1,
         )
       } else {
@@ -3021,7 +3156,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
 
   fun renameSaveSlot(slotIndex: Int, newName: String) {
     val trimmed = newName.trim()
-    val finalName = trimmed.ifEmpty { "Slot ${slotIndex + 1}" }
+    val finalName = trimmed.ifEmpty { "Save ${slotIndex + 1}" }
     var updatedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
     var currentDarkTheme = false
     _state.update { current ->
@@ -3142,7 +3277,13 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       }
 
     // Preserve each text box's customFontId even if not installed so dynamic fallback to Settings Default Font works cleanly.
-    val imported = importSaveSlots(allPayloads, openFirst = openFirst, context = ctx)
+    val imported =
+      importSaveSlots(
+        payloads = allPayloads,
+        openFirst = openFirst,
+        context = ctx,
+        forceRestoreViewportOnOpen = true,
+      )
     if (imported.isNotEmpty()) {
       val fontsLabel = installedFontNames.joinToString(", ")
       val msg =
@@ -3178,6 +3319,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     payloads: List<FreeCanvasDcfSlotPayload>,
     openFirst: Boolean = false,
     context: Context? = null,
+    forceRestoreViewportOnOpen: Boolean = false,
   ): List<FreeCanvasSaveSlot> {
     if (payloads.isEmpty()) return emptyList()
     var importedResult: List<FreeCanvasSaveSlot> = emptyList()
@@ -3210,10 +3352,10 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               rawName
             } else {
               var candidateIndex = targetList.size + 1
-              var candidate = "Slot $candidateIndex"
+              var candidate = "Save $candidateIndex"
               while (candidate.lowercase() in usedNames) {
                 candidateIndex++
-                candidate = "Slot $candidateIndex"
+                candidate = "Save $candidateIndex"
               }
               candidate
             }
@@ -3302,7 +3444,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
 
       persistSaveSlots(updatedSlotsSnapshot, currentDarkTheme)
       if (openFirst && firstImportedIndex >= 0) {
-        loadFromSlot(firstImportedIndex)
+        loadFromSlot(firstImportedIndex, forceRestoreViewport = forceRestoreViewportOnOpen)
       }
       return importedResult
     } finally {
