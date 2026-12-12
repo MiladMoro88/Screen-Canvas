@@ -230,39 +230,24 @@ internal fun ScrolledTopAppBar(
             )
           }
 
-          Button(
+          FilledTonalIconButton(
             onClick = {
               buttonTactile.triggerClickBounce()
               if (hasOverlayPermission) onToggleOverlay() else onRequestOverlayPermission()
             },
             interactionSource = buttonInteraction,
-            shape = RoundedCornerShape(18.dp),
             colors =
-              ButtonDefaults.buttonColors(
+              IconButtonDefaults.filledTonalIconButtonColors(
                 containerColor = buttonColor,
                 contentColor = buttonContentColor,
               ),
-            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
             modifier =
-              Modifier.fillMaxWidth()
-                .heightIn(min = 48.dp)
+              Modifier.size(48.dp)
                 .tactileScale(buttonTactile)
                 .semantics { contentDescription = overlayBtnDesc }
                 .testTag("scrolled_top_bar_overlay_button"),
           ) {
-            Column(
-              horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-              AnimatedPlayStopIcon(isOverlayActive = isOverlayActive, iconSize = 18.dp)
-              SingleLineAutoSizeText(
-                text = overlayBtnDesc,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-                minVisualFontSizeSp = 8f,
-              )
-            }
+            AnimatedPlayStopIcon(isOverlayActive = isOverlayActive, iconSize = 20.dp)
           }
         }
       }

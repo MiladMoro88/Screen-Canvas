@@ -1932,6 +1932,9 @@ class FreeCanvasRobolectricTest {
 
     composeTestRule.onNodeWithTag("free_canvas_close_button").performClick()
     composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("free_canvas_close_confirm_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("free_canvas_close_save_button").performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_workspace").assertDoesNotExist()
     assertEquals(1, freeRepo.state.value.strokes.size)
     assertEquals(1, freeRepo.state.value.textItems.size)
@@ -2830,8 +2833,10 @@ class FreeCanvasRobolectricTest {
     freeRepo.finishStroke()
     assertNotNull(freeRepo.state.value.shapeCorrectionSparkle)
 
-    // Close Free Canvas and let close transition reach CLOSED
+    // Close Free Canvas (has unsaved stroke -> Save and close) and let close transition reach CLOSED
     composeTestRule.onNodeWithTag("free_canvas_close_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("free_canvas_close_save_button").performClick()
     composeTestRule.mainClock.advanceTimeBy(450)
     composeTestRule.waitForIdle()
 
@@ -5345,9 +5350,11 @@ class FreeCanvasRobolectricTest {
       val repo = FreeCanvasRepository.createForTesting(context)
       kotlinx.coroutines.runBlocking { repo.awaitInitialLoad() }
       repo.updateViewportSize(IntSize(1080, 1920))
-      assertFalse("Save Viewpoint Location defaults to OFF", repo.state.value.saveViewpointLocationEnabled)
+      assertTrue("Save Viewpoint Location defaults to ON", repo.state.value.saveViewpointLocationEnabled)
 
-      // Enable Save Viewpoint Location, pan/zoom, draw, and save -> XML carries <viewport saved="true" .../>
+      // Toggle off and back on, pan/zoom, draw, and save -> XML carries <viewport saved="true" .../>
+      repo.setSaveViewpointLocationEnabled(false)
+      assertFalse(repo.state.value.saveViewpointLocationEnabled)
       repo.setSaveViewpointLocationEnabled(true)
       repo.startStrokeAtCanvasPoint(Offset(2500f, 2500f))
       repo.appendCanvasPoints(listOf(Offset(2700f, 2600f)))
@@ -5574,6 +5581,12 @@ class FreeCanvasRobolectricTest {
       composeTestRule.onNodeWithTag("free_canvas_top_bar_title")
         .assertTextEquals(context.getString(R.string.free_canvas_title_landscape_two_line))
 
+      val closeBounds = composeTestRule.onNodeWithTag("free_canvas_close_button").fetchSemanticsNode().boundsInRoot
+      assertTrue(
+        "Landscape Free Canvas close button must be icon-only <= 56dp (width=${closeBounds.width})",
+        closeBounds.width <= with(androidx.compose.ui.unit.Density(context.resources.displayMetrics.density)) { 56.dp.toPx() },
+      )
+
       val pillBounds = composeTestRule.onNodeWithTag("free_canvas_horizontal_pill").fetchSemanticsNode().boundsInRoot
       assertTrue(
         "Horizontal Free Canvas tool pill must clear left-docked landscape rail",
@@ -5620,6 +5633,87 @@ class FreeCanvasRobolectricTest {
       composeTestRule.onNodeWithTag("free_canvas_pdf_page_bubble").fetchSemanticsNode().boundsInRoot
     assertTrue("Scrollbar must start cleanly past topBarLeftPx", touchBounds.left >= 184f)
     assertTrue("Page bubble must have clear horizontal gap from scrollbar track", bubbleBounds.left > touchBounds.right)
+  }
+
+  @Test
+  @org.robolectric.annotation.Config(qualifiers = "w412dp-h915dp")
+  fun `rc2 Free Canvas close button prompts save or discard only with unsaved changes and updates topbar title`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+    }
+    try {
+      val repo = FreeCanvasRepository.createForTesting(context)
+      kotlinx.coroutines.runBlocking { repo.awaitInitialLoad() }
+      repo.updateViewportSize(IntSize(1080, 1920))
+      var closeCalls = 0
+
+      composeTestRule.setContent {
+        ScreenCanvasTheme {
+          val state by repo.state.collectAsStateWithLifecycle()
+          com.sc.freecanvas.FreeCanvasHost(
+            visible = true,
+            originBoundsInRoot = null,
+            uiState = state,
+            disableBlur = true,
+            openDirectlyToken = 1,
+            repository = repo,
+            onRequestClose = { closeCalls++ },
+          )
+        }
+      }
+      composeTestRule.waitForIdle()
+
+      // 1. Unmodified blank canvas closes immediately without confirmation dialog
+      assertFalse(repo.state.value.hasUnsavedChanges)
+      composeTestRule.onNodeWithTag("free_canvas_close_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_close_confirm_dialog").assertDoesNotExist()
+      assertEquals(1, closeCalls)
+
+      // 2. Drawing puts canvas into unsaved state -> Cancel keeps workspace open & edits intact
+      repo.startStrokeAtCanvasPoint(Offset(1800f, 1800f))
+      repo.appendCanvasPoints(listOf(Offset(2100f, 2000f)))
+      repo.finishStroke()
+      assertTrue(repo.state.value.hasUnsavedChanges)
+
+      composeTestRule.onNodeWithTag("free_canvas_close_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_close_confirm_dialog").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("free_canvas_close_cancel_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_close_confirm_dialog").assertDoesNotExist()
+      assertEquals(1, closeCalls)
+      assertEquals(1, repo.state.value.strokes.size)
+
+      // 3. Save and close -> saves slot, clears unsaved flag, updates topbar title, and closes
+      composeTestRule.onNodeWithTag("free_canvas_close_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_close_save_button").performClick()
+      composeTestRule.waitForIdle()
+      assertEquals(2, closeCalls)
+      assertFalse(repo.state.value.hasUnsavedChanges)
+      assertEquals(1, repo.state.value.saveSlots.size)
+
+      // 4. Modify saved slot -> Discard changes and close -> restores saved strokes and closes
+      repo.startStrokeAtCanvasPoint(Offset(2400f, 2400f))
+      repo.appendCanvasPoints(listOf(Offset(2700f, 2500f)))
+      repo.finishStroke()
+      assertEquals(2, repo.state.value.strokes.size)
+      assertTrue(repo.state.value.hasUnsavedChanges)
+
+      composeTestRule.onNodeWithTag("free_canvas_close_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_close_discard_button").performClick()
+      composeTestRule.waitForIdle()
+      assertEquals(3, closeCalls)
+      assertFalse(repo.state.value.hasUnsavedChanges)
+      assertEquals(1, repo.state.value.strokes.size)
+    } finally {
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
   }
 }
 

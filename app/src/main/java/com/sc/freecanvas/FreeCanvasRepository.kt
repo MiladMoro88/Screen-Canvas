@@ -2144,9 +2144,10 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     var refinedApplied = false
     _state.update { current ->
       if (!current.shapeAutoCorrectionEnabled) return@update current
+      if (preRefineStrokesSnapshot != null) return@update current
       val active = current.activeStroke ?: return@update current
       if (active.isEraser) return@update current
-      val baseStrokes = preRefineStrokesSnapshot ?: current.strokes
+      val baseStrokes = current.strokes
       val contextual =
         ShapeCorrector.refineWithContext(
           rawPoints = active.points,
@@ -2155,9 +2156,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           activeColor = active.color,
           alignToEightAxis = current.alignToEightAxisEnabled,
         ) ?: return@update current
-      if (preRefineStrokesSnapshot == null) {
-        preRefineStrokesSnapshot = baseStrokes
-      }
+      preRefineStrokesSnapshot = baseStrokes
       val refined = contextual.refined
       val updatedExisting =
         if (contextual.consumedStrokeIds.isNotEmpty()) {
@@ -2170,19 +2169,62 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         contextual.insertBeforeStrokeId?.let { targetId ->
           baseStrokes.firstOrNull { it.id == targetId }?.zOrder
         }
+      val extraStrokes =
+        if (contextual.additionalShapes.isEmpty()) {
+          emptyList()
+        } else {
+          var nextExtraZ = allocateNextZOrderLocked(updatedExisting, current.textItems)
+          contextual.additionalShapes.map { add ->
+            val z = nextExtraZ++
+            DrawingStroke(
+              id = nextStrokeId++,
+              points = add.points,
+              color = active.color,
+              strokeWidthPx = active.strokeWidthPx,
+              tool = active.tool,
+              useSharpSegments = add.useSharpSegments,
+              isFilled = add.isFilled,
+              zOrder = z,
+            )
+          }.also {
+            if (nextExtraZ > nextZOrder) nextZOrder = nextExtraZ
+          }
+        }
+      val mergedExisting =
+        if (extraStrokes.isEmpty()) {
+          updatedExisting
+        } else {
+          val insertIdx =
+            if (contextual.insertBeforeStrokeId != null) {
+              updatedExisting.indexOfFirst { it.id == contextual.insertBeforeStrokeId }
+            } else {
+              -1
+            }
+          if (insertIdx >= 0) {
+            updatedExisting.toMutableList().apply { addAll(insertIdx, extraStrokes) }.toList()
+          } else {
+            updatedExisting + extraStrokes
+          }
+        }
       refinedApplied = true
+      val combinedAnchors =
+        (refined.sparkleAnchors + contextual.additionalShapes.flatMap { it.sparkleAnchors }).distinct()
       val viewportSparkles =
-        refined.sparkleAnchors.map { pt ->
+        combinedAnchors.map { pt ->
           Offset(pt.x * current.zoom + current.panOffset.x, pt.y * current.zoom + current.panOffset.y)
         }
+      val refinedZOrder =
+        if (targetZ != null) targetZ
+        else if (extraStrokes.isNotEmpty()) nextZOrder++
+        else active.zOrder
       current.copy(
-        strokes = updatedExisting,
+        strokes = mergedExisting,
         activeStroke =
           active.copy(
             points = refined.points,
             useSharpSegments = refined.useSharpSegments,
             isFilled = refined.isFilled,
-            zOrder = targetZ ?: active.zOrder,
+            zOrder = refinedZOrder,
           ),
         shapeCorrectionSparkle =
           ShapeCorrectionSparkle(
@@ -2625,6 +2667,87 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     val saved = saveActiveSlotDirect() != null
     resetToEmptyCanvas()
     return saved
+  }
+
+  fun saveAndCloseCurrentCanvas(): FreeCanvasSaveSlot? {
+    commitOrClearTextFocus()
+    val snap = _state.value
+    return if (snap.activeSaveSlotId != null) {
+      saveActiveSlotDirect() ?: saveToSlot(snap.saveSlots.size, customName = null)
+    } else {
+      saveToSlot(snap.saveSlots.size, customName = null)
+    }
+  }
+
+  fun discardUnsavedChangesForClose() {
+    commitOrClearTextFocus()
+    clearEraseTracking()
+    preEditTextSnapshot = null
+    preTransformTextSnapshot = null
+    prePlacedSliderSnapshot = null
+    draggingTextPointerView = null
+    activeStrokeStartedFromEdge = false
+    lastCommittedEdgeStrokeId = null
+    _state.update { current ->
+      val activeSlot =
+        current.activeSaveSlotId?.let { id -> current.saveSlots.firstOrNull { it.id == id } }
+      if (activeSlot != null) {
+        val (normalizedStrokes, normalizedTextItems) =
+          FreeCanvasDcfCodec.normalizeInterleavedZOrders(
+            activeSlot.strokes.map { s -> s.copy(points = s.points.toList()) },
+            activeSlot.textItems.map { item ->
+              if (item.id >= nextTextId) nextTextId = item.id + 1L
+              item
+            },
+          )
+        syncNextZOrderFromContent(normalizedStrokes, normalizedTextItems)
+        val applySlotBackground =
+          current.activePdfDocument == null &&
+            current.preserveCanvasBackground &&
+            activeSlot.hasSavedBackground
+        current.copy(
+          strokes = normalizedStrokes,
+          textItems = normalizedTextItems,
+          selectedTextId = null,
+          editingTextId = null,
+          isDraggingText = false,
+          isTextOverTrash = false,
+          deletingText = null,
+          hasUnsavedChanges = false,
+          undoHistory = emptyList(),
+          redoHistory = emptyList(),
+          activeStroke = null,
+          eraserCursorCanvasPosition = null,
+          shapeCorrectionSparkle = null,
+          lightBackgroundColor =
+            if (applySlotBackground) activeSlot.lightBackgroundColor else current.lightBackgroundColor,
+          darkBackgroundColor =
+            if (applySlotBackground) activeSlot.darkBackgroundColor else current.darkBackgroundColor,
+          activeBackgroundOverride =
+            if (applySlotBackground) activeSlot.activeBackgroundOverride else current.activeBackgroundOverride,
+          pageDecoration =
+            if (applySlotBackground) activeSlot.pageDecoration else current.pageDecoration,
+          pageDecorationType =
+            if (applySlotBackground) activeSlot.pageDecorationType else current.pageDecorationType,
+        )
+      } else {
+        current.copy(
+          strokes = emptyList(),
+          textItems = emptyList(),
+          selectedTextId = null,
+          editingTextId = null,
+          isDraggingText = false,
+          isTextOverTrash = false,
+          deletingText = null,
+          hasUnsavedChanges = false,
+          undoHistory = emptyList(),
+          redoHistory = emptyList(),
+          activeStroke = null,
+          eraserCursorCanvasPosition = null,
+          shapeCorrectionSparkle = null,
+        )
+      }
+    }
   }
 
   fun setExportLocation(treeUri: String?, displayPath: String?) {

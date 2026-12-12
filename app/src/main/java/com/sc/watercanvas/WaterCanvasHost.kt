@@ -513,10 +513,16 @@ private fun WaterCanvasHostBody(
 
   if (hasBackDispatcher) {
     PredictiveBackHandler(enabled = topLevelBackEnabled) { progress ->
+      var clearedEdgeOnStart = false
       try {
         progress.collect { backEvent ->
+          if (!clearedEdgeOnStart) {
+            clearedEdgeOnStart = true
+            repository.cancelActiveOrRecentEdgeStroke()
+          }
           onPredictiveBackProgress(backEvent.progress.coerceIn(0f, 1f))
         }
+        repository.cancelActiveOrRecentEdgeStroke()
         onRequestClose()
       } catch (e: CancellationException) {
         onPredictiveBackCancel()
@@ -536,7 +542,10 @@ private fun WaterCanvasHostBody(
       showDifficultyInfoDialog -> showDifficultyInfoDialog = false
       showSettingsModal -> showSettingsModal = false
       !uiState.introSeen -> repository.markIntroSeen()
-      !handleTopLevelBackExternally -> onRequestClose()
+      !handleTopLevelBackExternally -> {
+        repository.cancelActiveOrRecentEdgeStroke()
+        onRequestClose()
+      }
     }
   }
 
@@ -594,6 +603,7 @@ private fun WaterCanvasHostBody(
     var hasReportedFirstFrame by remember { mutableStateOf(false) }
     LaunchedEffect(
       visible,
+      isLandscape,
       resolvedWidthPx,
       resolvedHeightPx,
       topBarHeightPx,
@@ -607,8 +617,7 @@ private fun WaterCanvasHostBody(
         !hasReportedFirstFrame &&
           resolvedWidthPx > 0f &&
           resolvedHeightPx > 0f &&
-          topBarHeightPx > 0 &&
-          bottomControlsHeightPx > 0
+          (isLandscape || (topBarHeightPx > 0 && bottomControlsHeightPx > 0))
       ) {
         canvasBackdrop?.invalidate()
         repeat(2) { withFrameNanos {} }
@@ -678,14 +687,22 @@ private fun WaterCanvasHostBody(
           else 0f
         val arenaDrawScratch = remember { WaterArenaDrawScratch() }
 
+        val edgeBackSlopPx = with(density) { 40.dp.toPx() }
         Canvas(
           modifier =
             Modifier.fillMaxSize()
-              .pointerInput(worldTransform, canDraw) {
+              .pointerInput(worldTransform, canDraw, edgeBackSlopPx) {
                 if (!canDraw) return@pointerInput
                 awaitEachGesture {
                   val down = awaitFirstDown(requireUnconsumed = false)
                   down.consume()
+                  if (
+                    size.width > 0 &&
+                      (down.position.x <= edgeBackSlopPx ||
+                        down.position.x >= size.width - edgeBackSlopPx)
+                  ) {
+                    repository.markActiveStrokeStartedFromEdge()
+                  }
                   repository.startStroke(worldTransform.toWorld(down.position))
                   val trackingId = down.id
                   while (true) {
@@ -1196,7 +1213,11 @@ private fun DrawScope.drawWaterArenaWorld(
     start = Offset(boxInteriorTopLeft.x + 2f, thresholdY),
     end = Offset(boxInteriorBottomRight.x - 2f, thresholdY),
     strokeWidth = (2.2f * scale).coerceAtLeast(2f),
-    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f),
+    pathEffect =
+      PathEffect.dashPathEffect(
+        floatArrayOf((10f * scale).coerceAtLeast(6f), (8f * scale).coerceAtLeast(5f)),
+        0f,
+      ),
   )
 
   val boxWallTopLeft = transform.toView(Vec2(box.left, box.top))

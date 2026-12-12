@@ -1,6 +1,7 @@
 package com.sc
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -18,9 +19,14 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.core.content.IntentCompat
 import androidx.core.net.toUri
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -160,6 +166,29 @@ class MainActivity : ComponentActivity() {
     setContent {
       ScreenCanvasTheme {
         val context = LocalContext.current
+        val rootView = LocalView.current
+        val isLandscape =
+          LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+        DisposableEffect(isLandscape, rootView) {
+          val controller =
+            runCatching { WindowCompat.getInsetsController(window, rootView) }.getOrNull()
+          if (controller != null) {
+            runCatching {
+              controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+              if (isLandscape) {
+                controller.hide(WindowInsetsCompat.Type.statusBars())
+              } else {
+                controller.show(WindowInsetsCompat.Type.statusBars())
+              }
+            }
+          }
+          onDispose {
+            if (isLandscape && controller != null) {
+              runCatching { controller.show(WindowInsetsCompat.Type.statusBars()) }
+            }
+          }
+        }
         val lifecycleOwner = LocalLifecycleOwner.current
         val uiState by viewModel.uiState.collectAsStateWithLifecycle()
         val freeCanvasUiState by viewModel.freeCanvasUiState.collectAsStateWithLifecycle()

@@ -314,7 +314,7 @@ internal fun SettingsGroupBox(
   val chevronRotation =
     animateFloatAsState(
       targetValue = if (effectiveExpanded) 180f else 0f,
-      animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+      animationSpec = tween(durationMillis = 135, easing = FastOutSlowInEasing),
       label = "settingsGroupChevron",
     )
 
@@ -399,24 +399,24 @@ internal fun SettingsGroupBox(
         visible = effectiveExpanded,
         enter =
           expandVertically(
-            animationSpec = tween(durationMillis = 220, easing = SectionExpandEasing),
+            animationSpec = tween(durationMillis = 150, easing = SectionExpandEasing),
             expandFrom = Alignment.Top,
           ) +
             slideInVertically(
               initialOffsetY = { -it / 4 },
-              animationSpec = tween(durationMillis = 220, easing = SectionExpandEasing),
+              animationSpec = tween(durationMillis = 150, easing = SectionExpandEasing),
             ) +
-            fadeIn(animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing)),
+            fadeIn(animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing)),
         exit =
           shrinkVertically(
-            animationSpec = tween(durationMillis = 180, easing = SectionCollapseEasing),
+            animationSpec = tween(durationMillis = 120, easing = SectionCollapseEasing),
             shrinkTowards = Alignment.Top,
           ) +
             slideOutVertically(
               targetOffsetY = { -it / 4 },
-              animationSpec = tween(durationMillis = 180, easing = SectionCollapseEasing),
+              animationSpec = tween(durationMillis = 120, easing = SectionCollapseEasing),
             ) +
-            fadeOut(animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing)),
+            fadeOut(animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing)),
       ) {
         Column(
           modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
@@ -574,19 +574,19 @@ internal fun OverlayDirectionSection(
     AnimatedVisibility(
       visible = selectedDirection == OverlayDirection.HORIZONTAL,
       enter =
-        fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+        fadeIn(tween(140, easing = FastOutSlowInEasing)) +
           slideInVertically(
             initialOffsetY = { -it / 2 },
-            animationSpec = tween(180, easing = FastOutSlowInEasing),
+            animationSpec = tween(140, easing = FastOutSlowInEasing),
           ) +
-          expandVertically(animationSpec = tween(180, easing = FastOutSlowInEasing)),
+          expandVertically(animationSpec = tween(140, easing = FastOutSlowInEasing)),
       exit =
-        fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+        fadeOut(tween(115, easing = FastOutSlowInEasing)) +
           slideOutVertically(
             targetOffsetY = { -it / 2 },
-            animationSpec = tween(150, easing = FastOutSlowInEasing),
+            animationSpec = tween(115, easing = FastOutSlowInEasing),
           ) +
-          shrinkVertically(animationSpec = tween(150, easing = FastOutSlowInEasing)),
+          shrinkVertically(animationSpec = tween(115, easing = FastOutSlowInEasing)),
     ) {
       SettingsToggleCard(
         title = stringResource(R.string.horizontal_ltr_title),
@@ -1457,24 +1457,81 @@ internal fun ShapeAutoCorrectionSection(
       },
     )
     if (onToggleAlignToEightAxis != null) {
-      SettingsToggleCard(
-        title = stringResource(R.string.align_to_eight_axis_title),
-        subtitle = stringResource(R.string.align_to_eight_axis_subtitle),
-        checked = alignToEightAxisEnabled,
-        enabled = enabled,
-        cardTag = "align_to_eight_axis_card",
-        switchTag = "align_to_eight_axis_switch",
-        onToggle = onToggleAlignToEightAxis,
-        modifier = Modifier.padding(start = 16.dp),
-        iconContent = {
-          Icon(
-            imageVector = Icons.Rounded.Straighten,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(20.dp),
-          )
-        },
-      )
+      AnimatedVisibility(
+        visible = enabled,
+        enter =
+          fadeIn(tween(150, easing = FastOutSlowInEasing)) +
+            slideInVertically(
+              initialOffsetY = { -it / 2 },
+              animationSpec = tween(150, easing = FastOutSlowInEasing),
+            ) +
+            expandVertically(animationSpec = tween(150, easing = FastOutSlowInEasing)),
+        exit =
+          fadeOut(tween(120, easing = FastOutSlowInEasing)) +
+            slideOutVertically(
+              targetOffsetY = { -it / 2 },
+              animationSpec = tween(120, easing = FastOutSlowInEasing),
+            ) +
+            shrinkVertically(animationSpec = tween(120, easing = FastOutSlowInEasing)),
+      ) {
+        val subInteraction = remember { MutableInteractionSource() }
+        val subTactile = rememberTactileMotion(subInteraction, pressedScale = 0.97f)
+        Surface(
+          onClick = {
+            subTactile.triggerClickBounce()
+            onToggleAlignToEightAxis(!alignToEightAxisEnabled)
+          },
+          interactionSource = subInteraction,
+          shape = RoundedCornerShape(20.dp),
+          color = MaterialTheme.colorScheme.surfaceContainerHigh,
+          border =
+            BorderStroke(1.2.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+          modifier =
+            Modifier.fillMaxWidth()
+              .padding(start = 16.dp, top = 2.dp)
+              .tactileScale(subTactile)
+              .testTag("align_to_eight_axis_card"),
+        ) {
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Straighten,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+              )
+              Text(
+                text = stringResource(R.string.align_to_eight_axis_title),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+              )
+            }
+            Text(
+              text = stringResource(R.string.align_to_eight_axis_subtitle),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              textAlign = TextAlign.Center,
+            )
+            Switch(
+              checked = alignToEightAxisEnabled,
+              onCheckedChange = { next ->
+                subTactile.triggerClickBounce()
+                onToggleAlignToEightAxis(next)
+              },
+              interactionSource = subInteraction,
+              modifier = Modifier.testTag("align_to_eight_axis_switch"),
+            )
+          }
+        }
+      }
     }
   }
 }

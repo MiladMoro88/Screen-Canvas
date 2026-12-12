@@ -86,6 +86,7 @@ internal class OverscrollMotionState(
   val maxRawPullPx: Float,
   val maxBayHeightPx: Float,
   val stiffnessPullPx: Float,
+  initialOpen: Boolean = false,
 ) {
   val pullRawPx = mutableFloatStateOf(0f)
   var isUserDraggingPullFlag: Boolean = false
@@ -94,16 +95,22 @@ internal class OverscrollMotionState(
   var pendingFlingPeekVelocityY by mutableFloatStateOf(0f)
   var flingPeekSeq by mutableIntStateOf(0)
 
-  var target by mutableStateOf(WaterCanvasTarget.MENU)
+  var target by mutableStateOf(if (initialOpen) WaterCanvasTarget.WATER else WaterCanvasTarget.MENU)
   var isBackGestureActive by mutableStateOf(false)
   var animateTargetSeq by mutableIntStateOf(0)
+  var hasActiveWaterSession by mutableStateOf(initialOpen)
+
+  var landscapePullArmed: Boolean = false
+  var landscapeBlockedNotified: Boolean = false
+  var landscapeBlockedAccumPx: Float = 0f
 
   val releaseReturnAnim = Animatable(0f)
-  val transitionAnim = Animatable(0f)
+  val transitionAnim = Animatable(if (initialOpen) 1f else 0f)
 
   val hasOverscrollPull by derivedStateOf { pullRawPx.floatValue > 0.5f }
   val isWaterLayerVisible by derivedStateOf {
-    hasOverscrollPull ||
+    hasActiveWaterSession ||
+      hasOverscrollPull ||
       target == WaterCanvasTarget.WATER ||
       transitionAnim.value > 0.001f ||
       isBackGestureActive
@@ -114,7 +121,7 @@ internal class OverscrollMotionState(
       !isBackGestureActive
   }
   val isTransitionChromeActive by derivedStateOf {
-    (target == WaterCanvasTarget.WATER || transitionAnim.value > 0.001f || isBackGestureActive) &&
+    (hasActiveWaterSession || target == WaterCanvasTarget.WATER || transitionAnim.value > 0.001f || isBackGestureActive) &&
       !isWaterSettledInteractive
   }
 
@@ -212,15 +219,18 @@ internal fun createEasterEggNestedScrollConnection(
   view: View,
   isEnabledProvider: () -> Boolean,
   isLandscapeBlockedProvider: () -> Boolean = { false },
+  isAtBottomProvider: () -> Boolean = { true },
   onBlockedLandscapePull: () -> Unit = {},
   onHandleRelease: () -> Unit,
 ): NestedScrollConnection =
   object : NestedScrollConnection {
-    private var notifiedBlockedPull = false
-
     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-      if (isLandscapeBlockedProvider() && source == NestedScrollSource.UserInput && available.y > 0f) {
-        notifiedBlockedPull = false
+      if (isLandscapeBlockedProvider()) {
+        if (!isAtBottomProvider() || available.y > 0f) {
+          motion.landscapePullArmed = false
+          motion.landscapeBlockedNotified = false
+          motion.landscapeBlockedAccumPx = 0f
+        }
       }
       if (!isEnabledProvider()) return Offset.Zero
       if (
@@ -245,9 +255,21 @@ internal fun createEasterEggNestedScrollConnection(
       source: NestedScrollSource,
     ): Offset {
       if (isLandscapeBlockedProvider()) {
-        if (source == NestedScrollSource.UserInput && available.y < -6f && !notifiedBlockedPull) {
-          notifiedBlockedPull = true
-          onBlockedLandscapePull()
+        if (consumed.y < -0.5f || !isAtBottomProvider()) {
+          // Gesture is still scrolling downward to reach the bottom — never trigger toast now.
+          motion.landscapePullArmed = false
+          motion.landscapeBlockedAccumPx = 0f
+        } else if (
+          source == NestedScrollSource.UserInput &&
+            motion.landscapePullArmed &&
+            available.y < 0f &&
+            !motion.landscapeBlockedNotified
+        ) {
+          motion.landscapeBlockedAccumPx += -available.y
+          if (motion.landscapeBlockedAccumPx >= 24f) {
+            motion.landscapeBlockedNotified = true
+            onBlockedLandscapePull()
+          }
         }
         return Offset.Zero
       }
@@ -266,7 +288,6 @@ internal fun createEasterEggNestedScrollConnection(
     }
 
     override suspend fun onPreFling(available: Velocity): Velocity {
-      notifiedBlockedPull = false
       if (!isEnabledProvider()) return Velocity.Zero
       if (motion.pullRawPx.floatValue > 0.5f || motion.isUserDraggingPullFlag) {
         onHandleRelease()
@@ -276,9 +297,13 @@ internal fun createEasterEggNestedScrollConnection(
     }
 
     override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-      notifiedBlockedPull = false
       if (isLandscapeBlockedProvider()) {
-        if (available.y < -380f) {
+        val canNotify =
+          motion.landscapePullArmed && !motion.landscapeBlockedNotified && isAtBottomProvider()
+        motion.landscapePullArmed = false
+        motion.landscapeBlockedNotified = false
+        motion.landscapeBlockedAccumPx = 0f
+        if (canNotify && available.y < -380f) {
           onBlockedLandscapePull()
         }
         return Velocity.Zero

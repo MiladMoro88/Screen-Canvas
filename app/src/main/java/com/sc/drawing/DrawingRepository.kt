@@ -628,9 +628,12 @@ class DrawingRepository private constructor(private val appContext: Context?) {
       if (!current.shapeAutoCorrectionEnabled || current.isScreenInteractable) {
         return@update current
       }
+      if (preRefineStrokesSnapshot != null) {
+        return@update current
+      }
       val active = current.activeStroke ?: return@update current
       if (active.isEraser) return@update current
-      val baseStrokes = preRefineStrokesSnapshot ?: current.strokes
+      val baseStrokes = current.strokes
       val contextual =
         ShapeCorrector.refineWithContext(
           rawPoints = active.points,
@@ -639,9 +642,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
           activeColor = active.color,
           alignToEightAxis = current.alignToEightAxisEnabled,
         ) ?: return@update current
-      if (preRefineStrokesSnapshot == null) {
-        preRefineStrokesSnapshot = baseStrokes
-      }
+      preRefineStrokesSnapshot = baseStrokes
       val refined = contextual.refined
       val updatedExisting =
         if (contextual.consumedStrokeIds.isNotEmpty()) {
@@ -649,10 +650,38 @@ class DrawingRepository private constructor(private val appContext: Context?) {
         } else {
           baseStrokes
         }
+      val extraStrokes =
+        contextual.additionalShapes.map { add ->
+          DrawingStroke(
+            id = nextStrokeId++,
+            points = add.points,
+            color = active.color,
+            strokeWidthPx = active.strokeWidthPx,
+            tool = active.tool,
+            useSharpSegments = add.useSharpSegments,
+            isFilled = add.isFilled,
+          )
+        }
+      val insertIdx =
+        if (contextual.insertBeforeStrokeId != null) {
+          updatedExisting.indexOfFirst { it.id == contextual.insertBeforeStrokeId }
+        } else {
+          -1
+        }
+      val mergedExisting =
+        if (extraStrokes.isEmpty()) {
+          updatedExisting
+        } else if (insertIdx >= 0) {
+          updatedExisting.toMutableList().apply { addAll(insertIdx, extraStrokes) }.toList()
+        } else {
+          updatedExisting + extraStrokes
+        }
       pendingInsertBeforeStrokeId = contextual.insertBeforeStrokeId
+      val combinedSparkles =
+        (refined.sparkleAnchors + contextual.additionalShapes.flatMap { it.sparkleAnchors }).distinct()
       refinedApplied = true
       current.copy(
-        strokes = updatedExisting,
+        strokes = mergedExisting,
         activeStroke =
           active.copy(
             points = refined.points,
@@ -662,7 +691,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
         shapeCorrectionSparkle =
           ShapeCorrectionSparkle(
             id = nextSparkleId++,
-            points = refined.sparkleAnchors,
+            points = combinedSparkles,
             accentColor = active.color.copy(alpha = 1f),
             timestampMs = System.currentTimeMillis(),
           ),

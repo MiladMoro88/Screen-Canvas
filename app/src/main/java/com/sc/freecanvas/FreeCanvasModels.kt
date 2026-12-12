@@ -170,7 +170,7 @@ data class FreeCanvasUiState(
   val activeSaveSlotId: Long? = null,
   val hasUnsavedChanges: Boolean = false,
   val autoSaveEnabled: Boolean = true,
-  val saveViewpointLocationEnabled: Boolean = false,
+  val saveViewpointLocationEnabled: Boolean = true,
   val activePdfDocument: FreeCanvasPdfDocument? = null,
   val exportTreeUri: String? = null,
   val exportLocationDisplay: String = DEFAULT_EXPORT_LOCATION_DISPLAY,

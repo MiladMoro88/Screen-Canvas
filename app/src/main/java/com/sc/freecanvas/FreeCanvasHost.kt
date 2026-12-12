@@ -1,9 +1,6 @@
 package com.sc.freecanvas
 
-import android.app.Activity
 import android.content.ClipData
-import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
@@ -14,7 +11,9 @@ import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -35,6 +34,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -144,9 +144,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import com.sc.R
 import com.sc.drawing.DrawingTool
 import com.sc.drawing.GestureAction
@@ -264,13 +261,6 @@ internal enum class FreeCanvasLaunchPhase {
   MORPHING_CLOSED,
 }
 
-private tailrec fun Context.findActivity(): Activity? =
-  when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-  }
-
 @Composable
 internal fun FreeCanvasHost(
   visible: Boolean,
@@ -315,34 +305,6 @@ internal fun FreeCanvasHost(
     }
     lifecycleOwner.lifecycle.addObserver(observer)
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-  }
-
-  val isLandscapeHost = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-  val hostContext = LocalContext.current
-  val hostView = LocalView.current
-  val hideSystemStatusBar =
-    isLandscapeHost &&
-      (phase == FreeCanvasLaunchPhase.OPEN || phase == FreeCanvasLaunchPhase.MORPHING_OPEN)
-  DisposableEffect(hideSystemStatusBar, hostContext, hostView) {
-    val window = hostContext.findActivity()?.window
-    val controller =
-      if (window != null) {
-        runCatching { WindowCompat.getInsetsController(window, hostView) }.getOrNull()
-      } else {
-        null
-      }
-    if (hideSystemStatusBar && controller != null) {
-      runCatching {
-        controller.systemBarsBehavior =
-          WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(WindowInsetsCompat.Type.statusBars())
-      }
-    }
-    onDispose {
-      if (hideSystemStatusBar && controller != null) {
-        runCatching { controller.show(WindowInsetsCompat.Type.statusBars()) }
-      }
-    }
   }
 
   LaunchedEffect(visible, openDirectlyToken, predictiveBackActive) {
@@ -804,6 +766,7 @@ private fun FreeCanvasWorkspace(
   var pendingDeleteFont by remember { mutableStateOf<ImportedFontFamily?>(null) }
   var lastPendingDeleteFont by remember { mutableStateOf<ImportedFontFamily?>(null) }
   var editingPlacedTextId by remember { mutableStateOf<Long?>(null) }
+  var showCloseConfirm by remember { mutableStateOf(false) }
   var pendingShareResult by remember { mutableStateOf<FreeCanvasExportResult?>(null) }
   var lastShareResult by remember { mutableStateOf<FreeCanvasExportResult?>(null) }
   var topBarSize by remember { mutableStateOf(IntSize.Zero) }
@@ -812,6 +775,20 @@ private fun FreeCanvasWorkspace(
   val activeTopBarLeftPx = if (isLandscape) topBarSize.width else 0
   val dcfExportProgressFlow = remember { kotlinx.coroutines.flow.MutableStateFlow<Float?>(null) }
   val dcfExportProgress by dcfExportProgressFlow.collectAsState()
+
+  val requestCloseWithCheck: () -> Unit = {
+    openPopover = OverlayPopover.NONE
+    repository.commitOrClearTextFocus()
+    val latest = repository.state.value
+    if (
+      latest.hasUnsavedChanges &&
+        (latest.hasAnyDrawing || latest.activeSaveSlotId != null || latest.isViewingPdf)
+    ) {
+      showCloseConfirm = true
+    } else {
+      onClose()
+    }
+  }
 
   LaunchedEffect(pendingDeleteFont) {
     if (pendingDeleteFont != null) {
@@ -844,6 +821,8 @@ private fun FreeCanvasWorkspace(
   colorPickerVisibleState.targetState = editingPaletteTarget != null
   val deleteFontVisibleState = remember { MutableTransitionState(false) }
   deleteFontVisibleState.targetState = pendingDeleteFont != null && showSettingsModal
+  val closeConfirmVisibleState = remember { MutableTransitionState(false) }
+  closeConfirmVisibleState.targetState = showCloseConfirm
   val placedTextVisibleState = remember { MutableTransitionState(false) }
   placedTextVisibleState.targetState = editingPlacedTextId != null && activePlacedTextItem != null
 
@@ -859,6 +838,8 @@ private fun FreeCanvasWorkspace(
     gestureVisibleState.currentState || gestureVisibleState.targetState
   val deleteFontActive =
     deleteFontVisibleState.currentState || deleteFontVisibleState.targetState
+  val closeConfirmActive =
+    closeConfirmVisibleState.currentState || closeConfirmVisibleState.targetState
   val placedTextModalActive =
     placedTextVisibleState.currentState || placedTextVisibleState.targetState
 
@@ -869,6 +850,7 @@ private fun FreeCanvasWorkspace(
       showGestureConfigurator ||
       editingPaletteTarget != null ||
       pendingDeleteFont != null ||
+      showCloseConfirm ||
       editingPlacedTextId != null ||
       openPopover != OverlayPopover.NONE
   LaunchedEffect(hasInnerOverlay) { onInnerOverlayStateChanged(hasInnerOverlay) }
@@ -926,6 +908,12 @@ private fun FreeCanvasWorkspace(
       deleteFontBackProgress.snapTo(0f)
     }
   }
+  val closeConfirmBackProgress = remember { Animatable(0f) }
+  LaunchedEffect(closeConfirmActive) {
+    if (!closeConfirmActive) {
+      closeConfirmBackProgress.snapTo(0f)
+    }
+  }
   if (LocalOnBackPressedDispatcherOwner.current != null) {
     PredictiveBackHandler(enabled = pendingShareResult != null) { progress ->
       try {
@@ -973,12 +961,38 @@ private fun FreeCanvasWorkspace(
         throw e
       }
     }
+    PredictiveBackHandler(enabled = showCloseConfirm) { progress ->
+      try {
+        progress.collect { backEvent ->
+          closeConfirmBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+          topModalBackdrop?.invalidateConsumers()
+        }
+        coroutineScope.launch {
+          closeConfirmBackProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+          )
+        }
+        showCloseConfirm = false
+      } catch (e: CancellationException) {
+        coroutineScope.launch {
+          closeConfirmBackProgress.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 150, easing = TopBarDecelerateEasing),
+          )
+        }
+        throw e
+      }
+    }
   } else {
     BackHandler(enabled = pendingShareResult != null) {
       pendingShareResult = null
     }
     BackHandler(enabled = pendingDeleteFont != null && showSettingsModal) {
       pendingDeleteFont = null
+    }
+    BackHandler(enabled = showCloseConfirm) {
+      showCloseConfirm = false
     }
   }
 
@@ -1008,6 +1022,8 @@ private fun FreeCanvasWorkspace(
       (gestureVisibleState.currentState != gestureVisibleState.targetState) ||
       (deleteFontVisibleState.currentState != deleteFontVisibleState.targetState) ||
       deleteFontBackProgress.isRunning ||
+      (closeConfirmVisibleState.currentState != closeConfirmVisibleState.targetState) ||
+      closeConfirmBackProgress.isRunning ||
       (placedTextVisibleState.currentState != placedTextVisibleState.targetState)
   LaunchedEffect(blurActive, stackedOverlayTransitioning) {
     if (blurActive && stackedOverlayTransitioning) {
@@ -1310,7 +1326,7 @@ private fun FreeCanvasWorkspace(
                 isPillCollapsed = next
                 next
               },
-              onCloseCanvas = onClose,
+              onCloseCanvas = requestCloseWithCheck,
               onOpenGesturePopup = { popupAction ->
                 when (popupAction) {
                   GestureAction.OPEN_OVERLAY_SIZE_PICKER ->
@@ -1498,11 +1514,7 @@ private fun FreeCanvasWorkspace(
               openPopover = OverlayPopover.NONE
               showSettingsModal = true
             },
-            onCloseClick = {
-              openPopover = OverlayPopover.NONE
-              repository.commitOrClearTextFocus()
-              onClose()
-            },
+            onCloseClick = requestCloseWithCheck,
             onSizeMeasured = { sz ->
               if (sz.width > 0 && sz.height > 0) {
                 topBarSize = sz
@@ -2330,6 +2342,73 @@ private fun FreeCanvasWorkspace(
         }
       }
     }
+
+    if (closeConfirmActive) {
+      val activeSlotIdx =
+        uiState.activeSaveSlotId
+          ?.let { id -> uiState.saveSlots.indexOfFirst { it.id == id } }
+          ?.takeIf { it >= 0 }
+      val activeSlot = activeSlotIdx?.let { uiState.saveSlots[it] }
+      val activeSlotName =
+        activeSlot?.name
+          ?: stringResource(R.string.free_canvas_slot_default_name, (activeSlotIdx ?: 0) + 1)
+      AnimatedVisibility(
+        visibleState = closeConfirmVisibleState,
+        enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+        exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
+      ) {
+        val backVal = closeConfirmBackProgress.value.coerceIn(0f, 1f)
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .background(
+                Color.Black.copy(alpha = (0.42f * (1f - 0.72f * backVal)).coerceIn(0f, 0.42f))
+              )
+              .pointerInput(Unit) {
+                detectTapGestures { showCloseConfirm = false }
+              }
+        )
+      }
+
+      AnimatedVisibility(
+        visibleState = closeConfirmVisibleState,
+        enter =
+          slideInVertically(
+            initialOffsetY = { it },
+            animationSpec =
+              spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = 400f,
+                visibilityThreshold = IntOffset.VisibilityThreshold,
+              ),
+          ),
+        exit =
+          slideOutVertically(
+            targetOffsetY = { it },
+            animationSpec = tween(180, easing = FastOutSlowInEasing),
+          ),
+        modifier = Modifier.fillMaxSize(),
+      ) {
+        FreeCanvasCloseUnsavedDialog(
+          hasActiveSaveSlot = uiState.activeSaveSlotId != null,
+          activeSlotName = activeSlotName,
+          disableBlur = disableBlur,
+          backdrop = topModalBackdrop,
+          backProgress = closeConfirmBackProgress.value.coerceIn(0f, 1f),
+          onDismiss = { showCloseConfirm = false },
+          onSaveAndClose = {
+            repository.saveAndCloseCurrentCanvas()
+            showCloseConfirm = false
+            onClose()
+          },
+          onDiscardAndClose = {
+            repository.discardUnsavedChangesForClose()
+            showCloseConfirm = false
+            onClose()
+          },
+        )
+      }
+    }
   }
 }
 
@@ -2422,17 +2501,27 @@ private fun FreeCanvasTopBar(
                 modifier = Modifier.fillMaxSize().padding(2.dp),
               )
             }
-            Text(
-              text = titleText,
-              style = MaterialTheme.typography.labelLarge,
-              fontWeight = FontWeight.Bold,
-              color = MaterialTheme.colorScheme.onSurface,
-              textAlign = TextAlign.Center,
-              lineHeight = 16.sp,
-              maxLines = 2,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.testTag("free_canvas_top_bar_title"),
-            )
+            AnimatedContent(
+              targetState = titleText,
+              transitionSpec = {
+                (fadeIn(tween(durationMillis = 160, easing = LinearOutSlowInEasing)) togetherWith
+                  fadeOut(tween(durationMillis = 120, easing = FastOutSlowInEasing)))
+                  .using(SizeTransform(clip = false))
+              },
+              label = "freeCanvasTopBarTitleFadeLandscape",
+            ) { animatedTitle ->
+              Text(
+                text = animatedTitle,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                lineHeight = 16.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("free_canvas_top_bar_title"),
+              )
+            }
           }
 
           Column(
@@ -2492,43 +2581,28 @@ private fun FreeCanvasTopBar(
               )
             }
 
-            Button(
+            FilledTonalIconButton(
               onClick = {
                 closeTactile.triggerClickBounce()
                 onCloseClick()
               },
               interactionSource = closeInteraction,
-              shape = RoundedCornerShape(18.dp),
               colors =
-                ButtonDefaults.buttonColors(
+                IconButtonDefaults.filledTonalIconButtonColors(
                   containerColor = MaterialTheme.colorScheme.secondary,
                   contentColor = MaterialTheme.colorScheme.onSecondary,
                 ),
-              contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
               modifier =
-                Modifier.fillMaxWidth()
-                  .heightIn(min = 48.dp)
+                Modifier.size(48.dp)
                   .tactileScale(closeTactile)
                   .semantics { contentDescription = closeDesc }
                   .testTag("free_canvas_close_button"),
             ) {
-              Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.Close,
-                  contentDescription = null,
-                  modifier = Modifier.size(18.dp),
-                )
-                SingleLineAutoSizeText(
-                  text = stringResource(R.string.free_canvas_close),
-                  style = MaterialTheme.typography.labelSmall,
-                  fontWeight = FontWeight.Bold,
-                  textAlign = TextAlign.Center,
-                  minVisualFontSizeSp = 8f,
-                )
-              }
+              Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+              )
             }
           }
         }
@@ -2589,15 +2663,25 @@ private fun FreeCanvasTopBar(
               modifier = Modifier.fillMaxSize().padding(2.dp),
             )
           }
-          Text(
-            text = titleText,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.testTag("free_canvas_top_bar_title"),
-          )
+          AnimatedContent(
+            targetState = titleText,
+            transitionSpec = {
+              (fadeIn(tween(durationMillis = 160, easing = LinearOutSlowInEasing)) togetherWith
+                fadeOut(tween(durationMillis = 120, easing = FastOutSlowInEasing)))
+                .using(SizeTransform(clip = false))
+            },
+            label = "freeCanvasTopBarTitleFadePortrait",
+          ) { animatedTitle ->
+            Text(
+              text = animatedTitle,
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.testTag("free_canvas_top_bar_title"),
+            )
+          }
         }
 
         Row(

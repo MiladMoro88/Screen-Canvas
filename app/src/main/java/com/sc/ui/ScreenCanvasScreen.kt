@@ -201,6 +201,9 @@ fun ScreenCanvasScreen(
   val maxBayHeightPx = with(density) { maxBayHeightDp.toPx() }
   val stiffnessPullPx = with(density) { 180.dp.toPx() }
 
+  val easterEggActive = uiState.easterEggDiscovered && uiState.easterEggEnabled
+  var persistedWaterOpen by rememberSaveable { mutableStateOf(false) }
+
   val overscrollMotion =
     remember(triggerThresholdPx, maxRawPullPx, maxBayHeightPx, stiffnessPullPx) {
       OverscrollMotionState(
@@ -208,10 +211,9 @@ fun ScreenCanvasScreen(
         maxRawPullPx = maxRawPullPx,
         maxBayHeightPx = maxBayHeightPx,
         stiffnessPullPx = stiffnessPullPx,
+        initialOpen = persistedWaterOpen && easterEggActive,
       )
     }
-
-  val easterEggActive = uiState.easterEggDiscovered && uiState.easterEggEnabled
   var versionTapCount by remember(uiState.easterEggDiscovered) { mutableIntStateOf(0) }
   var lastVersionTapElapsedMs by remember(uiState.easterEggDiscovered) { mutableLongStateOf(0L) }
   var activeEasterEggToast by remember { mutableStateOf<Toast?>(null) }
@@ -233,11 +235,20 @@ fun ScreenCanvasScreen(
 
   val showWaterCanvasLayer = easterEggActive && overscrollMotion.isWaterLayerVisible
   val waterCanvasInteractive = overscrollMotion.isWaterSettledInteractive
+  val mountLiveWaterHost = waterCanvasInteractive || overscrollMotion.hasActiveWaterSession
   val isWaterTransitionChrome = overscrollMotion.isTransitionChromeActive
   var waterHostSettled by remember { mutableStateOf(false) }
-  LaunchedEffect(waterCanvasInteractive) {
-    if (!waterCanvasInteractive) {
+  LaunchedEffect(mountLiveWaterHost, easterEggActive) {
+    if (!mountLiveWaterHost || !easterEggActive) {
       waterHostSettled = false
+    }
+  }
+  LaunchedEffect(waterCanvasInteractive, overscrollMotion.target) {
+    if (overscrollMotion.target == WaterCanvasTarget.WATER && waterCanvasInteractive) {
+      overscrollMotion.hasActiveWaterSession = true
+      persistedWaterOpen = true
+    } else if (overscrollMotion.target == WaterCanvasTarget.WATER) {
+      persistedWaterOpen = true
     }
   }
   LaunchedEffect(systemDarkTheme, effectiveWaterCanvasRepo, easterEggActive) {
@@ -414,12 +425,14 @@ fun ScreenCanvasScreen(
 
   LaunchedEffect(easterEggActive) {
     if (!easterEggActive) {
+      persistedWaterOpen = false
       overscrollMotion.pullRawPx.floatValue = 0f
       overscrollMotion.isUserDraggingPullFlag = false
       overscrollMotion.isEggReady = false
       overscrollMotion.releaseReturnAnim.snapTo(0f)
       overscrollMotion.target = WaterCanvasTarget.MENU
       overscrollMotion.isBackGestureActive = false
+      overscrollMotion.hasActiveWaterSession = false
       overscrollMotion.transitionAnim.snapTo(0f)
     }
   }
@@ -559,11 +572,14 @@ fun ScreenCanvasScreen(
       overscrollMotion.isEggReady = false
     } else if (
       overscrollMotion.target == WaterCanvasTarget.MENU &&
-        overscrollMotion.transitionAnim.value <= 0.001f
+        overscrollMotion.transitionAnim.value <= 0.001f &&
+        !overscrollMotion.isBackGestureActive
     ) {
       overscrollMotion.pullRawPx.floatValue = 0f
       overscrollMotion.isUserDraggingPullFlag = false
       overscrollMotion.isEggReady = false
+      overscrollMotion.hasActiveWaterSession = false
+      persistedWaterOpen = false
       WaterCanvasAudio.setPredictiveBackProgress(0f)
     }
   }
@@ -575,7 +591,7 @@ fun ScreenCanvasScreen(
       (overscrollMotion.target == WaterCanvasTarget.WATER ||
         overscrollMotion.transitionAnim.value > 0.04f)
   PredictiveBackHandler(enabled = outerPredictiveBackEnabled) { progress ->
-    refreshWaterSnapshot(true)
+    effectiveWaterCanvasRepo.cancelActiveOrRecentEdgeStroke()
     overscrollMotion.isBackGestureActive = true
     val startP = overscrollMotion.transitionAnim.value.coerceIn(0f, 1f)
     try {
@@ -596,7 +612,7 @@ fun ScreenCanvasScreen(
   }
 
   val easterEggNestedScroll =
-    remember(overscrollMotion, view) {
+    remember(overscrollMotion, view, mainScrollState) {
       createEasterEggNestedScrollConnection(
         motion = overscrollMotion,
         view = view,
@@ -611,6 +627,9 @@ fun ScreenCanvasScreen(
             latestEasterEggActive &&
             overscrollMotion.target == WaterCanvasTarget.MENU &&
             overscrollMotion.transitionAnim.value <= 0.001f
+        },
+        isAtBottomProvider = {
+          mainScrollState.value >= (mainScrollState.maxValue - 3).coerceAtLeast(0)
         },
         onBlockedLandscapePull = { landscapeBlockedToastSeq++ },
         onHandleRelease = { latestHandlePullRelease() },
@@ -671,22 +690,21 @@ fun ScreenCanvasScreen(
             ),
       ) {
         if (showWaterCanvasLayer) {
-          if (waterCanvasInteractive) {
+          if (mountLiveWaterHost) {
             Box(
-              modifier = Modifier.fillMaxSize().zIndex(if (waterHostSettled) 2f else 0.5f),
+              modifier = Modifier.fillMaxSize().zIndex(if (waterHostSettled && waterCanvasInteractive) 2f else 0.5f),
             ) {
               WaterCanvasHost(
                 visible = true,
                 disableBlur = uiState.disableBlur,
                 animateHostVisibility = false,
-                externalTopBarActive = false,
+                externalTopBarActive = !isLandscape && (!waterCanvasInteractive || !waterHostSettled),
                 introAllowed = waterHostSettled,
                 musicActive = overscrollMotion.target == WaterCanvasTarget.WATER,
                 handleTopLevelBackExternally = hasBackDispatcher && easterEggActive,
                 onOuterBackBlockChanged = { waterSubModalBlockingBack = it },
                 repository = effectiveWaterCanvasRepo,
                 onRequestClose = {
-                  refreshWaterSnapshot(true)
                   overscrollMotion.target = WaterCanvasTarget.MENU
                   overscrollMotion.animateTargetSeq++
                 },
@@ -702,14 +720,14 @@ fun ScreenCanvasScreen(
             }
           }
 
-          if (!waterCanvasInteractive || !waterHostSettled) {
-            if (!waterCanvasInteractive && (cachedWaterSnapshot == null || cachedWaterSnapshotKey != waterSnapshotKey)) {
+          if (!mountLiveWaterHost || !waterHostSettled) {
+            if (!mountLiveWaterHost && (cachedWaterSnapshot == null || cachedWaterSnapshotKey != waterSnapshotKey)) {
               refreshWaterSnapshot(false)
             }
             Box(
               modifier =
                 Modifier.fillMaxSize()
-                  .zIndex(if (waterCanvasInteractive) 1f else 0f)
+                  .zIndex(if (mountLiveWaterHost) 1f else 0f)
                   .graphicsLayer {
                     applyWaterBackdropBlur(
                       disableBlur = uiState.disableBlur,
@@ -734,14 +752,14 @@ fun ScreenCanvasScreen(
                 )
               }
             }
+          }
 
-            if (!waterCanvasInteractive) {
-              WaterBackdropOverlayScrim(
-                motion = overscrollMotion,
-                fractionProvider = { overscrollMotion.backdropOverlayFraction() },
-                modifier = Modifier.zIndex(0.25f),
-              )
-            }
+          if (!waterCanvasInteractive) {
+            WaterBackdropOverlayScrim(
+              motion = overscrollMotion,
+              fractionProvider = { overscrollMotion.backdropOverlayFraction() },
+              modifier = Modifier.zIndex(if (mountLiveWaterHost) 0.75f else 0.25f),
+            )
           }
         }
 
@@ -779,18 +797,28 @@ fun ScreenCanvasScreen(
               Modifier.fillMaxSize()
                 .zIndex(if (waterCanvasInteractive) 0f else 1f)
                 .graphicsLayer { alpha = if (waterCanvasInteractive) 0f else 1f }
-                .pointerInput(easterEggActive) {
+                .pointerInput(easterEggActive, mainScrollState) {
                   if (!easterEggActive) return@pointerInput
+                  var anyPointerDownPrev = false
                   awaitPointerEventScope {
                     while (true) {
                       val event = awaitPointerEvent(PointerEventPass.Final)
-                      if (
-                        !event.changes.any { it.pressed } &&
-                          (overscrollMotion.pullRawPx.floatValue > 0.5f ||
-                            overscrollMotion.isUserDraggingPullFlag)
-                      ) {
-                        latestHandlePullRelease()
+                      val anyDown = event.changes.any { it.pressed }
+                      if (anyDown && !anyPointerDownPrev) {
+                        val atBottomNow =
+                          mainScrollState.value >= (mainScrollState.maxValue - 3).coerceAtLeast(0)
+                        overscrollMotion.landscapePullArmed = atBottomNow
+                        overscrollMotion.landscapeBlockedNotified = false
+                        overscrollMotion.landscapeBlockedAccumPx = 0f
+                      } else if (!anyDown && anyPointerDownPrev) {
+                        if (
+                          overscrollMotion.pullRawPx.floatValue > 0.5f ||
+                            overscrollMotion.isUserDraggingPullFlag
+                        ) {
+                          latestHandlePullRelease()
+                        }
                       }
+                      anyPointerDownPrev = anyDown
                     }
                   }
                 }
@@ -805,7 +833,7 @@ fun ScreenCanvasScreen(
                   } else {
                     0.dp
                   },
-                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 140, easing = StickyBarDecelerateEasing),
                 label = "mainMenuLandscapeRailClearance",
               )
             Column(
@@ -962,32 +990,32 @@ fun ScreenCanvasScreen(
               onRequestOverlayPermission = onRequestOverlayPermission,
             )
           }
-        } else {
+        } else if (!mountLiveWaterHost || overscrollMotion.transitionAnim.value <= 0.15f) {
           AnimatedVisibility(
             visibleState = stickyTopBarVisibleState,
             enter =
               if (isLandscape) {
                 slideInHorizontally(
                   initialOffsetX = { -it },
-                  animationSpec = tween(durationMillis = 260, easing = StickyBarDecelerateEasing),
-                ) + fadeIn(tween(durationMillis = 200, easing = LinearOutSlowInEasing))
+                  animationSpec = tween(durationMillis = 160, easing = StickyBarDecelerateEasing),
+                ) + fadeIn(tween(durationMillis = 130, easing = LinearOutSlowInEasing))
               } else {
                 slideInVertically(
                   initialOffsetY = { -it },
-                  animationSpec = tween(durationMillis = 260, easing = StickyBarDecelerateEasing),
-                ) + fadeIn(tween(durationMillis = 200, easing = LinearOutSlowInEasing))
+                  animationSpec = tween(durationMillis = 160, easing = StickyBarDecelerateEasing),
+                ) + fadeIn(tween(durationMillis = 130, easing = LinearOutSlowInEasing))
               },
             exit =
               if (isLandscape) {
                 slideOutHorizontally(
                   targetOffsetX = { -it },
-                  animationSpec = tween(durationMillis = 200, easing = StickyBarAccelerateEasing),
-                ) + fadeOut(tween(durationMillis = 150, easing = FastOutSlowInEasing))
+                  animationSpec = tween(durationMillis = 130, easing = StickyBarAccelerateEasing),
+                ) + fadeOut(tween(durationMillis = 100, easing = FastOutSlowInEasing))
               } else {
                 slideOutVertically(
                   targetOffsetY = { -it },
-                  animationSpec = tween(durationMillis = 200, easing = StickyBarAccelerateEasing),
-                ) + fadeOut(tween(durationMillis = 150, easing = FastOutSlowInEasing))
+                  animationSpec = tween(durationMillis = 130, easing = StickyBarAccelerateEasing),
+                ) + fadeOut(tween(durationMillis = 100, easing = FastOutSlowInEasing))
               },
             modifier =
               Modifier.align(if (isLandscape) Alignment.CenterStart else Alignment.TopCenter)

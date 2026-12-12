@@ -300,4 +300,9 @@
     <string name="water_canvas_landscape_overlay_title">Landscape Not Supported</string>
     <string name="water_canvas_landscape_overlay_body">Water Canvas does not support landscape view. Rotate your device into portrait mode to continue playing.</string>
     <string name="water_canvas_quit">Quit Water Canvas</string>
+    <string name="free_canvas_close_confirm_title">Unsaved Changes</string>
+    <string name="free_canvas_close_confirm_unsaved_body">Save your changes to this canvas before closing, or discard them?</string>
+    <string name="free_canvas_close_confirm_active_body">Save your changes to %1$s before closing, or discard them?</string>
+    <string name="free_canvas_close_save_button">Save and close</string>
+    <string name="free_canvas_close_discard_button">Discard changes and close</string>
 </resources>

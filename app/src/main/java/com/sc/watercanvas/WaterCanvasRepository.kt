@@ -35,6 +35,9 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
   private var nextStrokeId = 1L
   private var isDraggingStrokeGesture = false
   private var preDragStrokesSnapshot: List<WaterStroke>? = null
+  private var activeStrokeStartedFromEdge = false
+  private var lastCommittedEdgeStrokesBefore: List<WaterStroke>? = null
+  private var lastCommittedEdgeTimeMs = 0L
 
   init {
     val ctx = appContext
@@ -404,12 +407,18 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
     }
   }
 
+  fun markActiveStrokeStartedFromEdge() {
+    activeStrokeStartedFromEdge = true
+  }
+
   fun startStroke(worldPt: Vec2) {
+    lastCommittedEdgeStrokesBefore = null
     _state.update { current ->
       if (current.phase != WaterGamePhase.DRAWING) return@update current
       if (current.remainingInk <= 2f) {
         isDraggingStrokeGesture = false
         preDragStrokesSnapshot = null
+        activeStrokeStartedFromEdge = false
         return@update current
       }
       isDraggingStrokeGesture = true
@@ -589,7 +598,9 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
     }
   }
 
-  fun finishStroke() {
+  fun finishStroke(nowMs: Long = System.currentTimeMillis()) {
+    val wasFromEdge = activeStrokeStartedFromEdge
+    activeStrokeStartedFromEdge = false
     _state.update { current ->
       val snapshot = preDragStrokesSnapshot
       isDraggingStrokeGesture = false
@@ -604,6 +615,10 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
         }
 
       if (snapshot != null && finalStrokes != snapshot) {
+        if (wasFromEdge) {
+          lastCommittedEdgeStrokesBefore = snapshot
+          lastCommittedEdgeTimeMs = nowMs
+        }
         current.copy(
           undoHistory = current.undoHistory + listOf(snapshot),
           strokes = finalStrokes,
@@ -611,6 +626,10 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
           activeStroke = null,
         )
       } else if (active != null && active.points.size >= 2 && active.arcLength >= 8f) {
+        if (wasFromEdge) {
+          lastCommittedEdgeStrokesBefore = current.strokes
+          lastCommittedEdgeTimeMs = nowMs
+        }
         current.copy(
           undoHistory = current.undoHistory + listOf(current.strokes),
           strokes = finalStrokes,
@@ -624,6 +643,7 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
   }
 
   fun cancelActiveStroke() {
+    activeStrokeStartedFromEdge = false
     _state.update { current ->
       val rollback =
         if (isDraggingStrokeGesture && preDragStrokesSnapshot != null) {
@@ -640,7 +660,31 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
     }
   }
 
+  fun cancelActiveOrRecentEdgeStroke(nowMs: Long = System.currentTimeMillis()) {
+    val snap = _state.value
+    if (activeStrokeStartedFromEdge || isDraggingStrokeGesture || snap.activeStroke != null) {
+      cancelActiveStroke()
+      lastCommittedEdgeStrokesBefore = null
+      return
+    }
+    val beforeSnapshot = lastCommittedEdgeStrokesBefore
+    if (beforeSnapshot != null && (nowMs - lastCommittedEdgeTimeMs) <= 850L) {
+      lastCommittedEdgeStrokesBefore = null
+      _state.update { current ->
+        val dropLastUndo = current.undoHistory.lastOrNull() == beforeSnapshot
+        current.copy(
+          strokes = beforeSnapshot,
+          undoHistory = if (dropLastUndo) current.undoHistory.dropLast(1) else current.undoHistory,
+          redoHistory = emptyList(),
+          activeStroke = null,
+        )
+      }
+    }
+  }
+
   fun undo() {
+    activeStrokeStartedFromEdge = false
+    lastCommittedEdgeStrokesBefore = null
     _state.update { current ->
       if (current.phase != WaterGamePhase.DRAWING || current.undoHistory.isEmpty()) {
         return@update current
@@ -656,6 +700,8 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
   }
 
   fun redo() {
+    activeStrokeStartedFromEdge = false
+    lastCommittedEdgeStrokesBefore = null
     _state.update { current ->
       if (current.phase != WaterGamePhase.DRAWING || current.redoHistory.isEmpty()) {
         return@update current
@@ -671,6 +717,8 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
   }
 
   fun proceedSimulation() {
+    activeStrokeStartedFromEdge = false
+    lastCommittedEdgeStrokesBefore = null
     isDraggingStrokeGesture = false
     preDragStrokesSnapshot = null
     _state.update { current ->
@@ -752,6 +800,8 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
   fun retryKeepLines() {
     isDraggingStrokeGesture = false
     preDragStrokesSnapshot = null
+    activeStrokeStartedFromEdge = false
+    lastCommittedEdgeStrokesBefore = null
     WaterCanvasAudio.setFlowingWaterIntensity(0f)
     _state.update { current ->
       current.copy(
@@ -771,6 +821,8 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
   fun retryClearLines() {
     isDraggingStrokeGesture = false
     preDragStrokesSnapshot = null
+    activeStrokeStartedFromEdge = false
+    lastCommittedEdgeStrokesBefore = null
     WaterCanvasAudio.setFlowingWaterIntensity(0f)
     _state.update { current ->
       current.copy(
@@ -793,6 +845,8 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
   fun nextLevel() {
     isDraggingStrokeGesture = false
     preDragStrokesSnapshot = null
+    activeStrokeStartedFromEdge = false
+    lastCommittedEdgeStrokesBefore = null
     WaterCanvasAudio.setFlowingWaterIntensity(0f)
     var persistedLevel = 1
     var persistedScore = 0
@@ -830,6 +884,8 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
   fun forgetAndResetProgress() {
     isDraggingStrokeGesture = false
     preDragStrokesSnapshot = null
+    activeStrokeStartedFromEdge = false
+    lastCommittedEdgeStrokesBefore = null
     WaterCanvasAudio.setFlowingWaterIntensity(0f)
     val previousSeed = _state.value.levelSeed
     var nextSeed = Random.nextLong()
@@ -874,6 +930,8 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
   fun resetSessionToLevelOne() {
     isDraggingStrokeGesture = false
     preDragStrokesSnapshot = null
+    activeStrokeStartedFromEdge = false
+    lastCommittedEdgeStrokesBefore = null
     WaterCanvasAudio.setFlowingWaterIntensity(0f)
     _state.update { current ->
       val generated =

@@ -1109,4 +1109,44 @@ class WaterCanvasRobolectricTest {
       )
     assertTrue("Snapshot with explicit reserves must succeed", snap != null && snap.width == 412 && snap.height == 915)
   }
+
+  @Test
+  fun `rc2 Water Canvas back gesture cancels active or recent edge stroke and refunds 100 percent ink`() {
+    val repo = WaterCanvasRepository.createForTesting()
+    val initialRemaining = repo.state.value.remainingInk
+
+    // 1. Active edge drag canceled mid-gesture -> full ink refunded
+    repo.startStroke(Vec2(12f, 400f))
+    repo.markActiveStrokeStartedFromEdge()
+    repo.appendWorldPoint(Vec2(40f, 460f))
+    repo.appendWorldPoint(Vec2(75f, 520f))
+    assertTrue("Stroke must consume ink while dragging", repo.state.value.remainingInk < initialRemaining)
+    repo.cancelActiveOrRecentEdgeStroke(nowMs = 1_000L)
+    assertEquals(initialRemaining, repo.state.value.remainingInk, 0.01f)
+    assertTrue(repo.state.value.strokes.isEmpty())
+
+    // 2. Just-committed edge stroke canceled within 850ms window -> removed and 100% ink refunded
+    repo.startStroke(Vec2(980f, 400f))
+    repo.markActiveStrokeStartedFromEdge()
+    repo.appendWorldPoint(Vec2(920f, 480f))
+    repo.appendWorldPoint(Vec2(850f, 550f))
+    repo.finishStroke(nowMs = 2_000L)
+    assertEquals(1, repo.state.value.strokes.size)
+    assertTrue(repo.state.value.remainingInk < initialRemaining)
+    repo.cancelActiveOrRecentEdgeStroke(nowMs = 2_400L)
+    assertEquals(initialRemaining, repo.state.value.remainingInk, 0.01f)
+    assertTrue(repo.state.value.strokes.isEmpty())
+    assertTrue(repo.state.value.undoHistory.isEmpty())
+
+    // 3. Non-edge normal stroke is never removed by back cancellation
+    repo.startStroke(Vec2(400f, 400f))
+    repo.appendWorldPoint(Vec2(480f, 460f))
+    repo.appendWorldPoint(Vec2(560f, 520f))
+    repo.finishStroke(nowMs = 3_000L)
+    assertEquals(1, repo.state.value.strokes.size)
+    val inkAfterNormal = repo.state.value.remainingInk
+    repo.cancelActiveOrRecentEdgeStroke(nowMs = 3_200L)
+    assertEquals(1, repo.state.value.strokes.size)
+    assertEquals(inkAfterNormal, repo.state.value.remainingInk, 0.01f)
+  }
 }

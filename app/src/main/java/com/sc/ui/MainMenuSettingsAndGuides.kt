@@ -827,24 +827,24 @@ internal fun OverlayGestureGuideCard(
         visible = expanded,
         enter =
           expandVertically(
-            animationSpec = tween(durationMillis = 220, easing = SectionExpandEasing),
+            animationSpec = tween(durationMillis = 150, easing = SectionExpandEasing),
             expandFrom = Alignment.Top,
           ) +
             slideInVertically(
               initialOffsetY = { -it / 4 },
-              animationSpec = tween(durationMillis = 220, easing = SectionExpandEasing),
+              animationSpec = tween(durationMillis = 150, easing = SectionExpandEasing),
             ) +
-            fadeIn(animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing)),
+            fadeIn(animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing)),
         exit =
           shrinkVertically(
-            animationSpec = tween(durationMillis = 180, easing = SectionCollapseEasing),
+            animationSpec = tween(durationMillis = 120, easing = SectionCollapseEasing),
             shrinkTowards = Alignment.Top,
           ) +
             slideOutVertically(
               targetOffsetY = { -it / 4 },
-              animationSpec = tween(durationMillis = 180, easing = SectionCollapseEasing),
+              animationSpec = tween(durationMillis = 120, easing = SectionCollapseEasing),
             ) +
-            fadeOut(animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing)),
+            fadeOut(animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing)),
       ) {
         Column(
           modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp),

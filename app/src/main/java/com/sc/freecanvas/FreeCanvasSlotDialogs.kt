@@ -1954,6 +1954,207 @@ internal fun FreeCanvasResetConfirmDialog(
 }
 
 @Composable
+internal fun FreeCanvasCloseUnsavedDialog(
+  hasActiveSaveSlot: Boolean,
+  activeSlotName: String,
+  disableBlur: Boolean,
+  backdrop: BackdropCaptureState?,
+  backProgress: Float,
+  onDismiss: () -> Unit,
+  onSaveAndClose: () -> Unit,
+  onDiscardAndClose: () -> Unit,
+) {
+  val blurEnabled = !disableBlur && backdrop != null
+  val dialogShape = RoundedCornerShape(28.dp)
+  val dialogTint =
+    MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+      alpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 1f
+    )
+  val swipeState =
+    rememberSwipeDownDismissState(resetKey = hasActiveSaveSlot, onDismiss = onDismiss)
+
+  LaunchedEffect(blurEnabled, swipeState.isDragging, swipeState.offsetPx) {
+    if (blurEnabled && (swipeState.isDragging || swipeState.offsetPx > 0.5f)) {
+      while (true) {
+        withFrameNanos { backdrop.invalidateConsumers() }
+      }
+    }
+  }
+
+  val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+  val mutedDeleteBg = if (isDarkSurface) Color(0xFF472729) else Color(0xFFF3D9DA)
+  val mutedDeleteContent = if (isDarkSurface) Color(0xFFF1B2B4) else Color(0xFF93272B)
+
+  Box(
+    modifier = Modifier.fillMaxSize().padding(24.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Surface(
+      shape = dialogShape,
+      color = Color.Transparent,
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+      tonalElevation = if (blurEnabled) 0.dp else 8.dp,
+      shadowElevation = if (blurEnabled) 0.dp else 12.dp,
+      modifier =
+        Modifier.widthIn(max = 360.dp)
+          .fillMaxWidth()
+          .graphicsLayer {
+            val dy = swipeState.offsetPx
+            val totalY = (if (backProgress > 0f) backProgress * size.height * 0.45f else 0f) + dy
+            if (totalY > 0.01f) translationY = totalY
+            if (dy > 0.01f) {
+              val fadeT = (dy / (swipeState.dismissThresholdPx * 2.5f)).coerceIn(0f, 1f)
+              alpha = (1f - 0.16f * fadeT).coerceIn(0.6f, 1f)
+            }
+          }
+          .pointerInput(Unit) { detectTapGestures {} }
+          .testTag("free_canvas_close_confirm_dialog"),
+    ) {
+      Column(
+        modifier =
+          Modifier.liveBackdropBlur(
+            backdrop = backdrop,
+            enabled = blurEnabled,
+            shape = dialogShape,
+          )
+            .background(dialogTint)
+            .swipeDownDismissHandle(swipeState)
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        PopupDragHandleBar(verticalPadding = 0.dp)
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.size(38.dp),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Icon(
+                imageVector = Icons.Rounded.Save,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+              )
+            }
+          }
+          Text(
+            text = stringResource(R.string.free_canvas_close_confirm_title),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+        }
+
+        Text(
+          text =
+            if (hasActiveSaveSlot) {
+              stringResource(R.string.free_canvas_close_confirm_active_body, activeSlotName)
+            } else {
+              stringResource(R.string.free_canvas_close_confirm_unsaved_body)
+            },
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Column(
+          modifier = Modifier.fillMaxWidth(),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          val saveInteraction = remember { MutableInteractionSource() }
+          val saveTactile = rememberTactileMotion(saveInteraction, pressedScale = 0.96f)
+          Button(
+            onClick = {
+              saveTactile.triggerClickBounce()
+              onSaveAndClose()
+            },
+            interactionSource = saveInteraction,
+            shape = CircleShape,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            modifier =
+              Modifier.fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .tactileScale(saveTactile)
+                .testTag("free_canvas_close_save_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Save,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            SingleLineAutoSizeText(
+              text = stringResource(R.string.free_canvas_close_save_button),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+
+          val discardInteraction = remember { MutableInteractionSource() }
+          val discardTactile = rememberTactileMotion(discardInteraction, pressedScale = 0.96f)
+          FilledTonalButton(
+            onClick = {
+              discardTactile.triggerClickBounce()
+              onDiscardAndClose()
+            },
+            interactionSource = discardInteraction,
+            shape = CircleShape,
+            colors =
+              ButtonDefaults.filledTonalButtonColors(
+                containerColor = mutedDeleteBg,
+                contentColor = mutedDeleteContent,
+              ),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            modifier =
+              Modifier.fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .tactileScale(discardTactile)
+                .testTag("free_canvas_close_discard_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.DeleteOutline,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            SingleLineAutoSizeText(
+              text = stringResource(R.string.free_canvas_close_discard_button),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+
+          val cancelInteraction = remember { MutableInteractionSource() }
+          val cancelTactile = rememberTactileMotion(cancelInteraction, pressedScale = 0.96f)
+          TextButton(
+            onClick = {
+              cancelTactile.triggerClickBounce()
+              onDismiss()
+            },
+            interactionSource = cancelInteraction,
+            shape = CircleShape,
+            modifier =
+              Modifier.fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .tactileScale(cancelTactile)
+                .testTag("free_canvas_close_cancel_button"),
+          ) {
+            SingleLineAutoSizeText(
+              text = stringResource(R.string.action_cancel),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
 internal fun FreeCanvasDeleteFontConfirmDialog(
   font: ImportedFontFamily,
   disableBlur: Boolean,

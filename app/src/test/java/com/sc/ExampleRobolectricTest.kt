@@ -13,12 +13,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import android.content.res.Configuration
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -103,7 +108,7 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertEquals("Screen Canvas", appName)
-    assertEquals("2.0.0-rc1", BuildConfig.VERSION_NAME)
+    assertEquals("2.0.0-rc2", BuildConfig.VERSION_NAME)
     assertEquals("com.miladmoro88.screencanvas", context.packageName)
   }
 
@@ -5471,13 +5476,18 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     assertFalse(alignToEightAxis)
 
-    // Disabling parent Shape Auto-Correction disables nested Align to 8 Axis switch
+    // Disabling parent Shape Auto-Correction smoothly collapses/hides nested Align to 8 Axis box, and re-enabling shows it
     composeTestRule.onNodeWithTag("shape_auto_correction_switch").performClick()
     composeTestRule.waitForIdle()
     assertFalse(shapeAuto)
-    composeTestRule.onNodeWithTag("align_to_eight_axis_switch").performClick()
+    composeTestRule.onNodeWithTag("align_to_eight_axis_card").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("align_to_eight_axis_switch").assertDoesNotExist()
+
+    composeTestRule.onNodeWithTag("shape_auto_correction_switch").performClick()
     composeTestRule.waitForIdle()
-    assertFalse("Disabled child switch must remain unchanged on click", alignToEightAxis)
+    assertTrue(shapeAuto)
+    composeTestRule.onNodeWithTag("align_to_eight_axis_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("align_to_eight_axis_switch").assertIsOff()
   }
 
   @Test
@@ -5527,12 +5537,27 @@ class ExampleRobolectricTest {
     val barBounds = composeTestRule.onNodeWithTag("scrolled_top_bar").getUnclippedBoundsInRoot()
     assertTrue("Landscape ScrolledTopAppBar rail must dock on left (left=${barBounds.left}, width=${barBounds.right - barBounds.left})", barBounds.right - barBounds.left < 140.dp)
     composeTestRule.onNodeWithTag("scrolled_top_bar_title").assertTextEquals(context.getString(R.string.app_name_landscape_two_line))
+    val overlayBtnBounds = composeTestRule.onNodeWithTag("scrolled_top_bar_overlay_button").getUnclippedBoundsInRoot()
+    assertTrue(
+      "Landscape ScrolledTopAppBar overlay button must be icon-only <= 56dp (width=${overlayBtnBounds.right - overlayBtnBounds.left})",
+      overlayBtnBounds.right - overlayBtnBounds.left <= 56.dp,
+    )
     composeTestRule.onNodeWithTag("scrolled_top_bar_overlay_button").performClick()
     assertEquals(1, overlayClicks)
 
-    // Attempting to pull up Easter Egg in landscape stays blocked, keeps Water Canvas closed, and shows warning HUD toast
+    // Reaching bottom during a downward scroll drag must NOT fire the landscape overscroll toast immediately
     composeTestRule.onNodeWithTag("app_version_text").performScrollTo()
     composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("main_menu_hud_toast").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("app_version_text").performTouchInput {
+      down(center)
+      moveBy(Offset(0f, -140.dp.toPx()))
+      up()
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("main_menu_hud_toast").assertDoesNotExist()
+
+    // Once already settled at the bottom, attempting to overscroll upward triggers the warning toast cleanly
     composeTestRule.onNodeWithTag("settings_group_tools_header").performTouchInput {
       down(center)
       moveBy(Offset(0f, -180.dp.toPx()))
@@ -5541,5 +5566,241 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("water_canvas_root").assertDoesNotExist()
     composeTestRule.onNodeWithTag("main_menu_hud_toast").assertIsDisplayed()
+  }
+
+  @Test
+  @Config(qualifiers = "w412dp-h915dp")
+  fun `rc2 rotating Water Canvas into landscape preserves session overlay and resumes portrait automatically`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val drawingRepo = DrawingRepository.createForTesting()
+    drawingRepo.unlockEasterEgg()
+    drawingRepo.setEasterEggEnabled(true)
+    val waterRepo = com.sc.watercanvas.WaterCanvasRepository.createForTesting()
+    waterRepo.markIntroSeen()
+
+    var simulateLandscape by mutableStateOf(false)
+    val baseConfig = context.resources.configuration
+
+    composeTestRule.setContent {
+      val overrideConfig =
+        Configuration(baseConfig).apply {
+          orientation =
+            if (simulateLandscape) Configuration.ORIENTATION_LANDSCAPE
+            else Configuration.ORIENTATION_PORTRAIT
+        }
+      CompositionLocalProvider(LocalConfiguration provides overrideConfig) {
+        ScreenCanvasTheme {
+          val uiState by drawingRepo.state.collectAsStateWithLifecycle()
+          val waterState by waterRepo.state.collectAsStateWithLifecycle()
+          ScreenCanvasScreen(
+            uiState = uiState,
+            hasOverlayPermission = true,
+            onRequestOverlayPermission = {},
+            onToggleOverlay = {},
+            onSelectDirection = {},
+            onToggleHorizontalLtr = {},
+            onSelectSize = {},
+            onSelectTransparency = {},
+            onBrushSizeChange = {},
+            onHighlightSizeChange = {},
+            onHighlightOpacityChange = {},
+            onUpdatePaletteColor = { _, _ -> },
+            onResetPaletteColor = {},
+            onUpdateHighlightPaletteColor = { _, _ -> },
+            onResetHighlightPaletteColor = {},
+            onUnlockEasterEgg = drawingRepo::unlockEasterEgg,
+            onToggleEasterEgg = drawingRepo::setEasterEggEnabled,
+            onForgetEasterEgg = drawingRepo::forgetEasterEgg,
+            waterCanvasUiState = waterState,
+            waterCanvasRepository = waterRepo,
+          )
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    // Open Water Canvas by overscrolling from settled bottom
+    composeTestRule.onNodeWithTag("app_version_text").performScrollTo()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_group_tools_header").performTouchInput {
+      down(center)
+      moveBy(Offset(0f, -420.dp.toPx()))
+      up()
+    }
+    composeTestRule.mainClock.advanceTimeBy(700)
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("water_canvas_root").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_canvas_landscape_overlay").assertDoesNotExist()
+
+    // Rotate to landscape -> preserves Water Canvas with landscape overlay instead of jumping back to menu
+    simulateLandscape = true
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("water_canvas_root").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_canvas_landscape_overlay").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("water_canvas_landscape_quit_button").assertIsDisplayed()
+
+    // Rotate back to portrait -> automatically clears overlay and resumes active Water Canvas
+    simulateLandscape = false
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("water_canvas_landscape_overlay").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("water_canvas_root").assertIsDisplayed()
+  }
+
+  @Test
+  fun `rc2 OverscrollMotionState keeps Water Canvas session live throughout predictive back until transition finishes`() {
+    val motion = com.sc.ui.OverscrollMotionState(200f, 360f, 180f, 180f, initialOpen = true)
+    assertTrue(motion.hasActiveWaterSession)
+    assertTrue(motion.isWaterLayerVisible)
+
+    // Mid predictive back drag -> active water session stays true so live WaterCanvasHost does not flicker/unload
+    motion.isBackGestureActive = true
+    kotlinx.coroutines.runBlocking { motion.transitionAnim.snapTo(0.45f) }
+    assertTrue(motion.hasActiveWaterSession)
+    assertTrue(motion.isWaterLayerVisible)
+    assertEquals(0.55f, motion.backdropOverlayFraction(), 0.01f)
+  }
+
+  @Test
+  fun `rc2 ShapeCorrector recognizes octagon parallelogram trapezoid heart semicircle multi-shape and context snapping`() {
+    // 1. Octagon
+    val octPts =
+      (0..80).map { i ->
+        val sector = (i / 10).coerceAtMost(7)
+        val nextSector = (sector + 1) % 8
+        val t = (i % 10) / 10f
+        val a0 = Math.toRadians(sector * 45.0 + 22.5)
+        val a1 = Math.toRadians(nextSector * 45.0 + 22.5)
+        val p0 = Offset(400f + 160f * kotlin.math.cos(a0).toFloat(), 400f + 160f * kotlin.math.sin(a0).toFloat())
+        val p1 = Offset(400f + 160f * kotlin.math.cos(a1).toFloat(), 400f + 160f * kotlin.math.sin(a1).toFloat())
+        Offset(p0.x + (p1.x - p0.x) * t, p0.y + (p1.y - p0.y) * t)
+      }
+    assertEquals(RefinedShapeKind.OCTAGON, ShapeCorrector.refine(octPts)?.kind)
+
+    // 2. Parallelogram (strongly slanted opposite sides)
+    val paraCorners =
+      listOf(
+        Offset(160f, 200f),
+        Offset(420f, 200f),
+        Offset(340f, 380f),
+        Offset(80f, 380f),
+        Offset(160f, 200f),
+      )
+    val paraPts =
+      (0 until paraCorners.size - 1).flatMap { idx ->
+        (0..15).map { step ->
+          val t = step / 15f
+          Offset(
+            paraCorners[idx].x + (paraCorners[idx + 1].x - paraCorners[idx].x) * t,
+            paraCorners[idx].y + (paraCorners[idx + 1].y - paraCorners[idx].y) * t,
+          )
+        }
+      }
+    assertEquals(RefinedShapeKind.PARALLELOGRAM, ShapeCorrector.refine(paraPts)?.kind)
+
+    // 3. Trapezoid (narrow top parallel to wide bottom)
+    val trapCorners =
+      listOf(
+        Offset(220f, 200f),
+        Offset(360f, 200f),
+        Offset(460f, 380f),
+        Offset(120f, 380f),
+        Offset(220f, 200f),
+      )
+    val trapPts =
+      (0 until trapCorners.size - 1).flatMap { idx ->
+        (0..15).map { step ->
+          val t = step / 15f
+          Offset(
+            trapCorners[idx].x + (trapCorners[idx + 1].x - trapCorners[idx].x) * t,
+            trapCorners[idx].y + (trapCorners[idx + 1].y - trapCorners[idx].y) * t,
+          )
+        }
+      }
+    assertEquals(RefinedShapeKind.TRAPEZOID, ShapeCorrector.refine(trapPts)?.kind)
+
+    // 4. Semicircle (flat base + arc dome)
+    val semiArc =
+      (0..40).map { i ->
+        val angle = kotlin.math.PI + (kotlin.math.PI * i / 40.0)
+        Offset(400f + 160f * kotlin.math.cos(angle).toFloat(), 400f + 160f * kotlin.math.sin(angle).toFloat())
+      }
+    val semiBase =
+      (1..20).map { i ->
+        val t = i / 20f
+        Offset(560f - 320f * t, 400f)
+      }
+    assertEquals(RefinedShapeKind.SEMICIRCLE, ShapeCorrector.refine(semiArc + semiBase)?.kind)
+
+    // 5. Heart (classic two top lobes + bottom cleft point)
+    val heartPts =
+      (0..90).map { i ->
+        val t = (2.0 * kotlin.math.PI * i) / 90.0
+        val hx = 16.0 * Math.pow(kotlin.math.sin(t), 3.0)
+        val hy = -(13.0 * kotlin.math.cos(t) - 5.0 * kotlin.math.cos(2.0 * t) - 2.0 * kotlin.math.cos(3.0 * t) - kotlin.math.cos(4.0 * t))
+        Offset(400f + hx.toFloat() * 11f, 400f + hy.toFloat() * 11f)
+      }
+    assertEquals(RefinedShapeKind.HEART, ShapeCorrector.refine(heartPts)?.kind)
+
+    // 6. Continuous multi-shape stroke (two triangles connected in one stroke -> splits cleanly & undoes in one step)
+    val tri1Corners = listOf(Offset(100f, 300f), Offset(220f, 120f), Offset(340f, 300f), Offset(100f, 300f))
+    val bridge = listOf(Offset(340f, 300f), Offset(430f, 300f), Offset(500f, 300f))
+    val tri2Corners = listOf(Offset(500f, 300f), Offset(620f, 120f), Offset(740f, 300f), Offset(500f, 300f))
+    fun samplePoly(corners: List<Offset>): List<Offset> =
+      (0 until corners.size - 1).flatMap { idx ->
+        (0..15).map { step ->
+          val t = step / 15f
+          Offset(
+            corners[idx].x + (corners[idx + 1].x - corners[idx].x) * t,
+            corners[idx].y + (corners[idx + 1].y - corners[idx].y) * t,
+          )
+        }
+      }
+    val doubleTriPts = samplePoly(tri1Corners) + bridge + samplePoly(tri2Corners)
+    val multiContext =
+      ShapeCorrector.refineWithContext(
+        rawPoints = doubleTriPts,
+        existingStrokes = emptyList(),
+        activeTool = DrawingTool.BRUSH,
+        activeColor = Color.Black,
+      )!!
+    assertEquals(RefinedShapeKind.TRIANGLE, multiContext.refined.kind)
+    assertEquals(1, multiContext.additionalShapes.size)
+    assertEquals(RefinedShapeKind.TRIANGLE, multiContext.additionalShapes.single().kind)
+
+    val repo = DrawingRepository.createForTesting()
+    repo.startStroke(doubleTriPts.first())
+    repo.appendPoints(doubleTriPts.drop(1))
+    assertTrue(repo.refineActiveStroke())
+    repo.finishStroke()
+    assertEquals(2, repo.state.value.strokes.size)
+    repo.undo()
+    assertEquals(0, repo.state.value.strokes.size)
+
+    // 7. Context-aware endpoint snapping: line starting 8px away from an existing endpoint snaps cleanly onto it
+    val existingStroke =
+      com.sc.drawing.DrawingStroke(
+        id = 101L,
+        points = listOf(Offset(200f, 200f), Offset(500f, 200f)),
+        color = Color.Black,
+        strokeWidthPx = 6f,
+        tool = DrawingTool.BRUSH,
+        useSharpSegments = true,
+      )
+    val joiningLine =
+      (0..20).map { i ->
+        val t = i / 20f
+        Offset(508f + t * 200f, 206f + t * 180f)
+      }
+    val snappedLine =
+      ShapeCorrector.refineWithContext(
+        rawPoints = joiningLine,
+        existingStrokes = listOf(existingStroke),
+        activeTool = DrawingTool.BRUSH,
+        activeColor = Color.Black,
+        alignToEightAxis = false,
+      )!!
+    assertEquals(RefinedShapeKind.LINE, snappedLine.refined.kind)
+    assertEquals(500f, snappedLine.refined.points.first().x, 1.0f)
+    assertEquals(200f, snappedLine.refined.points.first().y, 1.0f)
   }
 }

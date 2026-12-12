@@ -87,7 +87,7 @@ fun SingleLineAutoSizeText(
         needsFitCheck &&
           maxWidthPx != Constraints.Infinity &&
           maxWidthPx > 0 &&
-          currentFit?.first != maxWidthPx
+          (currentFit == null || kotlin.math.abs(currentFit.first - maxWidthPx) >= 4)
       ) {
         fun fits(sp: Float): Boolean {
           val measured =
@@ -121,7 +121,7 @@ fun SingleLineAutoSizeText(
         !needsFitCheck &&
           currentFit != null &&
           maxWidthPx != Constraints.Infinity &&
-          maxWidthPx > currentFit.first &&
+          maxWidthPx > currentFit.first + 4 &&
           currentFit.second < baseSp
       ) {
         // Container widened: allow restoring larger size cleanly if needed.

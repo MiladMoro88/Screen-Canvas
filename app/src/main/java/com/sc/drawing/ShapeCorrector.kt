@@ -23,10 +23,15 @@ enum class RefinedShapeKind {
   RECTANGLE,
   SQUARE,
   ROUNDED_RECTANGLE,
+  PARALLELOGRAM,
+  TRAPEZOID,
   DIAMOND,
   PENTAGON,
   HEXAGON,
+  OCTAGON,
   STAR,
+  HEART,
+  SEMICIRCLE,
   CIRCLE,
   ELLIPSE,
   CONIC_CURVE,
@@ -45,6 +50,7 @@ data class ContextualRefinedShapeResult(
   val refined: RefinedShapeResult,
   val consumedStrokeIds: Set<Long> = emptySet(),
   val insertBeforeStrokeId: Long? = null,
+  val additionalShapes: List<RefinedShapeResult> = emptyList(),
 )
 
 object ShapeCorrector {
@@ -133,8 +139,328 @@ object ShapeCorrector {
       }
     }
 
-    val single = refine(pts, alignToEightAxis = alignToEightAxis) ?: return null
-    return ContextualRefinedShapeResult(refined = single)
+    val single = refine(pts, alignToEightAxis = alignToEightAxis)
+    if (
+      single == null ||
+        single.kind == RefinedShapeKind.SMOOTH_CURVE ||
+        single.kind == RefinedShapeKind.CONIC_CURVE ||
+        single.kind == RefinedShapeKind.V_CORNER
+    ) {
+      detectMultiShapeSequence(pts, alignToEightAxis = alignToEightAxis)?.let { multi ->
+        return multi
+      }
+    }
+
+    val resolvedSingle = single ?: return null
+    val contextSnapped =
+      if (existingStrokes.isNotEmpty() && activeTool != DrawingTool.ERASER) {
+        snapShapeToExistingContext(resolvedSingle, existingStrokes)
+      } else {
+        resolvedSingle
+      }
+    return ContextualRefinedShapeResult(refined = contextSnapped)
+  }
+
+  private fun detectMultiShapeSequence(
+    pts: List<Offset>,
+    alignToEightAxis: Boolean,
+  ): ContextualRefinedShapeResult? {
+    if (pts.size < 14) return null
+    val totalLen = polylineLength(pts)
+    if (totalLen < 96f) return null
+
+    val workPts = if (pts.size > 120) resampleByArcLength(pts, 120) else pts
+    val n = workPts.size
+    val cumDist = FloatArray(n)
+    for (i in 1 until n) {
+      cumDist[i] = cumDist[i - 1] + (workPts[i] - workPts[i - 1]).getDistance()
+    }
+
+    val detected = extractSequentialClosedShapes(workPts, cumDist, alignToEightAxis, maxShapes = 3)
+    if (detected.size < 2) return null
+
+    // Reject if two detections are concentric retraces of the exact same loop
+    for (i in 0 until detected.lastIndex) {
+      val aPts = detected[i].shape.points
+      val bPts = detected[i + 1].shape.points
+      val ca = computeCentroid(aPts)
+      val cb = computeCentroid(bPts)
+      val da = computeBoundingBox(aPts).diag
+      val db = computeBoundingBox(bPts).diag
+      if ((ca - cb).getDistance() < min(da, db) * 0.25f && abs(da - db) < max(da, db) * 0.20f) {
+        return null
+      }
+    }
+
+    val allSparkles = ArrayList<Offset>()
+    detected.forEach { allSparkles.addAll(it.shape.sparkleAnchors) }
+    val primary = detected.first().shape.copy(sparkleAnchors = allSparkles.distinct())
+    val extras = detected.drop(1).map { it.shape }
+    return ContextualRefinedShapeResult(refined = primary, additionalShapes = extras)
+  }
+
+  private data class DetectedSubShapeSlice(
+    val range: IntRange,
+    val shape: RefinedShapeResult,
+    val rms: Float,
+  )
+
+  private fun extractSequentialClosedShapes(
+    pts: List<Offset>,
+    cumDist: FloatArray,
+    alignToEightAxis: Boolean,
+    maxShapes: Int,
+  ): List<DetectedSubShapeSlice> {
+    val totalLen = cumDist.last()
+    if (pts.size < 14 || totalLen < 96f) return emptyList()
+
+    // Find first crisp closed sub-shape near the start of the stroke
+    val first = findCleanClosedSubShape(pts, cumDist, searchFromIdx = 0, requireNearStart = true, maxShapesRemaining = maxShapes)
+      ?: return emptyList()
+
+    val results = ArrayList<DetectedSubShapeSlice>(maxShapes)
+    results.add(first)
+
+    var cursor = first.range.last
+    while (results.size < maxShapes && pts.size - cursor >= 8) {
+      val remLen = cumDist.last() - cumDist[cursor]
+      if (remLen < 42f) break
+      val next =
+        findCleanClosedSubShape(
+          pts = pts,
+          cumDist = cumDist,
+          searchFromIdx = cursor,
+          requireNearStart = false,
+          maxShapesRemaining = maxShapes - results.size,
+        )
+      if (next != null) {
+        results.add(next)
+        cursor = next.range.last
+      } else {
+        // Also support finishing with a clean straight line if there's an intentional trailing line after shapes
+        val tailSlice = pts.subList(cursor, pts.size)
+        val tailBox = computeBoundingBox(tailSlice)
+        val tailLen = cumDist.last() - cumDist[cursor]
+        if (tailSlice.size >= 3 && tailLen >= 42f && tailBox.diag >= 36f && results.size == 1) {
+          val tailRefined = refine(tailSlice, alignToEightAxis = alignToEightAxis)
+          if (
+            tailRefined != null &&
+              tailRefined.kind in
+                setOf(
+                  RefinedShapeKind.LINE,
+                  RefinedShapeKind.ARROW,
+                  RefinedShapeKind.TRIANGLE,
+                  RefinedShapeKind.RECTANGLE,
+                  RefinedShapeKind.SQUARE,
+                  RefinedShapeKind.CIRCLE,
+                  RefinedShapeKind.ELLIPSE,
+                  RefinedShapeKind.PENTAGON,
+                  RefinedShapeKind.HEXAGON,
+                  RefinedShapeKind.OCTAGON,
+                  RefinedShapeKind.DIAMOND,
+                  RefinedShapeKind.PARALLELOGRAM,
+                  RefinedShapeKind.TRAPEZOID,
+                  RefinedShapeKind.HEART,
+                  RefinedShapeKind.SEMICIRCLE,
+                  RefinedShapeKind.STAR,
+                )
+          ) {
+            results.add(DetectedSubShapeSlice(cursor..pts.lastIndex, tailRefined, 0.05f))
+          }
+        }
+        break
+      }
+    }
+
+    if (results.size < 2) return emptyList()
+    val coveredLoopLen = results.sumOf { (cumDist[it.range.last] - cumDist[it.range.first]).toDouble() }.toFloat()
+    val uncoveredTail = cumDist.last() - cumDist[results.last().range.last]
+    if (coveredLoopLen < totalLen * 0.50f || uncoveredTail > maxOf(42f, totalLen * 0.25f)) {
+      return emptyList()
+    }
+    return results
+  }
+
+  private fun findCleanClosedSubShape(
+    pts: List<Offset>,
+    cumDist: FloatArray,
+    searchFromIdx: Int,
+    requireNearStart: Boolean,
+    maxShapesRemaining: Int,
+  ): DetectedSubShapeSlice? {
+    val n = pts.size
+    val baseCum = cumDist[searchFromIdx]
+    val totalRemLen = cumDist.last() - baseCum
+    if (totalRemLen < 44f) return null
+
+    val maxBridgeEndIdx =
+      if (requireNearStart) {
+        var idx = searchFromIdx
+        while (idx < n - 8 && cumDist[idx] - baseCum <= totalRemLen * 0.10f) idx++
+        idx
+      } else {
+        var idx = searchFromIdx
+        while (idx < n - 8 && cumDist[idx] - baseCum <= totalRemLen * 0.55f) idx++
+        idx
+      }
+
+    // Collect local minima of closure distance `(pts[k] - pts[j])` for candidate loop boundaries
+    data class LoopSpan(val j: Int, val k: Int, val closeErr: Float, val diag: Float)
+    val candidates = ArrayList<LoopSpan>(24)
+
+    for (j in searchFromIdx..maxBridgeEndIdx) {
+      val minEnd = j + 6
+      val maxEnd = if (maxShapesRemaining > 1 && requireNearStart) n - 8 else n - 1
+      var bestKForJ = -1
+      var bestCloseDist = Float.POSITIVE_INFINITY
+      for (k in minEnd..maxEnd) {
+        val loopLen = cumDist[k] - cumDist[j]
+        if (loopLen < 44f) continue
+        if (requireNearStart && cumDist.last() - cumDist[k] < 42f) break
+        val d = (pts[k] - pts[j]).getDistance()
+        val quickSpan = (pts[k] - pts[j]).getDistance()
+        if (d < bestCloseDist) {
+          val subBox = computeBoundingBox(pts.subList(j, k + 1))
+          val tol = minOf(48f, maxOf(16f, subBox.diag * 0.22f))
+          if (subBox.diag >= 22f && loopLen >= subBox.diag * 1.75f && d <= tol) {
+            bestCloseDist = d
+            bestKForJ = k
+          }
+        } else if (bestKForJ >= 0 && quickSpan > bestCloseDist * 2.4f && cumDist[k] - cumDist[bestKForJ] > 28f) {
+          // Passed the first closure valley for start index j
+          candidates.add(LoopSpan(j, bestKForJ, bestCloseDist, computeBoundingBox(pts.subList(j, bestKForJ + 1)).diag))
+          bestKForJ = -1
+          bestCloseDist = Float.POSITIVE_INFINITY
+        }
+      }
+      if (bestKForJ >= 0) {
+        candidates.add(LoopSpan(j, bestKForJ, bestCloseDist, computeBoundingBox(pts.subList(j, bestKForJ + 1)).diag))
+      }
+    }
+
+    if (candidates.isEmpty()) return null
+    val topCandidates = candidates.sortedBy { it.closeErr }.take(6)
+    var bestSlice: DetectedSubShapeSlice? = null
+    for (span in topCandidates) {
+      val sub = pts.subList(span.j, span.k + 1)
+      val subBox = computeBoundingBox(sub)
+      if (subBox.diag < 22f) continue
+      val resampled = resampleByArcLength(sub, RESAMPLE_COUNT)
+      val shape =
+        detectClosedShape(
+          resampled = resampled,
+          diag = subBox.diag,
+          boxW = subBox.width,
+          boxH = subBox.height,
+          maxNormalizedRms = 0.088f,
+        ) ?: continue
+      val score = pointSetDistanceRms(resampled, shape.points) / subBox.diag
+      if (bestSlice == null || score < bestSlice.rms) {
+        bestSlice = DetectedSubShapeSlice(span.j..span.k, shape, score)
+      }
+    }
+    return bestSlice
+  }
+
+  private fun snapShapeToExistingContext(
+    shape: RefinedShapeResult,
+    existingStrokes: List<DrawingStroke>,
+  ): RefinedShapeResult {
+    if (
+      shape.kind != RefinedShapeKind.LINE &&
+        shape.kind != RefinedShapeKind.ARROW &&
+        shape.kind != RefinedShapeKind.V_CORNER
+    ) {
+      return shape
+    }
+
+    val anchorVertices = ArrayList<Offset>(64)
+    val sharpSegments = ArrayList<Pair<Offset, Offset>>(64)
+    for (stroke in existingStrokes) {
+      if (stroke.isEraser || stroke.points.size < 2) continue
+      anchorVertices.add(stroke.points.first())
+      anchorVertices.add(stroke.points.last())
+      if (stroke.useSharpSegments && stroke.points.size <= 16) {
+        for (i in 0 until stroke.points.lastIndex) {
+          val a = stroke.points[i]
+          val b = stroke.points[i + 1]
+          anchorVertices.add(a)
+          sharpSegments.add(a to b)
+        }
+      } else if (stroke.points.size == 2) {
+        sharpSegments.add(stroke.points[0] to stroke.points[1])
+      }
+    }
+    if (anchorVertices.isEmpty() && sharpSegments.isEmpty()) return shape
+
+    fun snapPoint(pt: Offset): Offset {
+      var bestVertex: Offset? = null
+      var bestVertexD2 = 30f * 30f
+      for (v in anchorVertices) {
+        val d2 = (pt - v).getDistanceSquared()
+        if (d2 in 0.01f..bestVertexD2) {
+          bestVertexD2 = d2
+          bestVertex = v
+        }
+      }
+      if (bestVertex != null) return bestVertex
+
+      var bestProj: Offset? = null
+      var bestSegD2 = 20f * 20f
+      for ((a, b) in sharpSegments) {
+        val abX = b.x - a.x
+        val abY = b.y - a.y
+        val lenSq = abX * abX + abY * abY
+        if (lenSq < 4f) continue
+        val t = (((pt.x - a.x) * abX + (pt.y - a.y) * abY) / lenSq).coerceIn(0f, 1f)
+        val proj = Offset(a.x + t * abX, a.y + t * abY)
+        val d2 = (pt - proj).getDistanceSquared()
+        if (d2 in 0.01f..bestSegD2) {
+          bestSegD2 = d2
+          bestProj = proj
+        }
+      }
+      return bestProj ?: pt
+    }
+
+    return when (shape.kind) {
+      RefinedShapeKind.LINE -> {
+        if (shape.points.size != 2) return shape
+        val s0 = snapPoint(shape.points[0])
+        val s1 = snapPoint(shape.points[1])
+        if ((s1 - s0).getDistance() < 18f) return shape
+        val mid = Offset((s0.x + s1.x) * 0.5f, (s0.y + s1.y) * 0.5f)
+        shape.copy(
+          points = listOf(s0, s1),
+          sparkleAnchors = listOf(s0, mid, s1),
+        )
+      }
+      RefinedShapeKind.ARROW -> {
+        if (shape.points.size < 5) return shape
+        val start = shape.points[0]
+        val tip = shape.points[1]
+        val left = shape.points[2]
+        val right = shape.points[4]
+        val snappedStart = snapPoint(start)
+        if ((tip - snappedStart).getDistance() < 24f) return shape
+        shape.copy(
+          points = listOf(snappedStart, tip, left, tip, right),
+          sparkleAnchors = listOf(snappedStart, tip, left, right),
+        )
+      }
+      RefinedShapeKind.V_CORNER -> {
+        if (shape.points.size != 3) return shape
+        val s0 = snapPoint(shape.points[0])
+        val corner = snapPoint(shape.points[1])
+        val s2 = snapPoint(shape.points[2])
+        if ((s0 - corner).getDistance() < 16f || (s2 - corner).getDistance() < 16f) return shape
+        val snappedPoly = listOf(s0, corner, s2)
+        shape.copy(
+          points = snappedPoly,
+          sparkleAnchors = snappedPoly,
+        )
+      }
+    }
   }
 
   private fun detectContextFillForHollowShape(
@@ -253,6 +579,7 @@ object ShapeCorrector {
       stroke.useSharpSegments && count == 5 -> RefinedShapeKind.RECTANGLE
       stroke.useSharpSegments && count == 6 -> RefinedShapeKind.PENTAGON
       stroke.useSharpSegments && count == 7 -> RefinedShapeKind.HEXAGON
+      stroke.useSharpSegments && count == 9 -> RefinedShapeKind.OCTAGON
       stroke.useSharpSegments && count == 11 -> RefinedShapeKind.STAR
       else -> RefinedShapeKind.CIRCLE
     }
@@ -489,6 +816,7 @@ object ShapeCorrector {
     diag: Float,
     boxW: Float,
     boxH: Float,
+    maxNormalizedRms: Float = 0.115f,
   ): RefinedShapeResult? {
     val closedPts = resampled.dropLast(1) + listOf(resampled.first())
     val centroid = computeCentroid(resampled)
@@ -508,6 +836,20 @@ object ShapeCorrector {
         ),
       )
     val diamondCandidate = fitDiamondCandidate(resampled, diag)
+    val parallelogramCandidate =
+      fitParallelogramCandidate(
+        pts = resampled,
+        diag = diag,
+        rectRms = rectCandidate?.normalizedRms,
+        diamondRms = diamondCandidate?.normalizedRms,
+      )
+    val trapezoidCandidate =
+      fitTrapezoidCandidate(
+        pts = resampled,
+        diag = diag,
+        rectRms = rectCandidate?.normalizedRms,
+        triangleRms = triangleCandidate?.normalizedRms,
+      )
     val pentagonCandidate =
       fitRegularPolygonCandidate(
         pts = resampled,
@@ -526,22 +868,45 @@ object ShapeCorrector {
         kind = RefinedShapeKind.HEXAGON,
         circleRms = circleCandidate?.normalizedRms,
       )
+    val octagonCandidate =
+      fitRegularPolygonCandidate(
+        pts = resampled,
+        centroid = centroid,
+        diag = diag,
+        sides = 8,
+        kind = RefinedShapeKind.OCTAGON,
+        circleRms = circleCandidate?.normalizedRms,
+      )
     val starCandidate = fitStarCandidate(resampled, centroid, diag)
+    val heartCandidate = fitHeartCandidate(resampled, diag)
+    val semicircleCandidate =
+      fitSemicircleCandidate(
+        pts = resampled,
+        diag = diag,
+        rectRms = rectCandidate?.normalizedRms,
+        triangleRms = triangleCandidate?.normalizedRms,
+        ellipseRms = ellipseCandidate?.normalizedRms,
+      )
 
     val candidates =
       listOfNotNull(
         starCandidate,
+        heartCandidate,
+        semicircleCandidate,
         triangleCandidate,
         diamondCandidate,
+        parallelogramCandidate,
+        trapezoidCandidate,
         rectCandidate,
         roundedRectCandidate,
         pentagonCandidate,
         hexagonCandidate,
+        octagonCandidate,
         circleCandidate,
         ellipseCandidate,
       )
     val winner = candidates.minByOrNull { it.normalizedRms } ?: return null
-    if (winner.normalizedRms > 0.115f) return null
+    if (winner.normalizedRms > maxNormalizedRms) return null
     return winner.result
   }
 
@@ -1234,7 +1599,8 @@ object ShapeCorrector {
     }
 
     if (bestRms > 0.068f) return null
-    if (circleRms != null && bestRms > circleRms * 0.78f) return null
+    val maxCircleRatio = if (sides >= 8) 0.72f else 0.78f
+    if (circleRms != null && bestRms > circleRms * maxCircleRatio) return null
 
     // Check corner-vs-mid-edge radial signature to avoid stealing smoothed circles
     val halfSector = sectorStep * 0.5f
@@ -1257,7 +1623,12 @@ object ShapeCorrector {
     }
     if (vertexCount < sides || midCount < sides) return null
     val vertexToMidRatio = (vertexRSum / vertexCount) / max(1f, (midRSum / midCount))
-    val minExpectedRatio = if (sides == 5) 1.07f else 1.045f
+    val minExpectedRatio =
+      when {
+        sides <= 5 -> 1.07f
+        sides >= 8 -> 1.028f
+        else -> 1.045f
+      }
     if (vertexToMidRatio < minExpectedRatio) return null
 
     // Verify all edges have point support
@@ -1293,6 +1664,468 @@ object ShapeCorrector {
           sparkleAnchors = vertices,
         ),
     )
+  }
+
+  private fun fitParallelogramCandidate(
+    pts: List<Offset>,
+    diag: Float,
+    rectRms: Float?,
+    diamondRms: Float?,
+  ): ScoredShape? {
+    val centroid = computeCentroid(pts)
+    var bestScored: ScoredShape? = null
+    for (theta in floatArrayOf(0f, PI.toFloat() * 0.5f)) {
+      val uAxis = Offset(cos(theta), sin(theta))
+      val vAxis = Offset(-sin(theta), cos(theta))
+
+      val us = FloatArray(pts.size)
+      val vs = FloatArray(pts.size)
+      var rawMinU = Float.POSITIVE_INFINITY
+      var rawMaxU = Float.NEGATIVE_INFINITY
+      var rawMinV = Float.POSITIVE_INFINITY
+      var rawMaxV = Float.NEGATIVE_INFINITY
+
+      for (i in pts.indices) {
+        val rel = pts[i] - centroid
+        val u = rel.x * uAxis.x + rel.y * uAxis.y
+        val v = rel.x * vAxis.x + rel.y * vAxis.y
+        us[i] = u
+        vs[i] = v
+        if (u < rawMinU) rawMinU = u
+        if (u > rawMaxU) rawMaxU = u
+        if (v < rawMinV) rawMinV = v
+        if (v > rawMaxV) rawMaxV = v
+      }
+
+      val spanU = rawMaxU - rawMinU
+      val spanV = rawMaxV - rawMinV
+      if (spanU < 22f || spanV < 18f) continue
+
+      val topBand = ArrayList<Float>()
+      val botBand = ArrayList<Float>()
+      val topVs = ArrayList<Float>()
+      val botVs = ArrayList<Float>()
+      val bandV = spanV * 0.16f
+      for (i in pts.indices) {
+        if (vs[i] <= rawMinV + bandV) {
+          topBand.add(us[i])
+          topVs.add(vs[i])
+        }
+        if (vs[i] >= rawMaxV - bandV) {
+          botBand.add(us[i])
+          botVs.add(vs[i])
+        }
+      }
+      if (topBand.size < 4 || botBand.size < 4) continue
+
+      val topV = medianOf(topVs) ?: rawMinV
+      val botV = medianOf(botVs) ?: rawMaxV
+      val h = botV - topV
+      if (h < 18f) continue
+
+      val sortedTop = topBand.sorted()
+      val sortedBot = botBand.sorted()
+      val topL = sortedTop.first()
+      val topR = sortedTop.last()
+      val botL = sortedBot.first()
+      val botR = sortedBot.last()
+
+      val topW = topR - topL
+      val botW = botR - botL
+      if (min(topW, botW) < 18f) continue
+      if (min(topW, botW) / max(topW, botW) < 0.72f) continue
+
+      val leftShear = topL - botL
+      val rightShear = topR - botR
+      if (leftShear * rightShear <= 0f) continue
+      val absShearL = abs(leftShear)
+      val absShearR = abs(rightShear)
+      if (min(absShearL, absShearR) < h * 0.22f) continue
+      if (abs(leftShear - rightShear) > max(topW, botW) * 0.30f) continue
+
+      val w = (topW + botW) * 0.5f
+      val shear = (leftShear + rightShear) * 0.5f
+      val midTopU = (topL + topR) * 0.5f
+      val midBotU = (botL + botR) * 0.5f
+      val centerU = (midTopU + midBotU) * 0.5f
+
+      val cTL = centroid + uAxis * (centerU - w * 0.5f + shear * 0.5f) + vAxis * topV
+      val cTR = centroid + uAxis * (centerU + w * 0.5f + shear * 0.5f) + vAxis * topV
+      val cBR = centroid + uAxis * (centerU + w * 0.5f - shear * 0.5f) + vAxis * botV
+      val cBL = centroid + uAxis * (centerU - w * 0.5f - shear * 0.5f) + vAxis * botV
+      val corners = listOf(cTL, cTR, cBR, cBL, cTL)
+
+      val edgeCounts = IntArray(4)
+      var sqSum = 0.0
+      for (p in pts) {
+        var minD2 = Float.POSITIVE_INFINITY
+        var bestE = 0
+        for (e in 0 until 4) {
+          val d2 = pointToSegmentDistSq(p, corners[e], corners[e + 1])
+          if (d2 < minD2) {
+            minD2 = d2
+            bestE = e
+          }
+        }
+        edgeCounts[bestE]++
+        sqSum += minD2
+      }
+      if (edgeCounts.any { it < max(2, pts.size / 14) }) continue
+
+      var rms = sqrt(sqSum / pts.size).toFloat() / diag
+      if (rms > 0.068f) continue
+      if (rectRms != null && rms > rectRms * 0.85f) continue
+      if (diamondRms != null && rms > diamondRms * 0.90f) continue
+      if (theta == 0f) rms *= 0.96f
+
+      val cand =
+        ScoredShape(
+          normalizedRms = rms,
+          result =
+            RefinedShapeResult(
+              kind = RefinedShapeKind.PARALLELOGRAM,
+              points = corners,
+              useSharpSegments = true,
+              sparkleAnchors = listOf(cTL, cTR, cBR, cBL),
+            ),
+        )
+      if (bestScored == null || cand.normalizedRms < bestScored.normalizedRms) {
+        bestScored = cand
+      }
+    }
+    return bestScored
+  }
+
+  private fun fitTrapezoidCandidate(
+    pts: List<Offset>,
+    diag: Float,
+    rectRms: Float?,
+    triangleRms: Float?,
+  ): ScoredShape? {
+    val centroid = computeCentroid(pts)
+    var bestScored: ScoredShape? = null
+    for (theta in floatArrayOf(0f, PI.toFloat() * 0.5f)) {
+      val uAxis = Offset(cos(theta), sin(theta))
+      val vAxis = Offset(-sin(theta), cos(theta))
+
+      val us = FloatArray(pts.size)
+      val vs = FloatArray(pts.size)
+      var rawMinV = Float.POSITIVE_INFINITY
+      var rawMaxV = Float.NEGATIVE_INFINITY
+      for (i in pts.indices) {
+        val rel = pts[i] - centroid
+        val u = rel.x * uAxis.x + rel.y * uAxis.y
+        val v = rel.x * vAxis.x + rel.y * vAxis.y
+        us[i] = u
+        vs[i] = v
+        if (v < rawMinV) rawMinV = v
+        if (v > rawMaxV) rawMaxV = v
+      }
+
+      val spanV = rawMaxV - rawMinV
+      if (spanV < 20f) continue
+
+      val bandV = spanV * 0.16f
+      val topBand = ArrayList<Float>()
+      val botBand = ArrayList<Float>()
+      val topVs = ArrayList<Float>()
+      val botVs = ArrayList<Float>()
+      for (i in pts.indices) {
+        if (vs[i] <= rawMinV + bandV) {
+          topBand.add(us[i])
+          topVs.add(vs[i])
+        }
+        if (vs[i] >= rawMaxV - bandV) {
+          botBand.add(us[i])
+          botVs.add(vs[i])
+        }
+      }
+      if (topBand.size < 3 || botBand.size < 3) continue
+
+      val topV = medianOf(topVs) ?: rawMinV
+      val botV = medianOf(botVs) ?: rawMaxV
+      val h = botV - topV
+      if (h < 18f) continue
+
+      var topL = topBand.minOrNull() ?: continue
+      var topR = topBand.maxOrNull() ?: continue
+      var botL = botBand.minOrNull() ?: continue
+      var botR = botBand.maxOrNull() ?: continue
+      val topW = topR - topL
+      val botW = botR - botL
+      val narrowW = min(topW, botW)
+      val wideW = max(topW, botW)
+      if (narrowW < 18f || wideW < 30f) continue
+      val baseRatio = narrowW / wideW
+      if (baseRatio !in 0.28f..0.74f) continue
+
+      val topMid = (topL + topR) * 0.5f
+      val botMid = (botL + botR) * 0.5f
+      if (abs(topMid - botMid) <= wideW * 0.14f) {
+        val mid = (topMid + botMid) * 0.5f
+        topL = mid - topW * 0.5f
+        topR = mid + topW * 0.5f
+        botL = mid - botW * 0.5f
+        botR = mid + botW * 0.5f
+      }
+
+      val cTL = centroid + uAxis * topL + vAxis * topV
+      val cTR = centroid + uAxis * topR + vAxis * topV
+      val cBR = centroid + uAxis * botR + vAxis * botV
+      val cBL = centroid + uAxis * botL + vAxis * botV
+      val corners = listOf(cTL, cTR, cBR, cBL, cTL)
+
+      val edgeCounts = IntArray(4)
+      var sqSum = 0.0
+      for (p in pts) {
+        var minD2 = Float.POSITIVE_INFINITY
+        var bestE = 0
+        for (e in 0 until 4) {
+          val d2 = pointToSegmentDistSq(p, corners[e], corners[e + 1])
+          if (d2 < minD2) {
+            minD2 = d2
+            bestE = e
+          }
+        }
+        edgeCounts[bestE]++
+        sqSum += minD2
+      }
+      if (edgeCounts.any { it < max(2, pts.size / 16) }) continue
+
+      var rms = sqrt(sqSum / pts.size).toFloat() / diag
+      if (rms > 0.068f) continue
+      if (rectRms != null && rms > rectRms * 0.85f) continue
+      if (triangleRms != null && rms > triangleRms * 0.85f) continue
+      if (theta == 0f) rms *= 0.96f
+
+      val cand =
+        ScoredShape(
+          normalizedRms = rms,
+          result =
+            RefinedShapeResult(
+              kind = RefinedShapeKind.TRAPEZOID,
+              points = corners,
+              useSharpSegments = true,
+              sparkleAnchors = listOf(cTL, cTR, cBR, cBL),
+            ),
+        )
+      if (bestScored == null || cand.normalizedRms < bestScored.normalizedRms) {
+        bestScored = cand
+      }
+    }
+    return bestScored
+  }
+
+  private fun fitHeartCandidate(
+    pts: List<Offset>,
+    diag: Float,
+  ): ScoredShape? {
+    var minX = Float.POSITIVE_INFINITY
+    var maxX = Float.NEGATIVE_INFINITY
+    var minY = Float.POSITIVE_INFINITY
+    var maxY = Float.NEGATIVE_INFINITY
+    for (p in pts) {
+      if (p.x < minX) minX = p.x
+      if (p.x > maxX) maxX = p.x
+      if (p.y < minY) minY = p.y
+      if (p.y > maxY) maxY = p.y
+    }
+    val w = maxX - minX
+    val h = maxY - minY
+    if (min(w, h) < 24f) return null
+    val aspect = w / h
+    if (aspect !in 0.65f..1.45f) return null
+
+    val cx = (minX + maxX) * 0.5f
+    val cy = (minY + maxY) * 0.5f
+
+    val leftUpperMinY =
+      pts.filter { it.x < cx - w * 0.14f && it.y <= cy }.minOfOrNull { it.y } ?: return null
+    val rightUpperMinY =
+      pts.filter { it.x > cx + w * 0.14f && it.y <= cy }.minOfOrNull { it.y } ?: return null
+    val upperPts = pts.filter { it.y <= cy + h * 0.10f }
+    val tightCenterPts = upperPts.filter { abs(it.x - cx) <= w * 0.06f }
+    val cleftProbePts =
+      if (tightCenterPts.isNotEmpty()) tightCenterPts
+      else {
+        val closest = upperPts.minByOrNull { abs(it.x - cx) }
+        if (closest != null && abs(closest.x - cx) <= w * 0.12f) listOf(closest) else emptyList()
+      }
+    if (cleftProbePts.isEmpty()) return null
+    val centerTopCleftY = cleftProbePts.minOf { it.y }
+    val lobesTopY = max(leftUpperMinY, rightUpperMinY)
+    if (centerTopCleftY < lobesTopY + h * 0.06f) return null
+
+    val bottomTipPts = pts.filter { it.y >= minY + h * 0.80f }
+    if (bottomTipPts.isEmpty()) return null
+    val bottomSpread = (bottomTipPts.maxOf { it.x } - bottomTipPts.minOf { it.x })
+    if (bottomSpread > w * 0.45f) return null
+    if (bottomTipPts.none { abs(it.x - cx) <= w * 0.22f }) return null
+
+    val heartPts = generateParametricHeartPoints(center = Offset(cx, cy), width = w, height = h, steps = 64)
+    val rmsA = pointSetDistanceRms(pts, heartPts)
+    val rmsB = pointSetDistanceRms(heartPts, pts)
+    val normRms = maxOf(rmsA, rmsB * 0.90f) / diag
+    if (normRms > 0.095f) return null
+
+    val anchors = listOf(heartPts[0], heartPts[12], heartPts[32], heartPts[52])
+    return ScoredShape(
+      normalizedRms = normRms * 0.90f,
+      result =
+        RefinedShapeResult(
+          kind = RefinedShapeKind.HEART,
+          points = heartPts,
+          useSharpSegments = true,
+          sparkleAnchors = anchors,
+        ),
+    )
+  }
+
+  private fun generateParametricHeartPoints(
+    center: Offset,
+    width: Float,
+    height: Float,
+    steps: Int,
+  ): List<Offset> {
+    val rawX = FloatArray(steps)
+    val rawY = FloatArray(steps)
+    var minX = Float.POSITIVE_INFINITY
+    var maxX = Float.NEGATIVE_INFINITY
+    var minY = Float.POSITIVE_INFINITY
+    var maxY = Float.NEGATIVE_INFINITY
+    for (i in 0 until steps) {
+      val t = (2.0 * PI * i.toDouble() / steps.toDouble()).toFloat()
+      val s = sin(t)
+      val hx = 16f * s * s * s
+      val hy = -(13f * cos(t) - 5f * cos(2f * t) - 2f * cos(3f * t) - cos(4f * t))
+      rawX[i] = hx
+      rawY[i] = hy
+      if (hx < minX) minX = hx
+      if (hx > maxX) maxX = hx
+      if (hy < minY) minY = hy
+      if (hy > maxY) maxY = hy
+    }
+    val rawW = (maxX - minX).coerceAtLeast(1e-4f)
+    val rawH = (maxY - minY).coerceAtLeast(1e-4f)
+    val out = ArrayList<Offset>(steps + 1)
+    for (i in 0 until steps) {
+      val nx = ((rawX[i] - minX) / rawW) - 0.5f
+      val ny = ((rawY[i] - minY) / rawH) - 0.5f
+      out.add(Offset(center.x + nx * width, center.y + ny * height))
+    }
+    out.add(out.first())
+    return out
+  }
+
+  private fun fitSemicircleCandidate(
+    pts: List<Offset>,
+    diag: Float,
+    rectRms: Float?,
+    triangleRms: Float?,
+    ellipseRms: Float?,
+  ): ScoredShape? {
+    val centroid = computeCentroid(pts)
+    var bestScored: ScoredShape? = null
+    val baseAngles = floatArrayOf(0f, PI.toFloat(), PI.toFloat() * 0.5f, -PI.toFloat() * 0.5f)
+    for (theta in baseAngles) {
+      val uAxis = Offset(cos(theta), sin(theta))
+      val vAxis = Offset(sin(theta), -cos(theta))
+
+      val us = FloatArray(pts.size)
+      val vs = FloatArray(pts.size)
+      var minU = Float.POSITIVE_INFINITY
+      var maxU = Float.NEGATIVE_INFINITY
+      var minV = Float.POSITIVE_INFINITY
+      var maxV = Float.NEGATIVE_INFINITY
+      for (i in pts.indices) {
+        val rel = pts[i] - centroid
+        val u = rel.x * uAxis.x + rel.y * uAxis.y
+        val v = rel.x * vAxis.x + rel.y * vAxis.y
+        us[i] = u
+        vs[i] = v
+        if (u < minU) minU = u
+        if (u > maxU) maxU = u
+        if (v < minV) minV = v
+        if (v > maxV) maxV = v
+      }
+
+      val spanU = maxU - minU
+      val spanV = maxV - minV
+      if (spanU < 28f || spanV < 14f) continue
+      val domeRatio = spanV / spanU
+      if (domeRatio !in 0.36f..0.72f) continue
+
+      val baseVs = vs.filter { it <= minV + spanV * 0.16f }
+      if (baseVs.size < max(4, pts.size / 7)) continue
+      val baseV = medianOf(baseVs) ?: minV
+      val baseUs = ArrayList<Float>()
+      var flatSqSum = 0f
+      for (i in pts.indices) {
+        if (vs[i] <= minV + spanV * 0.18f) {
+          baseUs.add(us[i])
+          val err = vs[i] - baseV
+          flatSqSum += err * err
+        }
+      }
+      if (baseUs.size < max(4, pts.size / 7)) continue
+      val flatSpan = (baseUs.maxOrNull()!! - baseUs.minOrNull()!!)
+      if (flatSpan < spanU * 0.68f) continue
+      val flatRms = sqrt(flatSqSum / baseUs.size)
+      if (flatRms / spanU > 0.045f) continue
+
+      val r = ((spanU * 0.5f) + spanV) * 0.5f
+      val centerU = (minU + maxU) * 0.5f
+      val chordMid = centroid + uAxis * centerU + vAxis * baseV
+
+      var arcSamples = 0
+      for (i in pts.indices) {
+        if (vs[i] > baseV + r * 0.25f) {
+          arcSamples++
+        }
+      }
+      if (arcSamples < max(5, pts.size / 3)) continue
+      val outerCornerA = chordMid + uAxis * (-r) + vAxis * r
+      val outerCornerB = chordMid + uAxis * r + vAxis * r
+      val cornerHits =
+        listOf(outerCornerA, outerCornerB).count { corner ->
+          pts.any { (it - corner).getDistance() < r * 0.24f }
+        }
+      if (cornerHits > 0) continue
+
+      val steps = 36
+      val semiPts = ArrayList<Offset>(steps + 3)
+      for (k in 0..steps) {
+        val ang = PI.toFloat() * (k.toFloat() / steps.toFloat())
+        val pt = chordMid + uAxis * (cos(ang) * r) + vAxis * (sin(ang) * r)
+        semiPts.add(pt)
+      }
+      semiPts.add(semiPts.first())
+
+      val rmsA = pointSetDistanceRms(pts, semiPts)
+      val rmsB = pointSetDistanceRms(semiPts, pts)
+      val normRms = maxOf(rmsA, rmsB * 0.92f) / diag
+      if (normRms > 0.068f) continue
+      if (rectRms != null && normRms > rectRms * 0.85f) continue
+      if (triangleRms != null && normRms > triangleRms * 0.88f) continue
+      if (ellipseRms != null && normRms > ellipseRms * 0.85f) continue
+
+      val anchors = listOf(semiPts.first(), semiPts[steps / 2], semiPts[steps])
+      val cand =
+        ScoredShape(
+          normalizedRms = normRms,
+          result =
+            RefinedShapeResult(
+              kind = RefinedShapeKind.SEMICIRCLE,
+              points = semiPts,
+              useSharpSegments = true,
+              sparkleAnchors = anchors,
+            ),
+        )
+      if (bestScored == null || cand.normalizedRms < bestScored.normalizedRms) {
+        bestScored = cand
+      }
+    }
+    return bestScored
   }
 
   private fun fitStarCandidate(
