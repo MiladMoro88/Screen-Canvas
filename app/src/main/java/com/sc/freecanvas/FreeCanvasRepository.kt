@@ -40,6 +40,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val _state = MutableStateFlow(FreeCanvasUiState())
   val state: StateFlow<FreeCanvasUiState> = _state.asStateFlow()
+  private val _liveEraserCursorCanvasPosition = MutableStateFlow<Offset?>(null)
+  val liveEraserCursorCanvasPosition: StateFlow<Offset?> =
+    _liveEraserCursorCanvasPosition.asStateFlow()
 
   private var nextStrokeId = 1L
   private var nextTextId = 1L
@@ -49,7 +52,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   private var nextSaveSlotId = 1L
   @Volatile private var prefsLoaded = false
   @Volatile private var userResetWorkspaceExplicitly = false
+  @Volatile private var openSlotRequestedBeforeLoad = false
   private val initialLoadDeferred = CompletableDeferred<Unit>()
+  private val expediteLoadSignal = CompletableDeferred<Unit>()
   private var isStrokeErasingGesture = false
   private var lastStrokeEraserPoint: Offset? = null
   private var preStrokeEraseSnapshot: List<DrawingStroke>? = null
@@ -76,11 +81,13 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     val ctx = appContext
     if (ctx == null) {
       prefsLoaded = true
+      expediteLoadSignal.complete(Unit)
       initialLoadDeferred.complete(Unit)
     } else {
       scope.launch {
         try {
-          FreeCanvasDcfCacheCleaner.pruneStaleCacheFiles(ctx.cacheDir, minAgeMs = 0L)
+          // Yield past MainActivity Frame 1 unless explicitly expedited (e.g., user opens Free Canvas or awaitInitialLoad).
+          kotlinx.coroutines.withTimeoutOrNull(350L) { expediteLoadSignal.await() }
           val prefs = ctx.freeCanvasDataStore.data.first()
           val savedLightBgArgb = prefs[FreeCanvasPrefKeys.LIGHT_BG_COLOR]
           val savedDarkBgArgb = prefs[FreeCanvasPrefKeys.DARK_BG_COLOR]
@@ -339,12 +346,25 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         } finally {
           prefsLoaded = true
           initialLoadDeferred.complete(Unit)
+          if (openSlotRequestedBeforeLoad) {
+            openSlotRequestedBeforeLoad = false
+            ensureInitialSlotOnOpen()
+          }
+          scope.launch {
+            kotlinx.coroutines.delay(3_000L)
+            FreeCanvasDcfCacheCleaner.pruneStaleCacheFiles(ctx.cacheDir, minAgeMs = 60_000L)
+          }
         }
       }
     }
   }
 
+  fun expediteInitialLoad() {
+    expediteLoadSignal.complete(Unit)
+  }
+
   suspend fun awaitInitialLoad() {
+    expediteInitialLoad()
     initialLoadDeferred.await()
   }
 
@@ -1971,15 +1991,23 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       isStrokeErasingGesture = true
       lastStrokeEraserPoint = point
       preStrokeEraseSnapshot = current.strokes
+      _liveEraserCursorCanvasPosition.value = point
       val eraserRadius = (worldThickness * 0.5f).coerceAtLeast(0.5f)
       _state.update { stateNow ->
         val updatedStrokes =
           StrokeEraseHelper.eraseTouchedStrokes(stateNow.strokes, point, point, eraserRadius)
-        stateNow.copy(
-          strokes = updatedStrokes,
-          activeStroke = null,
-          eraserCursorCanvasPosition = point,
-        )
+        if (updatedStrokes === stateNow.strokes &&
+          stateNow.activeStroke == null &&
+          stateNow.eraserCursorCanvasPosition == null
+        ) {
+          stateNow
+        } else {
+          stateNow.copy(
+            strokes = updatedStrokes,
+            activeStroke = null,
+            eraserCursorCanvasPosition = null,
+          )
+        }
       }
       return
     }
@@ -1988,6 +2016,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     if (isEraser) {
       isAreaErasingGesture = true
       preAreaEraseSnapshot = current.strokes
+      _liveEraserCursorCanvasPosition.value = point
     }
     val strokeColor =
       when (activeTool) {
@@ -2009,7 +2038,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     _state.update { stateNow ->
       stateNow.copy(
         activeStroke = stroke,
-        eraserCursorCanvasPosition = if (isEraser) point else null,
+        eraserCursorCanvasPosition = null,
       )
     }
   }
@@ -2017,7 +2046,15 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   fun appendViewPoints(viewPoints: List<Offset>) {
     if (viewPoints.isEmpty()) return
     val snap = _state.value
-    val canvasPoints = viewPoints.map { snap.viewToCanvas(it) }
+    val safeZoom = if (snap.zoom.isFinite()) snap.zoom.coerceIn(snap.minZoom, snap.maxZoom) else 1f
+    val panX = if (snap.panOffset.x.isFinite()) snap.panOffset.x else 0f
+    val panY = if (snap.panOffset.y.isFinite()) snap.panOffset.y else 0f
+    val invZoom = 1f / safeZoom
+    val canvasPoints = ArrayList<Offset>(viewPoints.size)
+    for (i in viewPoints.indices) {
+      val pt = viewPoints[i]
+      canvasPoints.add(Offset((pt.x - panX) * invZoom, (pt.y - panY) * invZoom))
+    }
     appendCanvasPoints(canvasPoints)
   }
 
@@ -2027,7 +2064,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       val prevAnchor = lastStrokeEraserPoint ?: newPoints.first()
       val nextCursor = newPoints.last()
       lastStrokeEraserPoint = nextCursor
+      _liveEraserCursorCanvasPosition.value = nextCursor
       _state.update { current ->
+        if (current.strokes.isEmpty()) return@update current
         val eraserRadius =
           (current.effectiveToolWorldThicknessPx(DrawingTool.ERASER) * 0.5f).coerceAtLeast(0.5f)
         val remaining =
@@ -2037,14 +2076,21 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             points = newPoints,
             eraserRadius = eraserRadius,
           )
-        current.copy(
-          strokes = remaining,
-          eraserCursorCanvasPosition = nextCursor,
-        )
+        if (remaining === current.strokes && current.eraserCursorCanvasPosition == null) {
+          current
+        } else {
+          current.copy(
+            strokes = remaining,
+            eraserCursorCanvasPosition = null,
+          )
+        }
       }
       return
     }
 
+    if (isAreaErasingGesture) {
+      _liveEraserCursorCanvasPosition.value = newPoints.last()
+    }
     _state.update { current ->
       val active = current.activeStroke ?: return@update current
       var runningLast = active.points.lastOrNull()
@@ -2063,17 +2109,12 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           runningLast = candidate
         }
       }
-      val nextCursor = if (active.isEraser) newPoints.last() else null
       if (filtered.isEmpty()) {
-        return@update if (active.isEraser) {
-          current.copy(eraserCursorCanvasPosition = nextCursor)
-        } else {
-          current
-        }
+        return@update current
       }
       current.copy(
         activeStroke = active.copy(points = active.points + filtered),
-        eraserCursorCanvasPosition = nextCursor,
+        eraserCursorCanvasPosition = null,
       )
     }
   }
@@ -2086,6 +2127,12 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       lastCommittedEdgeStrokeId = null
       _state.update { current ->
         val deletedAny = preSnapshot != null && current.strokes.size < preSnapshot.size
+        if (!deletedAny &&
+          current.activeStroke == null &&
+          current.eraserCursorCanvasPosition == null
+        ) {
+          return@update current
+        }
         current.copy(
           undoHistory =
             if (preSnapshot != null && deletedAny) {
@@ -2246,7 +2293,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         !isAreaErasingGesture &&
         preRefineStrokesSnapshot == null &&
         snap.activeStroke == null &&
-        snap.eraserCursorCanvasPosition == null
+        snap.eraserCursorCanvasPosition == null &&
+        _liveEraserCursorCanvasPosition.value == null
     ) {
       return
     }
@@ -2494,6 +2542,12 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
 
   fun ensureInitialSlotOnOpen() {
     if (appContext == null || userResetWorkspaceExplicitly) return
+    expediteInitialLoad()
+    if (!prefsLoaded) {
+      openSlotRequestedBeforeLoad = true
+      return
+    }
+    openSlotRequestedBeforeLoad = false
     val nowMs = System.currentTimeMillis()
     _state.update { current ->
       if (
@@ -3803,6 +3857,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     preAreaEraseSnapshot = null
     preRefineStrokesSnapshot = null
     pendingInsertBeforeStrokeId = null
+    _liveEraserCursorCanvasPosition.value = null
   }
 
   private fun persistThickness(tool: DrawingTool, value: Float) {

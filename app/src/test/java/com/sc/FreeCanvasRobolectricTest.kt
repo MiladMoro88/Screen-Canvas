@@ -2,6 +2,7 @@ package com.sc
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -10,6 +11,7 @@ import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -17,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -5709,6 +5712,146 @@ class FreeCanvasRobolectricTest {
       assertEquals(3, closeCalls)
       assertFalse(repo.state.value.hasUnsavedChanges)
       assertEquals(1, repo.state.value.strokes.size)
+    } finally {
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
+
+  @Test
+  @org.robolectric.annotation.Config(qualifiers = "w412dp-h915dp")
+  fun `rc3 FreeCanvasHost rotation slides topbar out and in cleanly without replay morph flicker`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = FreeCanvasRepository.createForTesting()
+    var rotateLandscape by mutableStateOf(false)
+
+    composeTestRule.setContent {
+      val baseConfig = LocalConfiguration.current
+      val overrideConfig =
+        remember(baseConfig, rotateLandscape) {
+          Configuration(baseConfig).apply {
+            orientation =
+              if (rotateLandscape) Configuration.ORIENTATION_LANDSCAPE
+              else Configuration.ORIENTATION_PORTRAIT
+            screenWidthDp = if (rotateLandscape) 800 else 412
+            screenHeightDp = if (rotateLandscape) 480 else 915
+          }
+        }
+      CompositionLocalProvider(LocalConfiguration provides overrideConfig) {
+        ScreenCanvasTheme {
+          com.sc.freecanvas.FreeCanvasHost(
+            visible = true,
+            originBoundsInRoot = null,
+            disableBlur = true,
+            openDirectlyToken = 1,
+            repository = repo,
+            onRequestClose = {},
+          )
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    // 1. Portrait open state has horizontal top bar docked at TopCenter
+    composeTestRule.onNodeWithTag("free_canvas_workspace").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("free_canvas_morph_surface").assertDoesNotExist()
+    val portraitTopBar =
+      composeTestRule.onNodeWithTag("free_canvas_top_bar").getUnclippedBoundsInRoot()
+    assertTrue(
+      "Portrait top bar must span wide horizontal width (${portraitTopBar.right - portraitTopBar.left})",
+      portraitTopBar.right - portraitTopBar.left > 240.dp,
+    )
+
+    // 2. Rotate to landscape: stays OPEN (never flashes main menu / morph surface) and slides left rail in
+    composeTestRule.mainClock.autoAdvance = false
+    rotateLandscape = true
+    composeTestRule.mainClock.advanceTimeBy(48L)
+    composeTestRule.onNodeWithTag("free_canvas_workspace").assertExists()
+    composeTestRule.onNodeWithTag("free_canvas_morph_surface").assertDoesNotExist()
+
+    composeTestRule.mainClock.autoAdvance = true
+    composeTestRule.mainClock.advanceTimeBy(450L)
+    composeTestRule.waitForIdle()
+    val landscapeRail =
+      composeTestRule.onNodeWithTag("free_canvas_top_bar").getUnclippedBoundsInRoot()
+    assertEquals(0f, landscapeRail.left.value, 2f)
+    assertTrue(
+      "Landscape bar must become narrow left-docked vertical rail (width=${landscapeRail.right - landscapeRail.left})",
+      landscapeRail.right - landscapeRail.left < 140.dp,
+    )
+
+    // 3. Rotate back to portrait: again avoids morph replay and slides horizontal bar back smoothly
+    composeTestRule.mainClock.autoAdvance = false
+    rotateLandscape = false
+    composeTestRule.mainClock.advanceTimeBy(48L)
+    composeTestRule.onNodeWithTag("free_canvas_morph_surface").assertDoesNotExist()
+
+    composeTestRule.mainClock.autoAdvance = true
+    composeTestRule.mainClock.advanceTimeBy(450L)
+    composeTestRule.waitForIdle()
+    val restoredTopBar =
+      composeTestRule.onNodeWithTag("free_canvas_top_bar").getUnclippedBoundsInRoot()
+    assertEquals(0f, restoredTopBar.top.value, 2f)
+    assertTrue(
+      "Restored portrait top bar must return to horizontal layout",
+      restoredTopBar.right - restoredTopBar.left > 240.dp,
+    )
+  }
+
+  @Test
+  fun `rc3 FreeCanvas eraser decouples live cursor from UiState and caches O(1) stroke bounds`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+    }
+    try {
+      val existingStroke =
+        DrawingStroke(
+          id = 42L,
+          points = listOf(Offset(50f, 50f), Offset(200f, 50f)),
+          color = Color.Black,
+          strokeWidthPx = 8f,
+        )
+      val firstBounds = existingStroke.pointBounds()
+      val secondBounds = existingStroke.pointBounds()
+      assertTrue(firstBounds != null && firstBounds === secondBounds)
+
+      val strokesList = listOf(existingStroke)
+      val missResult =
+        com.sc.drawing.StrokeEraseHelper.eraseTouchedStrokesBatch(
+          strokes = strokesList,
+          initialAnchor = Offset(900f, 900f),
+          points = listOf(Offset(950f, 940f), Offset(990f, 980f)),
+          eraserRadius = 24f,
+        )
+      assertTrue("Missing all strokes must return exact same list instance", missResult === strokesList)
+
+      val repo = FreeCanvasRepository.createForTesting(context)
+      kotlinx.coroutines.runBlocking { repo.awaitInitialLoad() }
+      repo.selectTool(DrawingTool.BRUSH)
+      repo.startStrokeAtCanvasPoint(Offset(50f, 50f))
+      repo.appendCanvasPoints(listOf(Offset(150f, 50f)))
+      repo.finishStroke()
+
+      repo.selectTool(DrawingTool.ERASER)
+      assertTrue(repo.state.value.strokeEraserEnabled)
+
+      // Move eraser across empty region: live cursor updates, main UiState instance stays unchanged (zero recomposition/backdrop churn)
+      repo.startStrokeAtCanvasPoint(Offset(800f, 800f))
+      val stateAfterDown = repo.state.value
+      assertEquals(Offset(800f, 800f), repo.liveEraserCursorCanvasPosition.value)
+
+      repo.appendCanvasPoints(listOf(Offset(860f, 840f), Offset(920f, 880f)))
+      assertEquals(Offset(920f, 880f), repo.liveEraserCursorCanvasPosition.value)
+      assertTrue(
+        "Stroke-eraser move over empty space must not emit new FreeCanvasUiState",
+        repo.state.value === stateAfterDown,
+      )
+
+      repo.finishStroke()
+      assertEquals(null, repo.liveEraserCursorCanvasPosition.value)
+      assertTrue("Empty erase gesture must leave drawn stroke intact", repo.state.value.strokes.size == 1)
     } finally {
       kotlinx.coroutines.runBlocking {
         context.freeCanvasDataStore.edit { it.clear() }

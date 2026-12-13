@@ -83,18 +83,13 @@ internal object StrokeEraseHelper {
     points: List<Offset>,
     eraserRadius: Float,
   ): Boolean {
-    if (stroke.isEraser || stroke.points.isEmpty()) return false
+    if (stroke.isEraser) return false
+    val bounds = stroke.pointBounds() ?: return false
     val hitRadius = eraserRadius + (stroke.strokeWidthPx * 0.5f).coerceAtLeast(0.5f)
-    var sMinX = Float.POSITIVE_INFINITY
-    var sMaxX = Float.NEGATIVE_INFINITY
-    var sMinY = Float.POSITIVE_INFINITY
-    var sMaxY = Float.NEGATIVE_INFINITY
-    for (pt in stroke.points) {
-      if (pt.x < sMinX) sMinX = pt.x
-      if (pt.x > sMaxX) sMaxX = pt.x
-      if (pt.y < sMinY) sMinY = pt.y
-      if (pt.y > sMaxY) sMaxY = pt.y
-    }
+    val sMinX = bounds.minX
+    val sMaxX = bounds.maxX
+    val sMinY = bounds.minY
+    val sMaxY = bounds.maxY
     if (
       sMaxX < batchMinX - hitRadius ||
         sMinX > batchMaxX + hitRadius ||
@@ -133,7 +128,8 @@ internal object StrokeEraseHelper {
     segB: Offset,
     eraserRadius: Float,
   ): Boolean {
-    if (stroke.isEraser || stroke.points.isEmpty()) return false
+    if (stroke.isEraser) return false
+    val bounds = stroke.pointBounds() ?: return false
     val hitRadius = eraserRadius + (stroke.strokeWidthPx * 0.5f).coerceAtLeast(0.5f)
     val hitRadiusSq = hitRadius * hitRadius
 
@@ -142,17 +138,12 @@ internal object StrokeEraseHelper {
     val capMinY = min(segA.y, segB.y) - hitRadius
     val capMaxY = max(segA.y, segB.y) + hitRadius
 
-    var sMinX = Float.POSITIVE_INFINITY
-    var sMaxX = Float.NEGATIVE_INFINITY
-    var sMinY = Float.POSITIVE_INFINITY
-    var sMaxY = Float.NEGATIVE_INFINITY
-    for (pt in stroke.points) {
-      if (pt.x < sMinX) sMinX = pt.x
-      if (pt.x > sMaxX) sMaxX = pt.x
-      if (pt.y < sMinY) sMinY = pt.y
-      if (pt.y > sMaxY) sMaxY = pt.y
-    }
-    if (sMaxX < capMinX || sMinX > capMaxX || sMaxY < capMinY || sMinY > capMaxY) {
+    if (
+      bounds.maxX < capMinX ||
+        bounds.minX > capMaxX ||
+        bounds.maxY < capMinY ||
+        bounds.minY > capMaxY
+    ) {
       return false
     }
 

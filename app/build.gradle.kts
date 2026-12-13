@@ -16,8 +16,8 @@ android {
     applicationId = "com.miladmoro88.screencanvas"
     minSdk = 24
     targetSdk = 36
-    versionCode = 58
-    versionName = "2.0.0-rc2"
+    versionCode = 60
+    versionName = "2.0.0-rc4"
     buildConfigField("String", "APP_AUTHOR", "\"MiladMoro88\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

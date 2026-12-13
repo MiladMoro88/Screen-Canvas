@@ -1,8 +1,10 @@
 package com.sc
 
 import android.app.Activity
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -108,7 +110,7 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertEquals("Screen Canvas", appName)
-    assertEquals("2.0.0-rc2", BuildConfig.VERSION_NAME)
+    assertEquals("2.0.0-rc4", BuildConfig.VERSION_NAME)
     assertEquals("com.miladmoro88.screencanvas", context.packageName)
   }
 
@@ -5802,5 +5804,143 @@ class ExampleRobolectricTest {
     assertEquals(RefinedShapeKind.LINE, snappedLine.refined.kind)
     assertEquals(500f, snappedLine.refined.points.first().x, 1.0f)
     assertEquals(200f, snappedLine.refined.points.first().y, 1.0f)
+  }
+
+  @Test
+  @Config(qualifiers = "w412dp-h915dp")
+  fun `rc3 MainActivity keeps configChanges in place, skips Water Canvas preload when disabled, and aligns OverlayPermissionCard side margins`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val activityInfo =
+      context.packageManager.getActivityInfo(ComponentName(context, MainActivity::class.java), 0)
+    val requiredMask =
+      ActivityInfo.CONFIG_ORIENTATION or
+        ActivityInfo.CONFIG_SCREEN_SIZE or
+        ActivityInfo.CONFIG_SCREEN_LAYOUT or
+        ActivityInfo.CONFIG_SMALLEST_SCREEN_SIZE
+    assertEquals(
+      "MainActivity must handle orientation and screen size changes in-place without recreation flicker",
+      requiredMask,
+      activityInfo.configChanges and requiredMask,
+    )
+
+    val lazyWaterRepo = com.sc.watercanvas.WaterCanvasRepository.createForTesting(context)
+    assertFalse(
+      "WaterCanvasRepository must stay uninitialized before Easter Egg / game entry",
+      lazyWaterRepo.isInitialLoadStartedForTesting(),
+    )
+
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        ScreenCanvasScreen(
+          uiState = DrawingUiState(easterEggDiscovered = false, easterEggEnabled = false),
+          hasOverlayPermission = false,
+          onRequestOverlayPermission = {},
+          onToggleOverlay = {},
+          onSelectDirection = {},
+          onToggleHorizontalLtr = {},
+          onSelectSize = {},
+          onSelectTransparency = {},
+          onBrushSizeChange = {},
+          onHighlightSizeChange = {},
+          onHighlightOpacityChange = {},
+          onUpdatePaletteColor = { _, _ -> },
+          onResetPaletteColor = {},
+          onUpdateHighlightPaletteColor = { _, _ -> },
+          onResetHighlightPaletteColor = {},
+          waterCanvasRepository = lazyWaterRepo,
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    assertFalse(
+      "Disabled Easter Egg must NOT trigger WaterCanvasRepository background IO on main menu launch",
+      lazyWaterRepo.isInitialLoadStartedForTesting(),
+    )
+
+    composeTestRule.onNodeWithTag("overlay_permission_card").assertIsDisplayed()
+    val permBounds =
+      composeTestRule.onNodeWithTag("overlay_permission_card").getUnclippedBoundsInRoot()
+    val settingsBounds =
+      composeTestRule.onNodeWithTag("settings_box").getUnclippedBoundsInRoot()
+
+    assertTrue(
+      "OverlayPermissionCard must have at least 17dp left margin (actual=${permBounds.left})",
+      permBounds.left >= 17.dp,
+    )
+    assertEquals(
+      "OverlayPermissionCard left edge must match main menu card margins",
+      settingsBounds.left.value,
+      permBounds.left.value,
+      1.0f,
+    )
+    assertEquals(
+      "OverlayPermissionCard right edge must match main menu card margins",
+      settingsBounds.right.value,
+      permBounds.right.value,
+      1.0f,
+    )
+  }
+
+  @Test
+  fun `rc3 Align to 8 Axis sub-toggle slides centered SettingsToggleCard inside bordered rounded container`() {
+    var parentEnabled by mutableStateOf(true)
+    var alignEnabled by mutableStateOf(true)
+
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        com.sc.ui.components.ShapeAutoCorrectionSection(
+          enabled = parentEnabled,
+          onToggle = { parentEnabled = it },
+          alignToEightAxisEnabled = alignEnabled,
+          onToggleAlignToEightAxis = { alignEnabled = it },
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    val parentBounds =
+      composeTestRule.onNodeWithTag("shape_auto_correction_card").getUnclippedBoundsInRoot()
+    val containerBounds =
+      composeTestRule.onNodeWithTag("align_to_eight_axis_container").getUnclippedBoundsInRoot()
+    val cardBounds =
+      composeTestRule.onNodeWithTag("align_to_eight_axis_card").getUnclippedBoundsInRoot()
+    assertEquals(
+      "Open-top drawer container must attach directly flush to bottom of parent toggle card",
+      parentBounds.bottom.value,
+      containerBounds.top.value,
+      0.5f,
+    )
+    assertEquals(
+      "Open-top drawer container left edge must align flush with parent toggle card",
+      parentBounds.left.value,
+      containerBounds.left.value,
+      0.5f,
+    )
+    assertEquals(
+      "Open-top drawer container right edge must align flush with parent toggle card",
+      parentBounds.right.value,
+      containerBounds.right.value,
+      0.5f,
+    )
+    val leftInset = (cardBounds.left - containerBounds.left).value
+    val rightInset = (containerBounds.right - cardBounds.right).value
+    assertTrue("Sub-toggle card must sit inside bordered container (leftInset=$leftInset)", leftInset >= 8f)
+    assertEquals(
+      "Align to 8 Axis SettingsToggleCard must be horizontally centered inside bordered container",
+      leftInset,
+      rightInset,
+      1.5f,
+    )
+
+    composeTestRule.onNodeWithTag("align_to_eight_axis_switch").performClick()
+    composeTestRule.waitForIdle()
+    assertFalse(alignEnabled)
+
+    composeTestRule.onNodeWithTag("shape_auto_correction_switch").performClick()
+    composeTestRule.waitForIdle()
+    assertFalse(parentEnabled)
+    composeTestRule.onNodeWithTag("align_to_eight_axis_container").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("align_to_eight_axis_card").assertDoesNotExist()
   }
 }

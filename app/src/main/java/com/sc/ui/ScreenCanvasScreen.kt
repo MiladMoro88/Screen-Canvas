@@ -90,6 +90,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -118,6 +119,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -150,9 +152,9 @@ fun ScreenCanvasScreen(
   onResetAllSettings: () -> Unit = {},
   onStopActiveOverlay: () -> Unit = {},
   openFreeCanvasShortcutTrigger: Int = 0,
-  freeCanvasUiState: FreeCanvasUiState = FreeCanvasUiState(),
+  freeCanvasUiState: FreeCanvasUiState? = null,
   freeCanvasRepository: FreeCanvasRepository? = null,
-  waterCanvasUiState: WaterCanvasUiState = WaterCanvasUiState(),
+  waterCanvasUiState: WaterCanvasUiState? = null,
   waterCanvasRepository: WaterCanvasRepository? = null,
 ) {
   var editingPaletteTarget by remember { mutableStateOf<PaletteEditTarget?>(null) }
@@ -173,15 +175,45 @@ fun ScreenCanvasScreen(
   val effectiveWaterCanvasRepo =
     waterCanvasRepository ?: remember { WaterCanvasRepository.createForTesting() }
   val systemDarkTheme = isSystemInDarkTheme()
-  LaunchedEffect(systemDarkTheme, effectiveFreeCanvasRepo) {
-    effectiveFreeCanvasRepo.updateSystemDarkTheme(systemDarkTheme)
+  val easterEggActive = uiState.easterEggDiscovered && uiState.easterEggEnabled
+  LaunchedEffect(easterEggActive, effectiveWaterCanvasRepo) {
+    if (easterEggActive) {
+      effectiveWaterCanvasRepo.ensureLoaded()
+    }
   }
-  val collectedFreeCanvasState by effectiveFreeCanvasRepo.state.collectAsStateWithLifecycle()
-  val activeFreeCanvasState =
-    if (freeCanvasRepository != null) freeCanvasUiState else collectedFreeCanvasState
-  val collectedWaterCanvasState by effectiveWaterCanvasRepo.state.collectAsStateWithLifecycle()
   val activeWaterCanvasState =
-    if (waterCanvasRepository != null) waterCanvasUiState else collectedWaterCanvasState
+    when {
+      waterCanvasUiState != null -> waterCanvasUiState
+      !easterEggActive -> remember { WaterCanvasUiState() }
+      else -> {
+        val chromeFilteredFlow =
+          remember(effectiveWaterCanvasRepo) {
+            effectiveWaterCanvasRepo.state.distinctUntilChanged { old, new ->
+              old.levelNumber == new.levelNumber &&
+                old.score == new.score &&
+                old.difficulty == new.difficulty &&
+                old.strokes.size == new.strokes.size &&
+                old.phase == new.phase &&
+                old.canvasBackgroundColor == new.canvasBackgroundColor &&
+                old.pageDecoration == new.pageDecoration &&
+                old.pageDecorationType == new.pageDecorationType &&
+                old.glassRemovedFromPhysics == new.glassRemovedFromPhysics &&
+                old.canUndo == new.canUndo &&
+                old.canRedo == new.canRedo &&
+                old.canReset == new.canReset &&
+                old.canProceed == new.canProceed &&
+                old.remainingInk == new.remainingInk &&
+                old.activeBrushColor == new.activeBrushColor &&
+                old.isDarkTheme == new.isDarkTheme
+            }
+          }
+        val collectedWaterState by
+          chromeFilteredFlow.collectAsStateWithLifecycle(
+            initialValue = effectiveWaterCanvasRepo.state.value
+          )
+        collectedWaterState
+      }
+    }
   var freeCanvasVisible by rememberSaveable { mutableStateOf(false) }
   var freeCanvasOpenDirectToken by rememberSaveable { mutableIntStateOf(0) }
   var handledShortcutTrigger by rememberSaveable { mutableIntStateOf(0) }
@@ -200,8 +232,6 @@ fun ScreenCanvasScreen(
   val maxBayHeightDp = 164.dp
   val maxBayHeightPx = with(density) { maxBayHeightDp.toPx() }
   val stiffnessPullPx = with(density) { 180.dp.toPx() }
-
-  val easterEggActive = uiState.easterEggDiscovered && uiState.easterEggEnabled
   var persistedWaterOpen by rememberSaveable { mutableStateOf(false) }
 
   val overscrollMotion =
@@ -322,12 +352,26 @@ fun ScreenCanvasScreen(
   val backgroundColor = MaterialTheme.colorScheme.background
   val surfaceContainerLowColor = MaterialTheme.colorScheme.surfaceContainerLow
   val primaryColor = MaterialTheme.colorScheme.primary
+  val primaryContainerColor = MaterialTheme.colorScheme.primaryContainer
+  val onPrimaryContainerColor = MaterialTheme.colorScheme.onPrimaryContainer
+  val onPrimaryColor = MaterialTheme.colorScheme.onPrimary
+  val secondaryColor = MaterialTheme.colorScheme.secondary
+  val onSecondaryColor = MaterialTheme.colorScheme.onSecondary
+  val secondaryContainerColor = MaterialTheme.colorScheme.secondaryContainer
+  val onSecondaryContainerColor = MaterialTheme.colorScheme.onSecondaryContainer
   val onSurfaceColor = MaterialTheme.colorScheme.onSurface
+  val onSurfaceVariantColor = MaterialTheme.colorScheme.onSurfaceVariant
   val surfaceContainerHighColor = MaterialTheme.colorScheme.surfaceContainerHigh
   val surfaceContainerHighestColor = MaterialTheme.colorScheme.surfaceContainerHighest
   val errorColor = MaterialTheme.colorScheme.error
   val tertiaryColor = MaterialTheme.colorScheme.tertiary
   val outlineVariantColor = MaterialTheme.colorScheme.outlineVariant
+  val waterTitleText = stringResource(R.string.water_canvas_title)
+  val waterLevelText = stringResource(R.string.water_canvas_level_label, activeWaterCanvasState.levelNumber)
+  val waterScoreText = stringResource(R.string.water_canvas_score_label, activeWaterCanvasState.score)
+  val waterProceedText = stringResource(R.string.water_canvas_proceed)
+  val waterTextMeasurer = rememberTextMeasurer()
+  val waterTypography = MaterialTheme.typography
   val screenGradientBrush =
     remember(backgroundColor, surfaceContainerLowColor) {
       Brush.verticalGradient(colors = listOf(backgroundColor, surfaceContainerLowColor))
@@ -357,15 +401,28 @@ fun ScreenCanvasScreen(
       measuredWaterTopReservePx,
       measuredWaterBottomReservePx,
       systemDarkTheme,
+      uiState.disableBlur,
+      waterTitleText,
+      waterLevelText,
+      waterScoreText,
+      waterProceedText,
       activeWaterCanvasState.levelNumber,
+      activeWaterCanvasState.score,
       activeWaterCanvasState.difficulty,
       activeWaterCanvasState.strokes.size,
       activeWaterCanvasState.particles.size,
+      activeWaterCanvasState.targetBox.centerX,
       activeWaterCanvasState.phase,
       activeWaterCanvasState.canvasBackgroundColor,
       activeWaterCanvasState.pageDecoration,
       activeWaterCanvasState.pageDecorationType,
       activeWaterCanvasState.glassRemovedFromPhysics,
+      activeWaterCanvasState.canUndo,
+      activeWaterCanvasState.canRedo,
+      activeWaterCanvasState.canReset,
+      activeWaterCanvasState.canProceed,
+      activeWaterCanvasState.remainingInk,
+      activeWaterCanvasState.activeBrushColor,
     ) {
       listOf(
         rootWidthPx,
@@ -375,15 +432,28 @@ fun ScreenCanvasScreen(
         measuredWaterTopReservePx,
         measuredWaterBottomReservePx,
         systemDarkTheme,
+        uiState.disableBlur,
+        waterTitleText,
+        waterLevelText,
+        waterScoreText,
+        waterProceedText,
         activeWaterCanvasState.levelNumber,
+        activeWaterCanvasState.score,
         activeWaterCanvasState.difficulty,
         activeWaterCanvasState.strokes.size,
         activeWaterCanvasState.particles.size,
+        activeWaterCanvasState.targetBox.centerX,
         activeWaterCanvasState.phase,
         activeWaterCanvasState.canvasBackgroundColor,
         activeWaterCanvasState.pageDecoration,
         activeWaterCanvasState.pageDecorationType,
         activeWaterCanvasState.glassRemovedFromPhysics,
+        activeWaterCanvasState.canUndo,
+        activeWaterCanvasState.canRedo,
+        activeWaterCanvasState.canReset,
+        activeWaterCanvasState.canProceed,
+        activeWaterCanvasState.remainingInk,
+        activeWaterCanvasState.activeBrushColor,
       )
     }
   val refreshWaterSnapshot: (Boolean) -> Unit = { force ->
@@ -403,10 +473,25 @@ fun ScreenCanvasScreen(
             errorColor = errorColor,
             tertiaryColor = tertiaryColor,
             outlineVariantColor = outlineVariantColor,
+            primaryContainerColor = primaryContainerColor,
+            onPrimaryContainerColor = onPrimaryContainerColor,
+            onPrimaryColor = onPrimaryColor,
+            secondaryColor = secondaryColor,
+            onSecondaryColor = onSecondaryColor,
+            secondaryContainerColor = secondaryContainerColor,
+            onSecondaryContainerColor = onSecondaryContainerColor,
+            onSurfaceVariantColor = onSurfaceVariantColor,
+            titleText = waterTitleText,
+            levelText = waterLevelText,
+            scoreText = waterScoreText,
+            proceedText = waterProceedText,
             statusBarTopPx = statusBarTopPx,
             navBarBottomPx = navBarBottomPx,
             topReserveOverridePx = measuredWaterTopReservePx,
             bottomReserveOverridePx = measuredWaterBottomReservePx,
+            disableBlur = uiState.disableBlur,
+            textMeasurer = waterTextMeasurer,
+            typography = waterTypography,
           )
         if (rendered != null) {
           cachedWaterSnapshot = rendered
@@ -852,8 +937,8 @@ fun ScreenCanvasScreen(
                   .navigationBarsPadding()
                   .then(if (isLandscape) Modifier.displayCutoutPadding() else Modifier)
                   .padding(
-                    start = 10.dp + landscapeRailClearanceDp,
-                    end = 10.dp,
+                    start = 18.dp + landscapeRailClearanceDp,
+                    end = 18.dp,
                     top = 18.dp,
                     bottom = 18.dp,
                   ),
@@ -1167,7 +1252,7 @@ fun ScreenCanvasScreen(
       FreeCanvasHost(
         visible = freeCanvasVisible,
         originBoundsInRoot = freeCanvasButtonBounds,
-        uiState = activeFreeCanvasState,
+        uiState = freeCanvasUiState,
         disableBlur = uiState.disableBlur,
         openDirectlyToken = freeCanvasOpenDirectToken,
         repository = effectiveFreeCanvasRepo,

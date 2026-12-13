@@ -198,6 +198,13 @@ object CanvasHighlightPalette {
   val defaultColor: Color = colors.first().color
 }
 
+internal data class StrokePointBounds(
+  val minX: Float,
+  val maxX: Float,
+  val minY: Float,
+  val maxY: Float,
+)
+
 data class DrawingStroke(
   val id: Long,
   val points: List<Offset>,
@@ -209,6 +216,30 @@ data class DrawingStroke(
   val zOrder: Long = 0L,
   val isFilled: Boolean = false,
 ) {
+  @Volatile
+  @Transient
+  private var cachedPointBounds: StrokePointBounds? = null
+
+  internal fun pointBounds(): StrokePointBounds? {
+    cachedPointBounds?.let { return it }
+    val pts = points
+    if (pts.isEmpty()) return null
+    var minX = Float.POSITIVE_INFINITY
+    var maxX = Float.NEGATIVE_INFINITY
+    var minY = Float.POSITIVE_INFINITY
+    var maxY = Float.NEGATIVE_INFINITY
+    for (i in pts.indices) {
+      val pt = pts[i]
+      if (pt.x < minX) minX = pt.x
+      if (pt.x > maxX) maxX = pt.x
+      if (pt.y < minY) minY = pt.y
+      if (pt.y > maxY) maxY = pt.y
+    }
+    val resolved = StrokePointBounds(minX, maxX, minY, maxY)
+    cachedPointBounds = resolved
+    return resolved
+  }
+
   val isEraser: Boolean
     get() = tool == DrawingTool.ERASER
 

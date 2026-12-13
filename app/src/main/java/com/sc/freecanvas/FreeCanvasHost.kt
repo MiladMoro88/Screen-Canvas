@@ -40,6 +40,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -107,6 +108,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -177,6 +179,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -265,7 +268,7 @@ internal enum class FreeCanvasLaunchPhase {
 internal fun FreeCanvasHost(
   visible: Boolean,
   originBoundsInRoot: Rect?,
-  uiState: FreeCanvasUiState,
+  uiState: FreeCanvasUiState? = null,
   disableBlur: Boolean = false,
   openDirectlyToken: Int = 0,
   repository: FreeCanvasRepository,
@@ -273,7 +276,8 @@ internal fun FreeCanvasHost(
   modifier: Modifier = Modifier,
 ) {
   var phase by remember { mutableStateOf(FreeCanvasLaunchPhase.CLOSED) }
-  var lastHandledDirectToken by remember { mutableIntStateOf(0) }
+  var hasCompletedOpen by rememberSaveable { mutableStateOf(false) }
+  var lastHandledDirectToken by rememberSaveable { mutableIntStateOf(0) }
   var workspaceHasInnerOverlay by remember { mutableStateOf(false) }
   var predictiveBackActive by remember { mutableStateOf(false) }
   var interruptedOpenProgress by remember { mutableFloatStateOf(1f) }
@@ -315,6 +319,11 @@ internal fun FreeCanvasHost(
         backProgress.snapTo(0f)
         morphProgress.snapTo(1f)
         phase = FreeCanvasLaunchPhase.OPEN
+        hasCompletedOpen = true
+      } else if (phase == FreeCanvasLaunchPhase.CLOSED && hasCompletedOpen) {
+        backProgress.snapTo(0f)
+        morphProgress.snapTo(1f)
+        phase = FreeCanvasLaunchPhase.OPEN
       } else if (
         phase == FreeCanvasLaunchPhase.CLOSED ||
           phase == FreeCanvasLaunchPhase.MORPHING_CLOSED ||
@@ -332,6 +341,7 @@ internal fun FreeCanvasHost(
           animationSpec = tween(durationMillis = openMs, easing = LinearEasing),
         )
         phase = FreeCanvasLaunchPhase.OPEN
+        hasCompletedOpen = true
       }
     } else if (
       phase == FreeCanvasLaunchPhase.OPEN || phase == FreeCanvasLaunchPhase.MORPHING_OPEN
@@ -361,11 +371,20 @@ internal fun FreeCanvasHost(
       repository.commitOrClearTextFocus()
       repository.cancelOrRollbackRecentEdgeStroke()
       repository.clearTransientEffects()
+      hasCompletedOpen = false
       phase = FreeCanvasLaunchPhase.CLOSED
     }
   }
 
   if (phase == FreeCanvasLaunchPhase.CLOSED) return
+
+  if (uiState == null) {
+    val systemDarkTheme = isSystemInDarkTheme()
+    LaunchedEffect(systemDarkTheme, repository) {
+      repository.updateSystemDarkTheme(systemDarkTheme)
+    }
+  }
+  val resolvedUiState = uiState ?: repository.state.collectAsStateWithLifecycle().value
 
   val hostBackEnabled =
     visible &&
@@ -464,7 +483,7 @@ internal fun FreeCanvasHost(
     val morphColor =
       lerp(
         MaterialTheme.colorScheme.secondary,
-        uiState.canvasBackgroundColor,
+        resolvedUiState.canvasBackgroundColor,
         morphVisual.colorProgress,
       )
 
@@ -562,7 +581,7 @@ internal fun FreeCanvasHost(
               }
         ) {
           FreeCanvasWorkspace(
-            uiState = uiState,
+            uiState = resolvedUiState,
             disableBlur = disableBlur,
             reportViewportSize = !isShrinkActive,
             overlayBackExitProgress = overlayBackExitProgress,
@@ -769,10 +788,17 @@ private fun FreeCanvasWorkspace(
   var showCloseConfirm by remember { mutableStateOf(false) }
   var pendingShareResult by remember { mutableStateOf<FreeCanvasExportResult?>(null) }
   var lastShareResult by remember { mutableStateOf<FreeCanvasExportResult?>(null) }
+  var renderedTopBarLandscape by remember { mutableStateOf(isLandscape) }
   var topBarSize by remember { mutableStateOf(IntSize.Zero) }
-  var topBarMeasured by remember { mutableStateOf(false) }
-  val activeTopBarBottomPx = if (isLandscape) 0 else topBarSize.height
-  val activeTopBarLeftPx = if (isLandscape) topBarSize.width else 0
+  var measuredOrientation by remember { mutableStateOf<Boolean?>(null) }
+  val topBarMeasured =
+    measuredOrientation == renderedTopBarLandscape &&
+      topBarSize.width > 0 &&
+      topBarSize.height > 0
+  val activeTopBarBottomPx =
+    if (!renderedTopBarLandscape && topBarMeasured) topBarSize.height else 0
+  val activeTopBarLeftPx =
+    if (renderedTopBarLandscape && topBarMeasured) topBarSize.width else 0
   val dcfExportProgressFlow = remember { kotlinx.coroutines.flow.MutableStateFlow<Float?>(null) }
   val dcfExportProgress by dcfExportProgressFlow.collectAsState()
 
@@ -997,11 +1023,28 @@ private fun FreeCanvasWorkspace(
   }
 
   val topBarEnterProgress = remember { Animatable(0f) }
-  LaunchedEffect(topBarMeasured) {
-    if (topBarMeasured && topBarEnterProgress.value < 0.99f) {
+  LaunchedEffect(isLandscape) {
+    if (renderedTopBarLandscape != isLandscape) {
+      if (topBarMeasured && topBarEnterProgress.value > 0.01f) {
+        topBarEnterProgress.animateTo(
+          targetValue = 0f,
+          animationSpec = tween(durationMillis = 105, easing = FastOutSlowInEasing),
+        )
+      }
+      measuredOrientation = null
+      topBarSize = IntSize.Zero
+      renderedTopBarLandscape = isLandscape
+    }
+  }
+  LaunchedEffect(isLandscape, renderedTopBarLandscape, topBarMeasured) {
+    if (
+      renderedTopBarLandscape == isLandscape &&
+        topBarMeasured &&
+        topBarEnterProgress.value < 0.99f
+    ) {
       topBarEnterProgress.animateTo(
         targetValue = 1f,
-        animationSpec = tween(durationMillis = 220, easing = TopBarDecelerateEasing),
+        animationSpec = tween(durationMillis = 190, easing = TopBarDecelerateEasing),
       )
     }
   }
@@ -1184,9 +1227,8 @@ private fun FreeCanvasWorkspace(
             importedFonts = uiState.importedFonts,
             defaultTextFont = uiState.defaultTextFont,
             defaultCustomFontId = uiState.defaultCustomFontId,
-            eraserCursorViewportPosition = uiState.eraserCursorViewportPosition,
-            eraserCursorViewportDiameterPx =
-              uiState.effectiveToolWorldThicknessPx(DrawingTool.ERASER) * uiState.zoom,
+            eraserCursorViewportPosition = null,
+            eraserCursorViewportDiameterPx = 0f,
             activePdfDocument = uiState.activePdfDocument,
             minZoom = uiState.minZoom,
           )
@@ -1357,6 +1399,14 @@ private fun FreeCanvasWorkspace(
           modifier = Modifier.fillMaxSize(),
         )
 
+        // Lightweight draw-only eraser cursor outside canvasBackdrop so cursor motion never triggers backdrop blur/recomposition
+        FreeCanvasEraserCursorOverlay(
+          eraserCursorCanvasFlow = repository.liveEraserCursorCanvasPosition,
+          panOffset = uiState.panOffset,
+          zoom = uiState.zoom,
+          eraserWorldThicknessPx = uiState.effectiveToolWorldThicknessPx(DrawingTool.ERASER),
+        )
+
         // Unclickable canvas scrollbar indicators (appear on pan/zoom and fade smoothly)
         FreeCanvasScrollbars(
           panOffset = uiState.panOffset,
@@ -1473,14 +1523,16 @@ private fun FreeCanvasWorkspace(
         val topBarTitle =
           activeSlotName
             ?: stringResource(
-              if (isLandscape) R.string.free_canvas_title_landscape_two_line
+              if (renderedTopBarLandscape) R.string.free_canvas_title_landscape_two_line
               else R.string.free_canvas_title
             )
 
         // Top bar slides in cleanly from top (portrait) or left (landscape) once measured (liveBackdropBlur unless disableBlur)
         Box(
           modifier =
-            Modifier.align(if (isLandscape) Alignment.CenterStart else Alignment.TopCenter)
+            Modifier.align(
+              if (renderedTopBarLandscape) Alignment.CenterStart else Alignment.TopCenter
+            )
               .graphicsLayer {
                 val p = topBarEnterProgress.value
                 val clampedBackExit = overlayBackExitProgress.coerceIn(0f, 1f)
@@ -1490,9 +1542,11 @@ private fun FreeCanvasWorkspace(
                 if (!topBarMeasured) {
                   alpha = 0f
                 } else {
-                  if (isLandscape) {
+                  if (renderedTopBarLandscape) {
                     translationX = -size.width * exitFrac
+                    translationY = 0f
                   } else {
+                    translationX = 0f
                     translationY = -size.height * exitFrac
                   }
                   alpha = ((p / 0.55f).coerceIn(0f, 1f)) * backAlpha
@@ -1502,7 +1556,7 @@ private fun FreeCanvasWorkspace(
           FreeCanvasTopBar(
             disableBlur = disableBlur,
             backdrop = canvasBackdrop,
-            isLandscape = isLandscape,
+            isLandscape = renderedTopBarLandscape,
             titleText = topBarTitle,
             scrollOffsetProvider = { uiState.panZoomRevision.toInt() },
             onSaveClick = {
@@ -1518,7 +1572,7 @@ private fun FreeCanvasWorkspace(
             onSizeMeasured = { sz ->
               if (sz.width > 0 && sz.height > 0) {
                 topBarSize = sz
-                topBarMeasured = true
+                measuredOrientation = renderedTopBarLandscape
               }
             },
           )
@@ -2778,3 +2832,36 @@ private fun FreeCanvasTopBar(
     }
   }
 }
+
+@Composable
+private fun FreeCanvasEraserCursorOverlay(
+  eraserCursorCanvasFlow: StateFlow<Offset?>,
+  panOffset: Offset,
+  zoom: Float,
+  eraserWorldThicknessPx: Float,
+) {
+  val cursorCanvasState = eraserCursorCanvasFlow.collectAsStateWithLifecycle()
+  Canvas(modifier = Modifier.fillMaxSize().testTag("free_canvas_eraser_cursor_overlay")) {
+    val canvasPos = cursorCanvasState.value ?: return@Canvas
+    val viewportPos = Offset(canvasPos.x * zoom + panOffset.x, canvasPos.y * zoom + panOffset.y)
+    val radius = ((eraserWorldThicknessPx * zoom) / 2f).coerceAtLeast(3f)
+    drawCircle(
+      color = Color.White.copy(alpha = 0.28f),
+      radius = radius,
+      center = viewportPos,
+    )
+    drawCircle(
+      color = Color.Black.copy(alpha = 0.42f),
+      radius = radius + 0.6.dp.toPx(),
+      center = viewportPos,
+      style = Stroke(width = 1.2.dp.toPx()),
+    )
+    drawCircle(
+      color = Color.White.copy(alpha = 0.88f),
+      radius = radius,
+      center = viewportPos,
+      style = Stroke(width = 1.2.dp.toPx()),
+    )
+  }
+}
+

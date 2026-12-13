@@ -1,5 +1,6 @@
 package com.sc
 
+import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -7,6 +8,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -43,6 +46,7 @@ import com.sc.watercanvas.WaterCanvasHost
 import com.sc.watercanvas.WaterCanvasLevelGenerator
 import com.sc.watercanvas.WaterCanvasPhysics
 import com.sc.watercanvas.WaterCanvasRepository
+import com.sc.watercanvas.WaterCanvasUiState
 import com.sc.watercanvas.WaterGamePhase
 import com.sc.watercanvas.WaterParticle
 import com.sc.watercanvas.WaterStroke
@@ -1148,5 +1152,172 @@ class WaterCanvasRobolectricTest {
     repo.cancelActiveOrRecentEdgeStroke(nowMs = 3_200L)
     assertEquals(1, repo.state.value.strokes.size)
     assertEquals(inkAfterNormal, repo.state.value.remainingInk, 0.01f)
+  }
+
+  @Test
+  @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+  fun `rc3 WaterCanvasRepository defers IO load until ensureLoaded and static snapshot renders full chrome instead of blank circles`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val lazyRepo = WaterCanvasRepository.createForTesting(context)
+    assertFalse(
+      "Context-backed WaterCanvasRepository must defer DataStore/level init on construction",
+      lazyRepo.isInitialLoadStartedForTesting(),
+    )
+    lazyRepo.ensureLoaded()
+    assertTrue(
+      "ensureLoaded must initiate WaterCanvasRepository initialization",
+      lazyRepo.isInitialLoadStartedForTesting(),
+    )
+    kotlinx.coroutines.runBlocking { lazyRepo.awaitInitialLoad() }
+
+    val bgArgb = Color.White.toArgb()
+    val primaryColor = Color(0xFF3949AB)
+    val surfaceHighColor = Color(0xFFE8EAF6)
+    val surfaceHighestColor = Color(0xFFD5DAE8)
+    val snap =
+      renderWaterCanvasSnapshotBitmap(
+        widthPx = 800,
+        heightPx = 1600,
+        density = Density(2f),
+        layoutDirection = LayoutDirection.Ltr,
+        uiState =
+          WaterCanvasUiState(
+            canvasBackgroundColor = Color.White,
+            isDarkTheme = false,
+            strokes =
+              listOf(
+                WaterStroke(
+                  id = 1L,
+                  points = listOf(Vec2(120f, 300f), Vec2(320f, 300f)),
+                  color = Color.Blue,
+                )
+              ),
+            undoHistory = listOf(emptyList()),
+          ),
+        primaryObstacleColor = primaryColor,
+        onSurfaceColor = Color(0xFF1A1C1E),
+        surfaceContainerHighColor = surfaceHighColor,
+        surfaceContainerHighestColor = surfaceHighestColor,
+        errorColor = Color(0xFFBA1A1A),
+        tertiaryColor = Color(0xFF006A60),
+        outlineVariantColor = Color(0xFF74777F),
+        primaryContainerColor = Color(0xFFDDE1FF),
+        onPrimaryContainerColor = Color(0xFF00105C),
+        onPrimaryColor = Color.White,
+        secondaryColor = Color(0xFF5B5D72),
+        onSecondaryColor = Color.White,
+        secondaryContainerColor = Color(0xFFE0E0F9),
+        onSecondaryContainerColor = Color(0xFF181A2C),
+        onSurfaceVariantColor = Color(0xFF44474F),
+      )!!
+    val bmp = snap.asAndroidBitmap()
+    val w = bmp.width
+    val h = bmp.height
+    assertEquals("Snapshot must render 1:1 native width up to 2560px", 800, w)
+    assertEquals("Snapshot must render 1:1 native height up to 2560px", 1600, h)
+
+    // 1. Top bar band is rendered across the top (POPUP_BLUR_ACTIVE_ALPHA = 70% surfaceContainerHighColor over white bg)
+    val expectedTopRed = ((0xE8 * 0.70f) + (0xFF * 0.30f)).toInt()
+    var topBarMatches = 0
+    for (x in (w / 4)..(w * 3 / 4) step 8) {
+      val px = bmp.getPixel(x, 20)
+      if (px != bgArgb && abs(android.graphics.Color.red(px) - expectedTopRed) <= 4) {
+        topBarMatches++
+      }
+    }
+    assertTrue("Snapshot must draw authentic top bar surface across header (matches=$topBarMatches)", topBarMatches >= 10)
+
+    // 2. Bottom floating capsule renders a wide primary-colored Proceed pill on the right half
+    //    and non-blank circular icon controls on the left half.
+    val capsuleCenterY = h - 84 // (12 + 30)dp * 2.0f native density
+    var proceedPrimaryColumns = 0
+    for (x in (w / 2) until w - 40) {
+      val px = bmp.getPixel(x, capsuleCenterY)
+      if (px == primaryColor.toArgb() || px == Color.White.toArgb()) {
+        if (bmp.getPixel(x, capsuleCenterY - 12) == primaryColor.toArgb() ||
+          bmp.getPixel(x, capsuleCenterY + 12) == primaryColor.toArgb()
+        ) {
+          proceedPrimaryColumns++
+        }
+      }
+    }
+    assertTrue(
+      "Snapshot bottom controls must include wide primary Proceed pill (widthCols=$proceedPrimaryColumns)",
+      proceedPrimaryColumns >= 80,
+    )
+
+    // Verify left action circle buttons contain rendered foreground glyph pixels (not empty uniform circles)
+    var leftDarkGlyphPixels = 0
+    for (y in (capsuleCenterY - 22)..(capsuleCenterY + 22) step 2) {
+      for (x in 120..(w / 2) step 2) {
+        val c = bmp.getPixel(x, y)
+        val r = android.graphics.Color.red(c)
+        if (r < 0xB0) {
+          leftDarkGlyphPixels++
+        }
+      }
+    }
+    assertTrue(
+      "Snapshot Undo/Redo/Reset circle buttons must draw Material vector glyphs rather than blank circles (glyphPx=$leftDarkGlyphPixels)",
+      leftDarkGlyphPixels >= 15,
+    )
+  }
+
+  @Test
+  @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+  fun `rc4 renderWaterCanvasSnapshotBitmap renders exact blur-off solid chrome and topbar Material vector button glyphs`() {
+    val primaryColor = Color(0xFF3949AB)
+    val secondaryColor = Color(0xFF5B5D72)
+    val secondaryContainerColor = Color(0xFFE0E0F9)
+    val surfaceHighColor = Color(0xFFE8EAF6)
+    val snap =
+      renderWaterCanvasSnapshotBitmap(
+        widthPx = 800,
+        heightPx = 1600,
+        density = Density(2f),
+        layoutDirection = LayoutDirection.Ltr,
+        uiState = WaterCanvasUiState(canvasBackgroundColor = Color.White, isDarkTheme = false),
+        primaryObstacleColor = primaryColor,
+        onSurfaceColor = Color(0xFF1A1C1E),
+        surfaceContainerHighColor = surfaceHighColor,
+        surfaceContainerHighestColor = Color(0xFFD5DAE8),
+        errorColor = Color(0xFFBA1A1A),
+        tertiaryColor = Color(0xFF006A60),
+        outlineVariantColor = Color(0xFF74777F),
+        primaryContainerColor = Color(0xFFDDE1FF),
+        onPrimaryContainerColor = Color(0xFF00105C),
+        onPrimaryColor = Color.White,
+        secondaryColor = secondaryColor,
+        onSecondaryColor = Color.White,
+        secondaryContainerColor = secondaryContainerColor,
+        onSecondaryContainerColor = Color(0xFF181A2C),
+        onSurfaceVariantColor = Color(0xFF44474F),
+        disableBlur = true,
+      )!!
+    val bmp = snap.asAndroidBitmap()
+    assertEquals(800, bmp.width)
+    assertEquals(1600, bmp.height)
+
+    // With disableBlur = true, top bar renders at 100% surfaceHighColor
+    assertEquals(surfaceHighColor.toArgb(), bmp.getPixel(400, 20))
+
+    // Right-side 48dp circular buttons (Settings & ArrowUpward) sit at y = 68px (34dp * 2)
+    // and contain both their container circles and their Material vector icon glyphs.
+    val topRowCy = 68
+    var settingsContainerCols = 0
+    var settingsGlyphPixels = 0
+    var closeContainerCols = 0
+    var closeGlyphPixels = 0
+    for (x in 520 until bmp.width) {
+      val px = bmp.getPixel(x, topRowCy)
+      if (px == secondaryContainerColor.toArgb()) settingsContainerCols++
+      if (px == Color(0xFF181A2C).toArgb()) settingsGlyphPixels++
+      if (px == secondaryColor.toArgb()) closeContainerCols++
+      if (px == Color.White.toArgb()) closeGlyphPixels++
+    }
+    assertTrue("Topbar Settings button must span full 48dp circle (cols=$settingsContainerCols)", settingsContainerCols >= 30)
+    assertTrue("Topbar Settings button must render solid Material Settings vector (glyphPx=$settingsGlyphPixels)", settingsGlyphPixels >= 4)
+    assertTrue("Topbar Close button must span full 48dp circle (cols=$closeContainerCols)", closeContainerCols >= 30)
+    assertTrue("Topbar Close button must render Material ArrowUpward vector (glyphPx=$closeGlyphPixels)", closeGlyphPixels >= 2)
   }
 }

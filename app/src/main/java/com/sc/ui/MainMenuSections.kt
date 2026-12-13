@@ -918,6 +918,7 @@ internal fun OverlayPermissionCard(
     visible = visible,
     enter = fadeIn(tween(150)) + expandVertically(tween(150)),
     exit = fadeOut(tween(150)) + shrinkVertically(tween(150)),
+    modifier = Modifier.fillMaxWidth(),
   ) {
     val permInteraction = remember { MutableInteractionSource() }
     val permTactile = rememberTactileMotion(permInteraction, pressedScale = 0.94f)

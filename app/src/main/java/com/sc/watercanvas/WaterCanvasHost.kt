@@ -91,6 +91,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -112,16 +113,24 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.graphics.vector.VectorGroup
+import androidx.compose.ui.graphics.vector.VectorNode
+import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -132,9 +141,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -555,9 +568,10 @@ private fun WaterCanvasHostBody(
   var bottomControlsHeightPx by remember { mutableIntStateOf(0) }
   val statusBarTopPx = WindowInsets.statusBars.getTop(density).toFloat()
   val navBarBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
-  val defaultTopReserve = initialTopReservePx ?: (statusBarTopPx + with(density) { 80.dp.toPx() })
+  val defaultTopReserve =
+    initialTopReservePx ?: (statusBarTopPx + with(density) { 68.dp.toPx() } + 12f)
   val defaultBottomReserve =
-    initialBottomReservePx ?: (navBarBottomPx + with(density) { 108.dp.toPx() })
+    initialBottomReservePx ?: (navBarBottomPx + with(density) { 106.dp.toPx() } + 18f)
   val horizPadPx = with(density) { 10.dp.toPx() }
   val topReserve = if (topBarHeightPx > 0) topBarHeightPx.toFloat() + 12f else defaultTopReserve
   val bottomReserve =
@@ -998,6 +1012,89 @@ private fun WaterCanvasHostBody(
 
 private fun colorPickerTargetIsOpen(target: PaletteEditTarget?): Boolean = target != null
 
+private fun DrawScope.drawVectorNode(node: VectorNode, tint: Color) {
+  when (node) {
+    is VectorPath -> {
+      val path =
+        PathParser().addPathNodes(node.pathData).toPath().apply {
+          fillType = node.pathFillType
+        }
+      if (node.fill != null) {
+        val fillBaseAlpha = (node.fill as? SolidColor)?.value?.alpha ?: 1f
+        val fillAlpha = (tint.alpha * node.fillAlpha * fillBaseAlpha).coerceIn(0f, 1f)
+        if (fillAlpha > 0f) {
+          drawPath(path = path, color = tint.copy(alpha = fillAlpha))
+        }
+      }
+      if (node.stroke != null && node.strokeLineWidth > 0f) {
+        val strokeBaseAlpha = (node.stroke as? SolidColor)?.value?.alpha ?: 1f
+        val strokeAlpha = (tint.alpha * node.strokeAlpha * strokeBaseAlpha).coerceIn(0f, 1f)
+        if (strokeAlpha > 0f) {
+          drawPath(
+            path = path,
+            color = tint.copy(alpha = strokeAlpha),
+            style =
+              Stroke(
+                width = node.strokeLineWidth,
+                miter = node.strokeLineMiter,
+                cap = node.strokeLineCap,
+                join = node.strokeLineJoin,
+              ),
+          )
+        }
+      }
+    }
+    is VectorGroup -> {
+      withTransform({
+        if (node.translationX != 0f || node.translationY != 0f) {
+          translate(left = node.translationX, top = node.translationY)
+        }
+        if (node.rotation != 0f) {
+          rotate(degrees = node.rotation, pivot = Offset(node.pivotX, node.pivotY))
+        }
+        if (node.scaleX != 1f || node.scaleY != 1f) {
+          scale(scaleX = node.scaleX, scaleY = node.scaleY, pivot = Offset(node.pivotX, node.pivotY))
+        }
+      }) {
+        if (node.clipPathData.isNotEmpty()) {
+          val clip = PathParser().addPathNodes(node.clipPathData).toPath()
+          clipPath(clip) {
+            for (child in node) {
+              drawVectorNode(child, tint)
+            }
+          }
+        } else {
+          for (child in node) {
+            drawVectorNode(child, tint)
+          }
+        }
+      }
+    }
+  }
+}
+
+private fun DrawScope.drawVectorImage(
+  imageVector: ImageVector,
+  tint: Color,
+  topLeft: Offset,
+  size: Size,
+  layoutDirection: LayoutDirection,
+) {
+  val vw = imageVector.viewportWidth.takeIf { it > 0f } ?: return
+  val vh = imageVector.viewportHeight.takeIf { it > 0f } ?: return
+  val shouldMirror = imageVector.autoMirror && layoutDirection == LayoutDirection.Rtl
+  withTransform({
+    translate(left = topLeft.x, top = topLeft.y)
+    if (shouldMirror) {
+      translate(left = size.width, top = 0f)
+      scale(scaleX = -1f, scaleY = 1f, pivot = Offset.Zero)
+    }
+    scale(scaleX = size.width / vw, scaleY = size.height / vh, pivot = Offset.Zero)
+  }) {
+    drawVectorNode(imageVector.root, tint)
+  }
+}
+
 internal fun renderWaterCanvasSnapshotBitmap(
   widthPx: Int,
   heightPx: Int,
@@ -1011,17 +1108,36 @@ internal fun renderWaterCanvasSnapshotBitmap(
   errorColor: Color,
   tertiaryColor: Color,
   outlineVariantColor: Color,
+  primaryContainerColor: Color = primaryObstacleColor.copy(alpha = 0.22f),
+  onPrimaryContainerColor: Color = onSurfaceColor,
+  onPrimaryColor: Color = Color.White,
+  secondaryColor: Color = primaryObstacleColor,
+  onSecondaryColor: Color = Color.White,
+  secondaryContainerColor: Color = surfaceContainerHighestColor,
+  onSecondaryContainerColor: Color = onSurfaceColor,
+  onSurfaceVariantColor: Color = onSurfaceColor.copy(alpha = 0.72f),
+  titleText: String = "Water Canvas",
+  levelText: String = "Level ${uiState.levelNumber}",
+  scoreText: String = "Score: ${uiState.score}",
+  proceedText: String = "Proceed",
   statusBarTopPx: Float = 0f,
   navBarBottomPx: Float = 0f,
   topReserveOverridePx: Float? = null,
   bottomReserveOverridePx: Float? = null,
+  disableBlur: Boolean = false,
+  textMeasurer: TextMeasurer? = null,
+  typography: Typography = Typography(),
 ): ImageBitmap? {
   if (widthPx <= 0 || heightPx <= 0) return null
-  val maxSide = 1280
+  val maxSide = 2560
   val scaleDown = minOf(1f, maxSide.toFloat() / maxOf(widthPx, heightPx).coerceAtLeast(1))
   val outW = (widthPx * scaleDown).roundToInt().coerceIn(32, maxSide)
   val outH = (heightPx * scaleDown).roundToInt().coerceIn(32, maxSide)
-  val scaledDensity = Density(density = (density.density * scaleDown).coerceAtLeast(0.5f), fontScale = density.fontScale)
+  val scaledDensity =
+    Density(
+      density = (density.density * scaleDown).coerceAtLeast(0.5f),
+      fontScale = density.fontScale,
+    )
   return runCatching {
     val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
     val composeBitmap = bmp.asImageBitmap()
@@ -1031,10 +1147,10 @@ internal fun renderWaterCanvasSnapshotBitmap(
     val scaledNavBottomPx = navBarBottomPx * scaleDown
     val topReservePx =
       topReserveOverridePx?.let { it * scaleDown }
-        ?: (scaledStatusTopPx + with(scaledDensity) { 80.dp.toPx() })
+        ?: (scaledStatusTopPx + with(scaledDensity) { 68.dp.toPx() } + 12f * scaleDown)
     val bottomReservePx =
       bottomReserveOverridePx?.let { it * scaleDown }
-        ?: (scaledNavBottomPx + with(scaledDensity) { 108.dp.toPx() })
+        ?: (scaledNavBottomPx + with(scaledDensity) { 106.dp.toPx() } + 18f * scaleDown)
     val horizPadPx = with(scaledDensity) { 10.dp.toPx() }
     val worldTransform =
       computeWaterWorldTransform(
@@ -1048,6 +1164,7 @@ internal fun renderWaterCanvasSnapshotBitmap(
       if (uiState.canvasBackgroundColor.luminance() < 0.45f) Color(0xFFE2E8F0)
       else Color(0xFF334155)
     val glassFillTint = Color(0x3093C5FD)
+    val chromeAlpha = if (disableBlur) 1f else POPUP_BLUR_ACTIVE_ALPHA
 
     drawScope.draw(
       density = scaledDensity,
@@ -1087,45 +1204,512 @@ internal fun renderWaterCanvasSnapshotBitmap(
         drawScratch = WaterArenaDrawScratch(),
       )
 
-      // Draw static bottom ink bar & control pill silhouette aligned with WaterCanvasBottomControls insets
-      val pillBottomPad = scaledNavBottomPx + 12.dp.toPx()
-      val pillH = 60.dp.toPx()
-      val pillW = minOf(226.dp.toPx(), size.width - 32.dp.toPx()).coerceAtLeast(80f)
+      val native = drawContext.canvas.nativeCanvas
+      fun dp(v: Float): Float = (v * scaledDensity.density)
+      fun sp(v: Float): Float = (v * scaledDensity.density * scaledDensity.fontScale)
+
+      // Measure center Level + Score stack to match live WaterCanvasTopBar row height & placement
+      val levelStyle = typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+      val scoreStyle = typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+      val levelLayout =
+        textMeasurer?.measure(
+          text = levelText,
+          style = levelStyle,
+          maxLines = 1,
+          softWrap = false,
+          density = scaledDensity,
+          layoutDirection = layoutDirection,
+        )
+      val scoreLayout =
+        textMeasurer?.measure(
+          text = scoreText,
+          style = scoreStyle,
+          maxLines = 1,
+          softWrap = false,
+          density = scaledDensity,
+          layoutDirection = layoutDirection,
+        )
+      val levelFallbackPaint =
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+          color = onSurfaceColor.toArgb()
+          textSize = sp(14f)
+          typeface = android.graphics.Typeface.DEFAULT_BOLD
+          textAlign = android.graphics.Paint.Align.CENTER
+        }
+      val scoreFallbackPaint =
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+          color = primaryObstacleColor.toArgb()
+          textSize = sp(12f)
+          typeface = android.graphics.Typeface.DEFAULT_BOLD
+          textAlign = android.graphics.Paint.Align.CENTER
+        }
+      val levelW = levelLayout?.size?.width?.toFloat() ?: levelFallbackPaint.measureText(levelText)
+      val scoreW = scoreLayout?.size?.width?.toFloat() ?: scoreFallbackPaint.measureText(scoreText)
+      val levelH = levelLayout?.size?.height?.toFloat() ?: sp(20f)
+      val scoreH = scoreLayout?.size?.height?.toFloat() ?: sp(16f)
+      val centerColW = maxOf(levelW, scoreW) + dp(8f)
+      val centerColH = levelH + dp(1f) + scoreH
+      val topRowH = maxOf(dp(48f), centerColH)
+
+      // 1. Authentic WaterCanvasTopBar
+      val topH = minOf(scaledStatusTopPx + dp(20f) + topRowH, size.height * 0.35f)
+      val topCorner = minOf(dp(24f), minOf(size.width * 0.5f, topH))
+      val topBarColor = surfaceContainerHighColor.copy(alpha = chromeAlpha)
+      if (disableBlur && topH > dp(4f)) {
+        val shadowOffset = dp(2f)
+        val shadowColor = Color.Black.copy(alpha = 0.08f)
+        if (topH > topCorner && topCorner > 0.5f) {
+          drawRoundRect(
+            color = shadowColor,
+            topLeft = Offset(0f, (topH - 2f * topCorner + shadowOffset).coerceAtLeast(0f)),
+            size = Size(size.width, 2f * topCorner),
+            cornerRadius = CornerRadius(topCorner, topCorner),
+          )
+        } else {
+          drawRect(
+            color = shadowColor,
+            topLeft = Offset(0f, shadowOffset),
+            size = Size(size.width, topH),
+          )
+        }
+      }
+      if (topH > topCorner && topCorner > 0.5f) {
+        val straightH = (topH - topCorner).coerceAtLeast(0f)
+        drawRect(
+          color = topBarColor,
+          topLeft = Offset.Zero,
+          size = Size(size.width, straightH),
+        )
+        drawRoundRect(
+          color = topBarColor,
+          topLeft = Offset(0f, (topH - 2f * topCorner).coerceAtLeast(0f)),
+          size = Size(size.width, 2f * topCorner),
+          cornerRadius = CornerRadius(topCorner, topCorner),
+        )
+      } else {
+        drawRect(color = topBarColor, topLeft = Offset.Zero, size = Size(size.width, topH))
+      }
+
+      val strokePx = dp(1f)
+      val halfStroke = strokePx * 0.5f
+      val borderColor = outlineVariantColor.copy(alpha = 0.5f)
+      if (topCorner > halfStroke) {
+        val leftRect =
+          androidx.compose.ui.geometry.Rect(
+            left = halfStroke,
+            top = topH - 2f * topCorner + halfStroke,
+            right = 2f * topCorner - halfStroke,
+            bottom = topH - halfStroke,
+          )
+        val rightRect =
+          androidx.compose.ui.geometry.Rect(
+            left = size.width - 2f * topCorner + halfStroke,
+            top = topH - 2f * topCorner + halfStroke,
+            right = size.width - halfStroke,
+            bottom = topH - halfStroke,
+          )
+        val topBorderPath =
+          Path().apply {
+            arcTo(rect = leftRect, startAngleDegrees = 180f, sweepAngleDegrees = -90f, forceMoveTo = true)
+            lineTo(size.width - topCorner, topH - halfStroke)
+            arcTo(rect = rightRect, startAngleDegrees = 90f, sweepAngleDegrees = -90f, forceMoveTo = false)
+          }
+        drawPath(
+          path = topBorderPath,
+          color = borderColor,
+          style = Stroke(width = strokePx, cap = StrokeCap.Butt),
+        )
+      } else {
+        drawLine(
+          color = borderColor,
+          start = Offset(0f, topH - halfStroke),
+          end = Offset(size.width, topH - halfStroke),
+          strokeWidth = strokePx,
+        )
+      }
+
+      val maxRowW = minOf(size.width, dp(720f))
+      val rowLeft = (size.width - maxRowW) * 0.5f + dp(12f)
+      val rowRight = (size.width + maxRowW) * 0.5f - dp(12f)
+      val rowSpan = (rowRight - rowLeft).coerceAtLeast(0f)
+      val rowCy = scaledStatusTopPx + (topH - scaledStatusTopPx) * 0.5f
+      val topIconSize = dp(36f)
+      val topSquircleR = dp(12f)
+      val topSquircleTopLeft = Offset(rowLeft, rowCy - topIconSize * 0.5f)
+      drawRoundRect(
+        color = primaryContainerColor,
+        topLeft = topSquircleTopLeft,
+        size = Size(topIconSize, topIconSize),
+        cornerRadius = CornerRadius(topSquircleR, topSquircleR),
+      )
+      drawVectorImage(
+        imageVector = Icons.Rounded.WaterDrop,
+        tint = onPrimaryContainerColor,
+        topLeft = Offset(topSquircleTopLeft.x + dp(7f), topSquircleTopLeft.y + dp(7f)),
+        size = Size(dp(22f), dp(22f)),
+        layoutDirection = layoutDirection,
+      )
+
+      // Right 48.dp Settings & ArrowUpward buttons
+      val topBtnR = dp(24f)
+      val topCloseCx = rowRight - topBtnR
+      val topSettingsCx = topCloseCx - topBtnR * 2f - dp(6f)
+      val topActionIconSize = dp(20f)
+      val topActionHalf = topActionIconSize * 0.5f
+      drawCircle(color = secondaryContainerColor, radius = topBtnR, center = Offset(topSettingsCx, rowCy))
+      drawVectorImage(
+        imageVector = Icons.Rounded.Settings,
+        tint = onSecondaryContainerColor,
+        topLeft = Offset(topSettingsCx - topActionHalf, rowCy - topActionHalf),
+        size = Size(topActionIconSize, topActionIconSize),
+        layoutDirection = layoutDirection,
+      )
+      drawCircle(color = secondaryColor, radius = topBtnR, center = Offset(topCloseCx, rowCy))
+      drawVectorImage(
+        imageVector = Icons.Rounded.ArrowUpward,
+        tint = onSecondaryColor,
+        topLeft = Offset(topCloseCx - topActionHalf, rowCy - topActionHalf),
+        size = Size(topActionIconSize, topActionIconSize),
+        layoutDirection = layoutDirection,
+      )
+
+      // Center Level + Score stack (dead center between weight(1f) sides)
+      val centerColTop = rowCy - centerColH * 0.5f
+      if (levelLayout != null && scoreLayout != null) {
+        drawText(
+          textLayoutResult = levelLayout,
+          color = onSurfaceColor,
+          topLeft = Offset((size.width - levelLayout.size.width) * 0.5f, centerColTop),
+        )
+        drawText(
+          textLayoutResult = scoreLayout,
+          color = primaryObstacleColor,
+          topLeft =
+            Offset(
+              (size.width - scoreLayout.size.width) * 0.5f,
+              centerColTop + levelLayout.size.height + dp(1f),
+            ),
+        )
+      } else {
+        val levelFm = levelFallbackPaint.fontMetrics
+        val scoreFm = scoreFallbackPaint.fontMetrics
+        val levelCenterY = centerColTop + levelH * 0.5f
+        val scoreCenterY = centerColTop + levelH + dp(1f) + scoreH * 0.5f
+        native.drawText(
+          levelText,
+          size.width * 0.5f,
+          levelCenterY - (levelFm.ascent + levelFm.descent) * 0.5f,
+          levelFallbackPaint,
+        )
+        native.drawText(
+          scoreText,
+          size.width * 0.5f,
+          scoreCenterY - (scoreFm.ascent + scoreFm.descent) * 0.5f,
+          scoreFallbackPaint,
+        )
+      }
+
+      // Title text on left (weighted left slot matching SingleLineAutoSizeText)
+      val titleLeft = rowLeft + topIconSize + dp(8f)
+      val eachSideW = ((rowSpan - centerColW).coerceAtLeast(0f)) * 0.5f
+      val centerColLeftBound = rowLeft + eachSideW
+      val availTitleW = (centerColLeftBound - dp(6f) - titleLeft).coerceAtLeast(0f)
+      if (availTitleW > dp(8f)) {
+        if (textMeasurer != null) {
+          val baseTitleStyle = typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+          var candidateSp = baseTitleStyle.fontSize.value
+          var chosenLayout =
+            textMeasurer.measure(
+              text = titleText,
+              style = baseTitleStyle,
+              maxLines = 1,
+              softWrap = false,
+              overflow = TextOverflow.Ellipsis,
+              constraints = Constraints(maxWidth = availTitleW.roundToInt().coerceAtLeast(1)),
+              density = scaledDensity,
+              layoutDirection = layoutDirection,
+            )
+          while (
+            (chosenLayout.didOverflowWidth || chosenLayout.hasVisualOverflow) &&
+              candidateSp > 10f
+          ) {
+            candidateSp = (candidateSp - 0.5f).coerceAtLeast(10f)
+            chosenLayout =
+              textMeasurer.measure(
+                text = titleText,
+                style = baseTitleStyle.copy(fontSize = candidateSp.sp),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                constraints = Constraints(maxWidth = availTitleW.roundToInt().coerceAtLeast(1)),
+                density = scaledDensity,
+                layoutDirection = layoutDirection,
+              )
+            if (candidateSp <= 10f) break
+          }
+          drawText(
+            textLayoutResult = chosenLayout,
+            color = onSurfaceColor,
+            topLeft = Offset(titleLeft, rowCy - chosenLayout.size.height * 0.5f),
+          )
+        } else {
+          val titlePaint =
+            android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+              color = onSurfaceColor.toArgb()
+              textSize = sp(16f)
+              typeface = android.graphics.Typeface.DEFAULT_BOLD
+              textAlign = android.graphics.Paint.Align.LEFT
+            }
+          val measuredTitleW = titlePaint.measureText(titleText)
+          if (measuredTitleW > availTitleW && measuredTitleW > 1f) {
+            titlePaint.textSize = (titlePaint.textSize * (availTitleW / measuredTitleW)).coerceAtLeast(sp(10f))
+          }
+          val fm = titlePaint.fontMetrics
+          val titleBaseline = rowCy - (fm.ascent + fm.descent) * 0.5f
+          native.save()
+          native.clipRect(titleLeft, rowCy - dp(24f), titleLeft + availTitleW, rowCy + dp(24f))
+          native.drawText(titleText, titleLeft, titleBaseline, titlePaint)
+          native.restore()
+        }
+      }
+
+      // 2. Authentic WaterCanvasBottomControls: Ink bar + Undo / Redo / Reset icon circles + Proceed pill button
+      val proceedStyle = typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+      val baseProceedLayout =
+        textMeasurer?.measure(
+          text = proceedText,
+          style = proceedStyle,
+          maxLines = 1,
+          softWrap = false,
+          density = scaledDensity,
+          layoutDirection = layoutDirection,
+        )
+      val proceedTextPaint =
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+          textSize = sp(14f)
+          letterSpacing = 0.007f
+          typeface = android.graphics.Typeface.DEFAULT_BOLD
+          textAlign = android.graphics.Paint.Align.LEFT
+        }
+      val proceedLabelW =
+        baseProceedLayout?.size?.width?.toFloat() ?: proceedTextPaint.measureText(proceedText)
+      val proceedLabelH = baseProceedLayout?.size?.height?.toFloat() ?: sp(20f)
+      val proceedIconSize = dp(20f)
+      val proceedGap = dp(5f)
+      val naturalProceedW = maxOf(dp(58f), dp(32f) + proceedIconSize + proceedGap + proceedLabelW)
+      val naturalProceedH = maxOf(dp(48f), proceedLabelH + dp(20f))
+      val smallBtnDiameter = dp(48f)
+      val btnSpacing = dp(6f)
+      val pillPadH = dp(8f)
+      val pillPadV = dp(6f)
+      val maxAllowedPillW = (size.width - dp(32f)).coerceAtLeast(dp(120f))
+      val naturalPillW = pillPadH * 2f + smallBtnDiameter * 3f + btnSpacing * 3f + naturalProceedW
+      val pillW = minOf(naturalPillW, maxAllowedPillW)
+      val shrinkRatio = (pillW / naturalPillW).coerceIn(0.45f, 1f)
+      val scaledSmallD = smallBtnDiameter * shrinkRatio
+      val scaledSmallR = scaledSmallD * 0.5f
+      val scaledGap = btnSpacing * shrinkRatio
+      val scaledPadH = pillPadH * shrinkRatio
+      val proceedW =
+        (pillW - scaledPadH * 2f - scaledSmallD * 3f - scaledGap * 3f)
+          .coerceAtLeast(scaledSmallD * 1.4f)
+      val buttonRowH = maxOf(scaledSmallD, naturalProceedH * shrinkRatio)
+      val pillH = buttonRowH + pillPadV * 2f
+      val pillBottomPad = scaledNavBottomPx + dp(12f)
       val pillLeft = (size.width - pillW) * 0.5f
       val pillTop = (size.height - pillBottomPad - pillH).coerceAtLeast(0f)
       val pillRadius = CornerRadius(pillH * 0.5f, pillH * 0.5f)
+      val rowCenterY = pillTop + pillH * 0.5f
+
+      if (disableBlur) {
+        drawRoundRect(
+          color = Color.Black.copy(alpha = 0.09f),
+          topLeft = Offset(pillLeft, pillTop + dp(3f)),
+          size = Size(pillW, pillH),
+          cornerRadius = pillRadius,
+        )
+      }
       drawRoundRect(
-        color = surfaceContainerHighColor.copy(alpha = 0.86f),
+        color = surfaceContainerHighColor.copy(alpha = chromeAlpha),
         topLeft = Offset(pillLeft, pillTop),
         size = Size(pillW, pillH),
         cornerRadius = pillRadius,
       )
+      val pillBorderRadius =
+        CornerRadius((pillH * 0.5f - halfStroke).coerceAtLeast(1f), (pillH * 0.5f - halfStroke).coerceAtLeast(1f))
       drawRoundRect(
-        color = outlineVariantColor.copy(alpha = 0.55f),
-        topLeft = Offset(pillLeft, pillTop),
-        size = Size(pillW, pillH),
-        cornerRadius = pillRadius,
-        style = Stroke(width = 1.dp.toPx()),
+        color = outlineVariantColor.copy(alpha = 0.6f),
+        topLeft = Offset(pillLeft + halfStroke, pillTop + halfStroke),
+        size = Size((pillW - strokePx).coerceAtLeast(1f), (pillH - strokePx).coerceAtLeast(1f)),
+        cornerRadius = pillBorderRadius,
+        style = Stroke(width = strokePx),
       )
-      val circleR = 18.dp.toPx()
-      val gap = (pillW - 24.dp.toPx()) / 4f
-      for (i in 0 until 4) {
-        val cx = pillLeft + 12.dp.toPx() + gap * (i + 0.5f)
-        val cy = pillTop + pillH * 0.5f
-        val dotColor = if (i == 3) primaryObstacleColor else surfaceContainerHighestColor
-        drawCircle(color = dotColor, radius = circleR, center = Offset(cx, cy))
+
+      val disabledBtnBg = onSurfaceColor.copy(alpha = 0.06f)
+      val disabledBtnFg = onSurfaceColor.copy(alpha = 0.28f)
+      val undoBg = if (uiState.canUndo) surfaceContainerHighestColor else disabledBtnBg
+      val undoFg = if (uiState.canUndo) onSurfaceVariantColor else disabledBtnFg
+      val redoBg = if (uiState.canRedo) surfaceContainerHighestColor else disabledBtnBg
+      val redoFg = if (uiState.canRedo) onSurfaceVariantColor else disabledBtnFg
+      val resetBg = if (uiState.canReset) surfaceContainerHighestColor else disabledBtnBg
+      val resetFg = if (uiState.canReset) onSurfaceVariantColor else disabledBtnFg
+
+      val undoCx = pillLeft + scaledPadH + scaledSmallR
+      val redoCx = undoCx + scaledSmallD + scaledGap
+      val resetCx = redoCx + scaledSmallD + scaledGap
+      val proceedLeft = resetCx + scaledSmallR + scaledGap
+      val actionIconSide = dp(20f) * shrinkRatio
+      val actionIconHalf = actionIconSide * 0.5f
+
+      // Undo button
+      drawCircle(color = undoBg, radius = scaledSmallR, center = Offset(undoCx, rowCenterY))
+      drawVectorImage(
+        imageVector = Icons.AutoMirrored.Rounded.Undo,
+        tint = undoFg,
+        topLeft = Offset(undoCx - actionIconHalf, rowCenterY - actionIconHalf),
+        size = Size(actionIconSide, actionIconSide),
+        layoutDirection = layoutDirection,
+      )
+
+      // Redo button
+      drawCircle(color = redoBg, radius = scaledSmallR, center = Offset(redoCx, rowCenterY))
+      drawVectorImage(
+        imageVector = Icons.AutoMirrored.Rounded.Redo,
+        tint = redoFg,
+        topLeft = Offset(redoCx - actionIconHalf, rowCenterY - actionIconHalf),
+        size = Size(actionIconSide, actionIconSide),
+        layoutDirection = layoutDirection,
+      )
+
+      // Reset button
+      drawCircle(color = resetBg, radius = scaledSmallR, center = Offset(resetCx, rowCenterY))
+      drawVectorImage(
+        imageVector = Icons.Rounded.RestartAlt,
+        tint = resetFg,
+        topLeft = Offset(resetCx - actionIconHalf, rowCenterY - actionIconHalf),
+        size = Size(actionIconSide, actionIconSide),
+        layoutDirection = layoutDirection,
+      )
+
+      // Proceed pill button
+      val proceedBtnH = buttonRowH
+      val proceedTop = rowCenterY - proceedBtnH * 0.5f
+      val proceedCorner = CornerRadius(proceedBtnH * 0.5f, proceedBtnH * 0.5f)
+      val proceedBg =
+        if (uiState.canProceed) primaryObstacleColor
+        else primaryObstacleColor.copy(alpha = 0.14f)
+      val proceedFg =
+        if (uiState.canProceed) onPrimaryColor
+        else onSurfaceColor.copy(alpha = 0.36f)
+      if (uiState.canProceed) {
+        drawRoundRect(
+          color = Color.Black.copy(alpha = 0.12f),
+          topLeft = Offset(proceedLeft, proceedTop + dp(2f)),
+          size = Size(proceedW, proceedBtnH),
+          cornerRadius = proceedCorner,
+        )
+      }
+      drawRoundRect(
+        color = proceedBg,
+        topLeft = Offset(proceedLeft, proceedTop),
+        size = Size(proceedW, proceedBtnH),
+        cornerRadius = proceedCorner,
+      )
+
+      val scaledPlaySize = proceedIconSize * shrinkRatio
+      val scaledPlayGap = proceedGap * shrinkRatio
+      val maxProceedTextW = (proceedW - dp(32f) * shrinkRatio - scaledPlaySize - scaledPlayGap).coerceAtLeast(dp(12f))
+      val fittedProceedLayout =
+        if (textMeasurer != null) {
+          var candSp = proceedStyle.fontSize.value * shrinkRatio.coerceAtLeast(0.85f)
+          var res =
+            textMeasurer.measure(
+              text = proceedText,
+              style = proceedStyle.copy(fontSize = candSp.sp),
+              maxLines = 1,
+              softWrap = false,
+              overflow = TextOverflow.Ellipsis,
+              constraints = Constraints(maxWidth = maxProceedTextW.roundToInt().coerceAtLeast(1)),
+              density = scaledDensity,
+              layoutDirection = layoutDirection,
+            )
+          while ((res.didOverflowWidth || res.hasVisualOverflow) && candSp > 10f) {
+            candSp = (candSp - 0.5f).coerceAtLeast(10f)
+            res =
+              textMeasurer.measure(
+                text = proceedText,
+                style = proceedStyle.copy(fontSize = candSp.sp),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                constraints = Constraints(maxWidth = maxProceedTextW.roundToInt().coerceAtLeast(1)),
+                density = scaledDensity,
+                layoutDirection = layoutDirection,
+              )
+            if (candSp <= 10f) break
+          }
+          res
+        } else {
+          null
+        }
+      proceedTextPaint.color = proceedFg.toArgb()
+      if (shrinkRatio < 0.99f) {
+        proceedTextPaint.textSize = (sp(14f) * shrinkRatio).coerceAtLeast(sp(10f))
+      }
+      val renderedLabelW =
+        fittedProceedLayout?.size?.width?.toFloat() ?: proceedTextPaint.measureText(proceedText)
+      val contentTotalW = scaledPlaySize + scaledPlayGap + renderedLabelW
+      val contentStartX = proceedLeft + ((proceedW - contentTotalW) * 0.5f).coerceAtLeast(dp(6f))
+      drawVectorImage(
+        imageVector = Icons.Rounded.PlayArrow,
+        tint = proceedFg,
+        topLeft = Offset(contentStartX, rowCenterY - scaledPlaySize * 0.5f),
+        size = Size(scaledPlaySize, scaledPlaySize),
+        layoutDirection = layoutDirection,
+      )
+      if (fittedProceedLayout != null) {
+        drawText(
+          textLayoutResult = fittedProceedLayout,
+          color = proceedFg,
+          topLeft =
+            Offset(
+              contentStartX + scaledPlaySize + scaledPlayGap,
+              rowCenterY - fittedProceedLayout.size.height * 0.5f,
+            ),
+        )
+      } else {
+        val proceedFm = proceedTextPaint.fontMetrics
+        val proceedBaseline = rowCenterY - (proceedFm.ascent + proceedFm.descent) * 0.5f
+        native.save()
+        native.clipRect(proceedLeft, proceedTop, proceedLeft + proceedW, proceedTop + proceedBtnH)
+        native.drawText(
+          proceedText,
+          contentStartX + scaledPlaySize + scaledPlayGap,
+          proceedBaseline,
+          proceedTextPaint,
+        )
+        native.restore()
       }
 
-      val inkBarW = minOf(214.dp.toPx(), size.width - 48.dp.toPx()).coerceAtLeast(60f)
-      val inkBarH = 14.dp.toPx()
+      // Ink supply bar above pill
+      val inkBarW = minOf(dp(214f), size.width - dp(32f)).coerceAtLeast(60f)
+      val inkBarH = dp(14f)
       val inkBarLeft = (size.width - inkBarW) * 0.5f
-      val inkBarTop = (pillTop - 8.dp.toPx() - inkBarH).coerceAtLeast(0f)
+      val inkBarTop = (pillTop - dp(8f) - inkBarH).coerceAtLeast(0f)
       val inkRadius = CornerRadius(inkBarH * 0.5f, inkBarH * 0.5f)
       drawRoundRect(
-        color = surfaceContainerHighColor.copy(alpha = 0.86f),
+        color = surfaceContainerHighColor.copy(alpha = chromeAlpha),
         topLeft = Offset(inkBarLeft, inkBarTop),
         size = Size(inkBarW, inkBarH),
         cornerRadius = inkRadius,
+      )
+      val inkBorderR = (inkBarH * 0.5f - halfStroke).coerceAtLeast(1f)
+      drawRoundRect(
+        color = outlineVariantColor.copy(alpha = 0.6f),
+        topLeft = Offset(inkBarLeft + halfStroke, inkBarTop + halfStroke),
+        size = Size((inkBarW - strokePx).coerceAtLeast(1f), (inkBarH - strokePx).coerceAtLeast(1f)),
+        cornerRadius = CornerRadius(inkBorderR, inkBorderR),
+        style = Stroke(width = strokePx),
       )
       val inkFrac = uiState.remainingInkFraction.coerceIn(0f, 1f)
       val inkFillColor =
@@ -1134,14 +1718,15 @@ internal fun renderWaterCanvasSnapshotBitmap(
           inkFrac <= 0.35f -> tertiaryColor
           else -> uiState.activeBrushColor
         }
-      val innerPad = 2.5.dp.toPx()
+      val innerPad = dp(2.5f)
       val innerW = ((inkBarW - innerPad * 2f) * inkFrac).coerceAtLeast(0f)
+      val innerH = (inkBarH - innerPad * 2f).coerceAtLeast(2f)
       if (innerW > 1f) {
         drawRoundRect(
           color = inkFillColor,
           topLeft = Offset(inkBarLeft + innerPad, inkBarTop + innerPad),
-          size = Size(innerW, (inkBarH - innerPad * 2f).coerceAtLeast(2f)),
-          cornerRadius = inkRadius,
+          size = Size(innerW, innerH),
+          cornerRadius = CornerRadius(innerH * 0.5f, innerH * 0.5f),
         )
       }
     }

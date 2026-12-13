@@ -12,6 +12,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.sc.freecanvas.FreeCanvasBackgroundPresets
 import com.sc.freecanvas.FreeCanvasPageDecoration
 import com.sc.freecanvas.FreeCanvasPageDecorationType
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +33,7 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
   private val _state = MutableStateFlow(WaterCanvasUiState())
   val state: StateFlow<WaterCanvasUiState> = _state.asStateFlow()
   private val initialLoadDeferred = CompletableDeferred<Unit>()
+  private val initialLoadStarted = AtomicBoolean(false)
   private var nextStrokeId = 1L
   private var isDraggingStrokeGesture = false
   private var preDragStrokesSnapshot: List<WaterStroke>? = null
@@ -40,93 +42,104 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
   private var lastCommittedEdgeTimeMs = 0L
 
   init {
-    val ctx = appContext
-    if (ctx == null) {
+    if (appContext == null) {
+      initialLoadStarted.set(true)
       initialLoadDeferred.complete(Unit)
-    } else {
-      scope.launch {
-        try {
-          val prefs = ctx.waterCanvasDataStore.data.first()
-          val storedSeed = prefs[KEY_LEVEL_SEED]
-          val resolvedSeed = storedSeed ?: Random.nextLong()
-          if (storedSeed == null) {
-            ctx.waterCanvasDataStore.edit { mutable -> mutable[KEY_LEVEL_SEED] = resolvedSeed }
-          }
-          val bgArgb = prefs[KEY_BG_COLOR_ARGB]
-          val hasCustomBg = prefs[KEY_HAS_CUSTOM_BG] ?: false
-          val deco =
-            prefs[KEY_PAGE_DECORATION]?.let { raw ->
-              runCatching { FreeCanvasPageDecoration.valueOf(raw) }.getOrNull()
-            }
-          val decoType =
-            prefs[KEY_PAGE_DECORATION_TYPE]?.let { raw ->
-              runCatching { FreeCanvasPageDecorationType.valueOf(raw) }.getOrNull()
-            }
-          val palette =
-            prefs[KEY_BRUSH_PALETTE]
-              ?.split(",")
-              ?.mapNotNull { it.toIntOrNull()?.let(::Color) }
-              ?.takeIf { it.size == WaterCanvasBrushPalette.defaultColors.size }
-          val selectedSlot =
-            prefs[KEY_SELECTED_BRUSH_SLOT]?.coerceIn(0, WaterCanvasBrushPalette.defaultColors.lastIndex)
-          val customBrushArgb = prefs[KEY_CUSTOM_BRUSH_ARGB]
-          val difficulty = WaterCanvasDifficulty.fromId(prefs[KEY_DIFFICULTY])
-          val introSeen = prefs[KEY_INTRO_SEEN] ?: false
-          val bgMusicPercent =
-            (prefs[KEY_BG_MUSIC_PERCENT] ?: DEFAULT_WATER_SOUND_VOLUME_PERCENT).coerceIn(0, 100)
-          val bgMusicPreMute =
-            (prefs[KEY_BG_MUSIC_PRE_MUTE_PERCENT] ?: DEFAULT_WATER_SOUND_VOLUME_PERCENT)
-              .coerceIn(1, 100)
-          val sfxPercent =
-            (prefs[KEY_SFX_PERCENT] ?: DEFAULT_WATER_SOUND_VOLUME_PERCENT).coerceIn(0, 100)
-          val sfxPreMute =
-            (prefs[KEY_SFX_PRE_MUTE_PERCENT] ?: DEFAULT_WATER_SOUND_VOLUME_PERCENT)
-              .coerceIn(1, 100)
-          val savedLevelNumber = (prefs[KEY_LEVEL_NUMBER] ?: 1).coerceAtLeast(1)
-          val savedScore = (prefs[KEY_SCORE] ?: 0).coerceAtLeast(0)
+    }
+  }
 
-          WaterCanvasAudio.setVolumes(
-            musicVolume = bgMusicPercent / 100f,
-            sfxVolume = sfxPercent / 100f,
-          )
+  fun ensureLoaded() {
+    startInitialLoadIfNeeded()
+  }
 
-          _state.update { current ->
-            val resolvedLevel =
-              WaterCanvasLevelGenerator.generateLevel(savedLevelNumber, difficulty, resolvedSeed)
-            val resolvedBg =
-              if (bgArgb != null) Color(bgArgb)
-              else current.canvasBackgroundColor
-            current.copy(
-              levelNumber = savedLevelNumber,
-              score = savedScore,
-              levelSeed = resolvedSeed,
-              difficulty = difficulty,
-              canvasBackgroundColor = resolvedBg,
-              hasCustomBackgroundColor = hasCustomBg,
-              pageDecoration = deco ?: current.pageDecoration,
-              pageDecorationType = decoType ?: current.pageDecorationType,
-              brushPaletteColors = palette ?: current.brushPaletteColors,
-              selectedBrushSlotIndex = selectedSlot ?: current.selectedBrushSlotIndex,
-              customBrushColor = customBrushArgb?.let(::Color),
-              introSeen = introSeen,
-              backgroundMusicVolumePercent = bgMusicPercent,
-              backgroundMusicPreMutePercent = bgMusicPreMute,
-              soundEffectsVolumePercent = sfxPercent,
-              soundEffectsPreMutePercent = sfxPreMute,
-              level = resolvedLevel,
-              glass = resolvedLevel.glass,
-              targetBox = resolvedLevel.targetBox,
-              particles = resolvedLevel.initialParticles,
-            )
-          }
-        } finally {
-          initialLoadDeferred.complete(Unit)
+  internal fun isInitialLoadStartedForTesting(): Boolean = initialLoadStarted.get()
+
+  private fun startInitialLoadIfNeeded() {
+    val ctx = appContext ?: return
+    if (!initialLoadStarted.compareAndSet(false, true)) return
+    scope.launch {
+      try {
+        val prefs = ctx.waterCanvasDataStore.data.first()
+        val storedSeed = prefs[KEY_LEVEL_SEED]
+        val resolvedSeed = storedSeed ?: Random.nextLong()
+        if (storedSeed == null) {
+          ctx.waterCanvasDataStore.edit { mutable -> mutable[KEY_LEVEL_SEED] = resolvedSeed }
         }
+        val bgArgb = prefs[KEY_BG_COLOR_ARGB]
+        val hasCustomBg = prefs[KEY_HAS_CUSTOM_BG] ?: false
+        val deco =
+          prefs[KEY_PAGE_DECORATION]?.let { raw ->
+            runCatching { FreeCanvasPageDecoration.valueOf(raw) }.getOrNull()
+          }
+        val decoType =
+          prefs[KEY_PAGE_DECORATION_TYPE]?.let { raw ->
+            runCatching { FreeCanvasPageDecorationType.valueOf(raw) }.getOrNull()
+          }
+        val palette =
+          prefs[KEY_BRUSH_PALETTE]
+            ?.split(",")
+            ?.mapNotNull { it.toIntOrNull()?.let(::Color) }
+            ?.takeIf { it.size == WaterCanvasBrushPalette.defaultColors.size }
+        val selectedSlot =
+          prefs[KEY_SELECTED_BRUSH_SLOT]?.coerceIn(0, WaterCanvasBrushPalette.defaultColors.lastIndex)
+        val customBrushArgb = prefs[KEY_CUSTOM_BRUSH_ARGB]
+        val difficulty = WaterCanvasDifficulty.fromId(prefs[KEY_DIFFICULTY])
+        val introSeen = prefs[KEY_INTRO_SEEN] ?: false
+        val bgMusicPercent =
+          (prefs[KEY_BG_MUSIC_PERCENT] ?: DEFAULT_WATER_SOUND_VOLUME_PERCENT).coerceIn(0, 100)
+        val bgMusicPreMute =
+          (prefs[KEY_BG_MUSIC_PRE_MUTE_PERCENT] ?: DEFAULT_WATER_SOUND_VOLUME_PERCENT)
+            .coerceIn(1, 100)
+        val sfxPercent =
+          (prefs[KEY_SFX_PERCENT] ?: DEFAULT_WATER_SOUND_VOLUME_PERCENT).coerceIn(0, 100)
+        val sfxPreMute =
+          (prefs[KEY_SFX_PRE_MUTE_PERCENT] ?: DEFAULT_WATER_SOUND_VOLUME_PERCENT)
+            .coerceIn(1, 100)
+        val savedLevelNumber = (prefs[KEY_LEVEL_NUMBER] ?: 1).coerceAtLeast(1)
+        val savedScore = (prefs[KEY_SCORE] ?: 0).coerceAtLeast(0)
+
+        WaterCanvasAudio.setVolumes(
+          musicVolume = bgMusicPercent / 100f,
+          sfxVolume = sfxPercent / 100f,
+        )
+
+        _state.update { current ->
+          val resolvedLevel =
+            WaterCanvasLevelGenerator.generateLevel(savedLevelNumber, difficulty, resolvedSeed)
+          val resolvedBg =
+            if (bgArgb != null) Color(bgArgb)
+            else current.canvasBackgroundColor
+          current.copy(
+            levelNumber = savedLevelNumber,
+            score = savedScore,
+            levelSeed = resolvedSeed,
+            difficulty = difficulty,
+            canvasBackgroundColor = resolvedBg,
+            hasCustomBackgroundColor = hasCustomBg,
+            pageDecoration = deco ?: current.pageDecoration,
+            pageDecorationType = decoType ?: current.pageDecorationType,
+            brushPaletteColors = palette ?: current.brushPaletteColors,
+            selectedBrushSlotIndex = selectedSlot ?: current.selectedBrushSlotIndex,
+            customBrushColor = customBrushArgb?.let(::Color),
+            introSeen = introSeen,
+            backgroundMusicVolumePercent = bgMusicPercent,
+            backgroundMusicPreMutePercent = bgMusicPreMute,
+            soundEffectsVolumePercent = sfxPercent,
+            soundEffectsPreMutePercent = sfxPreMute,
+            level = resolvedLevel,
+            glass = resolvedLevel.glass,
+            targetBox = resolvedLevel.targetBox,
+            particles = resolvedLevel.initialParticles,
+          )
+        }
+      } finally {
+        initialLoadDeferred.complete(Unit)
       }
     }
   }
 
   suspend fun awaitInitialLoad() {
+    startInitialLoadIfNeeded()
     initialLoadDeferred.await()
   }
 
@@ -882,6 +895,8 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
   }
 
   fun forgetAndResetProgress() {
+    initialLoadStarted.set(true)
+    initialLoadDeferred.complete(Unit)
     isDraggingStrokeGesture = false
     preDragStrokesSnapshot = null
     activeStrokeStartedFromEdge = false
@@ -928,6 +943,7 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
   }
 
   fun resetSessionToLevelOne() {
+    ensureLoaded()
     isDraggingStrokeGesture = false
     preDragStrokesSnapshot = null
     activeStrokeStartedFromEdge = false
@@ -1010,5 +1026,8 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
     }
 
     fun createForTesting(): WaterCanvasRepository = WaterCanvasRepository(null)
+
+    internal fun createForTesting(context: Context): WaterCanvasRepository =
+      WaterCanvasRepository(context.applicationContext)
   }
 }

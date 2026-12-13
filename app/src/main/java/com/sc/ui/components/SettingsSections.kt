@@ -5,6 +5,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -78,10 +79,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -97,6 +102,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.sc.R
 import com.sc.drawing.DrawingRepository
@@ -470,6 +476,9 @@ internal fun SettingsToggleCard(
   onToggle: (Boolean) -> Unit,
   modifier: Modifier = Modifier,
   enabled: Boolean = true,
+  shape: Shape = RoundedCornerShape(20.dp),
+  border: BorderStroke? =
+    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)),
   iconContent: (@Composable () -> Unit)? = null,
 ) {
   val rowInteraction = remember { MutableInteractionSource() }
@@ -482,9 +491,9 @@ internal fun SettingsToggleCard(
       onToggle(!checked)
     },
     interactionSource = rowInteraction,
-    shape = RoundedCornerShape(20.dp),
+    shape = shape,
     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)),
+    border = border,
     modifier =
       modifier
         .fillMaxWidth()
@@ -1432,6 +1441,63 @@ internal fun GesturesSection(
   }
 }
 
+private fun Modifier.openTopDrawerBorder(
+  color: Color,
+  cornerRadius: Dp = 20.dp,
+  strokeWidth: Dp = 1.dp,
+): Modifier =
+  this.drawWithContent {
+    drawContent()
+    val strokePx = strokeWidth.toPx()
+    if (strokePx > 0f && color.alpha > 0f && size.width > 0f && size.height > 0f) {
+      val halfStroke = strokePx * 0.5f
+      val r = cornerRadius.toPx().coerceAtMost(size.width * 0.5f).coerceAtMost(size.height)
+      val path =
+        Path().apply {
+          if (r > halfStroke) {
+            moveTo(halfStroke, 0f)
+            lineTo(halfStroke, size.height - r)
+            arcTo(
+              rect =
+                Rect(
+                  left = halfStroke,
+                  top = size.height - 2f * r + halfStroke,
+                  right = 2f * r - halfStroke,
+                  bottom = size.height - halfStroke,
+                ),
+              startAngleDegrees = 180f,
+              sweepAngleDegrees = -90f,
+              forceMoveTo = false,
+            )
+            lineTo(size.width - r, size.height - halfStroke)
+            arcTo(
+              rect =
+                Rect(
+                  left = size.width - 2f * r + halfStroke,
+                  top = size.height - 2f * r + halfStroke,
+                  right = size.width - halfStroke,
+                  bottom = size.height - halfStroke,
+                ),
+              startAngleDegrees = 90f,
+              sweepAngleDegrees = -90f,
+              forceMoveTo = false,
+            )
+            lineTo(size.width - halfStroke, 0f)
+          } else {
+            moveTo(halfStroke, 0f)
+            lineTo(halfStroke, size.height - halfStroke)
+            lineTo(size.width - halfStroke, size.height - halfStroke)
+            lineTo(size.width - halfStroke, 0f)
+          }
+        }
+      drawPath(
+        path = path,
+        color = color,
+        style = Stroke(width = strokePx, cap = StrokeCap.Butt),
+      )
+    }
+  }
+
 @Composable
 internal fun ShapeAutoCorrectionSection(
   enabled: Boolean,
@@ -1439,7 +1505,26 @@ internal fun ShapeAutoCorrectionSection(
   alignToEightAxisEnabled: Boolean = true,
   onToggleAlignToEightAxis: ((Boolean) -> Unit)? = null,
 ) {
-  Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+  val hasSubDrawer = onToggleAlignToEightAxis != null
+  val drawerExpanded = enabled && hasSubDrawer
+  val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
+  val parentBottomCornerDp by
+    animateDpAsState(
+      targetValue = if (drawerExpanded) 0.dp else 20.dp,
+      animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+      label = "shapeAutoCorrectionParentBottomCorner",
+    )
+  val parentShape =
+    RoundedCornerShape(
+      topStart = 20.dp,
+      topEnd = 20.dp,
+      bottomStart = parentBottomCornerDp,
+      bottomEnd = parentBottomCornerDp,
+    )
+  val drawerShape =
+    RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
+
+  Column(verticalArrangement = Arrangement.spacedBy(0.dp), modifier = Modifier.fillMaxWidth()) {
     SettingsToggleCard(
       title = stringResource(R.string.shape_auto_correction_title),
       subtitle = stringResource(R.string.shape_auto_correction_subtitle),
@@ -1447,6 +1532,8 @@ internal fun ShapeAutoCorrectionSection(
       cardTag = "shape_auto_correction_card",
       switchTag = "shape_auto_correction_switch",
       onToggle = onToggle,
+      shape = parentShape,
+      border = BorderStroke(1.dp, borderColor),
       iconContent = {
         Icon(
           imageVector = Icons.Rounded.AutoAwesome,
@@ -1461,73 +1548,50 @@ internal fun ShapeAutoCorrectionSection(
         visible = enabled,
         enter =
           fadeIn(tween(150, easing = FastOutSlowInEasing)) +
-            slideInVertically(
-              initialOffsetY = { -it / 2 },
+            expandVertically(
+              expandFrom = Alignment.Top,
               animationSpec = tween(150, easing = FastOutSlowInEasing),
-            ) +
-            expandVertically(animationSpec = tween(150, easing = FastOutSlowInEasing)),
+            ),
         exit =
           fadeOut(tween(120, easing = FastOutSlowInEasing)) +
-            slideOutVertically(
-              targetOffsetY = { -it / 2 },
+            shrinkVertically(
+              shrinkTowards = Alignment.Top,
               animationSpec = tween(120, easing = FastOutSlowInEasing),
-            ) +
-            shrinkVertically(animationSpec = tween(120, easing = FastOutSlowInEasing)),
+            ),
       ) {
-        val subInteraction = remember { MutableInteractionSource() }
-        val subTactile = rememberTactileMotion(subInteraction, pressedScale = 0.97f)
         Surface(
-          onClick = {
-            subTactile.triggerClickBounce()
-            onToggleAlignToEightAxis(!alignToEightAxisEnabled)
-          },
-          interactionSource = subInteraction,
-          shape = RoundedCornerShape(20.dp),
-          color = MaterialTheme.colorScheme.surfaceContainerHigh,
-          border =
-            BorderStroke(1.2.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+          shape = drawerShape,
+          color = MaterialTheme.colorScheme.surfaceContainerLow,
+          border = null,
           modifier =
             Modifier.fillMaxWidth()
-              .padding(start = 16.dp, top = 2.dp)
-              .tactileScale(subTactile)
-              .testTag("align_to_eight_axis_card"),
+              .openTopDrawerBorder(
+                color = borderColor,
+                cornerRadius = 20.dp,
+                strokeWidth = 1.dp,
+              )
+              .testTag("align_to_eight_axis_container"),
         ) {
-          Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+          Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
           ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Straighten,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp),
-              )
-              Text(
-                text = stringResource(R.string.align_to_eight_axis_title),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-              )
-            }
-            Text(
-              text = stringResource(R.string.align_to_eight_axis_subtitle),
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              textAlign = TextAlign.Center,
-            )
-            Switch(
+            SettingsToggleCard(
+              title = stringResource(R.string.align_to_eight_axis_title),
+              subtitle = stringResource(R.string.align_to_eight_axis_subtitle),
               checked = alignToEightAxisEnabled,
-              onCheckedChange = { next ->
-                subTactile.triggerClickBounce()
-                onToggleAlignToEightAxis(next)
+              cardTag = "align_to_eight_axis_card",
+              switchTag = "align_to_eight_axis_switch",
+              onToggle = onToggleAlignToEightAxis,
+              modifier = Modifier.fillMaxWidth(),
+              iconContent = {
+                Icon(
+                  imageVector = Icons.Rounded.Straighten,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(20.dp),
+                )
               },
-              interactionSource = subInteraction,
-              modifier = Modifier.testTag("align_to_eight_axis_switch"),
             )
           }
         }

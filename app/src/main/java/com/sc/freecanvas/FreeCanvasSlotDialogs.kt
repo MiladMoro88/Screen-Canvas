@@ -247,8 +247,8 @@ internal fun FreeCanvasSlotPreview(
         Image(
           painter = painterResource(id = R.drawable.img_pdf_save_icon),
           contentDescription = stringResource(R.string.cd_pdf_save_slot_icon),
-          contentScale = ContentScale.Crop,
-          modifier = Modifier.fillMaxSize().testTag("free_canvas_slot_pdf_icon"),
+          contentScale = ContentScale.Fit,
+          modifier = Modifier.fillMaxSize().padding(6.dp).testTag("free_canvas_slot_pdf_icon"),
         )
       }
     } else {
