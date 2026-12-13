@@ -110,7 +110,7 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertEquals("Screen Canvas", appName)
-    assertEquals("2.0.0-rc4", BuildConfig.VERSION_NAME)
+    assertEquals("2.0.0", BuildConfig.VERSION_NAME)
     assertEquals("com.miladmoro88.screencanvas", context.packageName)
   }
 
@@ -5942,5 +5942,103 @@ class ExampleRobolectricTest {
     assertFalse(parentEnabled)
     composeTestRule.onNodeWithTag("align_to_eight_axis_container").assertDoesNotExist()
     composeTestRule.onNodeWithTag("align_to_eight_axis_card").assertDoesNotExist()
+  }
+
+  @Test
+  fun `v2_0_0 StudioHeaderCard attaches compact open-top status box directly below Show Overlay button`() {
+    var hasPermission by mutableStateOf(true)
+    var overlayActive by mutableStateOf(false)
+
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        androidx.compose.foundation.layout.Column {
+          com.sc.ui.StudioHeaderCard(
+            isOverlayActive = overlayActive,
+            hasOverlayPermission = hasPermission,
+            morphToWaterCanvas = false,
+            onToggleOverlay = {},
+            onRequestOverlayPermission = {},
+            onOpenFreeCanvas = {},
+            onFreeCanvasBoundsChanged = {},
+          )
+          com.sc.ui.components.ShapeAutoCorrectionSection(
+            enabled = true,
+            onToggle = {},
+            alignToEightAxisEnabled = true,
+            onToggleAlignToEightAxis = {},
+          )
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    val showBtn = composeTestRule.onNodeWithTag("launch_overlay_button")
+    val statusContainer = composeTestRule.onNodeWithTag("overlay_status_container")
+    val statusPill = composeTestRule.onNodeWithTag("overlay_status_pill")
+    val freeBtn = composeTestRule.onNodeWithTag("free_canvas_button")
+    val eightAxisContainer = composeTestRule.onNodeWithTag("align_to_eight_axis_container")
+
+    showBtn.assertIsDisplayed()
+    statusContainer.assertIsDisplayed()
+    statusPill.assertIsDisplayed()
+    freeBtn.assertIsDisplayed()
+
+    val showBounds = showBtn.getUnclippedBoundsInRoot()
+    val containerBounds = statusContainer.getUnclippedBoundsInRoot()
+    val pillBounds = statusPill.getUnclippedBoundsInRoot()
+    val freeBounds = freeBtn.getUnclippedBoundsInRoot()
+    val eightAxisBounds = eightAxisContainer.getUnclippedBoundsInRoot()
+
+    assertEquals(
+      "Overlay status drawer must stick directly flush to bottom of Show Overlay button",
+      showBounds.bottom.value,
+      containerBounds.top.value,
+      0.5f,
+    )
+    assertEquals(
+      "Overlay status drawer left edge must align flush with Show Overlay button",
+      showBounds.left.value,
+      containerBounds.left.value,
+      0.5f,
+    )
+    assertEquals(
+      "Overlay status drawer right edge must align flush with Show Overlay button",
+      showBounds.right.value,
+      containerBounds.right.value,
+      0.5f,
+    )
+    assertTrue(
+      "Overlay status pill must sit inside overlay_status_container",
+      pillBounds.top.value >= containerBounds.top.value &&
+        pillBounds.bottom.value <= containerBounds.bottom.value,
+    )
+    val containerCenterX = (containerBounds.left.value + containerBounds.right.value) / 2f
+    val pillCenterX = (pillBounds.left.value + pillBounds.right.value) / 2f
+    assertEquals(
+      "Overlay status pill must be horizontally centered inside status drawer",
+      containerCenterX,
+      pillCenterX,
+      1.5f,
+    )
+    assertTrue(
+      "Free Canvas button must sit below the connected overlay status drawer",
+      freeBounds.top.value > containerBounds.bottom.value,
+    )
+
+    val statusHeightDp = containerBounds.bottom.value - containerBounds.top.value
+    val eightAxisHeightDp = eightAxisBounds.bottom.value - eightAxisBounds.top.value
+    assertTrue(
+      "Overlay status drawer ($statusHeightDp dp) must be shorter than 8-axis drawer ($eightAxisHeightDp dp)",
+      statusHeightDp < eightAxisHeightDp,
+    )
+
+    composeTestRule.runOnUiThread {
+      overlayActive = true
+      hasPermission = false
+    }
+    composeTestRule.waitForIdle()
+    statusContainer.assertIsDisplayed()
+    statusPill.assertIsDisplayed()
+    composeTestRule.onNodeWithText("Overlay Active").assertIsDisplayed()
   }
 }

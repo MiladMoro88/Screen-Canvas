@@ -2,17 +2,21 @@ package com.sc
 
 import android.content.Context
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -26,6 +30,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.sc.freecanvas.FreeCanvasPageDecoration
@@ -50,10 +57,13 @@ import com.sc.watercanvas.WaterCanvasUiState
 import com.sc.watercanvas.WaterGamePhase
 import com.sc.watercanvas.WaterParticle
 import com.sc.watercanvas.WaterStroke
+import com.sc.watercanvas.computeWaterSnapshotDefaultReservesPx
+import com.sc.watercanvas.computeWaterWorldTransform
 import com.sc.watercanvas.renderWaterCanvasSnapshotBitmap
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -1319,5 +1329,178 @@ class WaterCanvasRobolectricTest {
     assertTrue("Topbar Settings button must render solid Material Settings vector (glyphPx=$settingsGlyphPixels)", settingsGlyphPixels >= 4)
     assertTrue("Topbar Close button must span full 48dp circle (cols=$closeContainerCols)", closeContainerCols >= 30)
     assertTrue("Topbar Close button must render Material ArrowUpward vector (glyphPx=$closeGlyphPixels)", closeGlyphPixels >= 2)
+  }
+
+  @Test
+  @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+  fun `v2_0_0 Water Canvas default first-entry snapshot reserves and rendered world match live WaterCanvasHost`() {
+    val repo = WaterCanvasRepository.createForTesting()
+    repo.markIntroSeen()
+    var measuredTop = -1f
+    var measuredBottom = -1f
+    var statusBarTopPx = 0f
+    var navBarBottomPx = 0f
+    var densityRef: Density? = null
+    var layoutDirRef: LayoutDirection? = null
+    var textMeasurerRef: androidx.compose.ui.text.TextMeasurer? = null
+    var typographyRef: androidx.compose.material3.Typography? = null
+    var primaryColorRef = Color.Unspecified
+    var onSurfaceColorRef = Color.Unspecified
+    var surfaceHighRef = Color.Unspecified
+    var surfaceHighestRef = Color.Unspecified
+    var errorColorRef = Color.Unspecified
+    var tertiaryColorRef = Color.Unspecified
+    var outlineVariantRef = Color.Unspecified
+    var primaryContainerRef = Color.Unspecified
+    var onPrimaryContainerRef = Color.Unspecified
+    var onPrimaryRef = Color.Unspecified
+    var secondaryRef = Color.Unspecified
+    var onSecondaryRef = Color.Unspecified
+    var secondaryContainerRef = Color.Unspecified
+    var onSecondaryContainerRef = Color.Unspecified
+    var onSurfaceVariantRef = Color.Unspecified
+
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        densityRef = LocalDensity.current
+        layoutDirRef = LocalLayoutDirection.current
+        textMeasurerRef = rememberTextMeasurer()
+        typographyRef = MaterialTheme.typography
+        primaryColorRef = MaterialTheme.colorScheme.primary
+        onSurfaceColorRef = MaterialTheme.colorScheme.onSurface
+        surfaceHighRef = MaterialTheme.colorScheme.surfaceContainerHigh
+        surfaceHighestRef = MaterialTheme.colorScheme.surfaceContainerHighest
+        errorColorRef = MaterialTheme.colorScheme.error
+        tertiaryColorRef = MaterialTheme.colorScheme.tertiary
+        outlineVariantRef = MaterialTheme.colorScheme.outlineVariant
+        primaryContainerRef = MaterialTheme.colorScheme.primaryContainer
+        onPrimaryContainerRef = MaterialTheme.colorScheme.onPrimaryContainer
+        onPrimaryRef = MaterialTheme.colorScheme.onPrimary
+        secondaryRef = MaterialTheme.colorScheme.secondary
+        onSecondaryRef = MaterialTheme.colorScheme.onSecondary
+        secondaryContainerRef = MaterialTheme.colorScheme.secondaryContainer
+        onSecondaryContainerRef = MaterialTheme.colorScheme.onSecondaryContainer
+        onSurfaceVariantRef = MaterialTheme.colorScheme.onSurfaceVariant
+        val d = densityRef!!
+        statusBarTopPx = WindowInsets.statusBars.getTop(d).toFloat()
+        navBarBottomPx = WindowInsets.navigationBars.getBottom(d).toFloat()
+        Box(modifier = Modifier.size(412.dp, 915.dp)) {
+          WaterCanvasHost(
+            visible = true,
+            disableBlur = true,
+            repository = repo,
+            onRequestClose = {},
+            onReservesMeasured = { topRes, botRes ->
+              measuredTop = topRes
+              measuredBottom = botRes
+            },
+          )
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    val d = densityRef!!
+    val layoutDir = layoutDirRef!!
+    val viewW = with(d) { 412.dp.toPx() }
+    val viewH = with(d) { 915.dp.toPx() }
+    val uiState = repo.state.value
+    val defaultReserves =
+      computeWaterSnapshotDefaultReservesPx(
+        viewWidthPx = viewW,
+        viewHeightPx = viewH,
+        density = d,
+        layoutDirection = layoutDir,
+        titleText = "Water Canvas",
+        levelText = "Level ${uiState.levelNumber}",
+        scoreText = "Score: ${uiState.score}",
+        proceedText = "Proceed",
+        statusBarTopPx = statusBarTopPx,
+        navBarBottomPx = navBarBottomPx,
+        textMeasurer = textMeasurerRef,
+        typography = typographyRef!!,
+      )
+    assertEquals(
+      "First-entry snapshot top reserve must match live WaterCanvasHost",
+      measuredTop,
+      defaultReserves.topReservePx,
+      1.5f,
+    )
+    assertEquals(
+      "First-entry snapshot bottom reserve must match live WaterCanvasHost",
+      measuredBottom,
+      defaultReserves.bottomReservePx,
+      1.5f,
+    )
+
+    val horizPadPx = with(d) { 10.dp.toPx() }
+    val defaultTransform =
+      computeWaterWorldTransform(
+        viewWidth = viewW,
+        viewHeight = viewH,
+        topReservePx = defaultReserves.topReservePx,
+        bottomReservePx = defaultReserves.bottomReservePx,
+        horizontalPadPx = horizPadPx,
+      )
+    val liveTransform =
+      computeWaterWorldTransform(
+        viewWidth = viewW,
+        viewHeight = viewH,
+        topReservePx = measuredTop,
+        bottomReservePx = measuredBottom,
+        horizontalPadPx = horizPadPx,
+      )
+    assertEquals("First-entry offsetY must match live game", liveTransform.offsetY, defaultTransform.offsetY, 1.0f)
+    assertEquals("First-entry scale must match live game", liveTransform.scale, defaultTransform.scale, 0.005f)
+
+    val snap =
+      renderWaterCanvasSnapshotBitmap(
+        widthPx = viewW.roundToInt(),
+        heightPx = viewH.roundToInt(),
+        density = d,
+        layoutDirection = layoutDir,
+        uiState = uiState,
+        primaryObstacleColor = primaryColorRef,
+        onSurfaceColor = onSurfaceColorRef,
+        surfaceContainerHighColor = surfaceHighRef,
+        surfaceContainerHighestColor = surfaceHighestRef,
+        errorColor = errorColorRef,
+        tertiaryColor = tertiaryColorRef,
+        outlineVariantColor = outlineVariantRef,
+        primaryContainerColor = primaryContainerRef,
+        onPrimaryContainerColor = onPrimaryContainerRef,
+        onPrimaryColor = onPrimaryRef,
+        secondaryColor = secondaryRef,
+        onSecondaryColor = onSecondaryRef,
+        secondaryContainerColor = secondaryContainerRef,
+        onSecondaryContainerColor = onSecondaryContainerRef,
+        onSurfaceVariantColor = onSurfaceVariantRef,
+        statusBarTopPx = statusBarTopPx,
+        navBarBottomPx = navBarBottomPx,
+        topReserveOverridePx = null,
+        bottomReserveOverridePx = null,
+        disableBlur = true,
+        textMeasurer = textMeasurerRef,
+        typography = typographyRef!!,
+      )!!
+    val bmp = snap.asAndroidBitmap()
+    val boxCenterX = liveTransform.toView(Vec2(uiState.targetBox.centerX, uiState.targetBox.bottomY)).x.roundToInt()
+    val expectedBoxBottomY = liveTransform.toView(Vec2(uiState.targetBox.centerX, uiState.targetBox.bottomY)).y.roundToInt()
+    val bgArgb = uiState.canvasBackgroundColor.toArgb()
+    var closestWallY = -1
+    var bestDiff = Int.MAX_VALUE
+    for (y in (expectedBoxBottomY - 12)..(expectedBoxBottomY + 12)) {
+      if (y in 0 until bmp.height && bmp.getPixel(boxCenterX, y) != bgArgb) {
+        val diff = abs(y - expectedBoxBottomY)
+        if (diff < bestDiff) {
+          bestDiff = diff
+          closestWallY = y
+        }
+      }
+    }
+    assertTrue(
+      "Snapshot catch box bottom wall ($closestWallY) must align with live position ($expectedBoxBottomY)",
+      closestWallY >= 0 && bestDiff <= 3,
+    )
   }
 }

@@ -396,6 +396,8 @@ fun ScreenCanvasScreen(
     remember(
       rootWidthPx,
       rootHeightPx,
+      density.density,
+      density.fontScale,
       statusBarTopPx,
       navBarBottomPx,
       measuredWaterTopReservePx,
@@ -427,6 +429,8 @@ fun ScreenCanvasScreen(
       listOf(
         rootWidthPx,
         rootHeightPx,
+        density.density,
+        density.fontScale,
         statusBarTopPx,
         navBarBottomPx,
         measuredWaterTopReservePx,

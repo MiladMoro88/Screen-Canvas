@@ -1441,7 +1441,7 @@ internal fun GesturesSection(
   }
 }
 
-private fun Modifier.openTopDrawerBorder(
+internal fun Modifier.openTopDrawerBorder(
   color: Color,
   cornerRadius: Dp = 20.dp,
   strokeWidth: Dp = 1.dp,

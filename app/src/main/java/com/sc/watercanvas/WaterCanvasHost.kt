@@ -136,15 +136,18 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -389,7 +392,14 @@ private fun WaterCanvasHostBody(
   val uiState by repository.state.collectAsStateWithLifecycle()
   val view = LocalView.current
   val density = LocalDensity.current
+  val layoutDirection = LocalLayoutDirection.current
   val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+  val waterTextMeasurer = rememberTextMeasurer()
+  val waterTypography = MaterialTheme.typography
+  val waterTitleText = stringResource(R.string.water_canvas_title)
+  val waterLevelText = stringResource(R.string.water_canvas_level_label, uiState.levelNumber)
+  val waterScoreText = stringResource(R.string.water_canvas_score_label, uiState.score)
+  val waterProceedText = stringResource(R.string.water_canvas_proceed)
   var showSettingsModal by remember { mutableStateOf(false) }
   var showDifficultyInfoDialog by remember { mutableStateOf(false) }
   var editingPaletteTarget by remember { mutableStateOf<PaletteEditTarget?>(null) }
@@ -568,21 +578,7 @@ private fun WaterCanvasHostBody(
   var bottomControlsHeightPx by remember { mutableIntStateOf(0) }
   val statusBarTopPx = WindowInsets.statusBars.getTop(density).toFloat()
   val navBarBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
-  val defaultTopReserve =
-    initialTopReservePx ?: (statusBarTopPx + with(density) { 68.dp.toPx() } + 12f)
-  val defaultBottomReserve =
-    initialBottomReservePx ?: (navBarBottomPx + with(density) { 106.dp.toPx() } + 18f)
   val horizPadPx = with(density) { 10.dp.toPx() }
-  val topReserve = if (topBarHeightPx > 0) topBarHeightPx.toFloat() + 12f else defaultTopReserve
-  val bottomReserve =
-    if (bottomControlsHeightPx > 0) bottomControlsHeightPx.toFloat() + 18f
-    else defaultBottomReserve
-
-  LaunchedEffect(isLandscape, topReserve, bottomReserve, topBarHeightPx, bottomControlsHeightPx) {
-    if (!isLandscape && topBarHeightPx > 0 && bottomControlsHeightPx > 0) {
-      onReservesMeasured(topReserve, bottomReserve)
-    }
-  }
 
   val primaryColor = MaterialTheme.colorScheme.primary
   val onSurfaceColor = MaterialTheme.colorScheme.onSurface
@@ -603,6 +599,49 @@ private fun WaterCanvasHostBody(
       if (boundedWidthPx > 0f) boundedWidthPx else viewportSize.width.coerceAtLeast(360f)
     val resolvedHeightPx =
       if (boundedHeightPx > 0f) boundedHeightPx else viewportSize.height.coerceAtLeast(640f)
+    val computedDefaultReserves =
+      remember(
+        resolvedWidthPx,
+        resolvedHeightPx,
+        density.density,
+        density.fontScale,
+        layoutDirection,
+        statusBarTopPx,
+        navBarBottomPx,
+        waterTitleText,
+        waterLevelText,
+        waterScoreText,
+        waterProceedText,
+        waterTypography,
+      ) {
+        computeWaterSnapshotDefaultReservesPx(
+          viewWidthPx = resolvedWidthPx,
+          viewHeightPx = resolvedHeightPx,
+          density = density,
+          layoutDirection = layoutDirection,
+          titleText = waterTitleText,
+          levelText = waterLevelText,
+          scoreText = waterScoreText,
+          proceedText = waterProceedText,
+          statusBarTopPx = statusBarTopPx,
+          navBarBottomPx = navBarBottomPx,
+          textMeasurer = waterTextMeasurer,
+          typography = waterTypography,
+        )
+      }
+    val defaultTopReserve = initialTopReservePx ?: computedDefaultReserves.topReservePx
+    val defaultBottomReserve = initialBottomReservePx ?: computedDefaultReserves.bottomReservePx
+    val topReserve = if (topBarHeightPx > 0) topBarHeightPx.toFloat() + 12f else defaultTopReserve
+    val bottomReserve =
+      if (bottomControlsHeightPx > 0) bottomControlsHeightPx.toFloat() + 18f
+      else defaultBottomReserve
+
+    LaunchedEffect(isLandscape, topReserve, bottomReserve, topBarHeightPx, bottomControlsHeightPx) {
+      if (!isLandscape && topBarHeightPx > 0 && bottomControlsHeightPx > 0) {
+        onReservesMeasured(topReserve, bottomReserve)
+      }
+    }
+
     val worldTransform =
       remember(resolvedWidthPx, resolvedHeightPx, topReserve, bottomReserve, horizPadPx) {
         computeWaterWorldTransform(
@@ -1095,6 +1134,304 @@ private fun DrawScope.drawVectorImage(
   }
 }
 
+internal data class WaterDefaultReservesPx(
+  val topReservePx: Float,
+  val bottomReservePx: Float,
+)
+
+private data class WaterSnapshotChromeLayout(
+  val topH: Float,
+  val rowLeft: Float,
+  val rowRight: Float,
+  val topIconSize: Float,
+  val titleLeft: Float,
+  val availTitleW: Float,
+  val centerColH: Float,
+  val levelH: Float,
+  val scoreH: Float,
+  val levelLayout: TextLayoutResult?,
+  val scoreLayout: TextLayoutResult?,
+  val fittedTitleLayout: TextLayoutResult?,
+  val levelFallbackPaint: android.graphics.Paint,
+  val scoreFallbackPaint: android.graphics.Paint,
+  val proceedTextPaint: android.graphics.Paint,
+  val fittedProceedLayout: TextLayoutResult?,
+  val pillW: Float,
+  val pillH: Float,
+  val buttonRowH: Float,
+  val scaledSmallD: Float,
+  val scaledSmallR: Float,
+  val scaledGap: Float,
+  val scaledPadH: Float,
+  val proceedW: Float,
+  val scaledPlaySize: Float,
+  val scaledPlayGap: Float,
+  val shrinkRatio: Float,
+  val topReservePx: Float,
+  val bottomReservePx: Float,
+)
+
+private fun computeWaterSnapshotChromeLayout(
+  viewWidthPx: Float,
+  viewHeightPx: Float,
+  scaledDensity: Density,
+  layoutDirection: LayoutDirection,
+  onSurfaceColor: Color,
+  primaryObstacleColor: Color,
+  titleText: String,
+  levelText: String,
+  scoreText: String,
+  proceedText: String,
+  scaledStatusTopPx: Float,
+  scaledNavBottomPx: Float,
+  scaleDown: Float,
+  textMeasurer: TextMeasurer?,
+  typography: Typography,
+): WaterSnapshotChromeLayout {
+  fun dp(v: Float): Float = (v * scaledDensity.density)
+  fun sp(v: Float): Float = (v * scaledDensity.density * scaledDensity.fontScale)
+
+  val levelStyle = typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+  val scoreStyle = typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+  val levelLayout =
+    textMeasurer?.measure(
+      text = levelText,
+      style = levelStyle,
+      maxLines = 1,
+      softWrap = false,
+      density = scaledDensity,
+      layoutDirection = layoutDirection,
+    )
+  val scoreLayout =
+    textMeasurer?.measure(
+      text = scoreText,
+      style = scoreStyle,
+      maxLines = 1,
+      softWrap = false,
+      density = scaledDensity,
+      layoutDirection = layoutDirection,
+    )
+  val levelFallbackPaint =
+    android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+      color = onSurfaceColor.toArgb()
+      textSize = sp(14f)
+      typeface = android.graphics.Typeface.DEFAULT_BOLD
+      textAlign = android.graphics.Paint.Align.CENTER
+    }
+  val scoreFallbackPaint =
+    android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+      color = primaryObstacleColor.toArgb()
+      textSize = sp(12f)
+      typeface = android.graphics.Typeface.DEFAULT_BOLD
+      textAlign = android.graphics.Paint.Align.CENTER
+    }
+  val levelW = levelLayout?.size?.width?.toFloat() ?: levelFallbackPaint.measureText(levelText)
+  val scoreW = scoreLayout?.size?.width?.toFloat() ?: scoreFallbackPaint.measureText(scoreText)
+  val levelH = levelLayout?.size?.height?.toFloat() ?: sp(20f)
+  val scoreH = scoreLayout?.size?.height?.toFloat() ?: sp(16f)
+  val centerColW = maxOf(levelW, scoreW) + dp(8f)
+  val centerColH = levelH + dp(1f) + scoreH
+
+  val maxRowW = minOf(viewWidthPx, dp(720f))
+  val rowLeft = (viewWidthPx - maxRowW) * 0.5f + dp(12f)
+  val rowRight = (viewWidthPx + maxRowW) * 0.5f - dp(12f)
+  val rowSpan = (rowRight - rowLeft).coerceAtLeast(0f)
+  val topIconSize = dp(36f)
+  val titleLeft = rowLeft + topIconSize + dp(8f)
+  val eachSideW = ((rowSpan - centerColW).coerceAtLeast(0f)) * 0.5f
+  val centerColLeftBound = rowLeft + eachSideW
+  val availTitleW = (centerColLeftBound - dp(6f) - titleLeft).coerceAtLeast(0f)
+  val fittedTitleLayout =
+    if (availTitleW > dp(8f) && textMeasurer != null) {
+      val baseTitleStyle = typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+      var candidateSp = baseTitleStyle.fontSize.value
+      var chosenLayout =
+        textMeasurer.measure(
+          text = titleText,
+          style = baseTitleStyle,
+          maxLines = 1,
+          softWrap = false,
+          overflow = TextOverflow.Ellipsis,
+          constraints = Constraints(maxWidth = availTitleW.roundToInt().coerceAtLeast(1)),
+          density = scaledDensity,
+          layoutDirection = layoutDirection,
+        )
+      while (
+        (chosenLayout.didOverflowWidth || chosenLayout.hasVisualOverflow) &&
+          candidateSp > 10f
+      ) {
+        candidateSp = (candidateSp - 0.5f).coerceAtLeast(10f)
+        chosenLayout =
+          textMeasurer.measure(
+            text = titleText,
+            style = baseTitleStyle.copy(fontSize = candidateSp.sp),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            constraints = Constraints(maxWidth = availTitleW.roundToInt().coerceAtLeast(1)),
+            density = scaledDensity,
+            layoutDirection = layoutDirection,
+          )
+        if (candidateSp <= 10f) break
+      }
+      chosenLayout
+    } else {
+      null
+    }
+  val topRowH = maxOf(dp(48f), centerColH, fittedTitleLayout?.size?.height?.toFloat() ?: 0f)
+  val topH = minOf(scaledStatusTopPx + dp(20f) + topRowH, viewHeightPx * 0.35f)
+
+  val proceedStyle = typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+  val baseProceedLayout =
+    textMeasurer?.measure(
+      text = proceedText,
+      style = proceedStyle,
+      maxLines = 1,
+      softWrap = false,
+      density = scaledDensity,
+      layoutDirection = layoutDirection,
+    )
+  val proceedTextPaint =
+    android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+      textSize = sp(14f)
+      letterSpacing = 0.007f
+      typeface = android.graphics.Typeface.DEFAULT_BOLD
+      textAlign = android.graphics.Paint.Align.LEFT
+    }
+  val proceedLabelW =
+    baseProceedLayout?.size?.width?.toFloat() ?: proceedTextPaint.measureText(proceedText)
+  val proceedLabelH = baseProceedLayout?.size?.height?.toFloat() ?: sp(20f)
+  val proceedIconSize = dp(20f)
+  val proceedGap = dp(5f)
+  val naturalProceedW = maxOf(dp(58f), dp(32f) + proceedIconSize + proceedGap + proceedLabelW)
+  val smallBtnDiameter = dp(48f)
+  val btnSpacing = dp(6f)
+  val pillPadH = dp(8f)
+  val pillPadV = dp(6f)
+  val maxAllowedPillW = (viewWidthPx - dp(32f)).coerceAtLeast(dp(120f))
+  val naturalPillW = pillPadH * 2f + smallBtnDiameter * 3f + btnSpacing * 3f + naturalProceedW
+  val pillW = minOf(naturalPillW, maxAllowedPillW)
+  val shrinkRatio = (pillW / naturalPillW).coerceIn(0.45f, 1f)
+  val scaledSmallD = smallBtnDiameter * shrinkRatio
+  val scaledSmallR = scaledSmallD * 0.5f
+  val scaledGap = btnSpacing * shrinkRatio
+  val scaledPadH = pillPadH * shrinkRatio
+  val proceedW =
+    (pillW - scaledPadH * 2f - scaledSmallD * 3f - scaledGap * 3f)
+      .coerceAtLeast(scaledSmallD * 1.4f)
+  val scaledPlaySize = proceedIconSize * shrinkRatio
+  val scaledPlayGap = proceedGap * shrinkRatio
+  val maxProceedTextW =
+    (proceedW - dp(32f) * shrinkRatio - scaledPlaySize - scaledPlayGap).coerceAtLeast(dp(12f))
+  val fittedProceedLayout =
+    if (textMeasurer != null) {
+      var candSp = proceedStyle.fontSize.value * shrinkRatio.coerceAtLeast(0.85f)
+      var res =
+        textMeasurer.measure(
+          text = proceedText,
+          style = proceedStyle.copy(fontSize = candSp.sp),
+          maxLines = 1,
+          softWrap = false,
+          overflow = TextOverflow.Ellipsis,
+          constraints = Constraints(maxWidth = maxProceedTextW.roundToInt().coerceAtLeast(1)),
+          density = scaledDensity,
+          layoutDirection = layoutDirection,
+        )
+      while ((res.didOverflowWidth || res.hasVisualOverflow) && candSp > 10f) {
+        candSp = (candSp - 0.5f).coerceAtLeast(10f)
+        res =
+          textMeasurer.measure(
+            text = proceedText,
+            style = proceedStyle.copy(fontSize = candSp.sp),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            constraints = Constraints(maxWidth = maxProceedTextW.roundToInt().coerceAtLeast(1)),
+            density = scaledDensity,
+            layoutDirection = layoutDirection,
+          )
+        if (candSp <= 10f) break
+      }
+      res
+    } else {
+      null
+    }
+  val fittedProceedH = fittedProceedLayout?.size?.height?.toFloat() ?: proceedLabelH
+  val buttonRowH = maxOf(scaledSmallD, maxOf(dp(48f), maxOf(scaledPlaySize, fittedProceedH) + dp(20f)))
+  val pillH = buttonRowH + pillPadV * 2f
+  val bottomChromeTotalH = scaledNavBottomPx + dp(12f) + dp(14f) + dp(8f) + pillH + dp(12f)
+
+  return WaterSnapshotChromeLayout(
+    topH = topH,
+    rowLeft = rowLeft,
+    rowRight = rowRight,
+    topIconSize = topIconSize,
+    titleLeft = titleLeft,
+    availTitleW = availTitleW,
+    centerColH = centerColH,
+    levelH = levelH,
+    scoreH = scoreH,
+    levelLayout = levelLayout,
+    scoreLayout = scoreLayout,
+    fittedTitleLayout = fittedTitleLayout,
+    levelFallbackPaint = levelFallbackPaint,
+    scoreFallbackPaint = scoreFallbackPaint,
+    proceedTextPaint = proceedTextPaint,
+    fittedProceedLayout = fittedProceedLayout,
+    pillW = pillW,
+    pillH = pillH,
+    buttonRowH = buttonRowH,
+    scaledSmallD = scaledSmallD,
+    scaledSmallR = scaledSmallR,
+    scaledGap = scaledGap,
+    scaledPadH = scaledPadH,
+    proceedW = proceedW,
+    scaledPlaySize = scaledPlaySize,
+    scaledPlayGap = scaledPlayGap,
+    shrinkRatio = shrinkRatio,
+    topReservePx = topH + 12f * scaleDown,
+    bottomReservePx = bottomChromeTotalH + 18f * scaleDown,
+  )
+}
+
+internal fun computeWaterSnapshotDefaultReservesPx(
+  viewWidthPx: Float,
+  viewHeightPx: Float,
+  density: Density,
+  layoutDirection: LayoutDirection = LayoutDirection.Ltr,
+  titleText: String = "Water Canvas",
+  levelText: String = "Level 1",
+  scoreText: String = "Score: 0",
+  proceedText: String = "Proceed",
+  statusBarTopPx: Float = 0f,
+  navBarBottomPx: Float = 0f,
+  textMeasurer: TextMeasurer? = null,
+  typography: Typography = Typography(),
+): WaterDefaultReservesPx {
+  val layout =
+    computeWaterSnapshotChromeLayout(
+      viewWidthPx = viewWidthPx.coerceAtLeast(100f),
+      viewHeightPx = viewHeightPx.coerceAtLeast(160f),
+      scaledDensity = density,
+      layoutDirection = layoutDirection,
+      onSurfaceColor = Color.Black,
+      primaryObstacleColor = Color.Blue,
+      titleText = titleText,
+      levelText = levelText,
+      scoreText = scoreText,
+      proceedText = proceedText,
+      scaledStatusTopPx = statusBarTopPx,
+      scaledNavBottomPx = navBarBottomPx,
+      scaleDown = 1f,
+      textMeasurer = textMeasurer,
+      typography = typography,
+    )
+  return WaterDefaultReservesPx(
+    topReservePx = layout.topReservePx,
+    bottomReservePx = layout.bottomReservePx,
+  )
+}
+
 internal fun renderWaterCanvasSnapshotBitmap(
   widthPx: Int,
   heightPx: Int,
@@ -1145,12 +1482,64 @@ internal fun renderWaterCanvasSnapshotBitmap(
     val size = Size(outW.toFloat(), outH.toFloat())
     val scaledStatusTopPx = statusBarTopPx * scaleDown
     val scaledNavBottomPx = navBarBottomPx * scaleDown
-    val topReservePx =
-      topReserveOverridePx?.let { it * scaleDown }
-        ?: (scaledStatusTopPx + with(scaledDensity) { 68.dp.toPx() } + 12f * scaleDown)
+    val glassStrokeColor =
+      if (uiState.canvasBackgroundColor.luminance() < 0.45f) Color(0xFFE2E8F0)
+      else Color(0xFF334155)
+    val glassFillTint = Color(0x3093C5FD)
+    val chromeAlpha = if (disableBlur) 1f else POPUP_BLUR_ACTIVE_ALPHA
+
+    fun dp(v: Float): Float = (v * scaledDensity.density)
+    fun sp(v: Float): Float = (v * scaledDensity.density * scaledDensity.fontScale)
+
+    val chrome =
+      computeWaterSnapshotChromeLayout(
+        viewWidthPx = size.width,
+        viewHeightPx = size.height,
+        scaledDensity = scaledDensity,
+        layoutDirection = layoutDirection,
+        onSurfaceColor = onSurfaceColor,
+        primaryObstacleColor = primaryObstacleColor,
+        titleText = titleText,
+        levelText = levelText,
+        scoreText = scoreText,
+        proceedText = proceedText,
+        scaledStatusTopPx = scaledStatusTopPx,
+        scaledNavBottomPx = scaledNavBottomPx,
+        scaleDown = scaleDown,
+        textMeasurer = textMeasurer,
+        typography = typography,
+      )
+    val topH = chrome.topH
+    val rowLeft = chrome.rowLeft
+    val rowRight = chrome.rowRight
+    val topIconSize = chrome.topIconSize
+    val titleLeft = chrome.titleLeft
+    val availTitleW = chrome.availTitleW
+    val centerColH = chrome.centerColH
+    val levelH = chrome.levelH
+    val scoreH = chrome.scoreH
+    val levelLayout = chrome.levelLayout
+    val scoreLayout = chrome.scoreLayout
+    val fittedTitleLayout = chrome.fittedTitleLayout
+    val levelFallbackPaint = chrome.levelFallbackPaint
+    val scoreFallbackPaint = chrome.scoreFallbackPaint
+    val proceedTextPaint = chrome.proceedTextPaint
+    val fittedProceedLayout = chrome.fittedProceedLayout
+    val pillW = chrome.pillW
+    val pillH = chrome.pillH
+    val buttonRowH = chrome.buttonRowH
+    val scaledSmallD = chrome.scaledSmallD
+    val scaledSmallR = chrome.scaledSmallR
+    val scaledGap = chrome.scaledGap
+    val scaledPadH = chrome.scaledPadH
+    val proceedW = chrome.proceedW
+    val scaledPlaySize = chrome.scaledPlaySize
+    val scaledPlayGap = chrome.scaledPlayGap
+    val shrinkRatio = chrome.shrinkRatio
+
+    val topReservePx = topReserveOverridePx?.let { it * scaleDown } ?: chrome.topReservePx
     val bottomReservePx =
-      bottomReserveOverridePx?.let { it * scaleDown }
-        ?: (scaledNavBottomPx + with(scaledDensity) { 106.dp.toPx() } + 18f * scaleDown)
+      bottomReserveOverridePx?.let { it * scaleDown } ?: chrome.bottomReservePx
     val horizPadPx = with(scaledDensity) { 10.dp.toPx() }
     val worldTransform =
       computeWaterWorldTransform(
@@ -1160,11 +1549,6 @@ internal fun renderWaterCanvasSnapshotBitmap(
         bottomReservePx = bottomReservePx,
         horizontalPadPx = horizPadPx,
       )
-    val glassStrokeColor =
-      if (uiState.canvasBackgroundColor.luminance() < 0.45f) Color(0xFFE2E8F0)
-      else Color(0xFF334155)
-    val glassFillTint = Color(0x3093C5FD)
-    val chromeAlpha = if (disableBlur) 1f else POPUP_BLUR_ACTIVE_ALPHA
 
     drawScope.draw(
       density = scaledDensity,
@@ -1205,54 +1589,8 @@ internal fun renderWaterCanvasSnapshotBitmap(
       )
 
       val native = drawContext.canvas.nativeCanvas
-      fun dp(v: Float): Float = (v * scaledDensity.density)
-      fun sp(v: Float): Float = (v * scaledDensity.density * scaledDensity.fontScale)
-
-      // Measure center Level + Score stack to match live WaterCanvasTopBar row height & placement
-      val levelStyle = typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-      val scoreStyle = typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
-      val levelLayout =
-        textMeasurer?.measure(
-          text = levelText,
-          style = levelStyle,
-          maxLines = 1,
-          softWrap = false,
-          density = scaledDensity,
-          layoutDirection = layoutDirection,
-        )
-      val scoreLayout =
-        textMeasurer?.measure(
-          text = scoreText,
-          style = scoreStyle,
-          maxLines = 1,
-          softWrap = false,
-          density = scaledDensity,
-          layoutDirection = layoutDirection,
-        )
-      val levelFallbackPaint =
-        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-          color = onSurfaceColor.toArgb()
-          textSize = sp(14f)
-          typeface = android.graphics.Typeface.DEFAULT_BOLD
-          textAlign = android.graphics.Paint.Align.CENTER
-        }
-      val scoreFallbackPaint =
-        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-          color = primaryObstacleColor.toArgb()
-          textSize = sp(12f)
-          typeface = android.graphics.Typeface.DEFAULT_BOLD
-          textAlign = android.graphics.Paint.Align.CENTER
-        }
-      val levelW = levelLayout?.size?.width?.toFloat() ?: levelFallbackPaint.measureText(levelText)
-      val scoreW = scoreLayout?.size?.width?.toFloat() ?: scoreFallbackPaint.measureText(scoreText)
-      val levelH = levelLayout?.size?.height?.toFloat() ?: sp(20f)
-      val scoreH = scoreLayout?.size?.height?.toFloat() ?: sp(16f)
-      val centerColW = maxOf(levelW, scoreW) + dp(8f)
-      val centerColH = levelH + dp(1f) + scoreH
-      val topRowH = maxOf(dp(48f), centerColH)
 
       // 1. Authentic WaterCanvasTopBar
-      val topH = minOf(scaledStatusTopPx + dp(20f) + topRowH, size.height * 0.35f)
       val topCorner = minOf(dp(24f), minOf(size.width * 0.5f, topH))
       val topBarColor = surfaceContainerHighColor.copy(alpha = chromeAlpha)
       if (disableBlur && topH > dp(4f)) {
@@ -1328,12 +1666,7 @@ internal fun renderWaterCanvasSnapshotBitmap(
         )
       }
 
-      val maxRowW = minOf(size.width, dp(720f))
-      val rowLeft = (size.width - maxRowW) * 0.5f + dp(12f)
-      val rowRight = (size.width + maxRowW) * 0.5f - dp(12f)
-      val rowSpan = (rowRight - rowLeft).coerceAtLeast(0f)
       val rowCy = scaledStatusTopPx + (topH - scaledStatusTopPx) * 0.5f
-      val topIconSize = dp(36f)
       val topSquircleR = dp(12f)
       val topSquircleTopLeft = Offset(rowLeft, rowCy - topIconSize * 0.5f)
       drawRoundRect(
@@ -1410,47 +1743,12 @@ internal fun renderWaterCanvasSnapshotBitmap(
       }
 
       // Title text on left (weighted left slot matching SingleLineAutoSizeText)
-      val titleLeft = rowLeft + topIconSize + dp(8f)
-      val eachSideW = ((rowSpan - centerColW).coerceAtLeast(0f)) * 0.5f
-      val centerColLeftBound = rowLeft + eachSideW
-      val availTitleW = (centerColLeftBound - dp(6f) - titleLeft).coerceAtLeast(0f)
       if (availTitleW > dp(8f)) {
-        if (textMeasurer != null) {
-          val baseTitleStyle = typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-          var candidateSp = baseTitleStyle.fontSize.value
-          var chosenLayout =
-            textMeasurer.measure(
-              text = titleText,
-              style = baseTitleStyle,
-              maxLines = 1,
-              softWrap = false,
-              overflow = TextOverflow.Ellipsis,
-              constraints = Constraints(maxWidth = availTitleW.roundToInt().coerceAtLeast(1)),
-              density = scaledDensity,
-              layoutDirection = layoutDirection,
-            )
-          while (
-            (chosenLayout.didOverflowWidth || chosenLayout.hasVisualOverflow) &&
-              candidateSp > 10f
-          ) {
-            candidateSp = (candidateSp - 0.5f).coerceAtLeast(10f)
-            chosenLayout =
-              textMeasurer.measure(
-                text = titleText,
-                style = baseTitleStyle.copy(fontSize = candidateSp.sp),
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                constraints = Constraints(maxWidth = availTitleW.roundToInt().coerceAtLeast(1)),
-                density = scaledDensity,
-                layoutDirection = layoutDirection,
-              )
-            if (candidateSp <= 10f) break
-          }
+        if (fittedTitleLayout != null) {
           drawText(
-            textLayoutResult = chosenLayout,
+            textLayoutResult = fittedTitleLayout,
             color = onSurfaceColor,
-            topLeft = Offset(titleLeft, rowCy - chosenLayout.size.height * 0.5f),
+            topLeft = Offset(titleLeft, rowCy - fittedTitleLayout.size.height * 0.5f),
           )
         } else {
           val titlePaint =
@@ -1474,47 +1772,6 @@ internal fun renderWaterCanvasSnapshotBitmap(
       }
 
       // 2. Authentic WaterCanvasBottomControls: Ink bar + Undo / Redo / Reset icon circles + Proceed pill button
-      val proceedStyle = typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-      val baseProceedLayout =
-        textMeasurer?.measure(
-          text = proceedText,
-          style = proceedStyle,
-          maxLines = 1,
-          softWrap = false,
-          density = scaledDensity,
-          layoutDirection = layoutDirection,
-        )
-      val proceedTextPaint =
-        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-          textSize = sp(14f)
-          letterSpacing = 0.007f
-          typeface = android.graphics.Typeface.DEFAULT_BOLD
-          textAlign = android.graphics.Paint.Align.LEFT
-        }
-      val proceedLabelW =
-        baseProceedLayout?.size?.width?.toFloat() ?: proceedTextPaint.measureText(proceedText)
-      val proceedLabelH = baseProceedLayout?.size?.height?.toFloat() ?: sp(20f)
-      val proceedIconSize = dp(20f)
-      val proceedGap = dp(5f)
-      val naturalProceedW = maxOf(dp(58f), dp(32f) + proceedIconSize + proceedGap + proceedLabelW)
-      val naturalProceedH = maxOf(dp(48f), proceedLabelH + dp(20f))
-      val smallBtnDiameter = dp(48f)
-      val btnSpacing = dp(6f)
-      val pillPadH = dp(8f)
-      val pillPadV = dp(6f)
-      val maxAllowedPillW = (size.width - dp(32f)).coerceAtLeast(dp(120f))
-      val naturalPillW = pillPadH * 2f + smallBtnDiameter * 3f + btnSpacing * 3f + naturalProceedW
-      val pillW = minOf(naturalPillW, maxAllowedPillW)
-      val shrinkRatio = (pillW / naturalPillW).coerceIn(0.45f, 1f)
-      val scaledSmallD = smallBtnDiameter * shrinkRatio
-      val scaledSmallR = scaledSmallD * 0.5f
-      val scaledGap = btnSpacing * shrinkRatio
-      val scaledPadH = pillPadH * shrinkRatio
-      val proceedW =
-        (pillW - scaledPadH * 2f - scaledSmallD * 3f - scaledGap * 3f)
-          .coerceAtLeast(scaledSmallD * 1.4f)
-      val buttonRowH = maxOf(scaledSmallD, naturalProceedH * shrinkRatio)
-      val pillH = buttonRowH + pillPadV * 2f
       val pillBottomPad = scaledNavBottomPx + dp(12f)
       val pillLeft = (size.width - pillW) * 0.5f
       val pillTop = (size.height - pillBottomPad - pillH).coerceAtLeast(0f)
@@ -1616,42 +1873,6 @@ internal fun renderWaterCanvasSnapshotBitmap(
         cornerRadius = proceedCorner,
       )
 
-      val scaledPlaySize = proceedIconSize * shrinkRatio
-      val scaledPlayGap = proceedGap * shrinkRatio
-      val maxProceedTextW = (proceedW - dp(32f) * shrinkRatio - scaledPlaySize - scaledPlayGap).coerceAtLeast(dp(12f))
-      val fittedProceedLayout =
-        if (textMeasurer != null) {
-          var candSp = proceedStyle.fontSize.value * shrinkRatio.coerceAtLeast(0.85f)
-          var res =
-            textMeasurer.measure(
-              text = proceedText,
-              style = proceedStyle.copy(fontSize = candSp.sp),
-              maxLines = 1,
-              softWrap = false,
-              overflow = TextOverflow.Ellipsis,
-              constraints = Constraints(maxWidth = maxProceedTextW.roundToInt().coerceAtLeast(1)),
-              density = scaledDensity,
-              layoutDirection = layoutDirection,
-            )
-          while ((res.didOverflowWidth || res.hasVisualOverflow) && candSp > 10f) {
-            candSp = (candSp - 0.5f).coerceAtLeast(10f)
-            res =
-              textMeasurer.measure(
-                text = proceedText,
-                style = proceedStyle.copy(fontSize = candSp.sp),
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                constraints = Constraints(maxWidth = maxProceedTextW.roundToInt().coerceAtLeast(1)),
-                density = scaledDensity,
-                layoutDirection = layoutDirection,
-              )
-            if (candSp <= 10f) break
-          }
-          res
-        } else {
-          null
-        }
       proceedTextPaint.color = proceedFg.toArgb()
       if (shrinkRatio < 0.99f) {
         proceedTextPaint.textSize = (sp(14f) * shrinkRatio).coerceAtLeast(sp(10f))
@@ -2307,9 +2528,9 @@ private fun WaterCanvasBottomControls(
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(8.dp),
     modifier =
-      modifier.navigationBarsPadding()
-        .padding(horizontal = 16.dp, vertical = 12.dp)
-        .onSizeChanged { onHeightMeasured(it.height) },
+      modifier.onSizeChanged { onHeightMeasured(it.height) }
+        .navigationBarsPadding()
+        .padding(horizontal = 16.dp, vertical = 12.dp),
   ) {
     val inkPercent = (uiState.remainingInkFraction * 100f).roundToInt().coerceIn(0, 100)
     val inkSupplyLabel = stringResource(R.string.water_canvas_ink_supply)

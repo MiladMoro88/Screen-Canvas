@@ -172,12 +172,12 @@ class FreeCanvasRobolectricTest {
     val statusBounds = statusPillNode.getUnclippedBoundsInRoot()
 
     assertTrue(
-      "Free Canvas button should sit beneath Show Overlay button",
-      freeBounds.top > showBounds.bottom,
+      "Overlay status pill should sit beneath Show Overlay button",
+      statusBounds.top >= showBounds.bottom,
     )
     assertTrue(
-      "Overlay status pill should sit beneath Free Canvas button",
-      statusBounds.top > freeBounds.bottom,
+      "Free Canvas button should sit beneath Overlay status drawer",
+      freeBounds.top > statusBounds.bottom,
     )
   }
 
