@@ -74,10 +74,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -613,66 +615,73 @@ internal fun StudioHeaderCard(
       val animScope = rememberCoroutineScope()
       val brushWiggleRot = remember { Animatable(0f) }
       val statusDrawerBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
-      val launchButtonShape =
-        RoundedCornerShape(topStart = 27.dp, topEnd = 27.dp, bottomStart = 0.dp, bottomEnd = 0.dp)
-      val statusDrawerShape =
-        RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
+      val statusOverlapDp = 27.dp
 
-      Column(
-        verticalArrangement = Arrangement.spacedBy(0.dp),
+      Layout(
         modifier = Modifier.fillMaxWidth(),
-      ) {
-        Button(
-          onClick = {
-            buttonTactile.triggerClickBounce()
-            if (hasOverlayPermission) onToggleOverlay() else onRequestOverlayPermission()
-          },
-          interactionSource = buttonInteraction,
-          shape = launchButtonShape,
-          colors =
-            ButtonDefaults.buttonColors(
-              containerColor = buttonColor,
-              contentColor = buttonContentColor,
-            ),
-          contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-          modifier =
-            Modifier.fillMaxWidth()
-              .height(54.dp)
-              .tactileScale(buttonTactile)
-              .testTag("launch_overlay_button"),
-        ) {
-          AnimatedPlayStopIcon(isOverlayActive = isOverlayActive, iconSize = 22.dp)
-          Spacer(modifier = Modifier.width(8.dp))
-          SingleLineAutoSizeText(
-            text =
-              if (isOverlayActive) stringResource(R.string.stop_overlay)
-              else stringResource(R.string.launch_overlay),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.weight(1f, fill = false),
-          )
-        }
-
-        Surface(
-          shape = statusDrawerShape,
-          color = MaterialTheme.colorScheme.surfaceContainerLow,
-          border = null,
-          modifier =
-            Modifier.fillMaxWidth()
-              .openTopDrawerBorder(
-                color = statusDrawerBorderColor,
-                cornerRadius = 20.dp,
-                strokeWidth = 1.dp,
-              )
-              .testTag("overlay_status_container"),
-        ) {
+        content = {
           Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            modifier =
+              Modifier.fillMaxWidth()
+                .zIndex(0f)
+                .openTopDrawerBorder(
+                  color = statusDrawerBorderColor,
+                  cornerRadius = 20.dp,
+                  strokeWidth = 1.dp,
+                )
+                .testTag("overlay_status_container")
+                .padding(
+                  start = 12.dp,
+                  end = 12.dp,
+                  top = statusOverlapDp + 6.dp,
+                  bottom = 6.dp,
+                ),
           ) {
             OverlayStatusPill(isOverlayActive = isOverlayActive)
           }
+
+          Button(
+            onClick = {
+              buttonTactile.triggerClickBounce()
+              if (hasOverlayPermission) onToggleOverlay() else onRequestOverlayPermission()
+            },
+            interactionSource = buttonInteraction,
+            shape = CircleShape,
+            colors =
+              ButtonDefaults.buttonColors(
+                containerColor = buttonColor,
+                contentColor = buttonContentColor,
+              ),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+            modifier =
+              Modifier.fillMaxWidth()
+                .height(54.dp)
+                .zIndex(1f)
+                .tactileScale(buttonTactile)
+                .testTag("launch_overlay_button"),
+          ) {
+            AnimatedPlayStopIcon(isOverlayActive = isOverlayActive, iconSize = 22.dp)
+            Spacer(modifier = Modifier.width(8.dp))
+            SingleLineAutoSizeText(
+              text =
+                if (isOverlayActive) stringResource(R.string.stop_overlay)
+                else stringResource(R.string.launch_overlay),
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.Bold,
+              textAlign = TextAlign.Center,
+              modifier = Modifier.weight(1f, fill = false),
+            )
+          }
+        },
+      ) { measurables, constraints ->
+        val drawerPlaceable = measurables[0].measure(constraints.copy(minHeight = 0))
+        val buttonPlaceable = measurables[1].measure(constraints.copy(minHeight = 0))
+        val drawerTopPx = buttonPlaceable.height / 2
+        val totalHeight = maxOf(buttonPlaceable.height, drawerTopPx + drawerPlaceable.height)
+        layout(constraints.maxWidth, totalHeight) {
+          drawerPlaceable.placeRelative(0, drawerTopPx)
+          buttonPlaceable.placeRelative(0, 0)
         }
       }
 

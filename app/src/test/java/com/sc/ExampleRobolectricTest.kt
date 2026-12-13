@@ -5989,9 +5989,16 @@ class ExampleRobolectricTest {
     val freeBounds = freeBtn.getUnclippedBoundsInRoot()
     val eightAxisBounds = eightAxisContainer.getUnclippedBoundsInRoot()
 
+    val showMidY = (showBounds.top.value + showBounds.bottom.value) / 2f
     assertEquals(
-      "Overlay status drawer must stick directly flush to bottom of Show Overlay button",
-      showBounds.bottom.value,
+      "Show Overlay button must preserve its original 54dp pill height",
+      54f,
+      showBounds.bottom.value - showBounds.top.value,
+      0.5f,
+    )
+    assertEquals(
+      "Border-only status drawer must tuck halfway up under the pill button so its side lines meet the pill curve",
+      showMidY,
       containerBounds.top.value,
       0.5f,
     )
@@ -6008,8 +6015,8 @@ class ExampleRobolectricTest {
       0.5f,
     )
     assertTrue(
-      "Overlay status pill must sit inside overlay_status_container",
-      pillBounds.top.value >= containerBounds.top.value &&
+      "Overlay status pill must sit cleanly below Show Overlay button inside overlay_status_container",
+      pillBounds.top.value >= showBounds.bottom.value &&
         pillBounds.bottom.value <= containerBounds.bottom.value,
     )
     val containerCenterX = (containerBounds.left.value + containerBounds.right.value) / 2f
@@ -6025,11 +6032,25 @@ class ExampleRobolectricTest {
       freeBounds.top.value > containerBounds.bottom.value,
     )
 
-    val statusHeightDp = containerBounds.bottom.value - containerBounds.top.value
+    val topPadFromButtonDp = pillBounds.top.value - showBounds.bottom.value
+    val bottomPadToBorderDp = containerBounds.bottom.value - pillBounds.bottom.value
+    val visibleDropDp = containerBounds.bottom.value - showBounds.bottom.value
     val eightAxisHeightDp = eightAxisBounds.bottom.value - eightAxisBounds.top.value
+    assertEquals(
+      "Visible top gap between pill button and status pill must be compact 6dp (pill=$pillBounds, show=$showBounds)",
+      6f,
+      topPadFromButtonDp,
+      1.0f,
+    )
+    assertEquals(
+      "Visible bottom gap between status pill and rounded border must be compact 6dp",
+      6f,
+      bottomPadToBorderDp,
+      1.0f,
+    )
     assertTrue(
-      "Overlay status drawer ($statusHeightDp dp) must be shorter than 8-axis drawer ($eightAxisHeightDp dp)",
-      statusHeightDp < eightAxisHeightDp,
+      "Visible status border drop ($visibleDropDp dp) must be shorter than 8-axis container ($eightAxisHeightDp dp)",
+      visibleDropDp < eightAxisHeightDp,
     )
 
     composeTestRule.runOnUiThread {
