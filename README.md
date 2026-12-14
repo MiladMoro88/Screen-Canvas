@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.0.0` |
-| **Version Code** | `61` |
+| **Version Name** | `2.0.1` |
+| **Version Code** | `62` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.0.0.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.0.1.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -34,7 +34,7 @@ Screen Canvas operates two isolated drawing environments sharing the same render
 
 3. **Water Canvas Physics Puzzle Game (`com.sc.watercanvas`)**:
    - Hidden Easter-Egg mini-game disabled and hidden by default; unlocked by tapping the pill-styled main-menu version label 7 consecutive times (showing countdown toasts at taps 4–6 and `"Easter egg unlocked."` at tap 7; once discovered, long-pressing resets discovery, toggle visibility, game progress, and random level seed), and revealed directly as a live backdrop (`40%` desaturated primary scrim + quantized backdrop blur) beneath the rising main menu when pulled up anywhere on the scrollable screen (guarded by `Toggle Easter Egg` inside `App` settings) while the pinned top bar cross-fades in place and supports smooth `0.7×` reverse slide-down & 100% predictive back gestures.
-   - Fixed non-scrollable **1000 × 1600** world-coordinate physics puzzle where players spend a limited fixed-base (`550f`) level ink budget drawing slippery paths (continuing cleanly across obstacles/glass as a single undo step) to guide 62 semi-transparent water particles from a trapezoid (`\_/`) cup around straight, curved (`CurvedObstacle`), and circular (`1..3` `CircleObstacle`) obstacles (`1-in-30` rare zero-obstacle roll; progressive brackets L1–L10 `1..3`, L11–L25 `2..3`, L26–L35 `3..4`, L36–L45 `3..5`, L46–L55 `4..6`, L56+ `5..10`) into a capacity-scaled bottom catch box (horizontally oscillating on L46+) with dynamic flowing-water SFX across **5 difficulty tiers** (`Easy` `70%` / `4×`, `Medium` `80%` / `2×`, `Hard` `80%` / `1×`, `Extreme` `85%` / `1×`, `Impossible` `90%` / `1×`).
+   - Fixed non-scrollable **1000 × 1600** world-coordinate physics puzzle where players spend a limited fixed-base (`550f`) level ink budget drawing slippery paths (continuing cleanly across obstacles/glass as a single undo step) to guide 62 semi-transparent water particles from a trapezoid (`\_/`) cup around straight, curved (`CurvedObstacle`), and circular (`1..3` `CircleObstacle`) obstacles (`1-in-20` rare zero-normal-obstacle roll split `50%` zero obstacles/circles total vs `50%` circles-only; progressive brackets L1–L10 `1..3`, L11–L25 `2..3`, L26–L35 `3..4`, L36–L45 `3..5`, L46–L55 `4..6`, L56+ `5..10`) into a capacity-scaled bottom catch box (horizontally oscillating on L46+) with dynamic flowing-water SFX across **5 difficulty tiers** (`Easy` `70%` / `4×`, `Medium` `80%` / `2×`, `Hard` `80%` / `1×`, `Extreme` `85%` / `1×`, `Impossible` `90%` / `1×`), preserving the current level layout across in-game difficulty changes.
    - Backed by `WaterCanvasRepository` (`water_canvas_prefs` DataStore).
 
 ---
@@ -441,7 +441,7 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - `brush_thickness_px` (`Float`), `highlight_thickness_px` (`Float`), `highlight_opacity_percent` (`Int`), `eraser_thickness_px` (`Float`)
 - `selected_color_argb` (`Int`), `selected_highlight_color_argb` (`Int`)
 - `overlay_direction` (`String`), `horizontal_ltr` (`Boolean`), `overlay_size` (`String`), `overlay_transparency` (`String`)
-- `stroke_eraser_enabled` (`Boolean`), `shape_auto_correction_enabled` (`Boolean`), `align_to_eight_axis_enabled` (`Boolean`), `disable_blur` (`Boolean`), `easter_egg_discovered` (`Boolean`), `easter_egg_enabled` (`Boolean`), `pre1_easter_egg_reset_migrated` (`Boolean`)
+- `stroke_eraser_enabled` (`Boolean`), `shape_auto_correction_enabled` (`Boolean`), `align_to_eight_axis_enabled` (`Boolean`), `screen_always_on` (`Boolean`, default `true`), `disable_blur` (`Boolean`), `easter_egg_discovered` (`Boolean`), `easter_egg_enabled` (`Boolean`), `pre1_easter_egg_reset_migrated` (`Boolean`)
 - `gesture_bindings_v1` (`String`, `"TRIGGER=ACTION;..."`)
 - `palette_colors_argb` (`String`, comma-separated ARGB ints), `highlight_palette_colors_argb` (`String`)
 
@@ -476,7 +476,7 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 
 ---
 
-## 8. Version History Summary (Beta 5 → 2.0.0)
+## 8. Version History Summary (Beta 5 → 2.0.1)
 
 - **2.0.0-beta6**: Unified bordered switch card visuals (`SettingsToggleCard`) across all toggles; added 2-option Export dialog (`Export as image` `.png` vs `Export as file` `.dcf`) with Share popup (`Intent.ACTION_SEND`) and `name (1).ext` duplicate numbering; added floating `Import Canvas` batch `.dcf` picker + external Android Share/Open `.dcf` intent support; blocked rename on empty save slots; structured `.dcf` schema v1 with future multi-page & PDF layout preservation.
 - **2.0.0-beta7**: Implemented functional Free Canvas Text tool (`T` button → bordered editable box with `"Type Anything"`, auto-contrast default color, long-press quick settings popup, Settings `Text` group with size slider, 5-color strip, and 7 bundled fonts, tap to select, double-tap to edit, 2F pinch resize / move / rotate with 4-axis 90° snapping); preserved Free Canvas drawing across close/back without discarding active canvas; added 8-axis 45° straight line snapping.
@@ -573,3 +573,10 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - **2.0.0** (`versionCode = 61`):
   - **Exact First-Entry Water Canvas Snapshot Level Alignment**: Unified shared typography/chrome measurement (`computeWaterSnapshotChromeLayout` / `computeWaterSnapshotDefaultReservesPx`) across `WaterCanvasHostBody` Frame 0 and `renderWaterCanvasSnapshotBitmap` before `computeWaterWorldTransform`, fixed `WaterCanvasBottomControls` `.onSizeChanged` placement outside `navigationBarsPadding()` / outer padding, and keyed `waterSnapshotKey` on `density.density` and `density.fontScale` so the first-entry preview sits at the exact same vertical coordinates as the live physics level without shifting.
   - **Connected Open-Top `OverlayStatusPill` Status Border (`StudioHeaderCard`)**: Preserved `Show Overlay` (`launch_overlay_button`) as a `CircleShape` pill on `zIndex(1f)` and tucked an always-visible transparent border-only container (`overlay_status_container`, `openTopDrawerBorder` with `20.dp` rounded bottom corners and compact `6.dp` visible vertical padding) halfway underneath it at `zIndex(0f)` via a custom `Layout` so its side border lines touch the pill button's curved outer edges seamlessly above `Free Canvas`.
+- **2.0.1** (`versionCode = 62`):
+  - **`FreeCanvasCloseUnsavedDialog` Blur & Reversible Unsaved State**: Wired `closeConfirmActive` into `topModalBackdrop` capture and invalidation in `FreeCanvasHost` so `FreeCanvasCloseUnsavedDialog` renders live backdrop blur identically to other popups (respecting `Disable Blur`), and added canonical clean-baseline diffing (`computeHasUnsavedChanges` + dense non-eraser stroke coverage check for Area Eraser) in `FreeCanvasRepository` so erasing everything back to empty or undoing back to the saved baseline clears `hasUnsavedChanges = false`.
+  - **PDF Pill Proximity & Centered Landscape Toasts**: Nudged `FreeCanvasPdfScrollbar`'s floating `Page X/N` pill closer beside the scrollbar thumb and removed horizontal left-rail offset / asymmetric cutout padding from `free_canvas_hud_toast` and `free_canvas_exporting_toast` so Free Canvas top banners center symmetrically across the full viewport width in landscape.
+  - **Top-Edge Status Bar Reveal Stroke Cancellation**: Tracked system status bar `WindowInsetsCompat.Type.statusBars()` visibility transitions and window focus loss in `FreeCanvasTouchView` + expanded top-edge rollback window (`1200ms`, preserving pre-erase strokes on edge Stroke Eraser gestures) so dragging down from the top edge to reveal the status bar or notification shade cancels/undoes the accidental stroke and suppresses trailing `ACTION_MOVE` recovery until finger up.
+  - **`Screen Always-On` Main Menu Toggle**: Added `Screen Always-On` (`screen_always_on`, default `true`) above `Disable Blur` in Main Menu → `App`, controlling `WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON` in `MainActivity`.
+  - **Water Canvas `1-in-20` Obstacle Rolls & Difficulty Switch Layout Preservation**: Updated `WaterCanvasLevelGenerator.buildProceduralLayout` to roll zero straight/curved obstacles at `1 in 20` (split `50%` zero obstacles & zero circles total vs `50%` circles-only with `1..3` circles), and updated `rescaleLevelForDifficulty` so switching difficulty in Water Canvas Settings preserves the active level's obstacles, curved obstacles, and circles while rescaling only difficulty targets and ink limit.
+  - **Improved Single-Stroke Arrow (`-->`) Recognition**: Updated `ShapeCorrector.fitArrowCandidate` to run on uniform arc-length resampled points ahead of straight-line and closed-loop checks using first-pullback tip localization and wider barb length ratios for both compact stubby arrows and long-shaft compact-head arrows.

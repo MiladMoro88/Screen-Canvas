@@ -15,7 +15,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -214,9 +213,7 @@ internal fun FreeCanvasPdfScrollbar(
         )
       }
 
-      Spacer(modifier = Modifier.width(8.dp))
-
-      // Google Drive-style floating Page X/N pill beside the thumb
+      // Google Drive-style floating Page X/N pill docked closely beside the scrollbar thumb
       AnimatedVisibility(
         visible = isDragging || isBarVisible,
         enter =
@@ -227,10 +224,11 @@ internal fun FreeCanvasPdfScrollbar(
             scaleOut(targetScale = 0.90f, animationSpec = tween(180, easing = FastOutSlowInEasing)),
         modifier =
           Modifier.offset {
+            val bubbleOffsetX = -with(density) { 18.dp.roundToPx() }
             val bubbleOffsetY =
               (thumbTopPx + thumbHeightPx * 0.5f - with(density) { 18.dp.toPx() })
                 .coerceIn(0f, (trackHeightPx - with(density) { 36.dp.toPx() }).coerceAtLeast(0f))
-            IntOffset(x = 0, y = bubbleOffsetY.roundToInt())
+            IntOffset(x = bubbleOffsetX, y = bubbleOffsetY.roundToInt())
           },
       ) {
         val currentPage =

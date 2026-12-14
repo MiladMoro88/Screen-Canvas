@@ -78,12 +78,26 @@ object ShapeCorrector {
       return filledShape
     }
 
+    val openResampled = resampleByArcLength(pts, RESAMPLE_COUNT)
+
+    // 1. Check clear single-stroke arrows early so long-shaft compact-head arrows aren't
+    //    swallowed by LINE (ratio < 1.13) and triangle-headed or short arrows aren't swallowed
+    //    by closed-loop detection.
+    val earlyArrowCandidate =
+      fitArrowCandidate(openResampled, diag, alignToEightAxis = alignToEightAxis)
+    if (
+      earlyArrowCandidate != null &&
+        endDist >= maxOf(22f, diag * 0.28f) &&
+        earlyArrowCandidate.normalizedRms <= 0.095f
+    ) {
+      return earlyArrowCandidate.result
+    }
+
     val closedLoopPts = findClosedLoopSliceOrNull(pts, diag, pathLen)
     val isClosed = closedLoopPts != null
 
-    // 1. Check straight line (only when open)
+    // 2. Check straight line (only when open)
     if (!isClosed && endDist >= 24f) {
-      val openResampled = resampleByArcLength(pts, RESAMPLE_COUNT)
       val (rms, maxDev) = segmentDeviationStats(openResampled, start, end)
       val ratio = pathLen / endDist
       if (
@@ -104,7 +118,7 @@ object ShapeCorrector {
       }
     }
 
-    // 2. Check closed shapes: Triangle, Rectangle/Square, Rounded Rect, Diamond, Pentagon, Hexagon, Star, Circle, Ellipse
+    // 3. Check closed shapes: Triangle, Rectangle/Square, Rounded Rect, Diamond, Pentagon, Hexagon, Star, Circle, Ellipse
     if (closedLoopPts != null) {
       val loopBox = computeBoundingBox(closedLoopPts)
       val loopResampled = resampleByArcLength(closedLoopPts, RESAMPLE_COUNT)
@@ -118,9 +132,13 @@ object ShapeCorrector {
       if (bestClosed != null) return bestClosed
     }
 
-    // 3. Open shapes: Arrow, Checkmark, V-corner, conic arch, or smoothed multi-bend curve
-    val openResampled = resampleByArcLength(pts, RESAMPLE_COUNT)
-    return refineOpenShape(pts, openResampled, diag, alignToEightAxis = alignToEightAxis)
+    // 4. Open shapes: Arrow, Checkmark, V-corner, conic arch, or smoothed multi-bend curve
+    return refineOpenShape(
+      openResampled = openResampled,
+      diag = diag,
+      alignToEightAxis = alignToEightAxis,
+      precomputedArrow = earlyArrowCandidate,
+    )
   }
 
   fun refineWithContext(
@@ -2306,24 +2324,26 @@ object ShapeCorrector {
   }
 
   private fun refineOpenShape(
-    rawDedup: List<Offset>,
-    resampled: List<Offset>,
+    openResampled: List<Offset>,
     diag: Float,
     alignToEightAxis: Boolean = true,
+    precomputedArrow: ScoredShape? = null,
   ): RefinedShapeResult {
-    val start = resampled.first()
-    val end = resampled.last()
+    val start = openResampled.first()
+    val end = openResampled.last()
     val chord = end - start
     val chordLen = chord.getDistance()
 
-    val arrowCandidate = fitArrowCandidate(rawDedup, diag, alignToEightAxis = alignToEightAxis)
+    val arrowCandidate =
+      precomputedArrow
+        ?: fitArrowCandidate(openResampled, diag, alignToEightAxis = alignToEightAxis)
     if (arrowCandidate != null) {
       return arrowCandidate.result
     }
 
-    val vCandidate = fitVCornerCandidate(resampled, diag)
+    val vCandidate = fitVCornerCandidate(openResampled, diag)
     val conicCandidate =
-      if (chordLen >= 20f) fitConicCurveCandidate(resampled, diag, chord, chordLen) else null
+      if (chordLen >= 20f) fitConicCurveCandidate(openResampled, diag, chord, chordLen) else null
 
     if (vCandidate != null) {
       val conicRms = conicCandidate?.normalizedRms ?: Float.POSITIVE_INFINITY
@@ -2340,7 +2360,7 @@ object ShapeCorrector {
       }
     }
 
-    val smoothed = smoothOpenCurvePinned(resampled, passes = 7)
+    val smoothed = smoothOpenCurvePinned(openResampled, passes = 7)
     val anchors =
       listOf(
         smoothed.first(),
@@ -2368,44 +2388,94 @@ object ShapeCorrector {
     diag: Float,
     alignToEightAxis: Boolean = true,
   ): ScoredShape? {
-    if (pts.size < 8) return null
+    if (pts.size < 10) return null
     val start = pts.first()
 
-    // Shaft end (`tip`) is farthest point from `start` that occurs before the arrowhead tail
-    val minTipIdx = max(2, pts.size / 4)
-    val maxTipIdx = pts.lastIndex - 3
+    // Candidate tip indices:
+    // 1. First clear pullback peak from `start` (handles slight overshoot past `tip` when retracing wingA -> tip2)
+    // 2. Global farthest point from `start`
+    val minTipIdx = max(3, (pts.size * 0.16f).toInt())
+    val maxTipIdx = pts.lastIndex - 4
     if (maxTipIdx <= minTipIdx) return null
 
-    var tipIdx = minTipIdx
-    var maxDistSq = -1f
+    var peakIdx = minTipIdx
+    var peakDist = (pts[minTipIdx] - start).getDistance()
+    var firstPullbackIdx = -1
+
+    var globalMaxIdx = minTipIdx
+    var globalMaxDistSq = -1f
+
     for (i in minTipIdx..maxTipIdx) {
-      val d2 = (pts[i] - start).getDistanceSquared()
-      if (d2 > maxDistSq) {
-        maxDistSq = d2
-        tipIdx = i
+      val diff = pts[i] - start
+      val d2 = diff.getDistanceSquared()
+      if (d2 > globalMaxDistSq) {
+        globalMaxDistSq = d2
+        globalMaxIdx = i
+      }
+      if (firstPullbackIdx < 0) {
+        val d = sqrt(d2)
+        if (d > peakDist) {
+          peakDist = d
+          peakIdx = i
+        } else if (peakDist - d >= maxOf(8f, peakDist * 0.065f)) {
+          firstPullbackIdx = peakIdx
+        }
       }
     }
+
+    val candidateIndices =
+      if (firstPullbackIdx >= minTipIdx && firstPullbackIdx != globalMaxIdx) {
+        listOf(firstPullbackIdx, globalMaxIdx)
+      } else {
+        listOf(globalMaxIdx)
+      }
+
+    var bestArrow: ScoredShape? = null
+    for (tipIdx in candidateIndices) {
+      val scored =
+        evaluateArrowAtTip(
+          pts = pts,
+          diag = diag,
+          tipIdx = tipIdx,
+          alignToEightAxis = alignToEightAxis,
+        ) ?: continue
+      if (bestArrow == null || scored.normalizedRms < bestArrow.normalizedRms) {
+        bestArrow = scored
+      }
+    }
+    return bestArrow
+  }
+
+  private fun evaluateArrowAtTip(
+    pts: List<Offset>,
+    diag: Float,
+    tipIdx: Int,
+    alignToEightAxis: Boolean,
+  ): ScoredShape? {
+    val start = pts.first()
+    val end = pts.last()
     val tip = pts[tipIdx]
     val shaftVec = tip - start
     val shaftLen = shaftVec.getDistance()
-    if (shaftLen < maxOf(36f, diag * 0.48f)) return null
+    if (shaftLen < maxOf(22f, diag * 0.40f)) return null
+    if ((end - start).getDistance() < maxOf(16f, shaftLen * 0.25f)) return null
 
     val u = shaftVec / shaftLen
     val perp = Offset(-u.y, u.x)
 
     val shaftPts = pts.subList(0, tipIdx + 1)
     val (shaftRms, shaftMaxDev) = segmentDeviationStats(shaftPts, start, tip)
-    if (shaftRms > maxOf(10f, shaftLen * 0.068f) || shaftMaxDev > maxOf(18f, shaftLen * 0.135f)) {
+    if (shaftRms > maxOf(12f, shaftLen * 0.075f) || shaftMaxDev > maxOf(22f, shaftLen * 0.145f)) {
       return null
     }
 
     val headPts = pts.subList(tipIdx, pts.size)
-    if (headPts.size < 4) return null
+    if (headPts.size < 5) return null
 
     var maxPosPerp = 0f
-    var maxPosBack = 0f
-    var minNegPerp = 0f
-    var minNegBack = 0f
+    var posBackAtMaxPerp = 0f
+    var maxNegPerp = 0f
+    var negBackAtMaxPerp = 0f
     var maxBack = 0f
     var maxForward = 0f
 
@@ -2418,23 +2488,36 @@ object ShapeCorrector {
       if (back > maxBack) maxBack = back
       if (side > maxPosPerp) {
         maxPosPerp = side
-        maxPosBack = back
+        posBackAtMaxPerp = back
       }
-      if (side < minNegPerp) {
-        minNegPerp = side
-        minNegBack = back
+      if (-side > maxNegPerp) {
+        maxNegPerp = -side
+        negBackAtMaxPerp = back
       }
     }
 
-    // Both left & right wings must extend backward from tip at meaningful width
-    val minWingPerp = maxOf(9f, shaftLen * 0.10f)
-    if (maxForward > shaftLen * 0.14f) return null
-    if (maxBack > shaftLen * 0.62f || maxBack < minWingPerp) return null
-    if (maxPosPerp < minWingPerp || -minNegPerp < minWingPerp) return null
+    // Both left & right wings must spread outward AND pull backward from the tip
+    val minWingPerp = maxOf(7f, minOf(22f, shaftLen * 0.04f))
+    val minWingBack = maxOf(5f, minOf(18f, shaftLen * 0.035f))
+    if (maxForward > maxOf(18f, shaftLen * 0.18f)) return null
+    if (maxBack > shaftLen * 0.72f || maxBack < minWingBack) return null
+    if (maxPosPerp < minWingPerp || maxNegPerp < minWingPerp) return null
+    if (posBackAtMaxPerp < minWingBack || negBackAtMaxPerp < minWingBack) return null
 
-    val rawBack = ((maxPosBack + minNegBack) * 0.5f).coerceIn(shaftLen * 0.12f, shaftLen * 0.38f)
+    val wingBalance = min(maxPosPerp, maxNegPerp) / max(maxPosPerp, maxNegPerp)
+    if (wingBalance < 0.30f) return null
+    if (maxBack > maxOf(posBackAtMaxPerp, negBackAtMaxPerp) * 1.45f + 14f) return null
+
+    val rawBack =
+      ((posBackAtMaxPerp + negBackAtMaxPerp) * 0.5f).coerceIn(
+        maxOf(6f, shaftLen * 0.03f),
+        shaftLen * 0.55f,
+      )
     val rawSpread =
-      ((maxPosPerp + (-minNegPerp)) * 0.5f).coerceIn(shaftLen * 0.11f, shaftLen * 0.36f)
+      ((maxPosPerp + maxNegPerp) * 0.5f).coerceIn(
+        maxOf(6f, shaftLen * 0.03f),
+        shaftLen * 0.52f,
+      )
     val leftWing = tip - u * rawBack + perp * rawSpread
     val rightWing = tip - u * rawBack - perp * rawSpread
 
@@ -2446,8 +2529,10 @@ object ShapeCorrector {
       val dCross = pointToSegmentDistSq(p, leftWing, rightWing)
       sqSum += minOf(dLeft, dRight, dCross)
     }
-    val headRms = sqrt(sqSum / headPts.size).toFloat() / diag
-    if (headRms > 0.088f) return null
+    val headErrorPx = sqrt(sqSum / headPts.size).toFloat()
+    val headRms = headErrorPx / diag
+    val barbSize = sqrt(rawBack * rawBack + rawSpread * rawSpread)
+    if (headRms > 0.11f || headErrorPx / maxOf(32f, barbSize) > 0.34f) return null
 
     val deltaRad = if (alignToEightAxis) compute45DegAxisSnapDeltaRad(tip - start) else null
     val mid = Offset((start.x + tip.x) * 0.5f, (start.y + tip.y) * 0.5f)

@@ -78,6 +78,8 @@
     <string name="qs_tile_active">Active</string>
     <string name="qs_tile_inactive">Tap to draw</string>
     <string name="settings_group_app">App</string>
+    <string name="screen_always_on_title">Screen Always-On</string>
+    <string name="screen_always_on_subtitle">Keep the screen awake while Screen Canvas is open</string>
     <string name="disable_blur_title">Disable Blur</string>
     <string name="disable_blur_subtitle">Turn off live backdrop blur behind popup menus and floating bars</string>
     <string name="settings_group_overlay">Overlay</string>

@@ -75,6 +75,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   private var activeStrokeStartedFromEdge = false
   private var activeStrokeStartTimeMs = 0L
   private var lastCommittedEdgeStrokeId: Long? = null
+  private var lastCommittedEdgePreEraseStrokes: List<DrawingStroke>? = null
   private var lastCommittedEdgeTimeMs = 0L
 
   init {
@@ -1229,10 +1230,12 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     prePlacedSliderSnapshot = null
     _state.update { current ->
       if (current.textItems != baseline) {
-        current.copy(
-          undoHistory =
-            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
-          redoHistory = emptyList(),
+        withRecomputedUnsavedChanges(
+          current.copy(
+            undoHistory =
+              current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
+            redoHistory = emptyList(),
+          )
         )
       } else {
         current
@@ -1294,11 +1297,13 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             item
           }
         }
-      current.copy(
-        textItems = updated,
-        undoHistory =
-          current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
-        redoHistory = emptyList(),
+      withRecomputedUnsavedChanges(
+        current.copy(
+          textItems = updated,
+          undoHistory =
+            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
+          redoHistory = emptyList(),
+        )
       )
     }
   }
@@ -1322,11 +1327,13 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         current.textItems.map { item ->
           if (item.id == textId) item.copy(isBold = !item.isBold) else item
         }
-      current.copy(
-        textItems = updated,
-        undoHistory =
-          current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
-        redoHistory = emptyList(),
+      withRecomputedUnsavedChanges(
+        current.copy(
+          textItems = updated,
+          undoHistory =
+            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
+          redoHistory = emptyList(),
+        )
       )
     }
   }
@@ -1350,11 +1357,13 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         current.textItems.map { item ->
           if (item.id == textId) item.copy(isItalic = !item.isItalic) else item
         }
-      current.copy(
-        textItems = updated,
-        undoHistory =
-          current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
-        redoHistory = emptyList(),
+      withRecomputedUnsavedChanges(
+        current.copy(
+          textItems = updated,
+          undoHistory =
+            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
+          redoHistory = emptyList(),
+        )
       )
     }
   }
@@ -1368,11 +1377,13 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         current.textItems.map { item ->
           if (item.id == textId) item.copy(isUnderline = !item.isUnderline) else item
         }
-      current.copy(
-        textItems = updated,
-        undoHistory =
-          current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
-        redoHistory = emptyList(),
+      withRecomputedUnsavedChanges(
+        current.copy(
+          textItems = updated,
+          undoHistory =
+            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
+          redoHistory = emptyList(),
+        )
       )
     }
   }
@@ -1386,11 +1397,13 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         current.textItems.map { item ->
           if (item.id == textId) item.copy(isStrikethrough = !item.isStrikethrough) else item
         }
-      current.copy(
-        textItems = updated,
-        undoHistory =
-          current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
-        redoHistory = emptyList(),
+      withRecomputedUnsavedChanges(
+        current.copy(
+          textItems = updated,
+          undoHistory =
+            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
+          redoHistory = emptyList(),
+        )
       )
     }
   }
@@ -1409,11 +1422,13 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           if (item.id == textId) item.copy(colorIndex = safeIndex, customColorArgb = null)
           else item
         }
-      current.copy(
-        textItems = updated,
-        undoHistory =
-          current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
-        redoHistory = emptyList(),
+      withRecomputedUnsavedChanges(
+        current.copy(
+          textItems = updated,
+          undoHistory =
+            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
+          redoHistory = emptyList(),
+        )
       )
     }
   }
@@ -1429,11 +1444,13 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         current.textItems.map { item ->
           if (item.id == textId) item.copy(customColorArgb = argb) else item
         }
-      current.copy(
-        textItems = updated,
-        undoHistory =
-          current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
-        redoHistory = emptyList(),
+      withRecomputedUnsavedChanges(
+        current.copy(
+          textItems = updated,
+          undoHistory =
+            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
+          redoHistory = emptyList(),
+        )
       )
     }
   }
@@ -1451,18 +1468,20 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           targetWorldPos = null,
         )
       val shouldPushUndo = target.text.isNotBlank()
-      current.copy(
-        textItems = remaining,
-        selectedTextId = if (current.selectedTextId == textId) null else current.selectedTextId,
-        editingTextId = if (current.editingTextId == textId) null else current.editingTextId,
-        deletingText = animEntry,
-        undoHistory =
-          if (shouldPushUndo) {
-            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline)
-          } else {
-            current.undoHistory
-          },
-        redoHistory = if (shouldPushUndo) emptyList() else current.redoHistory,
+      withRecomputedUnsavedChanges(
+        current.copy(
+          textItems = remaining,
+          selectedTextId = if (current.selectedTextId == textId) null else current.selectedTextId,
+          editingTextId = if (current.editingTextId == textId) null else current.editingTextId,
+          deletingText = animEntry,
+          undoHistory =
+            if (shouldPushUndo) {
+              current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline)
+            } else {
+              current.undoHistory
+            },
+          redoHistory = if (shouldPushUndo) emptyList() else current.redoHistory,
+        )
       )
     }
   }
@@ -1594,10 +1613,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         current.textItems.map { item ->
           if (item.id == id) item.copy(text = newText) else item
         }
-      current.copy(
-        textItems = updated,
-        hasUnsavedChanges = true,
-      )
+      withRecomputedUnsavedChanges(current.copy(textItems = updated))
     }
   }
 
@@ -1622,20 +1638,21 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           baseline != null &&
           cleanedItems != baseline
       preEditTextSnapshot = null
-      current.copy(
-        textItems = cleanedItems,
-        selectedTextId = null,
-        editingTextId = null,
-        isDraggingText = false,
-        isTextOverTrash = false,
-        hasUnsavedChanges = current.hasUnsavedChanges || shouldPushUndo,
-        undoHistory =
-          if (shouldPushUndo) {
-            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline)
-          } else {
-            current.undoHistory
-          },
-        redoHistory = if (shouldPushUndo) emptyList() else current.redoHistory,
+      withRecomputedUnsavedChanges(
+        current.copy(
+          textItems = cleanedItems,
+          selectedTextId = null,
+          editingTextId = null,
+          isDraggingText = false,
+          isTextOverTrash = false,
+          undoHistory =
+            if (shouldPushUndo) {
+              current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline)
+            } else {
+              current.undoHistory
+            },
+          redoHistory = if (shouldPushUndo) emptyList() else current.redoHistory,
+        )
       )
     }
   }
@@ -1882,33 +1899,37 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             targetWorldPos = trashTargetWorld,
           )
         val shouldPushUndo = baseline != null && selectedItem.text.isNotBlank()
-        current.copy(
-          textItems = remaining,
-          selectedTextId = null,
-          editingTextId = null,
-          isDraggingText = false,
-          isTextOverTrash = false,
-          deletingText = animEntry,
-          undoHistory =
-            if (shouldPushUndo) {
-              current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline)
-            } else {
-              current.undoHistory
-            },
-          redoHistory = if (shouldPushUndo) emptyList() else current.redoHistory,
+        withRecomputedUnsavedChanges(
+          current.copy(
+            textItems = remaining,
+            selectedTextId = null,
+            editingTextId = null,
+            isDraggingText = false,
+            isTextOverTrash = false,
+            deletingText = animEntry,
+            undoHistory =
+              if (shouldPushUndo) {
+                current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline)
+              } else {
+                current.undoHistory
+              },
+            redoHistory = if (shouldPushUndo) emptyList() else current.redoHistory,
+          )
         )
       } else {
         val changed = baseline != null && current.textItems != baseline
-        current.copy(
-          isDraggingText = false,
-          isTextOverTrash = false,
-          undoHistory =
-            if (changed) {
-              current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline)
-            } else {
-              current.undoHistory
-            },
-          redoHistory = if (changed) emptyList() else current.redoHistory,
+        withRecomputedUnsavedChanges(
+          current.copy(
+            isDraggingText = false,
+            isTextOverTrash = false,
+            undoHistory =
+              if (changed) {
+                current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline)
+              } else {
+                current.undoHistory
+              },
+            redoHistory = if (changed) emptyList() else current.redoHistory,
+          )
         )
       }
     }
@@ -1946,16 +1967,53 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     activeStrokeStartTimeMs = nowMs
   }
 
+  fun hasRecentEdgeStroke(nowMs: Long = System.currentTimeMillis()): Boolean {
+    val active = activeStrokeStartedFromEdge
+    val hasCommitted =
+      (lastCommittedEdgeStrokeId != null || lastCommittedEdgePreEraseStrokes != null) &&
+        (nowMs - lastCommittedEdgeTimeMs) <= 1200L
+    return active || hasCommitted
+  }
+
   fun cancelOrRollbackRecentEdgeStroke(nowMs: Long = System.currentTimeMillis()) {
     val stateNow = _state.value
-    if (activeStrokeStartedFromEdge || stateNow.activeStroke != null) {
+    if (
+      activeStrokeStartedFromEdge ||
+        stateNow.activeStroke != null ||
+        isStrokeErasingGesture ||
+        isAreaErasingGesture
+    ) {
       cancelActiveStroke()
       activeStrokeStartedFromEdge = false
       lastCommittedEdgeStrokeId = null
+      lastCommittedEdgePreEraseStrokes = null
+      return
+    }
+    val preEraseSnapshot = lastCommittedEdgePreEraseStrokes
+    if (preEraseSnapshot != null && (nowMs - lastCommittedEdgeTimeMs) <= 1200L) {
+      lastCommittedEdgePreEraseStrokes = null
+      lastCommittedEdgeStrokeId = null
+      _state.update { current ->
+        val nextUndo =
+          if (current.undoHistory.lastOrNull()?.strokes === preEraseSnapshot ||
+            current.undoHistory.lastOrNull()?.strokes == preEraseSnapshot
+          ) {
+            current.undoHistory.dropLast(1)
+          } else {
+            current.undoHistory
+          }
+        withRecomputedUnsavedChanges(
+          current.copy(
+            strokes = preEraseSnapshot,
+            undoHistory = nextUndo,
+            redoHistory = emptyList(),
+          )
+        )
+      }
       return
     }
     val recentStrokeId = lastCommittedEdgeStrokeId
-    if (recentStrokeId != null && (nowMs - lastCommittedEdgeTimeMs) <= 750L) {
+    if (recentStrokeId != null && (nowMs - lastCommittedEdgeTimeMs) <= 1200L) {
       lastCommittedEdgeStrokeId = null
       _state.update { current ->
         val idx = current.strokes.indexOfLast { it.id == recentStrokeId }
@@ -1967,10 +2025,12 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           } else {
             current.undoHistory
           }
-        current.copy(
-          strokes = nextStrokes,
-          undoHistory = nextUndo,
-          redoHistory = emptyList(),
+        withRecomputedUnsavedChanges(
+          current.copy(
+            strokes = nextStrokes,
+            undoHistory = nextUndo,
+            redoHistory = emptyList(),
+          )
         )
       }
     }
@@ -2123,27 +2183,36 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     if (isStrokeErasingGesture) {
       val preSnapshot = preStrokeEraseSnapshot
       clearEraseTracking()
+      val startedFromEdge = activeStrokeStartedFromEdge
+      val startedAtMs = activeStrokeStartTimeMs
       activeStrokeStartedFromEdge = false
+      val nowMs = System.currentTimeMillis()
       lastCommittedEdgeStrokeId = null
       _state.update { current ->
         val deletedAny = preSnapshot != null && current.strokes.size < preSnapshot.size
+        lastCommittedEdgePreEraseStrokes =
+          if (startedFromEdge && deletedAny && (nowMs - startedAtMs) <= 1200L) preSnapshot else null
+        if (lastCommittedEdgePreEraseStrokes != null) {
+          lastCommittedEdgeTimeMs = nowMs
+        }
         if (!deletedAny &&
           current.activeStroke == null &&
           current.eraserCursorCanvasPosition == null
         ) {
           return@update current
         }
-        current.copy(
-          undoHistory =
-            if (preSnapshot != null && deletedAny) {
-              current.undoHistory + FreeCanvasHistorySnapshot(preSnapshot, current.textItems)
-            } else {
-              current.undoHistory
-            },
-          redoHistory = if (deletedAny) emptyList() else current.redoHistory,
-          hasUnsavedChanges = current.hasUnsavedChanges || deletedAny,
-          activeStroke = null,
-          eraserCursorCanvasPosition = null,
+        withRecomputedUnsavedChanges(
+          current.copy(
+            undoHistory =
+              if (preSnapshot != null && deletedAny) {
+                current.undoHistory + FreeCanvasHistorySnapshot(preSnapshot, current.textItems)
+              } else {
+                current.undoHistory
+              },
+            redoHistory = if (deletedAny) emptyList() else current.redoHistory,
+            activeStroke = null,
+            eraserCursorCanvasPosition = null,
+          )
         )
       }
       return
@@ -2156,11 +2225,12 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     val startedFromEdge = activeStrokeStartedFromEdge
     val startedAtMs = activeStrokeStartTimeMs
     activeStrokeStartedFromEdge = false
+    lastCommittedEdgePreEraseStrokes = null
     val nowMs = System.currentTimeMillis()
     _state.update { current ->
       val active = current.activeStroke ?: return@update current
       lastCommittedEdgeStrokeId =
-        if (startedFromEdge && (nowMs - startedAtMs) <= 750L) active.id else null
+        if (startedFromEdge && (nowMs - startedAtMs) <= 1200L) active.id else null
       lastCommittedEdgeTimeMs = nowMs
       val undoBaseStrokes = preAreaSnapshot ?: preRefineSnapshot ?: current.strokes
       val insertIdx =
@@ -2175,14 +2245,15 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         } else {
           current.strokes + active
         }
-      current.copy(
-        undoHistory =
-          current.undoHistory + FreeCanvasHistorySnapshot(undoBaseStrokes, current.textItems),
-        strokes = nextStrokes,
-        redoHistory = emptyList(),
-        hasUnsavedChanges = true,
-        activeStroke = null,
-        eraserCursorCanvasPosition = null,
+      withRecomputedUnsavedChanges(
+        current.copy(
+          undoHistory =
+            current.undoHistory + FreeCanvasHistorySnapshot(undoBaseStrokes, current.textItems),
+          strokes = nextStrokes,
+          redoHistory = emptyList(),
+          activeStroke = null,
+          eraserCursorCanvasPosition = null,
+        )
       )
     }
   }
@@ -2322,17 +2393,18 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       if (current.undoHistory.isEmpty()) return@update current
       val previousSnap = current.undoHistory.last()
       val redoSnap = FreeCanvasHistorySnapshot(current.strokes, current.textItems)
-      current.copy(
-        strokes = previousSnap.strokes,
-        textItems = previousSnap.textItems,
-        selectedTextId = null,
-        editingTextId = null,
-        hasUnsavedChanges = true,
-        undoHistory = current.undoHistory.dropLast(1),
-        redoHistory = current.redoHistory + redoSnap,
-        activeStroke = null,
-        eraserCursorCanvasPosition = null,
-        shapeCorrectionSparkle = null,
+      withRecomputedUnsavedChanges(
+        current.copy(
+          strokes = previousSnap.strokes,
+          textItems = previousSnap.textItems,
+          selectedTextId = null,
+          editingTextId = null,
+          undoHistory = current.undoHistory.dropLast(1),
+          redoHistory = current.redoHistory + redoSnap,
+          activeStroke = null,
+          eraserCursorCanvasPosition = null,
+          shapeCorrectionSparkle = null,
+        )
       )
     }
   }
@@ -2344,17 +2416,18 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       if (current.redoHistory.isEmpty()) return@update current
       val restoredSnap = current.redoHistory.last()
       val undoSnap = FreeCanvasHistorySnapshot(current.strokes, current.textItems)
-      current.copy(
-        strokes = restoredSnap.strokes,
-        textItems = restoredSnap.textItems,
-        selectedTextId = null,
-        editingTextId = null,
-        hasUnsavedChanges = true,
-        undoHistory = current.undoHistory + undoSnap,
-        redoHistory = current.redoHistory.dropLast(1),
-        activeStroke = null,
-        eraserCursorCanvasPosition = null,
-        shapeCorrectionSparkle = null,
+      withRecomputedUnsavedChanges(
+        current.copy(
+          strokes = restoredSnap.strokes,
+          textItems = restoredSnap.textItems,
+          selectedTextId = null,
+          editingTextId = null,
+          undoHistory = current.undoHistory + undoSnap,
+          redoHistory = current.redoHistory.dropLast(1),
+          activeStroke = null,
+          eraserCursorCanvasPosition = null,
+          shapeCorrectionSparkle = null,
+        )
       )
     }
   }
@@ -2364,21 +2437,22 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     preEditTextSnapshot = null
     preTransformTextSnapshot = null
     draggingTextPointerView = null
-    _state.update {
-      it.copy(
-        strokes = emptyList(),
-        textItems = emptyList(),
-        selectedTextId = null,
-        editingTextId = null,
-        isDraggingText = false,
-        isTextOverTrash = false,
-        deletingText = null,
-        hasUnsavedChanges = it.activeSaveSlotId != null,
-        undoHistory = emptyList(),
-        redoHistory = emptyList(),
-        activeStroke = null,
-        eraserCursorCanvasPosition = null,
-        shapeCorrectionSparkle = null,
+    _state.update { current ->
+      withRecomputedUnsavedChanges(
+        current.copy(
+          strokes = emptyList(),
+          textItems = emptyList(),
+          selectedTextId = null,
+          editingTextId = null,
+          isDraggingText = false,
+          isTextOverTrash = false,
+          deletingText = null,
+          undoHistory = emptyList(),
+          redoHistory = emptyList(),
+          activeStroke = null,
+          eraserCursorCanvasPosition = null,
+          shapeCorrectionSparkle = null,
+        )
       )
     }
   }
@@ -3947,6 +4021,171 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     if (maxExisting >= nextZOrder) {
       nextZOrder = maxExisting + 1L
     }
+  }
+
+  private fun withRecomputedUnsavedChanges(candidate: FreeCanvasUiState): FreeCanvasUiState {
+    val dirty = computeHasUnsavedChanges(candidate)
+    return if (candidate.hasUnsavedChanges == dirty) candidate
+    else candidate.copy(hasUnsavedChanges = dirty)
+  }
+
+  private fun computeHasUnsavedChanges(state: FreeCanvasUiState): Boolean {
+    val activeSlot =
+      state.activeSaveSlotId?.let { activeId -> state.saveSlots.firstOrNull { it.id == activeId } }
+    val baseStrokes = activeSlot?.strokes ?: emptyList()
+    val baseTexts = activeSlot?.textItems?.filter { it.text.isNotBlank() } ?: emptyList()
+    val curStrokes = state.strokes
+    val curTexts = state.textItems.filter { it.text.isNotBlank() }
+
+    if (baseTexts.isEmpty() && curTexts.isEmpty() && baseStrokes.none { !it.isEraser }) {
+      if (curStrokes.none { !it.isEraser }) {
+        return false
+      }
+      if (curStrokes.any { it.isEraser } && areAllNonEraserStrokesFullyErased(curStrokes)) {
+        return false
+      }
+    }
+
+    if (curStrokes.size != baseStrokes.size || curTexts.size != baseTexts.size) {
+      return true
+    }
+
+    val curElements = buildCanonicalSortedElements(curStrokes, curTexts)
+    val baseElements = buildCanonicalSortedElements(baseStrokes, baseTexts)
+    if (curElements.size != baseElements.size) return true
+
+    for (i in curElements.indices) {
+      val a = curElements[i]
+      val b = baseElements[i]
+      if (!canonicalElementsMatch(a, b)) return true
+    }
+    return false
+  }
+
+  private sealed interface CanonicalCanvasElement {
+    val zOrder: Long
+
+    data class StrokeElem(val stroke: DrawingStroke) : CanonicalCanvasElement {
+      override val zOrder: Long get() = stroke.zOrder
+    }
+
+    data class TextElem(val item: FreeCanvasTextItem) : CanonicalCanvasElement {
+      override val zOrder: Long get() = item.zOrder
+    }
+  }
+
+  private fun buildCanonicalSortedElements(
+    strokes: List<DrawingStroke>,
+    texts: List<FreeCanvasTextItem>,
+  ): List<CanonicalCanvasElement> {
+    val list = ArrayList<CanonicalCanvasElement>(strokes.size + texts.size)
+    strokes.forEach { list.add(CanonicalCanvasElement.StrokeElem(it)) }
+    texts.forEach { list.add(CanonicalCanvasElement.TextElem(it)) }
+    list.sortBy { it.zOrder }
+    return list
+  }
+
+  private fun canonicalElementsMatch(
+    a: CanonicalCanvasElement,
+    b: CanonicalCanvasElement,
+  ): Boolean {
+    return when {
+      a is CanonicalCanvasElement.StrokeElem && b is CanonicalCanvasElement.StrokeElem -> {
+        val sa = a.stroke
+        val sb = b.stroke
+        sa.id == sb.id &&
+          sa.tool == sb.tool &&
+          sa.useSharpSegments == sb.useSharpSegments &&
+          sa.isFilled == sb.isFilled &&
+          sa.strokeWidthPx == sb.strokeWidthPx &&
+          sa.color.value == sb.color.value &&
+          sa.points == sb.points
+      }
+      a is CanonicalCanvasElement.TextElem && b is CanonicalCanvasElement.TextElem -> {
+        val ta = a.item
+        val tb = b.item
+        ta.id == tb.id &&
+          ta.text == tb.text &&
+          ta.centerX == tb.centerX &&
+          ta.centerY == tb.centerY &&
+          ta.fontSizeWorld == tb.fontSizeWorld &&
+          ta.rotationDegrees == tb.rotationDegrees &&
+          ta.colorIndex == tb.colorIndex &&
+          ta.customColorArgb == tb.customColorArgb &&
+          ta.fontOption == tb.fontOption &&
+          ta.customFontId == tb.customFontId &&
+          ta.isBold == tb.isBold &&
+          ta.isItalic == tb.isItalic &&
+          ta.isUnderline == tb.isUnderline &&
+          ta.isStrikethrough == tb.isStrikethrough
+      }
+      else -> false
+    }
+  }
+
+  private fun areAllNonEraserStrokesFullyErased(strokes: List<DrawingStroke>): Boolean {
+    for (idx in strokes.indices) {
+      val s = strokes[idx]
+      if (s.isEraser) continue
+      if (s.points.isEmpty()) continue
+      val coveringErasers =
+        strokes.filterIndexed { eIdx, e ->
+          e.isEraser && e.points.isNotEmpty() && (e.zOrder > s.zOrder || (e.zOrder == s.zOrder && eIdx > idx))
+        }
+      if (coveringErasers.isEmpty()) return false
+      if (!isSingleStrokeCoveredByErasers(s, coveringErasers)) return false
+    }
+    return true
+  }
+
+  private fun isSingleStrokeCoveredByErasers(
+    stroke: DrawingStroke,
+    erasers: List<DrawingStroke>,
+  ): Boolean {
+    val pts = stroke.points
+    if (pts.isEmpty()) return true
+    fun isPointCovered(pt: Offset): Boolean {
+      for (e in erasers) {
+        val eRadius = e.strokeWidthPx * 0.5f
+        val coverRadius = maxOf(eRadius * 0.78f, eRadius - stroke.strokeWidthPx * 0.42f)
+        val rSq = coverRadius * coverRadius
+        val ePts = e.points
+        if (ePts.size == 1) {
+          if ((pt - ePts[0]).getDistanceSquared() <= rSq) return true
+        } else {
+          for (j in 0 until ePts.lastIndex) {
+            if (distSqPointToSegment(pt, ePts[j], ePts[j + 1]) <= rSq) return true
+          }
+        }
+      }
+      return false
+    }
+
+    if (pts.size == 1) return isPointCovered(pts[0])
+    val maxStep = maxOf(4f, (erasers.minOfOrNull { it.strokeWidthPx } ?: 20f) * 0.35f)
+    for (i in 0 until pts.lastIndex) {
+      val a = pts[i]
+      val b = pts[i + 1]
+      val segLen = (b - a).getDistance()
+      val steps = kotlin.math.ceil((segLen / maxStep).toDouble()).toInt().coerceIn(1, 64)
+      for (step in 0..steps) {
+        val t = step.toFloat() / steps.toFloat()
+        val sample = Offset(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+        if (!isPointCovered(sample)) return false
+      }
+    }
+    return true
+  }
+
+  private fun distSqPointToSegment(p: Offset, a: Offset, b: Offset): Float {
+    val abX = b.x - a.x
+    val abY = b.y - a.y
+    val lenSq = abX * abX + abY * abY
+    if (lenSq <= 1e-6f) return (p - a).getDistanceSquared()
+    val t = (((p.x - a.x) * abX + (p.y - a.y) * abY) / lenSq).coerceIn(0f, 1f)
+    val dx = p.x - (a.x + t * abX)
+    val dy = p.y - (a.y + t * abY)
+    return dx * dx + dy * dy
   }
 
   private fun persistSaveSlots(slots: List<FreeCanvasSaveSlot>, isDarkTheme: Boolean) {

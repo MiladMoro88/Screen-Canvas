@@ -1079,11 +1079,18 @@ private fun FreeCanvasWorkspace(
     }
   }
 
-  LaunchedEffect(blurActive, saveModalActive, uiState.activePdfDocument?.pdfFileId, uiState.panZoomRevision) {
-    if (blurActive && saveModalActive) {
+  LaunchedEffect(
+    blurActive,
+    saveModalActive,
+    closeConfirmActive,
+    uiState.activePdfDocument?.pdfFileId,
+    uiState.panZoomRevision,
+  ) {
+    if (blurActive && (saveModalActive || closeConfirmActive)) {
       withFrameNanos {
         canvasBackdrop?.invalidateConsumers()
         settingsBackdrop?.invalidateConsumers()
+        topModalBackdrop?.invalidateConsumers()
       }
     }
   }
@@ -1181,7 +1188,12 @@ private fun FreeCanvasWorkspace(
         Modifier.fillMaxSize()
           .captureBackdrop(
             state = topModalBackdrop,
-            active = blurActive && (colorPickerActive || gestureModalActive || deleteFontActive),
+            active =
+              blurActive &&
+                (colorPickerActive ||
+                  gestureModalActive ||
+                  deleteFontActive ||
+                  closeConfirmActive),
             scrollOffsetProvider = { uiState.panZoomRevision.toInt() },
           )
     ) {
@@ -2110,7 +2122,6 @@ private fun FreeCanvasWorkspace(
         }
       }
 
-      val toastStartDp = if (isLandscape) with(density) { activeTopBarLeftPx.toDp() } + 8.dp else 0.dp
       val toastTopDp = if (isLandscape) 14.dp else 74.dp
 
       // Exporting progress pill toast
@@ -2124,8 +2135,8 @@ private fun FreeCanvasWorkspace(
             scaleOut(targetScale = 0.92f, animationSpec = tween(130, easing = FastOutSlowInEasing)),
         modifier =
           Modifier.align(Alignment.TopCenter)
-            .then(if (isLandscape) Modifier.displayCutoutPadding() else Modifier.statusBarsPadding())
-            .padding(start = toastStartDp, top = toastTopDp),
+            .then(if (isLandscape) Modifier else Modifier.statusBarsPadding())
+            .padding(top = toastTopDp),
       ) {
         val progVal = (dcfExportProgress ?: 0f).coerceIn(0f, 1f)
         Surface(
@@ -2184,8 +2195,8 @@ private fun FreeCanvasWorkspace(
             ),
         modifier =
           Modifier.align(Alignment.TopCenter)
-            .then(if (isLandscape) Modifier.displayCutoutPadding() else Modifier.statusBarsPadding())
-            .padding(start = toastStartDp, top = toastTopDp),
+            .then(if (isLandscape) Modifier else Modifier.statusBarsPadding())
+            .padding(top = toastTopDp),
       ) {
         val hudAlpha = hudToastContainerAlpha(uiState.overlayTransparency)
         val hudBg by

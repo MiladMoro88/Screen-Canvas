@@ -30,6 +30,8 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -37,6 +39,8 @@ import kotlin.math.roundToInt
 
 const val POPUP_BACKDROP_BLUR_RADIUS_PX = 10f
 const val POPUP_BLUR_ACTIVE_ALPHA = 0.70f
+
+internal val BackdropBlurActiveSemanticsKey = SemanticsPropertyKey<Boolean>("BackdropBlurActive")
 
 class BackdropCaptureState(
   val layer: GraphicsLayer,
@@ -49,6 +53,7 @@ class BackdropCaptureState(
   private var consumerRefreshPosted = false
   private var lastObservedScrollOffset: Int = Int.MIN_VALUE
   internal var isRecording: Boolean = false
+  @Volatile internal var isCaptureActive: Boolean = false
 
   /** Forces both backdrop capture and all blurred consumers to refresh on the next frame. */
   fun invalidate() {
@@ -100,6 +105,7 @@ fun Modifier.captureBackdrop(
   scrollOffsetProvider: (() -> Int)? = null,
 ): Modifier {
   if (state == null) return this
+  state.isCaptureActive = active
   return this
     .onGloballyPositioned { coords ->
       if (!active) return@onGloballyPositioned
@@ -278,6 +284,10 @@ fun Modifier.liveBackdropBlur(
     }
 
   return this
+    .semantics {
+      this[BackdropBlurActiveSemanticsKey] =
+        enabled && backdrop != null && backdrop.isCaptureActive
+    }
     .clip(shape)
     .onGloballyPositioned { coords ->
       if (!enabled) return@onGloballyPositioned

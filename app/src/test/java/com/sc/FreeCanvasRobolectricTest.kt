@@ -5632,10 +5632,19 @@ class FreeCanvasRobolectricTest {
     composeTestRule.waitForIdle()
     val touchBounds =
       composeTestRule.onNodeWithTag("free_canvas_pdf_scrollbar_touch_area").fetchSemanticsNode().boundsInRoot
+    val thumbBounds =
+      composeTestRule.onNodeWithTag("free_canvas_pdf_scrollbar_thumb").fetchSemanticsNode().boundsInRoot
     val bubbleBounds =
       composeTestRule.onNodeWithTag("free_canvas_pdf_page_bubble").fetchSemanticsNode().boundsInRoot
     assertTrue("Scrollbar must start cleanly past topBarLeftPx", touchBounds.left >= 184f)
-    assertTrue("Page bubble must have clear horizontal gap from scrollbar track", bubbleBounds.left > touchBounds.right)
+    assertTrue(
+      "Page bubble must sit to the right of visible scrollbar thumb (bubble=${bubbleBounds.left}, thumbRight=${thumbBounds.right})",
+      bubbleBounds.left > thumbBounds.right,
+    )
+    assertTrue(
+      "Page bubble must sit close to scrollbar thumb (gap=${bubbleBounds.left - thumbBounds.right})",
+      bubbleBounds.left - thumbBounds.right <= 64f,
+    )
   }
 
   @Test
@@ -5852,6 +5861,266 @@ class FreeCanvasRobolectricTest {
       repo.finishStroke()
       assertEquals(null, repo.liveEraserCursorCanvasPosition.value)
       assertTrue("Empty erase gesture must leave drawn stroke intact", repo.state.value.strokes.size == 1)
+    } finally {
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
+
+  @Test
+  fun `v201 FreeCanvasRepository clears hasUnsavedChanges when erasing all strokes or undoing to baseline`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+    }
+    try {
+      val repo = FreeCanvasRepository.createForTesting(context)
+      kotlinx.coroutines.runBlocking { repo.awaitInitialLoad() }
+      assertFalse(repo.state.value.hasUnsavedChanges)
+
+      // 1. Draw stroke on clean canvas -> erase via Stroke Eraser -> hasUnsavedChanges resets to false
+      repo.selectTool(DrawingTool.BRUSH)
+      repo.startStrokeAtCanvasPoint(Offset(100f, 100f))
+      repo.appendCanvasPoints(listOf(Offset(260f, 100f)))
+      repo.finishStroke()
+      assertTrue(repo.state.value.hasUnsavedChanges)
+
+      repo.setStrokeEraserEnabled(true)
+      repo.selectTool(DrawingTool.ERASER)
+      repo.startStrokeAtCanvasPoint(Offset(180f, 100f))
+      repo.finishStroke()
+      assertTrue(repo.state.value.strokes.isEmpty())
+      assertFalse(
+        "Erasing all strokes back to an empty canvas must clear hasUnsavedChanges",
+        repo.state.value.hasUnsavedChanges,
+      )
+
+      // 2. Draw stroke -> erase completely via Area Eraser -> hasUnsavedChanges resets to false
+      repo.selectTool(DrawingTool.BRUSH)
+      repo.startStrokeAtCanvasPoint(Offset(100f, 220f))
+      repo.appendCanvasPoints(listOf(Offset(180f, 220f)))
+      repo.finishStroke()
+      assertTrue(repo.state.value.hasUnsavedChanges)
+
+      repo.setStrokeEraserEnabled(false)
+      repo.selectTool(DrawingTool.ERASER)
+      repo.setAppEraserThickness(60f)
+      repo.startStrokeAtCanvasPoint(Offset(95f, 220f))
+      repo.appendCanvasPoints(listOf(Offset(140f, 220f), Offset(185f, 220f)))
+      repo.finishStroke()
+      assertFalse(
+        "Covering all ink with Area Eraser back to clean canvas must clear hasUnsavedChanges",
+        repo.state.value.hasUnsavedChanges,
+      )
+
+      // 3. Save a baseline with 1 stroke, draw another stroke, undo back to saved state -> hasUnsavedChanges resets to false
+      repo.selectTool(DrawingTool.BRUSH)
+      repo.startStrokeAtCanvasPoint(Offset(300f, 300f))
+      repo.appendCanvasPoints(listOf(Offset(420f, 300f)))
+      repo.finishStroke()
+      repo.saveAndCloseCurrentCanvas()
+      assertNotNull(repo.loadFromSlot(0))
+      assertFalse(repo.state.value.hasUnsavedChanges)
+
+      repo.startStrokeAtCanvasPoint(Offset(300f, 400f))
+      repo.appendCanvasPoints(listOf(Offset(420f, 400f)))
+      repo.finishStroke()
+      assertTrue(repo.state.value.hasUnsavedChanges)
+
+      repo.undo()
+      assertFalse(
+        "Undoing new strokes back to loaded baseline must clear hasUnsavedChanges",
+        repo.state.value.hasUnsavedChanges,
+      )
+    } finally {
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
+
+  @Test
+  fun `v201 top-edge status bar reveal cancels active stroke and rolls back recent top-edge stroke`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+    }
+    try {
+      val repo = FreeCanvasRepository.createForTesting(context)
+      kotlinx.coroutines.runBlocking { repo.awaitInitialLoad() }
+      val touchContainer =
+        FreeCanvasTouchContainer(
+          context = context,
+          repository = repo,
+          onCanvasTouchDown = {},
+          onGestureAction = {},
+        )
+
+      // 1. Active stroke near top edge is cancelled when system status bar reveals, and trailing MOVE events are suppressed
+      val t0 = SystemClock.uptimeMillis()
+      touchContainer.dispatchTouchEvent(
+        MotionEvent.obtain(t0, t0, MotionEvent.ACTION_DOWN, 200f, 12f, 0),
+      )
+      touchContainer.dispatchTouchEvent(
+        MotionEvent.obtain(t0, t0 + 16L, MotionEvent.ACTION_MOVE, 200f, 95f, 0),
+      )
+      assertNotNull(repo.state.value.activeStroke)
+
+      touchContainer.onSystemStatusBarRevealed()
+      assertNull(
+        "Status bar reveal must cancel active stroke immediately",
+        repo.state.value.activeStroke,
+      )
+
+      // Trailing MOVE before ACTION_UP must stay suppressed (not start a recovery stroke)
+      touchContainer.dispatchTouchEvent(
+        MotionEvent.obtain(t0, t0 + 32L, MotionEvent.ACTION_MOVE, 200f, 160f, 0),
+      )
+      assertNull(
+        "Suppressed gesture must not recreate stroke on trailing MOVE before UP",
+        repo.state.value.activeStroke,
+      )
+      touchContainer.dispatchTouchEvent(
+        MotionEvent.obtain(t0, t0 + 48L, MotionEvent.ACTION_UP, 200f, 180f, 0),
+      )
+      assertTrue(repo.state.value.strokes.isEmpty())
+
+      // 2. If stroke just committed from top edge before focus loss / status bar reveal, it rolls back cleanly
+      val t1 = t0 + 200L
+      touchContainer.dispatchTouchEvent(
+        MotionEvent.obtain(t1, t1, MotionEvent.ACTION_DOWN, 240f, 18f, 0),
+      )
+      touchContainer.dispatchTouchEvent(
+        MotionEvent.obtain(t1, t1 + 16L, MotionEvent.ACTION_MOVE, 240f, 120f, 0),
+      )
+      touchContainer.dispatchTouchEvent(
+        MotionEvent.obtain(t1, t1 + 32L, MotionEvent.ACTION_UP, 240f, 130f, 0),
+      )
+      assertEquals(1, repo.state.value.strokes.size)
+
+      touchContainer.onWindowFocusChanged(false)
+      assertTrue(
+        "Recent top-edge stroke must roll back when window loses focus to notification/status shade",
+        repo.state.value.strokes.isEmpty(),
+      )
+      assertFalse(repo.state.value.hasUnsavedChanges)
+    } finally {
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
+
+  @Test
+  @org.robolectric.annotation.Config(qualifiers = "w800dp-h480dp-land")
+  fun `v201 landscape Free Canvas HUD toast centers symmetrically across full viewport width`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+    }
+    try {
+      val repo = FreeCanvasRepository.createForTesting(context)
+      kotlinx.coroutines.runBlocking { repo.awaitInitialLoad() }
+      repo.updateViewportSize(IntSize(1600, 960))
+
+      composeTestRule.setContent {
+        ScreenCanvasTheme {
+          val state by repo.state.collectAsStateWithLifecycle()
+          com.sc.freecanvas.FreeCanvasHost(
+            visible = true,
+            originBoundsInRoot = null,
+            uiState = state,
+            disableBlur = false,
+            repository = repo,
+            onRequestClose = {},
+          )
+        }
+      }
+      composeTestRule.waitForIdle()
+
+      composeTestRule.runOnUiThread {
+        repo.showHudMessage("Brush Selected")
+      }
+      composeTestRule.waitForIdle()
+
+      val rootBounds = composeTestRule.onNodeWithTag("free_canvas_workspace").getUnclippedBoundsInRoot()
+      val toastBounds = composeTestRule.onNodeWithTag("free_canvas_hud_toast").getUnclippedBoundsInRoot()
+      val rootCenterX = (rootBounds.left.value + rootBounds.right.value) * 0.5f
+      val toastCenterX = (toastBounds.left.value + toastBounds.right.value) * 0.5f
+      assertEquals(
+        "Landscape Free Canvas HUD toast must be horizontally centered in the full viewport",
+        rootCenterX,
+        toastCenterX,
+        2.5f,
+      )
+    } finally {
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
+
+  @Test
+  @org.robolectric.annotation.Config(qualifiers = "w412dp-h915dp")
+  fun `v201 FreeCanvasCloseUnsavedDialog participates in blurred backdrop capture`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+    }
+    try {
+      val repo = FreeCanvasRepository.createForTesting(context)
+      kotlinx.coroutines.runBlocking { repo.awaitInitialLoad() }
+      repo.selectTool(DrawingTool.BRUSH)
+      repo.startStrokeAtCanvasPoint(Offset(140f, 140f))
+      repo.appendCanvasPoints(listOf(Offset(280f, 140f)))
+      repo.finishStroke()
+
+      var disableBlurState by mutableStateOf(false)
+      composeTestRule.setContent {
+        ScreenCanvasTheme {
+          val state by repo.state.collectAsStateWithLifecycle()
+          com.sc.freecanvas.FreeCanvasHost(
+            visible = true,
+            originBoundsInRoot = null,
+            uiState = state,
+            disableBlur = disableBlurState,
+            repository = repo,
+            onRequestClose = {},
+          )
+        }
+      }
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_close_button").performClick()
+      composeTestRule.waitForIdle()
+
+      composeTestRule.onNodeWithTag("free_canvas_close_confirm_dialog").assertIsDisplayed()
+      val blurApplied =
+        composeTestRule.onAllNodes(
+          androidx.compose.ui.test.SemanticsMatcher.expectValue(
+            com.sc.ui.components.BackdropBlurActiveSemanticsKey,
+            true,
+          ),
+        ).fetchSemanticsNodes()
+      assertTrue(
+        "Unsaved changes close dialog must enable live backdrop blur when blur is enabled",
+        blurApplied.isNotEmpty(),
+      )
+
+      // Disabling blur switches the close confirmation dialog to opaque non-blurred mode
+      disableBlurState = true
+      composeTestRule.waitForIdle()
+      val blurStillActive =
+        composeTestRule.onAllNodes(
+          androidx.compose.ui.test.SemanticsMatcher.expectValue(
+            com.sc.ui.components.BackdropBlurActiveSemanticsKey,
+            true,
+          ),
+        ).fetchSemanticsNodes()
+      assertTrue(
+        "Unsaved changes close dialog must disable blur when Disable Blur is on",
+        blurStillActive.isEmpty(),
+      )
     } finally {
       kotlinx.coroutines.runBlocking {
         context.freeCanvasDataStore.edit { it.clear() }

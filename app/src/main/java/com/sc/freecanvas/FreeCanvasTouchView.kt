@@ -15,6 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.sc.drawing.GestureAction
 import com.sc.drawing.GestureTrigger
 import com.sc.overlay.MultiTouchAsyncGesture
@@ -61,6 +63,15 @@ internal class FreeCanvasTouchContainer(
 
   init {
     isHapticFeedbackEnabled = true
+    ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
+      val statusVisible = insets.isVisible(WindowInsetsCompat.Type.statusBars())
+      val statusTop = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars()).top
+      if (statusTop > 0) {
+        currentStatusBarTopPx = statusTop
+      }
+      handleStatusBarVisibilityChanged(statusVisible)
+      insets
+    }
   }
 
   private val multiTouchTracker =
@@ -76,8 +87,12 @@ internal class FreeCanvasTouchContainer(
   private val touchSlopPx =
     ViewConfiguration.get(context).scaledTouchSlop.toFloat().coerceAtLeast(10f * density)
   private val edgeBackSlopPx = 48f * density
+  private val topEdgeStatusSlopPx = 42f * density
   private val holdHandler = Handler(Looper.getMainLooper())
 
+  private var currentStatusBarTopPx = 0
+  private var lastStatusBarsVisible: Boolean? = null
+  private var suppressRemainingGestureUntilUp = false
   private var trackingSingleStroke = false
   private var shapeCorrectedThisStroke = false
   private var holdAnchorPoint: Offset? = null
@@ -187,12 +202,40 @@ internal class FreeCanvasTouchContainer(
     twoFingerTextMovedPastSlop = false
   }
 
+  internal fun handleStatusBarVisibilityChanged(statusBarsVisible: Boolean) {
+    val prevVisible = lastStatusBarsVisible
+    lastStatusBarsVisible = statusBarsVisible
+    if (prevVisible == false && statusBarsVisible) {
+      onSystemStatusBarRevealed()
+    }
+  }
+
+  internal fun onSystemStatusBarRevealed() {
+    cancelSingleStrokeTracking()
+    resetTwoFingerNav(allowTrashDelete = false)
+    multiTouchTracker.reset()
+    suppressRemainingGestureUntilUp = true
+    repository.cancelOrRollbackRecentEdgeStroke()
+  }
+
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    val rootInsets = ViewCompat.getRootWindowInsets(this)
+    if (rootInsets != null) {
+      val top = rootInsets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars()).top
+      if (top > 0) currentStatusBarTopPx = top
+      lastStatusBarsVisible = rootInsets.isVisible(WindowInsetsCompat.Type.statusBars())
+    }
+    ViewCompat.requestApplyInsets(this)
+  }
+
   override fun onDetachedFromWindow() {
     super.onDetachedFromWindow()
     parent?.requestDisallowInterceptTouchEvent(false)
     cancelSingleStrokeTracking()
     resetTwoFingerNav()
     multiTouchTracker.reset()
+    suppressRemainingGestureUntilUp = false
   }
 
   override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
@@ -200,9 +243,10 @@ internal class FreeCanvasTouchContainer(
     if (!hasWindowFocus) {
       parent?.requestDisallowInterceptTouchEvent(false)
       cancelSingleStrokeTracking()
-      resetTwoFingerNav()
+      resetTwoFingerNav(allowTrashDelete = false)
       multiTouchTracker.reset()
-      repository.cancelActiveStroke()
+      suppressRemainingGestureUntilUp = true
+      repository.cancelOrRollbackRecentEdgeStroke()
     }
   }
 
@@ -279,12 +323,15 @@ internal class FreeCanvasTouchContainer(
       MotionEvent.ACTION_DOWN -> {
         runCatching { requestUnbufferedDispatch(ev) }
         resetTwoFingerNav()
+        suppressRemainingGestureUntilUp = false
         val startPt = Offset(ev.x, ev.y)
         if (!startPt.x.isFinite() || !startPt.y.isFinite()) return true
         downViewPt = startPt
         movedPastSlopSinceDown = false
+        val topSlopPx = maxOf(topEdgeStatusSlopPx, currentStatusBarTopPx.toFloat() + 14f * density)
         val startedFromEdge =
-          width > 0 && (startPt.x <= edgeBackSlopPx || startPt.x >= width - edgeBackSlopPx)
+          (width > 0 && (startPt.x <= edgeBackSlopPx || startPt.x >= width - edgeBackSlopPx)) ||
+            startPt.y <= topSlopPx
         if (startedFromEdge) {
           repository.markActiveStrokeStartedFromEdge()
         }
@@ -340,6 +387,7 @@ internal class FreeCanvasTouchContainer(
         return true
       }
       MotionEvent.ACTION_MOVE -> {
+        if (suppressRemainingGestureUntilUp) return true
         val currentPt = Offset(ev.x, ev.y)
         if (currentPt.x.isFinite() && currentPt.y.isFinite()) {
           if (!movedPastSlopSinceDown && (currentPt - downViewPt).getDistance() > touchSlopPx) {
@@ -444,6 +492,12 @@ internal class FreeCanvasTouchContainer(
         cancelHoldCheck()
         cancelTextLongPressCheck()
         resetTwoFingerNav()
+        if (suppressRemainingGestureUntilUp) {
+          suppressRemainingGestureUntilUp = false
+          cancelSingleStrokeTracking()
+          repository.cancelOrRollbackRecentEdgeStroke()
+          return true
+        }
         if (triggeredTextLongPress) {
           triggeredTextLongPress = false
           hitTextIdOnDown = null
@@ -517,7 +571,8 @@ internal class FreeCanvasTouchContainer(
       MotionEvent.ACTION_CANCEL -> {
         cancelSingleStrokeTracking()
         resetTwoFingerNav(allowTrashDelete = false)
-        repository.cancelActiveStroke()
+        suppressRemainingGestureUntilUp = false
+        repository.cancelOrRollbackRecentEdgeStroke()
         return true
       }
     }

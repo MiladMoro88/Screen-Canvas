@@ -47,6 +47,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.BlurOff
+import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
@@ -895,6 +896,29 @@ internal fun VersionLabelPillButton(
       }
     }
   }
+}
+
+@Composable
+internal fun ScreenAlwaysOnSection(
+  enabled: Boolean,
+  onToggle: (Boolean) -> Unit,
+) {
+  SettingsToggleCard(
+    title = stringResource(R.string.screen_always_on_title),
+    subtitle = stringResource(R.string.screen_always_on_subtitle),
+    checked = enabled,
+    cardTag = "screen_always_on_card",
+    switchTag = "screen_always_on_switch",
+    onToggle = onToggle,
+    iconContent = {
+      Icon(
+        imageVector = Icons.Rounded.BrightnessHigh,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(20.dp),
+      )
+    },
+  )
 }
 
 @Composable

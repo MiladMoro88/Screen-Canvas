@@ -110,7 +110,7 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertEquals("Screen Canvas", appName)
-    assertEquals("2.0.0", BuildConfig.VERSION_NAME)
+    assertEquals("2.0.1", BuildConfig.VERSION_NAME)
     assertEquals("com.miladmoro88.screencanvas", context.packageName)
   }
 
@@ -6061,5 +6061,147 @@ class ExampleRobolectricTest {
     statusContainer.assertIsDisplayed()
     statusPill.assertIsDisplayed()
     composeTestRule.onNodeWithText("Overlay Active").assertIsDisplayed()
+  }
+
+  @Test
+  fun `v201 Screen Always-On defaults enabled above Disable Blur, persists, and updates FLAG_KEEP_SCREEN_ON`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = DrawingRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking { repo.awaitInitialLoad() }
+    repo.resetAllSettings()
+    try {
+      assertTrue(repo.state.value.screenAlwaysOn)
+
+      repo.setScreenAlwaysOn(false)
+      assertFalse(repo.state.value.screenAlwaysOn)
+      Thread.sleep(200)
+
+      // Recreating repository reloads persisted false preference
+      val reloadedRepo = DrawingRepository.createForTesting(context)
+      kotlinx.coroutines.runBlocking { reloadedRepo.awaitInitialLoad() }
+      assertFalse(reloadedRepo.state.value.screenAlwaysOn)
+
+      // Resetting all settings restores Screen Always-On back to true
+      reloadedRepo.resetAllSettings()
+      assertTrue(reloadedRepo.state.value.screenAlwaysOn)
+
+      // Verify MainActivity controls WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+      val activityController = Robolectric.buildActivity(MainActivity::class.java).setup()
+      val activity = activityController.get()
+      Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+      val vm =
+        androidx.lifecycle.ViewModelProvider(activity)[com.sc.ui.MainViewModel::class.java]
+      assertTrue(vm.uiState.value.screenAlwaysOn)
+      assertTrue(
+        "FLAG_KEEP_SCREEN_ON must be active when Screen Always-On is enabled",
+        (activity.window.attributes.flags and
+          android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0,
+      )
+
+      vm.setScreenAlwaysOn(false)
+      Shadows.shadowOf(android.os.Looper.getMainLooper())
+        .idleFor(60L, java.util.concurrent.TimeUnit.MILLISECONDS)
+      composeTestRule.waitForIdle()
+      assertFalse(
+        "FLAG_KEEP_SCREEN_ON must clear when Screen Always-On is disabled",
+        (activity.window.attributes.flags and
+          android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0,
+      )
+      vm.setScreenAlwaysOn(true)
+      Shadows.shadowOf(android.os.Looper.getMainLooper())
+        .idleFor(60L, java.util.concurrent.TimeUnit.MILLISECONDS)
+      composeTestRule.waitForIdle()
+      activityController.pause().stop().destroy()
+
+      composeTestRule.setContent {
+        ScreenCanvasTheme {
+          var alwaysOn by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(true) }
+          ScreenCanvasScreen(
+            uiState = DrawingUiState(screenAlwaysOn = alwaysOn),
+            hasOverlayPermission = true,
+            onRequestOverlayPermission = {},
+            onToggleOverlay = {},
+            onSelectDirection = {},
+            onToggleHorizontalLtr = {},
+            onSelectSize = {},
+            onSelectTransparency = {},
+            onBrushSizeChange = {},
+            onHighlightSizeChange = {},
+            onHighlightOpacityChange = {},
+            onUpdatePaletteColor = { _, _ -> },
+            onResetPaletteColor = {},
+            onUpdateHighlightPaletteColor = { _, _ -> },
+            onResetHighlightPaletteColor = {},
+            onToggleScreenAlwaysOn = { alwaysOn = it },
+          )
+        }
+      }
+      composeTestRule.onNodeWithTag("settings_group_app_header").performScrollTo().performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("disable_blur_card").performScrollTo().assertIsDisplayed()
+      composeTestRule.onNodeWithTag("screen_always_on_card").assertIsDisplayed()
+      val alwaysOnBounds =
+        composeTestRule.onNodeWithTag("screen_always_on_card").getUnclippedBoundsInRoot()
+      val disableBlurBounds =
+        composeTestRule.onNodeWithTag("disable_blur_card").getUnclippedBoundsInRoot()
+      assertTrue(
+        "Screen Always-On card must be placed directly above Disable Blur (always=$alwaysOnBounds, blur=$disableBlurBounds)",
+        alwaysOnBounds.bottom <= disableBlurBounds.top + 4.dp,
+      )
+      composeTestRule.onNodeWithTag("screen_always_on_switch").assertIsOn()
+    } finally {
+      repo.resetAllSettings()
+    }
+  }
+
+  @Test
+  fun `v201 ShapeCorrector recognizes varied single-stroke arrows without misclassifying lines or checkmarks`() {
+    fun segPts(a: Offset, b: Offset, steps: Int): List<Offset> =
+      (0..steps).map { i -> lerpOffset(a, b, i / steps.toFloat()) }
+
+    // 1. Long shaft + compact arrowhead (was previously swallowed by LINE ratio < 1.13 or minWingPerp)
+    val longShaftArrow = mutableListOf<Offset>()
+    longShaftArrow += segPts(Offset(80f, 300f), Offset(680f, 300f), 4) // fast sparse shaft
+    longShaftArrow += segPts(Offset(680f, 300f), Offset(646f, 272f), 6).drop(1)
+    longShaftArrow += segPts(Offset(646f, 272f), Offset(680f, 300f), 6).drop(1)
+    longShaftArrow += segPts(Offset(680f, 300f), Offset(648f, 326f), 6).drop(1)
+    val longRes = ShapeCorrector.refine(longShaftArrow)!!
+    assertEquals("Long-shaft compact arrow must refine to ARROW", RefinedShapeKind.ARROW, longRes.kind)
+
+    // 2. Retrace slight overshoot past tip (wingA -> tip+7px -> wingB)
+    val overshootArrow = mutableListOf<Offset>()
+    overshootArrow += segPts(Offset(100f, 400f), Offset(320f, 400f), 12)
+    overshootArrow += segPts(Offset(320f, 400f), Offset(282f, 368f), 6).drop(1)
+    overshootArrow += segPts(Offset(282f, 368f), Offset(327f, 402f), 6).drop(1) // overshoots tip!
+    overshootArrow += segPts(Offset(327f, 402f), Offset(284f, 434f), 6).drop(1)
+    val overshootRes = ShapeCorrector.refine(overshootArrow)!!
+    assertEquals("Overshooting retrace must still refine to ARROW", RefinedShapeKind.ARROW, overshootRes.kind)
+
+    // 3. Closed triangular arrowhead (start -> tip -> wingA -> wingB -> tip)
+    val closedHeadArrow = mutableListOf<Offset>()
+    closedHeadArrow += segPts(Offset(120f, 500f), Offset(340f, 500f), 10)
+    closedHeadArrow += segPts(Offset(340f, 500f), Offset(295f, 468f), 5).drop(1)
+    closedHeadArrow += segPts(Offset(295f, 468f), Offset(295f, 532f), 5).drop(1)
+    closedHeadArrow += segPts(Offset(295f, 532f), Offset(340f, 500f), 5).drop(1)
+    val closedHeadRes = ShapeCorrector.refine(closedHeadArrow)!!
+    assertEquals("Closed triangular arrowhead must refine to ARROW", RefinedShapeKind.ARROW, closedHeadRes.kind)
+
+    // 4. Compact stubby "-->" arrow with wide barbs relative to short shaft
+    val compactArrow = mutableListOf<Offset>()
+    compactArrow += segPts(Offset(100f, 200f), Offset(180f, 200f), 8)
+    compactArrow += segPts(Offset(180f, 200f), Offset(142f, 166f), 5).drop(1)
+    compactArrow += segPts(Offset(142f, 166f), Offset(180f, 200f), 5).drop(1)
+    compactArrow += segPts(Offset(180f, 200f), Offset(142f, 234f), 5).drop(1)
+    val compactRes = ShapeCorrector.refine(compactArrow)!!
+    assertEquals("Compact stubby arrow must refine to ARROW", RefinedShapeKind.ARROW, compactRes.kind)
+
+    // 5. Straight line & checkmark must still NOT turn into ARROW
+    val plainLine = segPts(Offset(100f, 100f), Offset(500f, 105f), 20)
+    assertEquals(RefinedShapeKind.LINE, ShapeCorrector.refine(plainLine)!!.kind)
+    val check =
+      segPts(Offset(180f, 310f), Offset(240f, 380f), 8) +
+        segPts(Offset(240f, 380f), Offset(390f, 210f), 14).drop(1)
+    assertEquals(RefinedShapeKind.CHECKMARK, ShapeCorrector.refine(check)!!.kind)
   }
 }

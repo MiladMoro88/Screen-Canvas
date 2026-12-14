@@ -145,6 +145,7 @@ fun ScreenCanvasScreen(
   onSaveGestureBindings: (Map<GestureTrigger, GestureAction>) -> Unit = {},
   onToggleShapeAutoCorrection: (Boolean) -> Unit = {},
   onToggleAlignToEightAxis: (Boolean) -> Unit = {},
+  onToggleScreenAlwaysOn: (Boolean) -> Unit = {},
   onToggleDisableBlur: (Boolean) -> Unit = {},
   onUnlockEasterEgg: () -> Unit = {},
   onToggleEasterEgg: (Boolean) -> Unit = {},
@@ -974,6 +975,7 @@ fun ScreenCanvasScreen(
 
                 SettingsContainerCard(
                   uiState = uiState,
+                  onToggleScreenAlwaysOn = onToggleScreenAlwaysOn,
                   onToggleDisableBlur = onToggleDisableBlur,
                   onToggleEasterEgg = onToggleEasterEgg,
                   onSelectDirection = onSelectDirection,

@@ -136,7 +136,10 @@ class WaterCanvasRobolectricTest {
         assertTrue("Level $lvl Hard obstacle count <30 should stay 0..3", hardTotal in 0..3)
         assertTrue("Level $lvl Extreme obstacle count <30 should stay 0..3", extremeTotal in 0..3)
         assertTrue("Level $lvl Impossible obstacle count <30 should stay 0..3", impossibleTotal in 0..3)
-        assertTrue("Level $lvl circles should be 1..3", medium.circles.size in 1..3)
+        assertTrue(
+          "Level $lvl circles should be 1..3 unless full empty roll",
+          medium.circles.size in 1..3 || (mediumTotal == 0 && medium.circles.isEmpty()),
+        )
       }
 
       // Ensure no two obstacles in a generated level sit right on top of each other
@@ -948,7 +951,13 @@ class WaterCanvasRobolectricTest {
     // 2. Procedural levels include curved obstacles, circles, rare 0-obstacle roll, and L46+ oscillating target boxes
     val sampleLevels = (2..65).map { WaterCanvasLevelGenerator.generateLevel(it, WaterCanvasDifficulty.MEDIUM, levelSeed = 4242L) }
     assertTrue("Generated levels should include CurvedObstacle shapes", sampleLevels.any { it.curvedObstacles.isNotEmpty() })
-    assertTrue("Generated levels should include 1..3 CircleObstacle shapes", sampleLevels.all { it.circles.size in 1..3 })
+    assertTrue(
+      "Generated levels should include 1..3 CircleObstacle shapes unless full empty roll",
+      sampleLevels.all {
+        it.circles.size in 1..3 ||
+          (it.obstacles.isEmpty() && it.curvedObstacles.isEmpty() && it.circles.isEmpty())
+      },
+    )
     val l46Level = WaterCanvasLevelGenerator.generateLevel(48, WaterCanvasDifficulty.MEDIUM, levelSeed = 4242L)
     assertTrue("Level 46+ must enable horizontally oscillating catch box", l46Level.targetBox.isMoving)
     assertTrue(l46Level.targetBox.sweptMinX >= l46Level.targetBox.width * 0.5f)
@@ -1502,5 +1511,40 @@ class WaterCanvasRobolectricTest {
       "Snapshot catch box bottom wall ($closestWallY) must align with live position ($expectedBoxBottomY)",
       closestWallY >= 0 && bestDiff <= 3,
     )
+  }
+
+  @Test
+  fun `v201 Water Canvas 1-in-20 roll produces both empty and circles-only variants and difficulty switch keeps obstacles`() {
+    // 1. Over 600 seeded levels >= 2, ~5% (1 in 20) roll zero straight/curved obstacles, split between empty and circles-only
+    val generated =
+      (1L..600L).map { seed ->
+        WaterCanvasLevelGenerator.generateLevel(
+          levelNumber = 5,
+          difficulty = WaterCanvasDifficulty.MEDIUM,
+          levelSeed = seed * 31L,
+        )
+      }
+    val allEmptyCount =
+      generated.count { it.obstacles.isEmpty() && it.curvedObstacles.isEmpty() && it.circles.isEmpty() }
+    val circlesOnlyCount =
+      generated.count { it.obstacles.isEmpty() && it.curvedObstacles.isEmpty() && it.circles.isNotEmpty() }
+    assertTrue("Expected rare 0-obstacle 0-circle levels (~1/40) across 600 seeds (got $allEmptyCount)", allEmptyCount in 3..40)
+    assertTrue("Expected rare 0-obstacle circles-only levels (~1/40) across 600 seeds (got $circlesOnlyCount)", circlesOnlyCount in 3..40)
+
+    // 2. Switching difficulty in WaterCanvasRepository preserves current level's obstacles, curvedObstacles, and circles
+    val repo = WaterCanvasRepository.createForTesting()
+    val initialLevel = repo.state.value.level
+    val originalDiff = repo.state.value.difficulty
+    val nextDiff =
+      if (originalDiff == WaterCanvasDifficulty.IMPOSSIBLE) WaterCanvasDifficulty.EASY
+      else WaterCanvasDifficulty.IMPOSSIBLE
+
+    repo.setDifficulty(nextDiff)
+    val updated = repo.state.value
+    assertEquals(nextDiff, updated.difficulty)
+    assertEquals("Obstacles must remain identical on difficulty switch", initialLevel.obstacles, updated.level.obstacles)
+    assertEquals("Curved obstacles must remain identical on difficulty switch", initialLevel.curvedObstacles, updated.level.curvedObstacles)
+    assertEquals("Circle obstacles must remain identical on difficulty switch", initialLevel.circles, updated.level.circles)
+    assertTrue("Catch box width must still rescale for the new difficulty", initialLevel.targetBox.width != updated.targetBox.width)
   }
 }

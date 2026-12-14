@@ -131,6 +131,7 @@ private val SectionCollapseEasing = CubicBezierEasing(0.32f, 0f, 0.58f, 1f)
 @Composable
 internal fun SettingsContainerCard(
   uiState: DrawingUiState,
+  onToggleScreenAlwaysOn: (Boolean) -> Unit = {},
   onToggleDisableBlur: (Boolean) -> Unit,
   onToggleEasterEgg: (Boolean) -> Unit,
   onSelectDirection: (OverlayDirection) -> Unit,
@@ -198,6 +199,11 @@ internal fun SettingsContainerCard(
           )
         },
       ) {
+        ScreenAlwaysOnSection(
+          enabled = uiState.screenAlwaysOn,
+          onToggle = onToggleScreenAlwaysOn,
+        )
+        SettingsDivider()
         DisableBlurSection(
           disabled = uiState.disableBlur,
           onToggle = onToggleDisableBlur,

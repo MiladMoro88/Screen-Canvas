@@ -62,6 +62,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun setAlignToEightAxisEnabled(enabled: Boolean) =
     repository.setAlignToEightAxisEnabled(enabled)
 
+  fun setScreenAlwaysOn(enabled: Boolean) = repository.setScreenAlwaysOn(enabled)
+
   fun setDisableBlur(enabled: Boolean) = repository.setDisableBlur(enabled)
 
   fun unlockEasterEgg() = repository.unlockEasterEgg()

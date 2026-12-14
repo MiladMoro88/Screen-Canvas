@@ -273,6 +273,7 @@ data class DrawingUiState(
   val eraserThicknessPx: Float = 50f,
   val isOverlayActive: Boolean = false,
   val isScreenInteractable: Boolean = false,
+  val screenAlwaysOn: Boolean = true,
   val disableBlur: Boolean = false,
   val overlayDirection: OverlayDirection = OverlayDirection.VERTICAL,
   val horizontalLeftToRight: Boolean = false,

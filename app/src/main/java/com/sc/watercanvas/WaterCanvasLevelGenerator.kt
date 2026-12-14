@@ -122,8 +122,6 @@ object WaterCanvasLevelGenerator {
     level: WaterCanvasLevel,
     difficulty: WaterCanvasDifficulty,
   ): WaterCanvasLevel {
-    val safeSeed =
-      DEFAULT_WATER_LEVEL_SEED xor (level.levelNumber.toLong() * 31L)
     val base = level.targetBox
     val newBoxWidth = (level.baseBoxWidth * difficulty.boxWidthScale).coerceIn(132f, 244f)
     val newBoxHeight = computeTargetCatchBoxHeight(newBoxWidth, base.wallHalfWidth)
@@ -148,19 +146,8 @@ object WaterCanvasLevelGenerator {
         oscillationAmplitude = clampedAmp,
         oscillationPhaseRad = 0f,
       )
-    val layout =
-      buildProceduralLayout(
-        levelNumber = level.levelNumber,
-        difficulty = difficulty,
-        rng = Random((safeSeed * 6364136223846793005L) xor (level.levelNumber.toLong() * 1009L + 7919L)),
-        glass = level.glass,
-        targetBox = newBox,
-      )
     val newInkLimit = BASE_FIXED_WATER_INK * difficulty.inkMultiplier
     return level.copy(
-      obstacles = layout.obstacles,
-      curvedObstacles = layout.curvedObstacles,
-      circles = layout.circles,
       targetBox = newBox,
       algorithmicBaseInk = BASE_FIXED_WATER_INK,
       inkLimit = newInkLimit,
@@ -255,8 +242,8 @@ object WaterCanvasLevelGenerator {
       )
     }
 
-    // Rare 1-in-30 level with zero straight/curved obstacles
-    val zeroNormalRoll = rng.nextInt(30) == 0
+    // Rare 1-in-20 level with zero straight/curved obstacles (and 50% chance of zero circles too)
+    val zeroNormalRoll = rng.nextInt(20) == 0
     val obstacleTargetCount =
       if (zeroNormalRoll) {
         0
@@ -457,8 +444,9 @@ object WaterCanvasLevelGenerator {
       else straightList.add(item.segment)
     }
 
-    // Generate 1 to 3 solid circular obstacles keeping downward corridor open
-    val circleCount = rng.nextInt(1, 4) // 1..3
+    // On the 1-in-20 roll, 50% removes all circles too; otherwise generate 1..3 circles
+    val removeAllObstacles = zeroNormalRoll && rng.nextBoolean()
+    val circleCount = if (removeAllObstacles) 0 else rng.nextInt(1, 4) // 0 or 1..3
     val circles = ArrayList<CircleObstacle>(circleCount)
     val normalCollisionSegs = placed.flatMap { it.allCollisionSegments() }
 
