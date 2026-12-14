@@ -43,6 +43,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   private val _liveEraserCursorCanvasPosition = MutableStateFlow<Offset?>(null)
   val liveEraserCursorCanvasPosition: StateFlow<Offset?> =
     _liveEraserCursorCanvasPosition.asStateFlow()
+  private val _systemBarRevealToken = MutableStateFlow(0L)
+  val systemBarRevealToken: StateFlow<Long> = _systemBarRevealToken.asStateFlow()
 
   private var nextStrokeId = 1L
   private var nextTextId = 1L
@@ -1975,6 +1977,11 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     return active || hasCommitted
   }
 
+  fun onExternalSystemBarReveal(nowMs: Long = System.currentTimeMillis()) {
+    cancelOrRollbackRecentEdgeStroke(nowMs)
+    _systemBarRevealToken.value = _systemBarRevealToken.value + 1L
+  }
+
   fun cancelOrRollbackRecentEdgeStroke(nowMs: Long = System.currentTimeMillis()) {
     val stateNow = _state.value
     if (
@@ -2805,6 +2812,19 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     } else {
       saveToSlot(snap.saveSlots.size, customName = null)
     }
+  }
+
+  fun saveCurrentCanvasAndLoadSlot(targetSlotId: Long): FreeCanvasSaveSlot? {
+    commitOrClearTextFocus()
+    val snap = _state.value
+    if (snap.activeSaveSlotId != null) {
+      saveActiveSlotDirect() ?: saveToSlot(snap.saveSlots.size, customName = null)
+    } else {
+      saveToSlot(snap.saveSlots.size, customName = null)
+    }
+    val targetIndex = _state.value.saveSlots.indexOfFirst { it.id == targetSlotId }
+    if (targetIndex < 0) return null
+    return loadFromSlot(targetIndex)
   }
 
   fun discardUnsavedChangesForClose() {

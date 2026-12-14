@@ -52,7 +52,6 @@ import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.Button
@@ -131,6 +130,7 @@ internal fun FreeCanvasSaveModal(
   onSaveToSlot: (slotIndex: Int, customName: String?) -> Unit,
   onSaveActiveSlot: (slotIndex: Int) -> Unit = { idx -> onSaveToSlot(idx, null) },
   onLoadSlot: (slotIndex: Int) -> Unit,
+  onSaveChangesAndLoadSlot: (targetSlotId: Long) -> Unit = {},
   onExportSlotAsImage: (slotIndex: Int) -> Unit,
   onExportSlotAsPdf: (slotIndex: Int) -> Unit = {},
   onExportSlotAsFile: (slotIndex: Int) -> Unit,
@@ -158,6 +158,8 @@ internal fun FreeCanvasSaveModal(
   var lastRenamingSlotIndex by remember { mutableIntStateOf(0) }
   var showImportOptions by rememberSaveable { mutableStateOf(false) }
   var showResetConfirm by rememberSaveable { mutableStateOf(false) }
+  var pendingLoadSlotId by remember { mutableStateOf<Long?>(null) }
+  var lastLoadSlotId by remember { mutableStateOf<Long?>(null) }
   var prevVisible by rememberSaveable { mutableStateOf(false) }
 
   if (visible && !prevVisible) {
@@ -168,6 +170,7 @@ internal fun FreeCanvasSaveModal(
     renamingSlotIndex = null
     showImportOptions = false
     showResetConfirm = false
+    pendingLoadSlotId = null
   }
   prevVisible = visible
 
@@ -185,6 +188,8 @@ internal fun FreeCanvasSaveModal(
   importOptionsVisibleState.targetState = visible && showImportOptions
   val resetConfirmVisibleState = remember { MutableTransitionState(false) }
   resetConfirmVisibleState.targetState = visible && showResetConfirm
+  val loadUnsavedVisibleState = remember { MutableTransitionState(false) }
+  loadUnsavedVisibleState.targetState = visible && pendingLoadSlotId != null
 
   val overwriteShowing =
     overwriteVisibleState.currentState || overwriteVisibleState.targetState
@@ -199,6 +204,8 @@ internal fun FreeCanvasSaveModal(
     importOptionsVisibleState.currentState || importOptionsVisibleState.targetState
   val resetConfirmShowing =
     resetConfirmVisibleState.currentState || resetConfirmVisibleState.targetState
+  val loadUnsavedShowing =
+    loadUnsavedVisibleState.currentState || loadUnsavedVisibleState.targetState
   val nestedModalShowing =
     overwriteShowing ||
       actionsShowing ||
@@ -206,7 +213,8 @@ internal fun FreeCanvasSaveModal(
       deleteConfirmShowing ||
       renameShowing ||
       importOptionsShowing ||
-      resetConfirmShowing
+      resetConfirmShowing ||
+      loadUnsavedShowing
 
   val modalShowing = visibleState.currentState || visibleState.targetState
   val modalTransitioning = visibleState.currentState != visibleState.targetState
@@ -217,7 +225,8 @@ internal fun FreeCanvasSaveModal(
       (deleteConfirmVisibleState.currentState != deleteConfirmVisibleState.targetState) ||
       (renameVisibleState.currentState != renameVisibleState.targetState) ||
       (importOptionsVisibleState.currentState != importOptionsVisibleState.targetState) ||
-      (resetConfirmVisibleState.currentState != resetConfirmVisibleState.targetState)
+      (resetConfirmVisibleState.currentState != resetConfirmVisibleState.targetState) ||
+      (loadUnsavedVisibleState.currentState != loadUnsavedVisibleState.targetState)
 
   val blurEnabled = !disableBlur && canvasBackdrop != null
   val saveNestedBackdrop = if (!disableBlur) rememberBackdropCaptureState() else null
@@ -230,6 +239,7 @@ internal fun FreeCanvasSaveModal(
   val renameBackProgress = remember { Animatable(0f) }
   val importOptionsBackProgress = remember { Animatable(0f) }
   val resetConfirmBackProgress = remember { Animatable(0f) }
+  val loadUnsavedBackProgress = remember { Animatable(0f) }
 
   val listScrollState = rememberScrollState()
   val swipeState =
@@ -249,6 +259,7 @@ internal fun FreeCanvasSaveModal(
       renameBackProgress.snapTo(0f)
       importOptionsBackProgress.snapTo(0f)
       resetConfirmBackProgress.snapTo(0f)
+      loadUnsavedBackProgress.snapTo(0f)
     }
   }
   LaunchedEffect(modalShowing) {
@@ -291,6 +302,11 @@ internal fun FreeCanvasSaveModal(
       resetConfirmBackProgress.snapTo(0f)
     }
   }
+  LaunchedEffect(loadUnsavedShowing) {
+    if (!loadUnsavedShowing) {
+      loadUnsavedBackProgress.snapTo(0f)
+    }
+  }
 
   val anyPredictiveRunning =
     mainBackProgress.isRunning ||
@@ -300,7 +316,8 @@ internal fun FreeCanvasSaveModal(
       deleteBackProgress.isRunning ||
       renameBackProgress.isRunning ||
       importOptionsBackProgress.isRunning ||
-      resetConfirmBackProgress.isRunning
+      resetConfirmBackProgress.isRunning ||
+      loadUnsavedBackProgress.isRunning
   val swipeAnimating = swipeState.isDragging || swipeState.offsetPx > 0.5f
 
   LaunchedEffect(
@@ -346,7 +363,8 @@ internal fun FreeCanvasSaveModal(
           pendingDeleteSlotIndex == null &&
           renamingSlotIndex == null &&
           !showImportOptions &&
-          !showResetConfirm
+          !showResetConfirm &&
+          pendingLoadSlotId == null
     ) { progress ->
       try {
         progress.collect { backEvent ->
@@ -547,6 +565,32 @@ internal fun FreeCanvasSaveModal(
       } catch (e: CancellationException) {
         coroutineScope.launch {
           resetConfirmBackProgress.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 150, easing = SaveModalDecelerateEasing),
+          )
+        }
+        throw e
+      }
+    }
+
+    PredictiveBackHandler(enabled = visible && pendingLoadSlotId != null && !isImporting) { progress ->
+      try {
+        progress.collect { backEvent ->
+          loadUnsavedBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+          if (!disableBlur) {
+            saveNestedBackdrop?.invalidate()
+          }
+        }
+        coroutineScope.launch {
+          loadUnsavedBackProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 110, easing = SaveModalAccelerateEasing),
+          )
+        }
+        pendingLoadSlotId = null
+      } catch (e: CancellationException) {
+        coroutineScope.launch {
+          loadUnsavedBackProgress.animateTo(
             targetValue = 0f,
             animationSpec = tween(durationMillis = 150, easing = SaveModalDecelerateEasing),
           )
@@ -816,13 +860,11 @@ internal fun FreeCanvasSaveModal(
                                   role = Role.Button,
                                   onClick = {
                                     slotTactile.triggerClickBounce()
-                                    if (isActiveSlot) {
-                                      onSaveActiveSlot(index)
-                                    } else if (!uiState.hasAnyDrawing) {
-                                      onLoadSlot(index)
+                                    if (uiState.hasUnsavedChanges) {
+                                      lastLoadSlotId = slot.id
+                                      pendingLoadSlotId = slot.id
                                     } else {
-                                      lastOverwriteSlotIndex = index
-                                      pendingOverwriteSlotIndex = index
+                                      onLoadSlot(index)
                                     }
                                   },
                                   onLongClick = {
@@ -926,15 +968,21 @@ internal fun FreeCanvasSaveModal(
                               }
                             }
 
-                            val loadInteraction = remember(index) { MutableInteractionSource() }
-                            val loadTactile = rememberTactileMotion(loadInteraction, pressedScale = 0.90f)
-                            val loadCd = stringResource(R.string.cd_load_slot, slotTitle)
+                            val saveActionInteraction = remember(index) { MutableInteractionSource() }
+                            val saveActionTactile =
+                              rememberTactileMotion(saveActionInteraction, pressedScale = 0.90f)
+                            val saveCd = stringResource(R.string.cd_save_slot, slotTitle)
                             Surface(
                               onClick = {
-                                loadTactile.triggerClickBounce()
-                                onLoadSlot(index)
+                                saveActionTactile.triggerClickBounce()
+                                if (isActiveSlot) {
+                                  onSaveActiveSlot(index)
+                                } else {
+                                  lastOverwriteSlotIndex = index
+                                  pendingOverwriteSlotIndex = index
+                                }
                               },
-                              interactionSource = loadInteraction,
+                              interactionSource = saveActionInteraction,
                               shape = RoundedCornerShape(14.dp),
                               color = MaterialTheme.colorScheme.secondaryContainer,
                               contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -945,9 +993,9 @@ internal fun FreeCanvasSaveModal(
                                 ),
                               modifier =
                                 Modifier.defaultMinSize(minWidth = 54.dp, minHeight = 48.dp)
-                                  .tactileScale(loadTactile)
-                                  .semantics { contentDescription = loadCd }
-                                  .testTag("free_canvas_load_slot_$index"),
+                                  .tactileScale(saveActionTactile)
+                                  .semantics { contentDescription = saveCd }
+                                  .testTag("free_canvas_save_to_slot_$index"),
                             ) {
                               Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -955,12 +1003,12 @@ internal fun FreeCanvasSaveModal(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                               ) {
                                 Icon(
-                                  imageVector = Icons.Rounded.FileOpen,
+                                  imageVector = Icons.Rounded.Save,
                                   contentDescription = null,
                                   modifier = Modifier.size(18.dp),
                                 )
                                 Text(
-                                  text = stringResource(R.string.free_canvas_load_label),
+                                  text = stringResource(R.string.action_save),
                                   style = MaterialTheme.typography.labelSmall,
                                   fontWeight = FontWeight.Bold,
                                   maxLines = 1,
@@ -1526,6 +1574,77 @@ internal fun FreeCanvasSaveModal(
         onDiscardChangesAndReset = {
           showResetConfirm = false
           onResetDiscardChanges()
+        },
+      )
+    }
+
+    // Load With Unsaved Changes Confirmation Dialog
+    val activeLoadSlotId = pendingLoadSlotId ?: lastLoadSlotId
+    val resolvedLoadSlotIndex =
+      activeLoadSlotId?.let { targetId -> uiState.saveSlots.indexOfFirst { it.id == targetId } }
+        ?.takeIf { it >= 0 } ?: 0
+    val targetLoadSlot = uiState.saveSlots.getOrNull(resolvedLoadSlotIndex)
+    val targetLoadName =
+      targetLoadSlot?.name
+        ?: stringResource(R.string.free_canvas_slot_default_name, resolvedLoadSlotIndex + 1)
+
+    AnimatedVisibility(
+      visibleState = loadUnsavedVisibleState,
+      enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+      exit = fadeOut(tween(130, easing = SaveModalAccelerateEasing)),
+    ) {
+      val backVal = loadUnsavedBackProgress.value.coerceIn(0f, 1f)
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .background(Color.Black.copy(alpha = (0.35f * (1f - 0.72f * backVal)).coerceIn(0f, 0.35f)))
+            .clickable(
+              interactionSource = remember { MutableInteractionSource() },
+              indication = null,
+              onClick = { pendingLoadSlotId = null },
+            )
+      )
+    }
+
+    AnimatedVisibility(
+      visibleState = loadUnsavedVisibleState,
+      enter =
+        slideInVertically(
+          initialOffsetY = { it },
+          animationSpec =
+            spring(
+              dampingRatio = Spring.DampingRatioNoBouncy,
+              stiffness = 410f,
+              visibilityThreshold = IntOffset.VisibilityThreshold,
+            ),
+        ),
+      exit =
+        slideOutVertically(
+          targetOffsetY = { it },
+          animationSpec = tween(180, easing = SaveModalAccelerateEasing),
+        ),
+      modifier = Modifier.fillMaxSize(),
+    ) {
+      FreeCanvasLoadUnsavedDialog(
+        hasActiveSaveSlot = hasActiveSaveSlot,
+        activeSlotName = activeSlotName,
+        targetSlotName = targetLoadName,
+        disableBlur = disableBlur,
+        backdrop = saveNestedBackdrop,
+        backProgress = loadUnsavedBackProgress.value.coerceIn(0f, 1f),
+        onDismiss = { pendingLoadSlotId = null },
+        onSaveAndLoad = {
+          val idToLoad = activeLoadSlotId ?: targetLoadSlot?.id
+          pendingLoadSlotId = null
+          if (idToLoad != null) {
+            onSaveChangesAndLoadSlot(idToLoad)
+          } else {
+            onLoadSlot(resolvedLoadSlotIndex)
+          }
+        },
+        onDiscardAndLoad = {
+          pendingLoadSlotId = null
+          onLoadSlot(resolvedLoadSlotIndex)
         },
       )
     }

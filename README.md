@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.0.1` |
-| **Version Code** | `62` |
+| **Version Name** | `2.0.2` |
+| **Version Code** | `63` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.0.1.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.0.2.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -580,3 +580,7 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
   - **`Screen Always-On` Main Menu Toggle**: Added `Screen Always-On` (`screen_always_on`, default `true`) above `Disable Blur` in Main Menu → `App`, controlling `WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON` in `MainActivity`.
   - **Water Canvas `1-in-20` Obstacle Rolls & Difficulty Switch Layout Preservation**: Updated `WaterCanvasLevelGenerator.buildProceduralLayout` to roll zero straight/curved obstacles at `1 in 20` (split `50%` zero obstacles & zero circles total vs `50%` circles-only with `1..3` circles), and updated `rescaleLevelForDifficulty` so switching difficulty in Water Canvas Settings preserves the active level's obstacles, curved obstacles, and circles while rescaling only difficulty targets and ink limit.
   - **Improved Single-Stroke Arrow (`-->`) Recognition**: Updated `ShapeCorrector.fitArrowCandidate` to run on uniform arc-length resampled points ahead of straight-line and closed-loop checks using first-pullback tip localization and wider barb length ratios for both compact stubby arrows and long-shaft compact-head arrows.
+- **2.0.2** (`versionCode = 63`):
+  - **Landscape Status-Bar Swipe-Down Drawing Prevention**: Added a two-layer defense so pulling down the transient status bar in landscape no longer draws ink on Free Canvas: `FreeCanvasTouchContainer` now buffers initial touches inside the hidden top status-bar bezel (discarding and suppressing downward pull gestures while flushing horizontal strokes and quick taps seamlessly), paired with `MainActivity` `decorView` inset and system UI visibility reveal listeners (`FreeCanvasRepository.onExternalSystemBarReveal`).
+  - **Flipped Saves Menu Card vs Action Button & Unsaved Load Prompt**: Replaced the right-side `Load` button on each `FreeCanvasSaveModal` card with a `Save` (`Icons.Rounded.Save`, `free_canvas_save_to_slot_$index`) button for direct active-slot saving or non-active overwrite confirmation, made tapping a save card load that save (`FreeCanvasRepository.saveCurrentCanvasAndLoadSlot`), and added `FreeCanvasLoadUnsavedDialog` (`Save and load` / `Discard changes and load` / `Cancel` with `saveNestedBackdrop` live blur) whenever `hasUnsavedChanges` is true.
+

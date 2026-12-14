@@ -29,6 +29,8 @@ import kotlin.math.hypot
 @Composable
 internal fun FreeCanvasTouchSurface(
   repository: FreeCanvasRepository,
+  isStatusBarHidden: Boolean = false,
+  systemBarRevealToken: Long = 0L,
   onCanvasTouchDown: () -> Unit,
   onGestureAction: (MultiTouchAsyncGesture) -> Unit,
   onLongPressTextItem: (Long) -> Unit = {},
@@ -46,7 +48,14 @@ internal fun FreeCanvasTouchSurface(
         onCanvasTouchDown = { latestTouchDown.value() },
         onGestureAction = { gesture -> latestGestureAction.value(gesture) },
         onLongPressTextItem = { textId -> latestLongPressText.value(textId) },
-      )
+      ).apply {
+        setStatusBarHidden(isStatusBarHidden)
+        onSystemBarRevealTokenChanged(systemBarRevealToken)
+      }
+    },
+    update = { container ->
+      container.setStatusBarHidden(isStatusBarHidden)
+      container.onSystemBarRevealTokenChanged(systemBarRevealToken)
     },
     modifier = modifier.testTag("free_canvas_touch_surface"),
   )
@@ -88,11 +97,16 @@ internal class FreeCanvasTouchContainer(
     ViewConfiguration.get(context).scaledTouchSlop.toFloat().coerceAtLeast(10f * density)
   private val edgeBackSlopPx = 48f * density
   private val topEdgeStatusSlopPx = 42f * density
+  private val topBarPullZonePx = 36f * density
   private val holdHandler = Handler(Looper.getMainLooper())
 
   private var currentStatusBarTopPx = 0
   private var lastStatusBarsVisible: Boolean? = null
+  private var explicitStatusBarHidden = false
+  private var lastSystemBarRevealToken = repository.systemBarRevealToken.value
   private var suppressRemainingGestureUntilUp = false
+  private var bufferingTopEdgeSwipe = false
+  private val topEdgeBufferPoints = ArrayList<Offset>(16)
   private var trackingSingleStroke = false
   private var shapeCorrectedThisStroke = false
   private var holdAnchorPoint: Offset? = null
@@ -175,6 +189,8 @@ internal class FreeCanvasTouchContainer(
     if (trackingSingleTextDrag) {
       repository.cancelSelectedTextDrag()
     }
+    bufferingTopEdgeSwipe = false
+    topEdgeBufferPoints.clear()
     trackingSingleStroke = false
     shapeCorrectedThisStroke = false
     holdAnchorPoint = null
@@ -185,6 +201,40 @@ internal class FreeCanvasTouchContainer(
     trackingSingleTextDrag = false
     triggeredTextLongPress = false
     prevSingleTextViewPt = Offset.Zero
+  }
+
+  private fun isStatusBarCurrentlyHidden(): Boolean =
+    explicitStatusBarHidden || (lastStatusBarsVisible == false)
+
+  internal fun setStatusBarHidden(hidden: Boolean) {
+    explicitStatusBarHidden = hidden
+  }
+
+  internal fun onSystemBarRevealTokenChanged(token: Long) {
+    if (token != lastSystemBarRevealToken) {
+      lastSystemBarRevealToken = token
+      onSystemStatusBarRevealed()
+    }
+  }
+
+  private fun flushTopEdgeBufferAndStartStroke(targetPt: Offset) {
+    if (!bufferingTopEdgeSwipe) return
+    bufferingTopEdgeSwipe = false
+    val seed = topEdgeBufferPoints.firstOrNull() ?: downViewPt
+    trackingSingleStroke = true
+    shapeCorrectedThisStroke = false
+    holdAnchorPoint = targetPt
+    repository.startStrokeAtViewPoint(seed)
+    val trailingCount = topEdgeBufferPoints.size - 1
+    if (trailingCount > 0) {
+      val trailing = ArrayList<Offset>(trailingCount)
+      for (i in 1 until topEdgeBufferPoints.size) {
+        trailing.add(topEdgeBufferPoints[i])
+      }
+      repository.appendViewPoints(trailing)
+    }
+    topEdgeBufferPoints.clear()
+    scheduleHoldCheck()
   }
 
   private fun resetTwoFingerNav(allowTrashDelete: Boolean = true) {
@@ -379,6 +429,18 @@ internal class FreeCanvasTouchContainer(
         hitTextWasSelectedOnDown = false
         suppressStrokeForTextTap = false
         trackingSingleTextDrag = false
+        val bufferTopZonePx = maxOf(topBarPullZonePx, currentStatusBarTopPx.toFloat() + 8f * density)
+        if (isStatusBarCurrentlyHidden() && startPt.y <= bufferTopZonePx) {
+          bufferingTopEdgeSwipe = true
+          topEdgeBufferPoints.clear()
+          topEdgeBufferPoints.add(startPt)
+          trackingSingleStroke = false
+          shapeCorrectedThisStroke = false
+          holdAnchorPoint = startPt
+          return true
+        }
+        bufferingTopEdgeSwipe = false
+        topEdgeBufferPoints.clear()
         trackingSingleStroke = true
         shapeCorrectedThisStroke = false
         holdAnchorPoint = startPt
@@ -389,6 +451,31 @@ internal class FreeCanvasTouchContainer(
       MotionEvent.ACTION_MOVE -> {
         if (suppressRemainingGestureUntilUp) return true
         val currentPt = Offset(ev.x, ev.y)
+        if (bufferingTopEdgeSwipe) {
+          for (h in 0 until ev.historySize) {
+            val hx = ev.getHistoricalX(h)
+            val hy = ev.getHistoricalY(h)
+            if (hx.isFinite() && hy.isFinite()) {
+              topEdgeBufferPoints.add(Offset(hx, hy))
+            }
+          }
+          if (currentPt.x.isFinite() && currentPt.y.isFinite()) {
+            topEdgeBufferPoints.add(currentPt)
+            val dx = currentPt.x - downViewPt.x
+            val dy = currentPt.y - downViewPt.y
+            val dist = (currentPt - downViewPt).getDistance()
+            if (dy >= 16f * density && dy > abs(dx) * 1.15f) {
+              cancelSingleStrokeTracking()
+              suppressRemainingGestureUntilUp = true
+              repository.cancelOrRollbackRecentEdgeStroke()
+              return true
+            } else if (abs(dx) >= 14f * density || dy < -8f * density || dist >= 40f * density) {
+              flushTopEdgeBufferAndStartStroke(currentPt)
+              return true
+            }
+          }
+          return true
+        }
         if (currentPt.x.isFinite() && currentPt.y.isFinite()) {
           if (!movedPastSlopSinceDown && (currentPt - downViewPt).getDistance() > touchSlopPx) {
             movedPastSlopSinceDown = true
@@ -496,6 +583,24 @@ internal class FreeCanvasTouchContainer(
           suppressRemainingGestureUntilUp = false
           cancelSingleStrokeTracking()
           repository.cancelOrRollbackRecentEdgeStroke()
+          return true
+        }
+        if (bufferingTopEdgeSwipe) {
+          val endPt = Offset(ev.x, ev.y)
+          val finiteEnd = endPt.x.isFinite() && endPt.y.isFinite()
+          val dx = if (finiteEnd) endPt.x - downViewPt.x else 0f
+          val dy = if (finiteEnd) endPt.y - downViewPt.y else 0f
+          if (dy >= 14f * density && dy > abs(dx) * 1.15f) {
+            cancelSingleStrokeTracking()
+            repository.cancelOrRollbackRecentEdgeStroke()
+          } else {
+            if (finiteEnd && topEdgeBufferPoints.lastOrNull() != endPt) {
+              topEdgeBufferPoints.add(endPt)
+            }
+            flushTopEdgeBufferAndStartStroke(if (finiteEnd) endPt else downViewPt)
+            trackingSingleStroke = false
+            repository.finishStroke()
+          }
           return true
         }
         if (triggeredTextLongPress) {

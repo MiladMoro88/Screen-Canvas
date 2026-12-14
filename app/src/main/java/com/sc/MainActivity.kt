@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.view.View
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -25,6 +26,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.content.IntentCompat
 import androidx.core.net.toUri
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -171,6 +173,29 @@ class MainActivity : ComponentActivity() {
         val isLandscape =
           LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
         DisposableEffect(isLandscape, rootView) {
+          val decorView = window.decorView
+          var lastDecorStatusVisible =
+            ViewCompat.getRootWindowInsets(decorView)?.isVisible(WindowInsetsCompat.Type.statusBars())
+              ?: !isLandscape
+          @Suppress("DEPRECATION")
+          var lastDecorSysUiVis = decorView.systemUiVisibility
+          ViewCompat.setOnApplyWindowInsetsListener(decorView) { v, insets ->
+            val statusVisible = insets.isVisible(WindowInsetsCompat.Type.statusBars())
+            if (isLandscape && !lastDecorStatusVisible && statusVisible) {
+              viewModel.freeCanvasRepository.onExternalSystemBarReveal()
+            }
+            lastDecorStatusVisible = statusVisible
+            ViewCompat.onApplyWindowInsets(v, insets)
+          }
+          @Suppress("DEPRECATION")
+          decorView.setOnSystemUiVisibilityChangeListener { visibility ->
+            val wasFullscreen = (lastDecorSysUiVis and View.SYSTEM_UI_FLAG_FULLSCREEN) != 0
+            val isFullscreen = (visibility and View.SYSTEM_UI_FLAG_FULLSCREEN) != 0
+            lastDecorSysUiVis = visibility
+            if (isLandscape && wasFullscreen && !isFullscreen) {
+              viewModel.freeCanvasRepository.onExternalSystemBarReveal()
+            }
+          }
           val controller =
             runCatching { WindowCompat.getInsetsController(window, rootView) }.getOrNull()
           if (controller != null) {
@@ -185,6 +210,9 @@ class MainActivity : ComponentActivity() {
             }
           }
           onDispose {
+            ViewCompat.setOnApplyWindowInsetsListener(decorView, null)
+            @Suppress("DEPRECATION")
+            decorView.setOnSystemUiVisibilityChangeListener(null)
             if (isLandscape && controller != null) {
               runCatching { controller.show(WindowInsetsCompat.Type.statusBars()) }
             }

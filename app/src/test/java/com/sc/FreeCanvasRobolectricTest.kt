@@ -271,7 +271,7 @@ class FreeCanvasRobolectricTest {
 
     composeTestRule.onNodeWithTag("free_canvas_save_button").performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("free_canvas_save_slot_0").performClick()
+    composeTestRule.onNodeWithTag("free_canvas_save_to_slot_0").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_save_popup").assertDoesNotExist()
     composeTestRule.onNodeWithTag("free_canvas_workspace").assertIsDisplayed()
@@ -1128,7 +1128,7 @@ class FreeCanvasRobolectricTest {
     composeTestRule.waitForIdle()
     assertEquals("Diagram A", freeRepo.state.value.saveSlots[0].name)
 
-    // Draw into Slot 0 ("Diagram A") so it is a filled save, then switch to un-slotted drawing and tap it -> Overwrite? -> No
+    // Draw into Slot 0 ("Diagram A") so it is a filled save, then switch to un-slotted drawing and tap Save button -> Overwrite? -> No
     composeTestRule.runOnUiThread {
       freeRepo.startStrokeAtCanvasPoint(Offset(1300f, 1300f))
       freeRepo.appendCanvasPoints(listOf(Offset(1380f, 1360f)))
@@ -1140,7 +1140,7 @@ class FreeCanvasRobolectricTest {
       freeRepo.finishStroke()
     }
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("free_canvas_save_slot_0").performClick()
+    composeTestRule.onNodeWithTag("free_canvas_save_to_slot_0").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_overwrite_dialog").assertIsDisplayed()
     composeTestRule.onNodeWithTag("free_canvas_overwrite_no_button").performClick()
@@ -1169,8 +1169,8 @@ class FreeCanvasRobolectricTest {
     freeRepo.finishStroke()
     freeRepo.saveToSlot(0, customName = "Blue Grid Notes")
 
-    // Switch active canvas to empty different background & decoration
-    freeRepo.clearCanvas()
+    // Switch active canvas to clean empty un-slotted canvas with different background & decoration
+    freeRepo.resetToEmptyCanvas()
     val otherBg = FreeCanvasBackgroundPresets.presets[4].color // Cream
     freeRepo.selectPresetBackgroundColor(otherBg)
     freeRepo.setPageDecoration(FreeCanvasPageDecoration.BLANK)
@@ -1205,11 +1205,11 @@ class FreeCanvasRobolectricTest {
     composeTestRule.onNodeWithTag("free_canvas_button").performClick()
     composeTestRule.waitForIdle()
 
-    // Open Save/Load modal and click rounded-square Load button on Slot 0
+    // Open Save/Load modal: right button shows Save, clicking slot card loads Slot 0 cleanly
     composeTestRule.onNodeWithTag("free_canvas_save_button").performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("free_canvas_load_slot_0").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("free_canvas_load_slot_0").performClick()
+    composeTestRule.onNodeWithTag("free_canvas_save_to_slot_0").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("free_canvas_save_slot_0").performClick()
     composeTestRule.waitForIdle()
 
     // Modal closes, toast is shown, strokes + background + decoration are restored
@@ -4618,7 +4618,7 @@ class FreeCanvasRobolectricTest {
 
       composeTestRule.onNodeWithTag("free_canvas_save_button").performClick()
       composeTestRule.waitForIdle()
-      composeTestRule.onNodeWithTag("free_canvas_save_slot_$activeSlotIdx").performScrollTo().performClick()
+      composeTestRule.onNodeWithTag("free_canvas_save_to_slot_$activeSlotIdx").performScrollTo().performClick()
       composeTestRule.waitForIdle()
 
       composeTestRule.onNodeWithTag("free_canvas_overwrite_dialog").assertDoesNotExist()
@@ -6121,6 +6121,250 @@ class FreeCanvasRobolectricTest {
         "Unsaved changes close dialog must disable blur when Disable Blur is on",
         blurStillActive.isEmpty(),
       )
+    } finally {
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
+
+  @Test
+  fun `v202 landscape top-bezel downward swipe buffers and cancels without drawing while horizontal stroke and tap flush`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+    }
+    try {
+      val repo = FreeCanvasRepository.createForTesting(context)
+      kotlinx.coroutines.runBlocking { repo.awaitInitialLoad() }
+      val touchContainer =
+        com.sc.freecanvas.FreeCanvasTouchContainer(
+          context = context,
+          repository = repo,
+          onCanvasTouchDown = {},
+          onGestureAction = {},
+        ).apply {
+          setStatusBarHidden(true)
+        }
+
+      // 1. Downward pull from hidden status-bar top bezel never starts a stroke or draws ink
+      val t0 = SystemClock.uptimeMillis()
+      touchContainer.dispatchTouchEvent(
+        MotionEvent.obtain(t0, t0, MotionEvent.ACTION_DOWN, 300f, 12f, 0),
+      )
+      assertNull(
+        "Top-bezel touch down while status bar is hidden must buffer before starting stroke",
+        repo.state.value.activeStroke,
+      )
+      touchContainer.dispatchTouchEvent(
+        MotionEvent.obtain(t0, t0 + 16L, MotionEvent.ACTION_MOVE, 304f, 120f, 0),
+      )
+      assertNull(
+        "Downward swipe from hidden top bezel must discard buffered points without drawing",
+        repo.state.value.activeStroke,
+      )
+      touchContainer.dispatchTouchEvent(
+        MotionEvent.obtain(t0, t0 + 32L, MotionEvent.ACTION_UP, 305f, 175f, 0),
+      )
+      assertTrue(repo.state.value.strokes.isEmpty())
+      assertFalse(repo.state.value.hasUnsavedChanges)
+
+      // 2. Horizontal stroke near top bezel flushes buffer cleanly and draws
+      val t1 = t0 + 200L
+      touchContainer.dispatchTouchEvent(
+        MotionEvent.obtain(t1, t1, MotionEvent.ACTION_DOWN, 300f, 14f, 0),
+      )
+      touchContainer.dispatchTouchEvent(
+        MotionEvent.obtain(t1, t1 + 16L, MotionEvent.ACTION_MOVE, 420f, 16f, 0),
+      )
+      assertNotNull(
+        "Horizontal stroke inside top bezel must flush buffered stroke cleanly",
+        repo.state.value.activeStroke,
+      )
+      touchContainer.dispatchTouchEvent(
+        MotionEvent.obtain(t1, t1 + 32L, MotionEvent.ACTION_UP, 480f, 18f, 0),
+      )
+      assertEquals(1, repo.state.value.strokes.size)
+
+      // 3. Quick tap dot inside top bezel flushes cleanly on ACTION_UP
+      val t2 = t1 + 200L
+      touchContainer.dispatchTouchEvent(
+        MotionEvent.obtain(t2, t2, MotionEvent.ACTION_DOWN, 520f, 14f, 0),
+      )
+      touchContainer.dispatchTouchEvent(
+        MotionEvent.obtain(t2, t2 + 24L, MotionEvent.ACTION_UP, 522f, 15f, 0),
+      )
+      assertEquals(2, repo.state.value.strokes.size)
+
+      // 4. External systemBarRevealToken cancellation stops active horizontal top-edge stroke cleanly
+      val t3 = t2 + 200L
+      touchContainer.dispatchTouchEvent(
+        MotionEvent.obtain(t3, t3, MotionEvent.ACTION_DOWN, 600f, 14f, 0),
+      )
+      touchContainer.dispatchTouchEvent(
+        MotionEvent.obtain(t3, t3 + 16L, MotionEvent.ACTION_MOVE, 710f, 16f, 0),
+      )
+      assertNotNull(repo.state.value.activeStroke)
+      repo.onExternalSystemBarReveal()
+      touchContainer.onSystemBarRevealTokenChanged(repo.systemBarRevealToken.value)
+      assertNull(repo.state.value.activeStroke)
+      touchContainer.dispatchTouchEvent(
+        MotionEvent.obtain(t3, t3 + 32L, MotionEvent.ACTION_UP, 740f, 18f, 0),
+      )
+      assertEquals(2, repo.state.value.strokes.size)
+    } finally {
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
+
+  @Test
+  @org.robolectric.annotation.Config(qualifiers = "w412dp-h915dp")
+  fun `v202 Saves menu flips card tap to Load with unsaved Save Discard Cancel prompt and right button to Save`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+    }
+    try {
+      val repo = FreeCanvasRepository.createForTesting(context)
+      kotlinx.coroutines.runBlocking { repo.awaitInitialLoad() }
+      repo.updateViewportSize(IntSize(1080, 1920))
+
+      // Prepare Save 1 (1 stroke) and Save 2 (1 stroke), with Save 1 active and clean
+      repo.selectTool(DrawingTool.BRUSH)
+      repo.startStrokeAtCanvasPoint(Offset(1000f, 1000f))
+      repo.appendCanvasPoints(listOf(Offset(1200f, 1000f)))
+      repo.finishStroke()
+      val slot1 = repo.saveToSlot(0, customName = "Save 1")!!
+
+      repo.createNewEmptyCanvasSlot()
+      repo.startStrokeAtCanvasPoint(Offset(2000f, 2000f))
+      repo.appendCanvasPoints(listOf(Offset(2200f, 2000f)))
+      repo.finishStroke()
+      val slot2 = repo.saveToSlot(1, customName = "Save 2")!!
+
+      repo.loadFromSlot(0)
+      assertEquals(slot1.id, repo.state.value.activeSaveSlotId)
+      assertFalse(repo.state.value.hasUnsavedChanges)
+
+      composeTestRule.setContent {
+        ScreenCanvasTheme {
+          val state by repo.state.collectAsStateWithLifecycle()
+          com.sc.freecanvas.FreeCanvasHost(
+            visible = true,
+            originBoundsInRoot = null,
+            uiState = state,
+            disableBlur = false,
+            repository = repo,
+            onRequestClose = {},
+          )
+        }
+      }
+      composeTestRule.waitForIdle()
+
+      // 1. Clean canvas: opening Saves modal shows "Save" action buttons; tapping Save 2 card loads immediately
+      composeTestRule.onNodeWithTag("free_canvas_save_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_save_to_slot_0").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("free_canvas_save_to_slot_0")
+        .assert(hasText(context.getString(R.string.action_save)))
+      composeTestRule.onNodeWithTag("free_canvas_load_slot_0").assertDoesNotExist()
+
+      composeTestRule.onNodeWithTag("free_canvas_save_slot_1").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_load_confirm_dialog").assertDoesNotExist()
+      composeTestRule.onNodeWithTag("free_canvas_save_popup").assertDoesNotExist()
+      assertEquals(slot2.id, repo.state.value.activeSaveSlotId)
+
+      // 2. Make unsaved edit on Save 2 -> tap Save 1 card -> Cancel keeps Save 2 active with 2 strokes
+      composeTestRule.runOnUiThread {
+        repo.startStrokeAtCanvasPoint(Offset(2300f, 2300f))
+        repo.appendCanvasPoints(listOf(Offset(2500f, 2300f)))
+        repo.finishStroke()
+      }
+      composeTestRule.waitForIdle()
+      assertTrue(repo.state.value.hasUnsavedChanges)
+
+      composeTestRule.onNodeWithTag("free_canvas_save_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_save_slot_0").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_load_confirm_dialog").assertIsDisplayed()
+      assertTrue(
+        "Load unsaved changes dialog must apply live backdrop blur when blur is enabled",
+        composeTestRule.onAllNodes(
+          androidx.compose.ui.test.SemanticsMatcher.expectValue(
+            com.sc.ui.components.BackdropBlurActiveSemanticsKey,
+            true,
+          ),
+        ).fetchSemanticsNodes().isNotEmpty(),
+      )
+
+      composeTestRule.onNodeWithTag("free_canvas_load_cancel_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_load_confirm_dialog").assertDoesNotExist()
+      composeTestRule.onNodeWithTag("free_canvas_save_popup").assertIsDisplayed()
+      assertEquals(slot2.id, repo.state.value.activeSaveSlotId)
+      assertEquals(2, repo.state.value.strokes.size)
+
+      // 3. Tap Save 1 card again -> Discard changes and load -> Save 1 loads and Save 2 keeps 1 stroke
+      composeTestRule.onNodeWithTag("free_canvas_save_slot_0").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_load_discard_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_save_popup").assertDoesNotExist()
+      assertEquals(slot1.id, repo.state.value.activeSaveSlotId)
+      assertEquals(1, repo.state.value.strokes.size)
+      assertEquals(1, repo.state.value.saveSlots[1].strokes.size)
+      assertFalse(repo.state.value.hasUnsavedChanges)
+
+      // 4. Make unsaved edit on Save 1 -> tap Save 2 card -> Save and load -> Save 1 keeps 2 strokes and Save 2 loads
+      composeTestRule.runOnUiThread {
+        repo.startStrokeAtCanvasPoint(Offset(1300f, 1300f))
+        repo.appendCanvasPoints(listOf(Offset(1500f, 1300f)))
+        repo.finishStroke()
+      }
+      composeTestRule.waitForIdle()
+      assertTrue(repo.state.value.hasUnsavedChanges)
+
+      composeTestRule.onNodeWithTag("free_canvas_save_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_save_slot_1").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_load_save_button").performClick()
+      composeTestRule.waitForIdle()
+
+      composeTestRule.onNodeWithTag("free_canvas_save_popup").assertDoesNotExist()
+      assertEquals(slot2.id, repo.state.value.activeSaveSlotId)
+      assertEquals(1, repo.state.value.strokes.size)
+      assertEquals(2, repo.state.value.saveSlots[0].strokes.size)
+      assertFalse(repo.state.value.hasUnsavedChanges)
+
+      // 5. Right-side Save button saves active slot directly with "Saved" toast, and prompts Overwrite on other slots
+      composeTestRule.runOnUiThread {
+        repo.startStrokeAtCanvasPoint(Offset(2600f, 2600f))
+        repo.appendCanvasPoints(listOf(Offset(2800f, 2600f)))
+        repo.finishStroke()
+      }
+      composeTestRule.waitForIdle()
+
+      composeTestRule.onNodeWithTag("free_canvas_save_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_save_to_slot_1").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_overwrite_dialog").assertDoesNotExist()
+      composeTestRule.onNodeWithTag("free_canvas_save_popup").assertDoesNotExist()
+      assertEquals(2, repo.state.value.saveSlots[1].strokes.size)
+      assertFalse(repo.state.value.hasUnsavedChanges)
+
+      composeTestRule.onNodeWithTag("free_canvas_save_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_save_to_slot_0").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_overwrite_dialog").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("free_canvas_overwrite_no_button").performClick()
+      composeTestRule.waitForIdle()
     } finally {
       kotlinx.coroutines.runBlocking {
         context.freeCanvasDataStore.edit { it.clear() }

@@ -1343,8 +1343,11 @@ private fun FreeCanvasWorkspace(
         } // End canvasBackdrop Box
 
         // Keep AndroidView touch surface OUTSIDE canvasBackdrop capture so backdrop graphicsLayer never disrupts active pointer dispatch
+        val systemBarRevealToken by repository.systemBarRevealToken.collectAsStateWithLifecycle()
         FreeCanvasTouchSurface(
           repository = repository,
+          isStatusBarHidden = isLandscape,
+          systemBarRevealToken = systemBarRevealToken,
           onCanvasTouchDown = {
             if (openPopover != OverlayPopover.NONE) {
               openPopover = OverlayPopover.NONE
@@ -1863,6 +1866,15 @@ private fun FreeCanvasWorkspace(
             repository.showHudMessage(
               context.getString(R.string.free_canvas_loaded_toast, slotLabel)
             )
+          },
+          onSaveChangesAndLoadSlot = { targetSlotId ->
+            val loaded = repository.saveCurrentCanvasAndLoadSlot(targetSlotId)
+            showSaveModal = false
+            if (loaded != null) {
+              repository.showHudMessage(
+                context.getString(R.string.free_canvas_loaded_toast, loaded.name)
+              )
+            }
           },
           onExportSlotAsImage = { slotIndex ->
             val prepared = repository.prepareSlotSnapshotForExport(slotIndex)
