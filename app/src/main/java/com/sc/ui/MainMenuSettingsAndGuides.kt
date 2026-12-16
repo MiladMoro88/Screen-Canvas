@@ -100,6 +100,9 @@ import com.sc.ui.components.BackdropCaptureState
 import com.sc.ui.components.BrushPaletteSection
 import com.sc.ui.components.BrushSizeSection
 import com.sc.ui.components.EraserSizeSection
+import com.sc.ui.components.ExpressiveChevronSpring
+import com.sc.ui.components.ExpressiveExpandOffsetSpring
+import com.sc.ui.components.ExpressiveExpandSizeSpring
 import com.sc.ui.components.GesturesSection
 import com.sc.ui.components.HighlightOpacitySection
 import com.sc.ui.components.HighlightPaletteSection
@@ -132,6 +135,7 @@ private val SectionCollapseEasing = CubicBezierEasing(0.32f, 0f, 0.58f, 1f)
 internal fun SettingsContainerCard(
   uiState: DrawingUiState,
   onToggleScreenAlwaysOn: (Boolean) -> Unit = {},
+  onToggleAutoHideTopBarInFreeCanvas: (Boolean) -> Unit = {},
   onToggleDisableBlur: (Boolean) -> Unit,
   onToggleEasterEgg: (Boolean) -> Unit,
   onSelectDirection: (OverlayDirection) -> Unit,
@@ -204,14 +208,29 @@ internal fun SettingsContainerCard(
           onToggle = onToggleScreenAlwaysOn,
         )
         SettingsDivider()
+        AutoHideTopBarSection(
+          enabled = uiState.autoHideTopBarInFreeCanvas,
+          onToggle = onToggleAutoHideTopBarInFreeCanvas,
+        )
+        SettingsDivider()
         DisableBlurSection(
           disabled = uiState.disableBlur,
           onToggle = onToggleDisableBlur,
         )
         AnimatedVisibility(
           visible = uiState.easterEggDiscovered,
-          enter = fadeIn(tween(180)) + expandVertically(tween(200)),
-          exit = fadeOut(tween(140)) + shrinkVertically(tween(180)),
+          enter =
+            fadeIn(tween(150)) +
+              expandVertically(
+                expandFrom = Alignment.Top,
+                animationSpec = ExpressiveExpandSizeSpring,
+              ),
+          exit =
+            fadeOut(tween(140)) +
+              shrinkVertically(
+                shrinkTowards = Alignment.Top,
+                animationSpec = tween(160, easing = SectionCollapseEasing),
+              ),
         ) {
           Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SettingsDivider()
@@ -765,7 +784,7 @@ internal fun OverlayGestureGuideCard(
   val chevronRotation =
     animateFloatAsState(
       targetValue = if (expanded) 180f else 0f,
-      animationSpec = tween(durationMillis = 210, easing = FastOutSlowInEasing),
+      animationSpec = ExpressiveChevronSpring,
       label = "gestureGuideChevron",
     )
 
@@ -833,24 +852,24 @@ internal fun OverlayGestureGuideCard(
         visible = expanded,
         enter =
           expandVertically(
-            animationSpec = tween(durationMillis = 150, easing = SectionExpandEasing),
+            animationSpec = ExpressiveExpandSizeSpring,
             expandFrom = Alignment.Top,
           ) +
             slideInVertically(
-              initialOffsetY = { -it / 4 },
-              animationSpec = tween(durationMillis = 150, easing = SectionExpandEasing),
+              initialOffsetY = { -it / 6 },
+              animationSpec = ExpressiveExpandOffsetSpring,
             ) +
-            fadeIn(animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing)),
+            fadeIn(animationSpec = tween(durationMillis = 140, easing = LinearOutSlowInEasing)),
         exit =
           shrinkVertically(
-            animationSpec = tween(durationMillis = 120, easing = SectionCollapseEasing),
+            animationSpec = tween(durationMillis = 145, easing = SectionCollapseEasing),
             shrinkTowards = Alignment.Top,
           ) +
             slideOutVertically(
               targetOffsetY = { -it / 4 },
-              animationSpec = tween(durationMillis = 120, easing = SectionCollapseEasing),
+              animationSpec = tween(durationMillis = 145, easing = SectionCollapseEasing),
             ) +
-            fadeOut(animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing)),
+            fadeOut(animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing)),
       ) {
         Column(
           modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp),

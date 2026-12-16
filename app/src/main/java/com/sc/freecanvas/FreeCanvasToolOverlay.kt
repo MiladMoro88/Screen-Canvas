@@ -51,6 +51,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Title
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -134,6 +135,7 @@ internal fun FreeCanvasToolOverlay(
   onDismissPopover: () -> Unit,
   onSelectTool: (DrawingTool) -> Unit,
   onClickTextTool: () -> Unit,
+  onToggleTouchMode: () -> Unit = {},
   onLongPressBrush: () -> Unit,
   onLongPressHighlight: () -> Unit,
   onLongPressText: () -> Unit = {},
@@ -379,6 +381,7 @@ internal fun FreeCanvasToolOverlay(
         onEraserTopYChanged = { eraserButtonOffsetInPillY = it },
         onSelectTool = onSelectTool,
         onClickTextTool = onClickTextTool,
+        onToggleTouchMode = onToggleTouchMode,
         onLongPressBrush = onLongPressBrush,
         onLongPressHighlight = onLongPressHighlight,
         onLongPressText = onLongPressText,
@@ -736,6 +739,7 @@ private fun FreeCanvasPillSurface(
   onEraserTopYChanged: (Int) -> Unit,
   onSelectTool: (DrawingTool) -> Unit,
   onClickTextTool: () -> Unit,
+  onToggleTouchMode: () -> Unit,
   onLongPressBrush: () -> Unit,
   onLongPressHighlight: () -> Unit,
   onLongPressText: () -> Unit,
@@ -844,6 +848,7 @@ private fun FreeCanvasPillSurface(
             onEraserTopYChanged = onEraserTopYChanged,
             onSelectTool = onSelectTool,
             onClickTextTool = onClickTextTool,
+            onToggleTouchMode = onToggleTouchMode,
             onLongPressBrush = onLongPressBrush,
             onLongPressHighlight = onLongPressHighlight,
             onLongPressText = onLongPressText,
@@ -927,6 +932,7 @@ private fun FreeCanvasPillSurface(
               onEraserTopYChanged = onEraserTopYChanged,
               onSelectTool = onSelectTool,
               onClickTextTool = onClickTextTool,
+              onToggleTouchMode = onToggleTouchMode,
               onLongPressBrush = onLongPressBrush,
               onLongPressHighlight = onLongPressHighlight,
               onLongPressText = onLongPressText,
@@ -1042,6 +1048,7 @@ private fun FreeCanvasPillSurface(
               onEraserTopYChanged = onEraserTopYChanged,
               onSelectTool = onSelectTool,
               onClickTextTool = onClickTextTool,
+              onToggleTouchMode = onToggleTouchMode,
               onLongPressBrush = onLongPressBrush,
               onLongPressHighlight = onLongPressHighlight,
               onLongPressText = onLongPressText,
@@ -1160,6 +1167,7 @@ private fun FreePillToolButtons(
   onEraserTopYChanged: (Int) -> Unit,
   onSelectTool: (DrawingTool) -> Unit,
   onClickTextTool: () -> Unit,
+  onToggleTouchMode: () -> Unit,
   onLongPressBrush: () -> Unit,
   onLongPressHighlight: () -> Unit,
   onLongPressText: () -> Unit,
@@ -1167,7 +1175,7 @@ private fun FreePillToolButtons(
 ) {
   val brushButton: @Composable () -> Unit = {
     PillIconButton(
-      selected = uiState.selectedTool == DrawingTool.BRUSH,
+      selected = uiState.selectedTool == DrawingTool.BRUSH && !uiState.isTouchMode,
       accentColor = uiState.selectedColor,
       spec = spec,
       clickAnimStyle = ClickAnimStyle.TILT_WIGGLE,
@@ -1190,7 +1198,7 @@ private fun FreePillToolButtons(
   }
   val highlightButton: @Composable () -> Unit = {
     PillIconButton(
-      selected = uiState.selectedTool == DrawingTool.HIGHLIGHTER,
+      selected = uiState.selectedTool == DrawingTool.HIGHLIGHTER && !uiState.isTouchMode,
       accentColor = uiState.selectedHighlightColor,
       spec = spec,
       clickAnimStyle = ClickAnimStyle.TILT_WIGGLE,
@@ -1234,9 +1242,27 @@ private fun FreePillToolButtons(
       )
     }
   }
+  val touchModeButton: @Composable () -> Unit = {
+    PillIconButton(
+      selected = uiState.isTouchMode,
+      accentColor = MaterialTheme.colorScheme.secondary,
+      spec = spec,
+      clickAnimStyle = ClickAnimStyle.PULSE_POP,
+      contentDescription = stringResource(R.string.tool_touch),
+      testTag = "free_canvas_touch_mode_button",
+      onClick = onToggleTouchMode,
+    ) { tint ->
+      Icon(
+        imageVector = Icons.Rounded.TouchApp,
+        contentDescription = stringResource(R.string.tool_touch),
+        tint = tint,
+        modifier = Modifier.size(spec.toolIconSize),
+      )
+    }
+  }
   val eraserButton: @Composable () -> Unit = {
     PillIconButton(
-      selected = uiState.selectedTool == DrawingTool.ERASER,
+      selected = uiState.selectedTool == DrawingTool.ERASER && !uiState.isTouchMode,
       accentColor = MaterialTheme.colorScheme.tertiary,
       spec = spec,
       clickAnimStyle = ClickAnimStyle.TILT_WIGGLE,
@@ -1260,6 +1286,7 @@ private fun FreePillToolButtons(
 
   if (isHorizontal && reverseHorizontalOrder) {
     eraserButton()
+    touchModeButton()
     textButton()
     highlightButton()
     brushButton()
@@ -1267,6 +1294,7 @@ private fun FreePillToolButtons(
     brushButton()
     highlightButton()
     textButton()
+    touchModeButton()
     eraserButton()
   }
 }

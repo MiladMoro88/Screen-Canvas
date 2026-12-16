@@ -5,8 +5,12 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -103,6 +107,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.sc.R
 import com.sc.drawing.DrawingRepository
@@ -115,6 +121,26 @@ import kotlinx.coroutines.launch
 
 private val SectionExpandEasing = CubicBezierEasing(0.18f, 0.9f, 0.28f, 1f)
 private val SectionCollapseEasing = CubicBezierEasing(0.32f, 0f, 0.58f, 1f)
+
+internal val ExpressiveExpandSizeSpring =
+  spring(
+    dampingRatio = 0.56f,
+    stiffness = 380f,
+    visibilityThreshold = IntSize.VisibilityThreshold,
+  )
+
+internal val ExpressiveExpandOffsetSpring =
+  spring(
+    dampingRatio = 0.58f,
+    stiffness = 380f,
+    visibilityThreshold = IntOffset.VisibilityThreshold,
+  )
+
+internal val ExpressiveChevronSpring =
+  spring<Float>(
+    dampingRatio = 0.56f,
+    stiffness = 420f,
+  )
 
 internal enum class SettingsGroupIconAnim {
   NONE,
@@ -320,7 +346,7 @@ internal fun SettingsGroupBox(
   val chevronRotation =
     animateFloatAsState(
       targetValue = if (effectiveExpanded) 180f else 0f,
-      animationSpec = tween(durationMillis = 135, easing = FastOutSlowInEasing),
+      animationSpec = ExpressiveChevronSpring,
       label = "settingsGroupChevron",
     )
 
@@ -405,24 +431,24 @@ internal fun SettingsGroupBox(
         visible = effectiveExpanded,
         enter =
           expandVertically(
-            animationSpec = tween(durationMillis = 150, easing = SectionExpandEasing),
+            animationSpec = ExpressiveExpandSizeSpring,
             expandFrom = Alignment.Top,
           ) +
             slideInVertically(
-              initialOffsetY = { -it / 4 },
-              animationSpec = tween(durationMillis = 150, easing = SectionExpandEasing),
+              initialOffsetY = { -it / 6 },
+              animationSpec = ExpressiveExpandOffsetSpring,
             ) +
-            fadeIn(animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing)),
+            fadeIn(animationSpec = tween(durationMillis = 140, easing = LinearOutSlowInEasing)),
         exit =
           shrinkVertically(
-            animationSpec = tween(durationMillis = 120, easing = SectionCollapseEasing),
+            animationSpec = tween(durationMillis = 145, easing = SectionCollapseEasing),
             shrinkTowards = Alignment.Top,
           ) +
             slideOutVertically(
               targetOffsetY = { -it / 4 },
-              animationSpec = tween(durationMillis = 120, easing = SectionCollapseEasing),
+              animationSpec = tween(durationMillis = 145, easing = SectionCollapseEasing),
             ) +
-            fadeOut(animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing)),
+            fadeOut(animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing)),
       ) {
         Column(
           modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
@@ -583,19 +609,25 @@ internal fun OverlayDirectionSection(
     AnimatedVisibility(
       visible = selectedDirection == OverlayDirection.HORIZONTAL,
       enter =
-        fadeIn(tween(140, easing = FastOutSlowInEasing)) +
+        fadeIn(tween(140, easing = LinearOutSlowInEasing)) +
           slideInVertically(
-            initialOffsetY = { -it / 2 },
-            animationSpec = tween(140, easing = FastOutSlowInEasing),
+            initialOffsetY = { -it / 5 },
+            animationSpec = ExpressiveExpandOffsetSpring,
           ) +
-          expandVertically(animationSpec = tween(140, easing = FastOutSlowInEasing)),
+          expandVertically(
+            expandFrom = Alignment.Top,
+            animationSpec = ExpressiveExpandSizeSpring,
+          ),
       exit =
         fadeOut(tween(115, easing = FastOutSlowInEasing)) +
           slideOutVertically(
             targetOffsetY = { -it / 2 },
-            animationSpec = tween(115, easing = FastOutSlowInEasing),
+            animationSpec = tween(130, easing = SectionCollapseEasing),
           ) +
-          shrinkVertically(animationSpec = tween(115, easing = FastOutSlowInEasing)),
+          shrinkVertically(
+            shrinkTowards = Alignment.Top,
+            animationSpec = tween(130, easing = SectionCollapseEasing),
+          ),
     ) {
       SettingsToggleCard(
         title = stringResource(R.string.horizontal_ltr_title),
@@ -1547,16 +1579,16 @@ internal fun ShapeAutoCorrectionSection(
       AnimatedVisibility(
         visible = enabled,
         enter =
-          fadeIn(tween(150, easing = FastOutSlowInEasing)) +
+          fadeIn(tween(140, easing = LinearOutSlowInEasing)) +
             expandVertically(
               expandFrom = Alignment.Top,
-              animationSpec = tween(150, easing = FastOutSlowInEasing),
+              animationSpec = ExpressiveExpandSizeSpring,
             ),
         exit =
           fadeOut(tween(120, easing = FastOutSlowInEasing)) +
             shrinkVertically(
               shrinkTowards = Alignment.Top,
-              animationSpec = tween(120, easing = FastOutSlowInEasing),
+              animationSpec = tween(140, easing = SectionCollapseEasing),
             ),
       ) {
         Surface(

@@ -1818,7 +1818,7 @@ private fun FreeCanvasOverwriteConfirmDialog(
 }
 
 @Composable
-private fun FreeCanvasRenameSlotDialog(
+internal fun FreeCanvasRenameSlotDialog(
   slotKey: Int,
   initialName: String,
   disableBlur: Boolean,
@@ -1826,6 +1826,8 @@ private fun FreeCanvasRenameSlotDialog(
   backProgress: Float,
   onDismiss: () -> Unit,
   onSaveName: (String) -> Unit,
+  titleText: String = stringResource(R.string.free_canvas_rename_slot_title),
+  fieldLabel: String = stringResource(R.string.free_canvas_rename_slot_label),
 ) {
   val blurEnabled = !disableBlur && backdrop != null
   val dialogShape = RoundedCornerShape(28.dp)
@@ -1901,7 +1903,7 @@ private fun FreeCanvasRenameSlotDialog(
             }
           }
           Text(
-            text = stringResource(R.string.free_canvas_rename_slot_title),
+            text = titleText,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
@@ -1911,7 +1913,7 @@ private fun FreeCanvasRenameSlotDialog(
         OutlinedTextField(
           value = nameText,
           onValueChange = { nameText = it },
-          label = { Text(stringResource(R.string.free_canvas_rename_slot_label)) },
+          label = { Text(fieldLabel) },
           singleLine = true,
           shape = RoundedCornerShape(16.dp),
           modifier = Modifier.fillMaxWidth().testTag("free_canvas_rename_input"),

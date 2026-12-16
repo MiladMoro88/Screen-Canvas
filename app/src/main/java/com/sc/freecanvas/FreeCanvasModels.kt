@@ -50,6 +50,12 @@ data class FreeCanvasDeletingText(
   val targetWorldPos: Offset? = null,
 )
 
+data class FreeCanvasBookmark(
+  val id: Long,
+  val pageNumber: Int,
+  val name: String,
+)
+
 data class FreeCanvasSaveSlot(
   val id: Long,
   val name: String,
@@ -67,6 +73,7 @@ data class FreeCanvasSaveSlot(
   val viewportZoom: Float = 1f,
   val updatedAtMs: Long = 0L,
   val schemaMetadataJson: String? = null,
+  val bookmarks: List<FreeCanvasBookmark> = emptyList(),
 ) {
   fun resolvedBackgroundColor(isDarkTheme: Boolean): Color =
     activeBackgroundOverride ?: if (isDarkTheme) darkBackgroundColor else lightBackgroundColor
@@ -109,8 +116,7 @@ object FreeCanvasGestureDefaults {
   val supportedFingerGroups: List<GestureFingerGroup> =
     listOf(GestureFingerGroup.THREE_FINGERS, GestureFingerGroup.FOUR_FINGERS)
 
-  val supportedActions: List<GestureAction> =
-    GestureAction.entries.filter { it != GestureAction.TOGGLE_TOUCH_MODE }
+  val supportedActions: List<GestureAction> = GestureAction.entries
 
   val beta11DefaultMigrations: Map<GestureTrigger, GestureAction> =
     mapOf(
@@ -119,6 +125,7 @@ object FreeCanvasGestureDefaults {
       GestureTrigger.THREE_FINGER_SWIPE_LEFT to GestureAction.UNDO,
       GestureTrigger.THREE_FINGER_SWIPE_RIGHT to GestureAction.REDO,
       GestureTrigger.THREE_FINGER_TAP to GestureAction.SELECT_HIGHLIGHTER,
+      GestureTrigger.THREE_FINGER_HOLD to GestureAction.TOGGLE_TOUCH_MODE,
       GestureTrigger.FOUR_FINGER_TAP to GestureAction.OPEN_GESTURE_SETTINGS,
     )
 
@@ -131,8 +138,7 @@ object FreeCanvasGestureDefaults {
     raw: Map<GestureTrigger, GestureAction>,
   ): Map<GestureTrigger, GestureAction> =
     defaultBindings.keys.associateWith { trigger ->
-      val action = raw[trigger] ?: GestureAction.NONE
-      if (action == GestureAction.TOGGLE_TOUCH_MODE) GestureAction.NONE else action
+      raw[trigger] ?: GestureAction.NONE
     }
 }
 
@@ -170,12 +176,20 @@ data class FreeCanvasUiState(
   val activeSaveSlotId: Long? = null,
   val hasUnsavedChanges: Boolean = false,
   val autoSaveEnabled: Boolean = true,
+  val autoSaveManualSavesOnly: Boolean = false,
+  val isActiveSlotAutoSaveEligible: Boolean = false,
   val saveViewpointLocationEnabled: Boolean = true,
   val activePdfDocument: FreeCanvasPdfDocument? = null,
+  val isPdfViewMode: Boolean = false,
+  val pdfViewDisplayName: String? = null,
+  val pdfViewStoragePath: String? = null,
+  val pdfViewBookmarks: List<FreeCanvasBookmark> = emptyList(),
   val exportTreeUri: String? = null,
   val exportLocationDisplay: String = DEFAULT_EXPORT_LOCATION_DISPLAY,
   val preserveCanvasBackground: Boolean = true,
   val selectedTool: DrawingTool = DrawingTool.BRUSH,
+  val previousToolBeforeTouch: DrawingTool = DrawingTool.BRUSH,
+  val isTouchMode: Boolean = false,
   val selectedColor: Color = CanvasPalette.defaultColor,
   val paletteColors: List<Color> = CanvasPalette.defaultColors,
   val selectedHighlightColor: Color = CanvasHighlightPalette.defaultColor,

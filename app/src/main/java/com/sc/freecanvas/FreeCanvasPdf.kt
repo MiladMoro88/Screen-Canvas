@@ -394,6 +394,8 @@ internal fun computePdfInitialPanAndZoom(
 
 object FreeCanvasPdfStorage {
   private const val PDF_DIR_NAME = "pdf_slots"
+  private const val PDF_VIEW_CACHE_DIR_NAME = "pdf_view_cache"
+  const val CACHE_VIEW_PDF_PREFIX = "cache_view_"
   private const val MAX_OPEN_RENDERER_SESSIONS = 2
   private const val MAX_FALLBACK_TEXT_SCAN_BYTES = 32L * 1024L * 1024L
 
@@ -473,13 +475,64 @@ object FreeCanvasPdfStorage {
   fun pdfDirectory(context: Context): File =
     File(context.filesDir, PDF_DIR_NAME).apply { mkdirs() }
 
+  fun pdfViewCacheDirectory(context: Context): File =
+    File(context.cacheDir, PDF_VIEW_CACHE_DIR_NAME).apply { mkdirs() }
+
+  fun isCacheViewPdfId(pdfFileId: String): Boolean = pdfFileId.startsWith(CACHE_VIEW_PDF_PREFIX)
+
   fun allocatePdfFileId(): String = UUID.randomUUID().toString().replace("-", "")
+
+  fun allocateCacheViewPdfId(): String = "$CACHE_VIEW_PDF_PREFIX${allocatePdfFileId()}"
 
   fun sanitizePdfFileId(raw: String): String =
     raw.replace(Regex("[^A-Za-z0-9_-]"), "").ifBlank { allocatePdfFileId() }
 
-  fun pdfFileForId(context: Context, pdfFileId: String): File =
-    File(pdfDirectory(context), "${sanitizePdfFileId(pdfFileId)}.pdf")
+  fun pdfFileForId(context: Context, pdfFileId: String): File {
+    val safeId = sanitizePdfFileId(pdfFileId)
+    val dir =
+      if (isCacheViewPdfId(safeId)) pdfViewCacheDirectory(context)
+      else pdfDirectory(context)
+    return File(dir, "$safeId.pdf")
+  }
+
+  fun clearPdfViewCache(context: Context) {
+    val dir = File(context.cacheDir, PDF_VIEW_CACHE_DIR_NAME)
+    if (!dir.exists()) return
+    dir.listFiles()?.forEach { file ->
+      closeRendererForFile(file)
+      runCatching { file.delete() }
+    }
+    runCatching { dir.delete() }
+  }
+
+  fun promoteCachePdfToPersistentFile(
+    context: Context,
+    cachePdfFileId: String,
+    persistentPdfFileId: String,
+  ): File? {
+    val srcFile = pdfFileForId(context, cachePdfFileId)
+    if (!srcFile.isFile || srcFile.length() < 8L) return null
+    val destFile = pdfFileForId(context, persistentPdfFileId)
+    closeRendererForFile(srcFile)
+    closeRendererForFile(destFile)
+    destFile.parentFile?.mkdirs()
+    val copied =
+      runCatching {
+        FileInputStream(srcFile).use { input ->
+          FileOutputStream(destFile).use { output ->
+            input.copyTo(output, bufferSize = 64 * 1024)
+            output.flush()
+          }
+        }
+        destFile.isFile && destFile.length() >= 8L
+      }.getOrDefault(false)
+    if (!copied) {
+      runCatching { destFile.delete() }
+      return null
+    }
+    runCatching { srcFile.delete() }
+    return destFile
+  }
 
   fun writePdfBytes(context: Context, pdfFileId: String, bytes: ByteArray): File {
     val file = pdfFileForId(context, pdfFileId)
@@ -573,6 +626,49 @@ object FreeCanvasPdfStorage {
       }.getOrNull()
     val rawName = queriedName?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment
     return rawName?.let { stripPdfExtension(it).takeIf { clean -> clean.isNotBlank() } }
+  }
+
+  fun extractUriRawFileName(context: Context, uri: Uri): String? {
+    val queriedName =
+      runCatching {
+        context.contentResolver
+          .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+          ?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+          }
+      }.getOrNull()
+    return queriedName?.takeIf { it.isNotBlank() }
+      ?: uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')?.takeIf { it.isNotBlank() }
+  }
+
+  fun extractUriStoragePath(context: Context, uri: Uri): String? {
+    if (uri.scheme.equals("file", ignoreCase = true)) {
+      return uri.path?.takeIf { it.isNotBlank() }
+    }
+    val dataColumnPath =
+      runCatching {
+        context.contentResolver
+          .query(uri, arrayOf("_data"), null, null, null)
+          ?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+          }
+      }.getOrNull()?.takeIf { it.isNotBlank() }
+    if (dataColumnPath != null) return dataColumnPath
+    val decodedLast = Uri.decode(uri.lastPathSegment.orEmpty()).trim()
+    if (decodedLast.startsWith("primary:", ignoreCase = true)) {
+      val rel = decodedLast.substringAfter(':').trimStart('/')
+      if (rel.isNotBlank()) return "/storage/emulated/0/$rel"
+    }
+    if (decodedLast.contains('/')) {
+      return decodedLast
+    }
+    val decodedPath = Uri.decode(uri.path.orEmpty()).trim()
+    if (decodedPath.startsWith("/document/primary:", ignoreCase = true)) {
+      val rel = decodedPath.substringAfter(':').trimStart('/')
+      if (rel.isNotBlank()) return "/storage/emulated/0/$rel"
+    }
+    val fileName = extractUriRawFileName(context, uri)
+    return if (decodedPath.isNotBlank()) decodedPath else fileName
   }
 
   fun stripPdfExtension(fileName: String): String {

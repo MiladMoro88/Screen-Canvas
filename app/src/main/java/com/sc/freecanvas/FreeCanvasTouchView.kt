@@ -1,5 +1,6 @@
 package com.sc.freecanvas
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Handler
@@ -7,8 +8,11 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.ViewConfiguration
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
+import android.widget.OverScroller
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
@@ -24,7 +28,9 @@ import com.sc.overlay.MultiTouchGestureTracker
 import com.sc.overlay.SHAPE_CORRECTION_HOLD_MS
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.exp
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 @Composable
 internal fun FreeCanvasTouchSurface(
@@ -32,11 +38,13 @@ internal fun FreeCanvasTouchSurface(
   isStatusBarHidden: Boolean = false,
   systemBarRevealToken: Long = 0L,
   onCanvasTouchDown: () -> Unit,
+  onUserActivity: () -> Unit = {},
   onGestureAction: (MultiTouchAsyncGesture) -> Unit,
   onLongPressTextItem: (Long) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val latestTouchDown = rememberUpdatedState(onCanvasTouchDown)
+  val latestUserActivity = rememberUpdatedState(onUserActivity)
   val latestGestureAction = rememberUpdatedState(onGestureAction)
   val latestLongPressText = rememberUpdatedState(onLongPressTextItem)
 
@@ -46,6 +54,7 @@ internal fun FreeCanvasTouchSurface(
         context = ctx,
         repository = repository,
         onCanvasTouchDown = { latestTouchDown.value() },
+        onUserActivity = { latestUserActivity.value() },
         onGestureAction = { gesture -> latestGestureAction.value(gesture) },
         onLongPressTextItem = { textId -> latestLongPressText.value(textId) },
       ).apply {
@@ -66,6 +75,7 @@ internal class FreeCanvasTouchContainer(
   context: Context,
   private val repository: FreeCanvasRepository,
   private val onCanvasTouchDown: () -> Unit,
+  private val onUserActivity: () -> Unit = {},
   private val onGestureAction: (MultiTouchAsyncGesture) -> Unit,
   private val onLongPressTextItem: (Long) -> Unit = {},
 ) : FrameLayout(context) {
@@ -139,6 +149,56 @@ internal class FreeCanvasTouchContainer(
   private var trackingTwoFingerText: Boolean = false
   private var twoFingerTextMovedPastSlop: Boolean = false
 
+  private val doubleTapTimeoutMs =
+    ViewConfiguration.getDoubleTapTimeout().toLong().coerceIn(220L, 420L)
+  private val doubleTapSlopPx =
+    ViewConfiguration.get(context).scaledDoubleTapSlop.toFloat().coerceAtLeast(36f * density)
+  private val minFlingVelocityPx =
+    ViewConfiguration.get(context).scaledMinimumFlingVelocity.toFloat().coerceAtLeast(50f)
+  private val maxFlingVelocityPx =
+    ViewConfiguration.get(context).scaledMaximumFlingVelocity.toFloat().coerceAtLeast(4000f)
+  private val doubleTapZoomDragSensitivity = 0.0085f / density.coerceAtLeast(1f)
+  private val flingScroller = OverScroller(context)
+  private var velocityTracker: VelocityTracker? = null
+  private var isFlingRunning = false
+  private var lastFlingX = 0
+  private var lastFlingY = 0
+  private var zoomAnimator: ValueAnimator? = null
+  private var touchNavActive = false
+  private var prevTouchNavPt = Offset.Zero
+  private var touchNavMoved = false
+  private var lastSingleTapUpMs = 0L
+  private var lastSingleTapDownPt = Offset.Zero
+  private var isDoubleTapSequenceActive = false
+  private var isDoubleTapDragZooming = false
+  private var doubleTapAnchorPt = Offset.Zero
+  private var prevDoubleTapDragY = 0f
+
+  private val flingRunnable =
+    object : Runnable {
+      override fun run() {
+        if (!isFlingRunning) return
+        if (flingScroller.computeScrollOffset()) {
+          val currX = flingScroller.currX
+          val currY = flingScroller.currY
+          val dx = (currX - lastFlingX).toFloat()
+          val dy = (currY - lastFlingY).toFloat()
+          lastFlingX = currX
+          lastFlingY = currY
+          if (dx != 0f || dy != 0f) {
+            repository.applySingleFingerTouchPan(Offset(dx, dy))
+          }
+          if (!flingScroller.isFinished) {
+            postOnAnimation(this)
+          } else {
+            isFlingRunning = false
+          }
+        } else {
+          isFlingRunning = false
+        }
+      }
+    }
+
   private val holdRefineRunnable = Runnable {
     if (trackingSingleStroke && !shapeCorrectedThisStroke) {
       if (repository.refineActiveStroke()) {
@@ -181,6 +241,37 @@ internal class FreeCanvasTouchContainer(
 
   private fun cancelTextLongPressCheck() {
     holdHandler.removeCallbacks(textLongPressRunnable)
+  }
+
+  private fun stopTouchNavFling() {
+    isFlingRunning = false
+    flingScroller.forceFinished(true)
+    removeCallbacks(flingRunnable)
+  }
+
+  private fun stopTouchNavZoomAnim() {
+    zoomAnimator?.cancel()
+    zoomAnimator = null
+  }
+
+  private fun recycleVelocityTracker() {
+    velocityTracker?.recycle()
+    velocityTracker = null
+  }
+
+  private fun resetTouchNavSingleFingerState(clearDoubleTapHistory: Boolean = false) {
+    touchNavActive = false
+    prevTouchNavPt = Offset.Zero
+    touchNavMoved = false
+    isDoubleTapSequenceActive = false
+    isDoubleTapDragZooming = false
+    doubleTapAnchorPt = Offset.Zero
+    prevDoubleTapDragY = 0f
+    recycleVelocityTracker()
+    if (clearDoubleTapHistory) {
+      lastSingleTapUpMs = 0L
+      lastSingleTapDownPt = Offset.Zero
+    }
   }
 
   private fun cancelSingleStrokeTracking() {
@@ -284,6 +375,9 @@ internal class FreeCanvasTouchContainer(
     parent?.requestDisallowInterceptTouchEvent(false)
     cancelSingleStrokeTracking()
     resetTwoFingerNav()
+    resetTouchNavSingleFingerState(clearDoubleTapHistory = true)
+    stopTouchNavFling()
+    stopTouchNavZoomAnim()
     multiTouchTracker.reset()
     suppressRemainingGestureUntilUp = false
   }
@@ -294,13 +388,167 @@ internal class FreeCanvasTouchContainer(
       parent?.requestDisallowInterceptTouchEvent(false)
       cancelSingleStrokeTracking()
       resetTwoFingerNav(allowTrashDelete = false)
+      resetTouchNavSingleFingerState(clearDoubleTapHistory = true)
+      stopTouchNavFling()
+      stopTouchNavZoomAnim()
       multiTouchTracker.reset()
       suppressRemainingGestureUntilUp = true
       repository.cancelOrRollbackRecentEdgeStroke()
     }
   }
 
+  private fun animateTouchDoubleTapZoom(focalPt: Offset) {
+    stopTouchNavFling()
+    stopTouchNavZoomAnim()
+    val snapshot = repository.state.value
+    val startZoom = snapshot.zoom.coerceIn(snapshot.minZoom, snapshot.maxZoom)
+    val targetZoom = repository.computeTouchDoubleTapTargetZoom(snapshot)
+    if (abs(targetZoom - startZoom) < 0.002f) return
+    val anim =
+      ValueAnimator.ofFloat(startZoom, targetZoom).apply {
+        duration = 210L
+        interpolator = DecelerateInterpolator()
+        addUpdateListener { va ->
+          val z = (va.animatedValue as? Float) ?: return@addUpdateListener
+          repository.applyFocalZoomTo(z, focalPt)
+        }
+      }
+    zoomAnimator = anim
+    anim.start()
+  }
+
+  private fun handleTouchNavigationSingleFinger(ev: MotionEvent): Boolean {
+    when (ev.actionMasked) {
+      MotionEvent.ACTION_DOWN -> {
+        stopTouchNavFling()
+        stopTouchNavZoomAnim()
+        val pt = Offset(ev.x, ev.y)
+        if (!pt.x.isFinite() || !pt.y.isFinite()) return true
+        val now = SystemClock.uptimeMillis()
+        val isSecondTap =
+          lastSingleTapUpMs > 0L &&
+            (now - lastSingleTapUpMs) <= doubleTapTimeoutMs &&
+            (pt - lastSingleTapDownPt).getDistance() <= doubleTapSlopPx
+        touchNavActive = true
+        downViewPt = pt
+        prevTouchNavPt = pt
+        touchNavMoved = false
+        isDoubleTapDragZooming = false
+        isDoubleTapSequenceActive = isSecondTap
+        doubleTapAnchorPt = if (isSecondTap) pt else Offset.Zero
+        prevDoubleTapDragY = pt.y
+        if (isSecondTap) {
+          lastSingleTapUpMs = 0L
+        }
+        recycleVelocityTracker()
+        velocityTracker = VelocityTracker.obtain().apply { addMovement(ev) }
+        return true
+      }
+      MotionEvent.ACTION_MOVE -> {
+        if (!touchNavActive) {
+          val pt = Offset(ev.x, ev.y)
+          if (!pt.x.isFinite() || !pt.y.isFinite()) return true
+          touchNavActive = true
+          downViewPt = pt
+          prevTouchNavPt = pt
+          touchNavMoved = false
+          recycleVelocityTracker()
+          velocityTracker = VelocityTracker.obtain().apply { addMovement(ev) }
+          return true
+        }
+        val pt = Offset(ev.x, ev.y)
+        if (!pt.x.isFinite() || !pt.y.isFinite()) return true
+        velocityTracker?.addMovement(ev)
+        if (isDoubleTapSequenceActive) {
+          if (!isDoubleTapDragZooming) {
+            if ((pt - doubleTapAnchorPt).getDistance() >= touchSlopPx) {
+              isDoubleTapDragZooming = true
+              touchNavMoved = true
+              prevDoubleTapDragY = pt.y
+            }
+            return true
+          }
+          val dy = pt.y - prevDoubleTapDragY
+          prevDoubleTapDragY = pt.y
+          if (abs(dy) > 0.01f) {
+            // Google Maps style: drag down zooms in, drag up zooms out around double-tap anchor
+            val factor = exp((dy * doubleTapZoomDragSensitivity).toDouble()).toFloat().coerceIn(0.75f, 1.35f)
+            repository.applyTwoFingerTransform(
+              panDelta = Offset.Zero,
+              zoomFactor = factor,
+              focalViewPoint = doubleTapAnchorPt,
+            )
+          }
+          return true
+        }
+        if (!touchNavMoved && (pt - downViewPt).getDistance() >= touchSlopPx) {
+          touchNavMoved = true
+        }
+        val delta = pt - prevTouchNavPt
+        prevTouchNavPt = pt
+        if (touchNavMoved && (delta.x != 0f || delta.y != 0f)) {
+          repository.applySingleFingerTouchPan(delta)
+        }
+        return true
+      }
+      MotionEvent.ACTION_UP -> {
+        if (!touchNavActive) return true
+        val pt = Offset(ev.x, ev.y)
+        if (isDoubleTapSequenceActive && !isDoubleTapDragZooming) {
+          val anchor = if (doubleTapAnchorPt != Offset.Zero) doubleTapAnchorPt else pt
+          resetTouchNavSingleFingerState(clearDoubleTapHistory = true)
+          animateTouchDoubleTapZoom(anchor)
+          return true
+        }
+        if (isDoubleTapDragZooming) {
+          resetTouchNavSingleFingerState(clearDoubleTapHistory = true)
+          return true
+        }
+        if (!touchNavMoved) {
+          lastSingleTapUpMs = SystemClock.uptimeMillis()
+          lastSingleTapDownPt = downViewPt
+          resetTouchNavSingleFingerState(clearDoubleTapHistory = false)
+          return true
+        }
+        velocityTracker?.let { vt ->
+          vt.addMovement(ev)
+          vt.computeCurrentVelocity(1000, maxFlingVelocityPx)
+          val vx = vt.xVelocity
+          val vy = vt.yVelocity
+          if (vx.isFinite() && vy.isFinite() && hypot(vx, vy) >= minFlingVelocityPx) {
+            lastFlingX = 0
+            lastFlingY = 0
+            flingScroller.fling(
+              0,
+              0,
+              vx.roundToInt(),
+              vy.roundToInt(),
+              -250_000,
+              250_000,
+              -250_000,
+              250_000,
+            )
+            if (!flingScroller.isFinished) {
+              isFlingRunning = true
+              postOnAnimation(flingRunnable)
+            }
+          }
+        }
+        resetTouchNavSingleFingerState(clearDoubleTapHistory = true)
+        return true
+      }
+      MotionEvent.ACTION_CANCEL -> {
+        resetTouchNavSingleFingerState(clearDoubleTapHistory = true)
+        stopTouchNavFling()
+        stopTouchNavZoomAnim()
+        return true
+      }
+    }
+    return true
+  }
+
   override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+    onUserActivity()
     when (ev.actionMasked) {
       MotionEvent.ACTION_DOWN,
       MotionEvent.ACTION_POINTER_DOWN -> {
@@ -316,7 +564,26 @@ internal class FreeCanvasTouchContainer(
       onCanvasTouchDown()
     }
 
-    val rawBindings = repository.state.value.gestureBindings
+    val stateSnapshot = repository.state.value
+    if (stateSnapshot.isPdfViewMode) {
+      if (ev.pointerCount >= 3) {
+        resetTouchNavSingleFingerState(clearDoubleTapHistory = true)
+        resetTwoFingerNav(allowTrashDelete = false)
+        stopTouchNavFling()
+        stopTouchNavZoomAnim()
+        return true
+      }
+      if (ev.pointerCount == 2) {
+        resetTouchNavSingleFingerState(clearDoubleTapHistory = true)
+        stopTouchNavFling()
+        stopTouchNavZoomAnim()
+        handleTwoFingerTransform(ev)
+        return true
+      }
+      return handleTouchNavigationSingleFinger(ev)
+    }
+
+    val rawBindings = stateSnapshot.gestureBindings
     if (rawBindings !== lastRawGestureBindings) {
       lastRawGestureBindings = rawBindings
       cachedSanitizedBindings = FreeCanvasGestureDefaults.sanitizeBindings(rawBindings)
@@ -330,6 +597,9 @@ internal class FreeCanvasTouchContainer(
     if (mtResult.action != GestureAction.NONE) {
       cancelSingleStrokeTracking()
       resetTwoFingerNav(allowTrashDelete = false)
+      resetTouchNavSingleFingerState(clearDoubleTapHistory = true)
+      stopTouchNavFling()
+      stopTouchNavZoomAnim()
       onGestureAction(
         MultiTouchAsyncGesture(
           action = mtResult.action,
@@ -346,6 +616,9 @@ internal class FreeCanvasTouchContainer(
     if (ev.pointerCount >= 3 || multiTouchTracker.maxPointerCount >= 3) {
       cancelSingleStrokeTracking()
       resetTwoFingerNav(allowTrashDelete = false)
+      resetTouchNavSingleFingerState(clearDoubleTapHistory = true)
+      stopTouchNavFling()
+      stopTouchNavZoomAnim()
       repository.cancelActiveStroke()
       return true
     }
@@ -357,6 +630,9 @@ internal class FreeCanvasTouchContainer(
         trackingSingleTextDrag = false
       }
       cancelSingleStrokeTracking()
+      resetTouchNavSingleFingerState(clearDoubleTapHistory = true)
+      stopTouchNavFling()
+      stopTouchNavZoomAnim()
       repository.cancelActiveStroke()
       handleTwoFingerTransform(ev)
       return true
@@ -365,8 +641,17 @@ internal class FreeCanvasTouchContainer(
     if (mtResult.consumedChord || ev.pointerCount >= 2) {
       cancelSingleStrokeTracking()
       resetTwoFingerNav(allowTrashDelete = false)
+      resetTouchNavSingleFingerState(clearDoubleTapHistory = true)
+      stopTouchNavFling()
+      stopTouchNavZoomAnim()
       repository.cancelActiveStroke()
       return true
+    }
+
+    if (stateSnapshot.isTouchMode) {
+      cancelSingleStrokeTracking()
+      resetTwoFingerNav(allowTrashDelete = false)
+      return handleTouchNavigationSingleFinger(ev)
     }
 
     when (ev.actionMasked) {

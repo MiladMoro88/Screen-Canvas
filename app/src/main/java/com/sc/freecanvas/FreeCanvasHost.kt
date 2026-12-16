@@ -1,5 +1,6 @@
 package com.sc.freecanvas
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.Intent
 import android.content.res.Configuration
@@ -38,6 +39,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -78,6 +80,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Title
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.UnfoldLess
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Warning
@@ -111,6 +114,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -124,6 +128,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -135,6 +140,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -146,6 +152,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
 import com.sc.R
 import com.sc.drawing.DrawingTool
 import com.sc.drawing.GestureAction
@@ -270,21 +277,47 @@ internal fun FreeCanvasHost(
   originBoundsInRoot: Rect?,
   uiState: FreeCanvasUiState? = null,
   disableBlur: Boolean = false,
+  autoHideTopBarEnabled: Boolean = true,
   openDirectlyToken: Int = 0,
+  screenBackdrop: BackdropCaptureState? = null,
+  onUnsavedBackdropNeededChanged: (Boolean) -> Unit = {},
   repository: FreeCanvasRepository,
   onRequestClose: () -> Unit,
+  onCloseApp: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
-  var phase by remember { mutableStateOf(FreeCanvasLaunchPhase.CLOSED) }
-  var hasCompletedOpen by rememberSaveable { mutableStateOf(false) }
-  var lastHandledDirectToken by rememberSaveable { mutableIntStateOf(0) }
+  val initialDirectOpen = visible && openDirectlyToken > 0
+  var phase by remember {
+    mutableStateOf(
+      if (initialDirectOpen) FreeCanvasLaunchPhase.OPEN else FreeCanvasLaunchPhase.CLOSED
+    )
+  }
+  var hasCompletedOpen by rememberSaveable { mutableStateOf(initialDirectOpen) }
+  var lastHandledDirectToken by rememberSaveable {
+    mutableIntStateOf(if (initialDirectOpen) openDirectlyToken else 0)
+  }
+  var pendingSnapDirectMorph by remember { mutableStateOf(false) }
   var workspaceHasInnerOverlay by remember { mutableStateOf(false) }
   var predictiveBackActive by remember { mutableStateOf(false) }
   var interruptedOpenProgress by remember { mutableFloatStateOf(1f) }
-  val morphProgress = remember { Animatable(0f) }
+  val morphProgress = remember { Animatable(if (initialDirectOpen) 1f else 0f) }
   val backProgress = remember { Animatable(0f) }
+  val unsavedBackProgress = remember { Animatable(0f) }
+  var unsavedDialogSettled by remember { mutableStateOf(false) }
+  var isFinalizingUnsavedClose by remember { mutableStateOf(false) }
   val coroutineScope = rememberCoroutineScope()
 
+  if (visible && openDirectlyToken > lastHandledDirectToken) {
+    lastHandledDirectToken = openDirectlyToken
+    predictiveBackActive = false
+    unsavedDialogSettled = false
+    isFinalizingUnsavedClose = false
+    phase = FreeCanvasLaunchPhase.OPEN
+    hasCompletedOpen = true
+    pendingSnapDirectMorph = true
+  }
+
+  val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
   val latestVisible by rememberUpdatedState(visible)
   var wasVisible by remember { mutableStateOf(false) }
@@ -295,6 +328,10 @@ internal fun FreeCanvasHost(
       repository.ensureInitialSlotOnOpen()
     } else if (wasVisible) {
       wasVisible = false
+      unsavedDialogSettled = false
+      isFinalizingUnsavedClose = false
+      unsavedBackProgress.snapTo(0f)
+      onUnsavedBackdropNeededChanged(false)
       repository.commitOrClearTextFocus()
       repository.cancelOrRollbackRecentEdgeStroke()
       repository.pruneEmptyCanvasSavesOnClose()
@@ -311,17 +348,22 @@ internal fun FreeCanvasHost(
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
   }
 
-  LaunchedEffect(visible, openDirectlyToken, predictiveBackActive) {
+  LaunchedEffect(visible, openDirectlyToken, predictiveBackActive, pendingSnapDirectMorph) {
     if (visible) {
       if (predictiveBackActive) return@LaunchedEffect
-      if (openDirectlyToken > lastHandledDirectToken) {
+      if (pendingSnapDirectMorph || openDirectlyToken > lastHandledDirectToken) {
+        pendingSnapDirectMorph = false
         lastHandledDirectToken = openDirectlyToken
         backProgress.snapTo(0f)
+        unsavedBackProgress.snapTo(0f)
+        unsavedDialogSettled = false
         morphProgress.snapTo(1f)
         phase = FreeCanvasLaunchPhase.OPEN
         hasCompletedOpen = true
       } else if (phase == FreeCanvasLaunchPhase.CLOSED && hasCompletedOpen) {
         backProgress.snapTo(0f)
+        unsavedBackProgress.snapTo(0f)
+        unsavedDialogSettled = false
         morphProgress.snapTo(1f)
         phase = FreeCanvasLaunchPhase.OPEN
       } else if (
@@ -330,6 +372,8 @@ internal fun FreeCanvasHost(
           (phase == FreeCanvasLaunchPhase.MORPHING_OPEN && morphProgress.value < 0.999f)
       ) {
         backProgress.snapTo(0f)
+        unsavedBackProgress.snapTo(0f)
+        unsavedDialogSettled = false
         if (phase == FreeCanvasLaunchPhase.CLOSED) {
           morphProgress.snapTo(0f)
         }
@@ -346,10 +390,12 @@ internal fun FreeCanvasHost(
     } else if (
       phase == FreeCanvasLaunchPhase.OPEN || phase == FreeCanvasLaunchPhase.MORPHING_OPEN
     ) {
+      val unsavedVisual = (1f - (unsavedBackProgress.value / 0.80f).coerceIn(0f, 1f)).coerceIn(0f, 1f)
       val startingVisual =
-        when (phase) {
-          FreeCanvasLaunchPhase.OPEN -> (1f - backProgress.value).coerceIn(0f, 1f)
-          FreeCanvasLaunchPhase.MORPHING_OPEN ->
+        when {
+          unsavedDialogSettled || unsavedBackProgress.value > 0.001f -> unsavedVisual
+          phase == FreeCanvasLaunchPhase.OPEN -> (1f - backProgress.value).coerceIn(0f, 1f)
+          phase == FreeCanvasLaunchPhase.MORPHING_OPEN ->
             if (predictiveBackActive) {
               (interruptedOpenProgress * (1f - backProgress.value)).coerceIn(0f, 1f)
             } else {
@@ -357,26 +403,42 @@ internal fun FreeCanvasHost(
             }
           else -> morphProgress.value.coerceIn(0f, 1f)
         }
+      val skipMorphClose = isFinalizingUnsavedClose || (unsavedDialogSettled && unsavedBackProgress.value >= 0.78f)
       predictiveBackActive = false
-      morphProgress.snapTo(startingVisual)
+      unsavedDialogSettled = false
+      isFinalizingUnsavedClose = false
+      unsavedBackProgress.snapTo(0f)
+      onUnsavedBackdropNeededChanged(false)
       backProgress.snapTo(0f)
       repository.clearTransientEffects()
-      phase = FreeCanvasLaunchPhase.MORPHING_CLOSED
-      val closeMs =
-        (FREE_CANVAS_CLOSE_MORPH_DURATION_MS * startingVisual).roundToInt().coerceAtLeast(60)
-      morphProgress.animateTo(
-        targetValue = 0f,
-        animationSpec = tween(durationMillis = closeMs, easing = LinearEasing),
-      )
-      repository.commitOrClearTextFocus()
-      repository.cancelOrRollbackRecentEdgeStroke()
-      repository.clearTransientEffects()
-      hasCompletedOpen = false
-      phase = FreeCanvasLaunchPhase.CLOSED
+      if (skipMorphClose) {
+        morphProgress.snapTo(0f)
+        repository.commitOrClearTextFocus()
+        repository.cancelOrRollbackRecentEdgeStroke()
+        hasCompletedOpen = false
+        phase = FreeCanvasLaunchPhase.CLOSED
+      } else {
+        morphProgress.snapTo(startingVisual)
+        phase = FreeCanvasLaunchPhase.MORPHING_CLOSED
+        val closeMs =
+          (FREE_CANVAS_CLOSE_MORPH_DURATION_MS * startingVisual).roundToInt().coerceAtLeast(60)
+        morphProgress.animateTo(
+          targetValue = 0f,
+          animationSpec = tween(durationMillis = closeMs, easing = LinearEasing),
+        )
+        repository.commitOrClearTextFocus()
+        repository.cancelOrRollbackRecentEdgeStroke()
+        repository.clearTransientEffects()
+        hasCompletedOpen = false
+        phase = FreeCanvasLaunchPhase.CLOSED
+      }
     }
   }
 
-  if (phase == FreeCanvasLaunchPhase.CLOSED) return
+  if (phase == FreeCanvasLaunchPhase.CLOSED) {
+    LaunchedEffect(Unit) { onUnsavedBackdropNeededChanged(false) }
+    return
+  }
 
   if (uiState == null) {
     val systemDarkTheme = isSystemInDarkTheme()
@@ -386,18 +448,107 @@ internal fun FreeCanvasHost(
   }
   val resolvedUiState = uiState ?: repository.state.collectAsStateWithLifecycle().value
 
+  val needsUnsavedConfirm =
+    resolvedUiState.hasUnsavedChanges &&
+      (resolvedUiState.hasAnyDrawing ||
+        resolvedUiState.activeSaveSlotId != null ||
+        resolvedUiState.isViewingPdf) &&
+      !resolvedUiState.isPdfViewMode
+
+  val performDirectClose: () -> Unit = {
+    val currentState = repository.state.value
+    if (currentState.isPdfViewMode) {
+      repository.exitPdfViewMode(context)
+      onCloseApp()
+      (context as? Activity)?.finish()
+    } else {
+      onRequestClose()
+    }
+  }
+
+  val triggerUnsavedCloseConfirm: () -> Unit = {
+    if (!unsavedDialogSettled && !isFinalizingUnsavedClose) {
+      predictiveBackActive = false
+      repository.cancelOrRollbackRecentEdgeStroke()
+      repository.commitOrClearTextFocus()
+      unsavedDialogSettled = true
+      coroutineScope.launch {
+        unsavedBackProgress.animateTo(
+          targetValue = 1f,
+          animationSpec = tween(durationMillis = 240, easing = TopBarDecelerateEasing),
+        )
+      }
+    }
+  }
+
+  val cancelUnsavedCloseConfirm: () -> Unit = {
+    if (!isFinalizingUnsavedClose) {
+      unsavedDialogSettled = false
+      coroutineScope.launch {
+        unsavedBackProgress.animateTo(
+          targetValue = 0f,
+          animationSpec = tween(durationMillis = 250, easing = TopBarDecelerateEasing),
+        )
+        predictiveBackActive = false
+      }
+    }
+  }
+
+  val finalizeUnsavedClose: (saveFirst: Boolean) -> Unit = { saveFirst ->
+    if (!isFinalizingUnsavedClose) {
+      isFinalizingUnsavedClose = true
+      if (saveFirst) {
+        repository.saveAndCloseCurrentCanvas()
+      } else {
+        repository.discardUnsavedChangesForClose()
+      }
+      coroutineScope.launch {
+        if (unsavedBackProgress.value > 0.80f) {
+          unsavedBackProgress.animateTo(
+            targetValue = 0.80f,
+            animationSpec = tween(durationMillis = 130, easing = FastOutSlowInEasing),
+          )
+        }
+        unsavedDialogSettled = false
+        onUnsavedBackdropNeededChanged(false)
+        repository.commitOrClearTextFocus()
+        repository.cancelOrRollbackRecentEdgeStroke()
+        repository.clearTransientEffects()
+        onRequestClose()
+        withFrameNanos {}
+        if (!latestVisible) {
+          morphProgress.snapTo(0f)
+          backProgress.snapTo(0f)
+          unsavedBackProgress.snapTo(0f)
+          hasCompletedOpen = false
+          phase = FreeCanvasLaunchPhase.CLOSED
+        } else {
+          unsavedBackProgress.snapTo(0f)
+          backProgress.snapTo(0f)
+          morphProgress.snapTo(1f)
+          phase = FreeCanvasLaunchPhase.OPEN
+        }
+        isFinalizingUnsavedClose = false
+      }
+    }
+  }
+
   val hostBackEnabled =
     visible &&
       (phase == FreeCanvasLaunchPhase.OPEN || phase == FreeCanvasLaunchPhase.MORPHING_OPEN) &&
-      !workspaceHasInnerOverlay
+      !workspaceHasInnerOverlay &&
+      !unsavedDialogSettled &&
+      !isFinalizingUnsavedClose
 
   if (LocalOnBackPressedDispatcherOwner.current != null) {
     PredictiveBackHandler(enabled = hostBackEnabled) { progress ->
       var clearedEdgeOnStart = false
+      var startedUnsavedFlow = false
       try {
         progress.collect { backEvent ->
           if (!clearedEdgeOnStart) {
             clearedEdgeOnStart = true
+            startedUnsavedFlow = needsUnsavedConfirm && phase == FreeCanvasLaunchPhase.OPEN
             interruptedOpenProgress =
               if (phase == FreeCanvasLaunchPhase.OPEN) 1f
               else morphProgress.value.coerceIn(0.05f, 1f)
@@ -405,30 +556,81 @@ internal fun FreeCanvasHost(
             repository.cancelOrRollbackRecentEdgeStroke()
             repository.commitOrClearTextFocus()
           }
-          // Offset progress so completing the system swipe reaches 100% of the reverse morph cleanly
-          backProgress.snapTo((backEvent.progress / 0.72f).coerceIn(0f, 1f))
-        }
-        val finalVisual =
-          if (phase == FreeCanvasLaunchPhase.OPEN) (1f - backProgress.value).coerceIn(0f, 1f)
-          else (interruptedOpenProgress * (1f - backProgress.value)).coerceIn(0f, 1f)
-        morphProgress.snapTo(finalVisual)
-        predictiveBackActive = false
-        repository.cancelOrRollbackRecentEdgeStroke()
-        repository.commitOrClearTextFocus()
-        onRequestClose()
-      } catch (e: CancellationException) {
-        coroutineScope.launch {
-          if (phase == FreeCanvasLaunchPhase.MORPHING_OPEN) {
-            val resumedVisual = (interruptedOpenProgress * (1f - backProgress.value)).coerceIn(0f, 1f)
-            morphProgress.snapTo(resumedVisual)
-            backProgress.snapTo(0f)
-            predictiveBackActive = false
+          // Offset progress so completing the system swipe reaches 100% cleanly
+          val p = (backEvent.progress / 0.72f).coerceIn(0f, 1f)
+          if (startedUnsavedFlow) {
+            unsavedBackProgress.snapTo(p)
           } else {
-            backProgress.animateTo(
+            backProgress.snapTo(p)
+          }
+        }
+        if (startedUnsavedFlow) {
+          predictiveBackActive = false
+          repository.cancelOrRollbackRecentEdgeStroke()
+          repository.commitOrClearTextFocus()
+          unsavedDialogSettled = true
+          coroutineScope.launch {
+            unsavedBackProgress.animateTo(
+              targetValue = 1f,
+              animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+            )
+          }
+        } else {
+          val finalVisual =
+            if (phase == FreeCanvasLaunchPhase.OPEN) (1f - backProgress.value).coerceIn(0f, 1f)
+            else (interruptedOpenProgress * (1f - backProgress.value)).coerceIn(0f, 1f)
+          morphProgress.snapTo(finalVisual)
+          predictiveBackActive = false
+          repository.cancelOrRollbackRecentEdgeStroke()
+          repository.commitOrClearTextFocus()
+          performDirectClose()
+        }
+      } catch (e: CancellationException) {
+        if (startedUnsavedFlow) {
+          unsavedDialogSettled = false
+          coroutineScope.launch {
+            unsavedBackProgress.animateTo(
               targetValue = 0f,
-              animationSpec = tween(durationMillis = 160, easing = TopBarDecelerateEasing),
+              animationSpec = tween(durationMillis = 200, easing = TopBarDecelerateEasing),
             )
             predictiveBackActive = false
+          }
+        } else {
+          coroutineScope.launch {
+            if (phase == FreeCanvasLaunchPhase.MORPHING_OPEN) {
+              val resumedVisual = (interruptedOpenProgress * (1f - backProgress.value)).coerceIn(0f, 1f)
+              morphProgress.snapTo(resumedVisual)
+              backProgress.snapTo(0f)
+              predictiveBackActive = false
+            } else {
+              backProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 160, easing = TopBarDecelerateEasing),
+              )
+              predictiveBackActive = false
+            }
+          }
+        }
+        throw e
+      }
+    }
+
+    PredictiveBackHandler(
+      enabled = visible && unsavedDialogSettled && !isFinalizingUnsavedClose
+    ) { progress ->
+      try {
+        progress.collect { backEvent ->
+          val p = (backEvent.progress / 0.72f).coerceIn(0f, 1f)
+          unsavedBackProgress.snapTo((1f - p * 0.20f).coerceIn(0.80f, 1f))
+        }
+        cancelUnsavedCloseConfirm()
+      } catch (e: CancellationException) {
+        coroutineScope.launch {
+          if (unsavedDialogSettled && !isFinalizingUnsavedClose) {
+            unsavedBackProgress.animateTo(
+              targetValue = 1f,
+              animationSpec = tween(durationMillis = 150, easing = TopBarDecelerateEasing),
+            )
           }
         }
         throw e
@@ -439,7 +641,14 @@ internal fun FreeCanvasHost(
       predictiveBackActive = false
       repository.cancelOrRollbackRecentEdgeStroke()
       repository.commitOrClearTextFocus()
-      onRequestClose()
+      if (needsUnsavedConfirm) {
+        triggerUnsavedCloseConfirm()
+      } else {
+        performDirectClose()
+      }
+    }
+    BackHandler(enabled = visible && unsavedDialogSettled && !isFinalizingUnsavedClose) {
+      cancelUnsavedCloseConfirm()
     }
   }
 
@@ -456,15 +665,25 @@ internal fun FreeCanvasHost(
           bottom = fullH * 0.35f + with(density) { 54.dp.toPx() },
         )
 
+    val unsavedTimeline = unsavedBackProgress.value.coerceIn(0f, 1f)
+    val unsavedPhaseActive = unsavedDialogSettled || unsavedTimeline > 0.001f || isFinalizingUnsavedClose
+    val unsavedDialogT = ((unsavedTimeline - 0.80f) / 0.20f).coerceIn(0f, 1f)
+    val unsavedDialogOverlayActive =
+      (unsavedDialogSettled || unsavedTimeline > 0.80f) && unsavedDialogT > 0.001f
+
     val isPredictiveBacking =
       (phase == FreeCanvasLaunchPhase.OPEN || phase == FreeCanvasLaunchPhase.MORPHING_OPEN) &&
         (predictiveBackActive || backProgress.value > 0.001f)
     val isClosingMorph = phase == FreeCanvasLaunchPhase.MORPHING_CLOSED
-    val isShrinkActive = isClosingMorph || (phase == FreeCanvasLaunchPhase.OPEN && isPredictiveBacking)
+    val isShrinkActive =
+      isClosingMorph ||
+        (phase == FreeCanvasLaunchPhase.OPEN && isPredictiveBacking) ||
+        unsavedPhaseActive
     val rawVisualProgress =
-      when (phase) {
-        FreeCanvasLaunchPhase.OPEN -> (1f - backProgress.value).coerceIn(0f, 1f)
-        FreeCanvasLaunchPhase.MORPHING_OPEN ->
+      when {
+        unsavedPhaseActive -> (1f - (unsavedTimeline / 0.80f).coerceIn(0f, 1f)).coerceIn(0f, 1f)
+        phase == FreeCanvasLaunchPhase.OPEN -> (1f - backProgress.value).coerceIn(0f, 1f)
+        phase == FreeCanvasLaunchPhase.MORPHING_OPEN ->
           if (predictiveBackActive) (interruptedOpenProgress * (1f - backProgress.value)).coerceIn(0f, 1f)
           else morphProgress.value.coerceIn(0f, 1f)
         else -> morphProgress.value.coerceIn(0f, 1f)
@@ -472,6 +691,29 @@ internal fun FreeCanvasHost(
     // Slide overlay pill & top bar out backwards during the first 20% of the shrink animation
     val overlayBackExitProgress =
       if (isShrinkActive) ((1f - rawVisualProgress) / 0.20f).coerceIn(0f, 1f) else 0f
+
+    val hostFallbackBackdrop =
+      if (!disableBlur && screenBackdrop == null) rememberBackdropCaptureState() else null
+    val resolvedUnsavedBackdrop = screenBackdrop ?: hostFallbackBackdrop
+    val unsavedBlurNeed =
+      !disableBlur && (unsavedDialogSettled || unsavedTimeline > 0.78f || unsavedDialogOverlayActive)
+    LaunchedEffect(unsavedBlurNeed) { onUnsavedBackdropNeededChanged(unsavedBlurNeed) }
+    LaunchedEffect(
+      unsavedBlurNeed,
+      unsavedBackProgress.isRunning,
+      unsavedTimeline,
+      resolvedUnsavedBackdrop,
+    ) {
+      if (unsavedBlurNeed && resolvedUnsavedBackdrop != null) {
+        if (unsavedBackProgress.isRunning) {
+          while (true) {
+            withFrameNanos { resolvedUnsavedBackdrop.invalidateConsumers() }
+          }
+        } else {
+          withFrameNanos { resolvedUnsavedBackdrop.invalidateConsumers() }
+        }
+      }
+    }
 
     val morphVisual =
       computeFreeCanvasMorphVisualState(
@@ -555,91 +797,150 @@ internal fun FreeCanvasHost(
         modifier =
           Modifier.fillMaxSize()
             .then(
-              if (clipShape != null) {
-                Modifier.graphicsLayer {
-                  shape = clipShape
-                  clip = true
-                }
+              if (hostFallbackBackdrop != null) {
+                Modifier.captureBackdrop(
+                  state = hostFallbackBackdrop,
+                  active = unsavedBlurNeed,
+                )
               } else {
                 Modifier
               }
-            )
-            .then(
-              if (isClosingMorph) Modifier.testTag("free_canvas_morph_surface") else Modifier
             )
       ) {
         Box(
           modifier =
             Modifier.fillMaxSize()
-              .graphicsLayer {
-                if (isShrinkActive) {
-                  scaleX = shrinkScale
-                  scaleY = shrinkScale
-                  translationX = shrinkTranslateX
-                  translationY = shrinkTranslateY
+              .then(
+                if (clipShape != null) {
+                  Modifier.graphicsLayer {
+                    shape = clipShape
+                    clip = true
+                  }
+                } else {
+                  Modifier
                 }
-              }
+              )
+              .then(
+                if (isClosingMorph) Modifier.testTag("free_canvas_morph_surface") else Modifier
+              )
         ) {
-          FreeCanvasWorkspace(
-            uiState = resolvedUiState,
-            disableBlur = disableBlur,
-            reportViewportSize = !isShrinkActive,
-            overlayBackExitProgress = overlayBackExitProgress,
-            repository = repository,
-            onInnerOverlayStateChanged = { workspaceHasInnerOverlay = it },
-            onClose = onRequestClose,
-          )
-        }
-
-        if (isClosingMorph) {
-          Box(modifier = Modifier.fillMaxSize().pointerInput(Unit) {})
-        }
-
-        if (isShrinkActive) {
-          val closeT = (1f - rawVisualProgress).coerceIn(0f, 1f)
-          val tintAlpha =
-            if (closeT <= 0.30f) 0f
-            else ((closeT - 0.30f) / 0.70f).coerceIn(0f, 1f).pow(2.2f)
           Box(
             modifier =
               Modifier.fillMaxSize()
-                .background(
-                  MaterialTheme.colorScheme.secondary.copy(alpha = tintAlpha.coerceIn(0f, 1f))
-                )
-                .testTag("free_canvas_back_tint_overlay")
-          )
-          if (morphVisual.labelAlpha > 0.01f) {
-            Box(
-              contentAlignment = Alignment.Center,
-              modifier =
-                Modifier.offset {
-                  IntOffset(morphVisual.leftPx.roundToInt(), morphVisual.topPx.roundToInt())
+                .graphicsLayer {
+                  if (isShrinkActive) {
+                    scaleX = shrinkScale
+                    scaleY = shrinkScale
+                    translationX = shrinkTranslateX
+                    translationY = shrinkTranslateY
+                  }
                 }
-                  .size(
-                    width = with(density) { morphVisual.widthPx.toDp() },
-                    height = with(density) { morphVisual.heightPx.toDp() },
-                  ),
-            ) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.graphicsLayer { alpha = morphVisual.labelAlpha },
+          ) {
+            FreeCanvasWorkspace(
+              uiState = resolvedUiState,
+              disableBlur = disableBlur,
+              autoHideTopBarEnabled = autoHideTopBarEnabled,
+              reportViewportSize = !isShrinkActive,
+              isInteractiveWorkspace = !isShrinkActive,
+              overlayBackExitProgress = overlayBackExitProgress,
+              repository = repository,
+              onInnerOverlayStateChanged = { workspaceHasInnerOverlay = it },
+              onRequestUnsavedCloseConfirm = triggerUnsavedCloseConfirm,
+              onClose = performDirectClose,
+              onCloseApp = onCloseApp,
+            )
+          }
+
+          if (isClosingMorph || unsavedPhaseActive) {
+            Box(modifier = Modifier.fillMaxSize().pointerInput(Unit) {})
+          }
+
+          if (isShrinkActive) {
+            val closeT = (1f - rawVisualProgress).coerceIn(0f, 1f)
+            val tintAlpha =
+              if (closeT <= 0.30f) 0f
+              else ((closeT - 0.30f) / 0.70f).coerceIn(0f, 1f).pow(2.2f)
+            Box(
+              modifier =
+                Modifier.fillMaxSize()
+                  .background(
+                    MaterialTheme.colorScheme.secondary.copy(alpha = tintAlpha.coerceIn(0f, 1f))
+                  )
+                  .testTag("free_canvas_back_tint_overlay")
+            )
+            if (morphVisual.labelAlpha > 0.01f) {
+              Box(
+                contentAlignment = Alignment.Center,
+                modifier =
+                  Modifier.offset {
+                    IntOffset(morphVisual.leftPx.roundToInt(), morphVisual.topPx.roundToInt())
+                  }
+                    .size(
+                      width = with(density) { morphVisual.widthPx.toDp() },
+                      height = with(density) { morphVisual.heightPx.toDp() },
+                    ),
               ) {
-                Icon(
-                  imageVector = Icons.Rounded.Brush,
-                  contentDescription = null,
-                  tint = MaterialTheme.colorScheme.onSecondary,
-                  modifier = Modifier.size(22.dp),
-                )
-                Text(
-                  text = stringResource(R.string.free_canvas_button),
-                  style = MaterialTheme.typography.titleMedium,
-                  fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.colorScheme.onSecondary,
-                )
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  modifier = Modifier.graphicsLayer { alpha = morphVisual.labelAlpha },
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Brush,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondary,
+                    modifier = Modifier.size(22.dp),
+                  )
+                  Text(
+                    text = stringResource(R.string.free_canvas_button),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSecondary,
+                  )
+                }
               }
             }
           }
+        }
+      }
+
+      if (unsavedDialogOverlayActive) {
+        val activeSlotIdx =
+          resolvedUiState.activeSaveSlotId
+            ?.let { id -> resolvedUiState.saveSlots.indexOfFirst { it.id == id } }
+            ?.takeIf { it >= 0 }
+        val activeSlot = activeSlotIdx?.let { resolvedUiState.saveSlots[it] }
+        val activeSlotName =
+          activeSlot?.name
+            ?: stringResource(R.string.free_canvas_slot_default_name, (activeSlotIdx ?: 0) + 1)
+
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .background(Color.Black.copy(alpha = (0.42f * unsavedDialogT).coerceIn(0f, 0.42f)))
+              .pointerInput(Unit) {
+                detectTapGestures { cancelUnsavedCloseConfirm() }
+              }
+        )
+
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .graphicsLayer {
+                translationY = (1f - unsavedDialogT) * fullH
+                alpha = unsavedDialogT.coerceIn(0f, 1f)
+              }
+        ) {
+          FreeCanvasCloseUnsavedDialog(
+            hasActiveSaveSlot = resolvedUiState.activeSaveSlotId != null,
+            activeSlotName = activeSlotName,
+            disableBlur = disableBlur,
+            backdrop = resolvedUnsavedBackdrop,
+            backProgress = 0f,
+            onDismiss = cancelUnsavedCloseConfirm,
+            onSaveAndClose = { finalizeUnsavedClose(true) },
+            onDiscardAndClose = { finalizeUnsavedClose(false) },
+          )
         }
       }
     }
@@ -650,11 +951,15 @@ internal fun FreeCanvasHost(
 private fun FreeCanvasWorkspace(
   uiState: FreeCanvasUiState,
   disableBlur: Boolean,
+  autoHideTopBarEnabled: Boolean,
   reportViewportSize: Boolean,
+  isInteractiveWorkspace: Boolean,
   overlayBackExitProgress: Float,
   repository: FreeCanvasRepository,
   onInnerOverlayStateChanged: (Boolean) -> Unit,
+  onRequestUnsavedCloseConfirm: () -> Unit,
   onClose: () -> Unit,
+  onCloseApp: () -> Unit,
 ) {
   val context = LocalContext.current
   val view = LocalView.current
@@ -687,6 +992,7 @@ private fun FreeCanvasWorkspace(
     }
 
   var showSaveModal by rememberSaveable { mutableStateOf(false) }
+  var showSaveInfoModal by rememberSaveable { mutableStateOf(false) }
   var activeImportKind by remember { mutableStateOf(FreeCanvasImportKind.NONE) }
 
   val importPdfLauncher =
@@ -785,7 +1091,6 @@ private fun FreeCanvasWorkspace(
   var pendingDeleteFont by remember { mutableStateOf<ImportedFontFamily?>(null) }
   var lastPendingDeleteFont by remember { mutableStateOf<ImportedFontFamily?>(null) }
   var editingPlacedTextId by remember { mutableStateOf<Long?>(null) }
-  var showCloseConfirm by remember { mutableStateOf(false) }
   var pendingShareResult by remember { mutableStateOf<FreeCanvasExportResult?>(null) }
   var lastShareResult by remember { mutableStateOf<FreeCanvasExportResult?>(null) }
   var renderedTopBarLandscape by remember { mutableStateOf(isLandscape) }
@@ -795,24 +1100,121 @@ private fun FreeCanvasWorkspace(
     measuredOrientation == renderedTopBarLandscape &&
       topBarSize.width > 0 &&
       topBarSize.height > 0
+  val topBarEnterProgress = remember { Animatable(0f) }
+  val topBarVisibleFrac = topBarEnterProgress.value.coerceIn(0f, 1f)
   val activeTopBarBottomPx =
-    if (!renderedTopBarLandscape && topBarMeasured) topBarSize.height else 0
+    if (!renderedTopBarLandscape && topBarMeasured) {
+      (topBarSize.height * topBarVisibleFrac).roundToInt()
+    } else {
+      0
+    }
   val activeTopBarLeftPx =
-    if (renderedTopBarLandscape && topBarMeasured) topBarSize.width else 0
+    if (renderedTopBarLandscape && topBarMeasured) {
+      (topBarSize.width * topBarVisibleFrac).roundToInt()
+    } else {
+      0
+    }
   val dcfExportProgressFlow = remember { kotlinx.coroutines.flow.MutableStateFlow<Float?>(null) }
   val dcfExportProgress by dcfExportProgressFlow.collectAsState()
+
+  val launchExportImage: (FreeCanvasSaveSlot, FreeCanvasUiState) -> Unit = { slot, stateSnapshot ->
+    val activePdfPageIndex =
+      if (
+        slot.isPdfDocument &&
+          (stateSnapshot.isPdfViewMode || stateSnapshot.activeSaveSlotId == slot.id) &&
+          stateSnapshot.activePdfDocument != null
+      ) {
+        computePdfScrollMetrics(
+          doc = stateSnapshot.activePdfDocument,
+          panOffset = stateSnapshot.panOffset,
+          zoom = stateSnapshot.zoom,
+          viewportSize = stateSnapshot.viewportSize,
+          minZoom = stateSnapshot.minZoom,
+          maxZoom = stateSnapshot.maxZoom,
+        ).currentPage - 1
+      } else {
+        0
+      }
+    coroutineScope.launch {
+      val result =
+        withContext(Dispatchers.IO) {
+          exportFreeCanvasSlotToPng(
+            context = context,
+            slot = slot,
+            uiState = stateSnapshot,
+            targetPdfPageIndex = activePdfPageIndex,
+          )
+        }
+      if (result.success && result.displayName != null) {
+        lastShareResult = result
+        pendingShareResult = result
+      } else {
+        repository.showHudMessage(context.getString(R.string.free_canvas_export_failed_toast))
+      }
+    }
+  }
+
+  val launchExportPdf: (FreeCanvasSaveSlot, FreeCanvasUiState) -> Unit = { slot, stateSnapshot ->
+    coroutineScope.launch {
+      val result =
+        withContext(Dispatchers.IO) {
+          exportFreeCanvasSlotToPdf(
+            context = context,
+            slot = slot,
+            uiState = stateSnapshot,
+          )
+        }
+      if (result.success && result.displayName != null) {
+        lastShareResult = result
+        pendingShareResult = result
+      } else {
+        repository.showHudMessage(context.getString(R.string.free_canvas_export_failed_toast))
+      }
+    }
+  }
+
+  val launchExportFile: (FreeCanvasSaveSlot, FreeCanvasUiState) -> Unit = { slot, stateSnapshot ->
+    coroutineScope.launch {
+      dcfExportProgressFlow.value = 0.02f
+      val result =
+        try {
+          withContext(Dispatchers.IO) {
+            exportFreeCanvasSlotToDcf(
+              context = context,
+              slot = slot,
+              uiState = stateSnapshot,
+              onProgress = { prog ->
+                dcfExportProgressFlow.value = prog.coerceIn(0f, 1f)
+              },
+            )
+          }
+        } finally {
+          dcfExportProgressFlow.value = null
+        }
+      if (result.success && result.displayName != null) {
+        lastShareResult = result
+        pendingShareResult = result
+      } else {
+        repository.showHudMessage(context.getString(R.string.free_canvas_export_failed_toast))
+      }
+    }
+  }
 
   val requestCloseWithCheck: () -> Unit = {
     openPopover = OverlayPopover.NONE
     repository.commitOrClearTextFocus()
     val latest = repository.state.value
-    if (
+    when {
+      latest.isPdfViewMode -> {
+        repository.exitPdfViewMode(context)
+        onCloseApp()
+        (context as? Activity)?.finish()
+      }
       latest.hasUnsavedChanges &&
-        (latest.hasAnyDrawing || latest.activeSaveSlotId != null || latest.isViewingPdf)
-    ) {
-      showCloseConfirm = true
-    } else {
-      onClose()
+        (latest.hasAnyDrawing || latest.activeSaveSlotId != null || latest.isViewingPdf) -> {
+        onRequestUnsavedCloseConfirm()
+      }
+      else -> onClose()
     }
   }
 
@@ -824,6 +1226,14 @@ private fun FreeCanvasWorkspace(
   LaunchedEffect(showSettingsModal) {
     if (!showSettingsModal) {
       pendingDeleteFont = null
+    }
+  }
+  LaunchedEffect(uiState.isPdfViewMode) {
+    if (uiState.isPdfViewMode) {
+      openPopover = OverlayPopover.NONE
+      showSettingsModal = false
+      showSaveModal = false
+      editingPlacedTextId = null
     }
   }
 
@@ -839,6 +1249,8 @@ private fun FreeCanvasWorkspace(
   settingsVisibleState.targetState = showSettingsModal
   val saveVisibleState = remember { MutableTransitionState(false) }
   saveVisibleState.targetState = showSaveModal
+  val saveInfoVisibleState = remember { MutableTransitionState(false) }
+  saveInfoVisibleState.targetState = showSaveInfoModal
   val shareVisibleState = remember { MutableTransitionState(false) }
   shareVisibleState.targetState = pendingShareResult != null
   val gestureVisibleState = remember { MutableTransitionState(false) }
@@ -847,8 +1259,6 @@ private fun FreeCanvasWorkspace(
   colorPickerVisibleState.targetState = editingPaletteTarget != null
   val deleteFontVisibleState = remember { MutableTransitionState(false) }
   deleteFontVisibleState.targetState = pendingDeleteFont != null && showSettingsModal
-  val closeConfirmVisibleState = remember { MutableTransitionState(false) }
-  closeConfirmVisibleState.targetState = showCloseConfirm
   val placedTextVisibleState = remember { MutableTransitionState(false) }
   placedTextVisibleState.targetState = editingPlacedTextId != null && activePlacedTextItem != null
 
@@ -856,6 +1266,8 @@ private fun FreeCanvasWorkspace(
     settingsVisibleState.currentState || settingsVisibleState.targetState
   val saveModalActive =
     saveVisibleState.currentState || saveVisibleState.targetState
+  val saveInfoModalActive =
+    saveInfoVisibleState.currentState || saveInfoVisibleState.targetState
   val shareModalActive =
     shareVisibleState.currentState || shareVisibleState.targetState
   val colorPickerActive =
@@ -864,29 +1276,68 @@ private fun FreeCanvasWorkspace(
     gestureVisibleState.currentState || gestureVisibleState.targetState
   val deleteFontActive =
     deleteFontVisibleState.currentState || deleteFontVisibleState.targetState
-  val closeConfirmActive =
-    closeConfirmVisibleState.currentState || closeConfirmVisibleState.targetState
   val placedTextModalActive =
     placedTextVisibleState.currentState || placedTextVisibleState.targetState
 
   val hasInnerOverlay =
     showSettingsModal ||
       showSaveModal ||
+      showSaveInfoModal ||
       pendingShareResult != null ||
       showGestureConfigurator ||
       editingPaletteTarget != null ||
       pendingDeleteFont != null ||
-      showCloseConfirm ||
       editingPlacedTextId != null ||
       openPopover != OverlayPopover.NONE
   LaunchedEffect(hasInnerOverlay) { onInnerOverlayStateChanged(hasInnerOverlay) }
 
+  var activityPulseToken by remember { mutableIntStateOf(0) }
+  var isTopBarAutoHidden by remember { mutableStateOf(false) }
+  val markUserActivity: () -> Unit = {
+    if (isTopBarAutoHidden) {
+      isTopBarAutoHidden = false
+    }
+    activityPulseToken++
+  }
+
+  LaunchedEffect(
+    autoHideTopBarEnabled,
+    activityPulseToken,
+    hasInnerOverlay,
+    uiState.editingTextId,
+    isInteractiveWorkspace,
+    uiState.isPdfViewMode,
+  ) {
+    if (
+      !autoHideTopBarEnabled ||
+        hasInnerOverlay ||
+        uiState.editingTextId != null ||
+        !isInteractiveWorkspace
+    ) {
+      isTopBarAutoHidden = false
+    } else {
+      delay(5_000L)
+      if (repository.state.value.activeStroke == null) {
+        isTopBarAutoHidden = true
+      }
+    }
+  }
+
   LaunchedEffect(
     uiState.autoSaveEnabled,
+    uiState.autoSaveManualSavesOnly,
+    uiState.isActiveSlotAutoSaveEligible,
     uiState.activeSaveSlotId,
     uiState.hasUnsavedChanges,
+    uiState.isPdfViewMode,
   ) {
-    if (uiState.autoSaveEnabled && uiState.activeSaveSlotId != null && uiState.hasUnsavedChanges) {
+    if (
+      !uiState.isPdfViewMode &&
+        uiState.autoSaveEnabled &&
+        (!uiState.autoSaveManualSavesOnly || uiState.isActiveSlotAutoSaveEligible) &&
+        uiState.activeSaveSlotId != null &&
+        uiState.hasUnsavedChanges
+    ) {
       delay(30_000L)
       if (repository.autoSaveActiveSlotIfNeeded()) {
         repository.showHudMessage(autoSavedToastText)
@@ -899,6 +1350,7 @@ private fun FreeCanvasWorkspace(
       openPopover != OverlayPopover.NONE &&
         !showSettingsModal &&
         !showSaveModal &&
+        !showSaveInfoModal &&
         pendingShareResult == null &&
         !showGestureConfigurator &&
         editingPaletteTarget == null &&
@@ -932,12 +1384,6 @@ private fun FreeCanvasWorkspace(
   LaunchedEffect(deleteFontActive) {
     if (!deleteFontActive) {
       deleteFontBackProgress.snapTo(0f)
-    }
-  }
-  val closeConfirmBackProgress = remember { Animatable(0f) }
-  LaunchedEffect(closeConfirmActive) {
-    if (!closeConfirmActive) {
-      closeConfirmBackProgress.snapTo(0f)
     }
   }
   if (LocalOnBackPressedDispatcherOwner.current != null) {
@@ -987,29 +1433,6 @@ private fun FreeCanvasWorkspace(
         throw e
       }
     }
-    PredictiveBackHandler(enabled = showCloseConfirm) { progress ->
-      try {
-        progress.collect { backEvent ->
-          closeConfirmBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
-          topModalBackdrop?.invalidateConsumers()
-        }
-        coroutineScope.launch {
-          closeConfirmBackProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
-          )
-        }
-        showCloseConfirm = false
-      } catch (e: CancellationException) {
-        coroutineScope.launch {
-          closeConfirmBackProgress.animateTo(
-            targetValue = 0f,
-            animationSpec = tween(durationMillis = 150, easing = TopBarDecelerateEasing),
-          )
-        }
-        throw e
-      }
-    }
   } else {
     BackHandler(enabled = pendingShareResult != null) {
       pendingShareResult = null
@@ -1017,12 +1440,8 @@ private fun FreeCanvasWorkspace(
     BackHandler(enabled = pendingDeleteFont != null && showSettingsModal) {
       pendingDeleteFont = null
     }
-    BackHandler(enabled = showCloseConfirm) {
-      showCloseConfirm = false
-    }
   }
 
-  val topBarEnterProgress = remember { Animatable(0f) }
   LaunchedEffect(isLandscape) {
     if (renderedTopBarLandscape != isLandscape) {
       if (topBarMeasured && topBarEnterProgress.value > 0.01f) {
@@ -1036,15 +1455,18 @@ private fun FreeCanvasWorkspace(
       renderedTopBarLandscape = isLandscape
     }
   }
-  LaunchedEffect(isLandscape, renderedTopBarLandscape, topBarMeasured) {
-    if (
-      renderedTopBarLandscape == isLandscape &&
-        topBarMeasured &&
-        topBarEnterProgress.value < 0.99f
-    ) {
+  val shouldShowTopBar = renderedTopBarLandscape == isLandscape && topBarMeasured && !isTopBarAutoHidden
+  LaunchedEffect(shouldShowTopBar, renderedTopBarLandscape, isLandscape) {
+    if (renderedTopBarLandscape != isLandscape) return@LaunchedEffect
+    val target = if (shouldShowTopBar) 1f else 0f
+    if (abs(topBarEnterProgress.value - target) > 0.01f) {
       topBarEnterProgress.animateTo(
-        targetValue = 1f,
-        animationSpec = tween(durationMillis = 190, easing = TopBarDecelerateEasing),
+        targetValue = target,
+        animationSpec =
+          tween(
+            durationMillis = if (shouldShowTopBar) 190 else 170,
+            easing = if (shouldShowTopBar) TopBarDecelerateEasing else FastOutSlowInEasing,
+          ),
       )
     }
   }
@@ -1059,14 +1481,13 @@ private fun FreeCanvasWorkspace(
   val stackedOverlayTransitioning =
     (settingsVisibleState.currentState != settingsVisibleState.targetState) ||
       (saveVisibleState.currentState != saveVisibleState.targetState) ||
+      (saveInfoVisibleState.currentState != saveInfoVisibleState.targetState) ||
       (shareVisibleState.currentState != shareVisibleState.targetState) ||
       shareBackProgress.isRunning ||
       (colorPickerVisibleState.currentState != colorPickerVisibleState.targetState) ||
       (gestureVisibleState.currentState != gestureVisibleState.targetState) ||
       (deleteFontVisibleState.currentState != deleteFontVisibleState.targetState) ||
       deleteFontBackProgress.isRunning ||
-      (closeConfirmVisibleState.currentState != closeConfirmVisibleState.targetState) ||
-      closeConfirmBackProgress.isRunning ||
       (placedTextVisibleState.currentState != placedTextVisibleState.targetState)
   LaunchedEffect(blurActive, stackedOverlayTransitioning) {
     if (blurActive && stackedOverlayTransitioning) {
@@ -1082,11 +1503,11 @@ private fun FreeCanvasWorkspace(
   LaunchedEffect(
     blurActive,
     saveModalActive,
-    closeConfirmActive,
+    saveInfoModalActive,
     uiState.activePdfDocument?.pdfFileId,
     uiState.panZoomRevision,
   ) {
-    if (blurActive && (saveModalActive || closeConfirmActive)) {
+    if (blurActive && (saveModalActive || saveInfoModalActive)) {
       withFrameNanos {
         canvasBackdrop?.invalidateConsumers()
         settingsBackdrop?.invalidateConsumers()
@@ -1174,6 +1595,14 @@ private fun FreeCanvasWorkspace(
   Box(
     modifier =
       Modifier.fillMaxSize()
+        .pointerInput(Unit) {
+          awaitPointerEventScope {
+            while (true) {
+              awaitPointerEvent(PointerEventPass.Initial)
+              markUserActivity()
+            }
+          }
+        }
         .onGloballyPositioned { workspaceRootPosInRoot = it.positionInRoot() }
         .onSizeChanged { size: IntSize ->
           if (reportViewportSize) {
@@ -1192,8 +1621,7 @@ private fun FreeCanvasWorkspace(
               blurActive &&
                 (colorPickerActive ||
                   gestureModalActive ||
-                  deleteFontActive ||
-                  closeConfirmActive),
+                  deleteFontActive),
             scrollOffsetProvider = { uiState.panZoomRevision.toInt() },
           )
     ) {
@@ -1207,6 +1635,7 @@ private fun FreeCanvasWorkspace(
                 blurActive &&
                   (settingsModalActive ||
                     saveModalActive ||
+                    saveInfoModalActive ||
                     shareModalActive ||
                     placedTextModalActive ||
                     colorPickerActive ||
@@ -1353,9 +1782,12 @@ private fun FreeCanvasWorkspace(
               openPopover = OverlayPopover.NONE
             }
           },
+          onUserActivity = markUserActivity,
           onLongPressTextItem = { textId ->
-            openPopover = OverlayPopover.NONE
-            editingPlacedTextId = textId
+            if (!uiState.isPdfViewMode) {
+              openPopover = OverlayPopover.NONE
+              editingPlacedTextId = textId
+            }
           },
           onGestureAction = { gesture ->
             val feedbackConst =
@@ -1414,13 +1846,15 @@ private fun FreeCanvasWorkspace(
           modifier = Modifier.fillMaxSize(),
         )
 
-        // Lightweight draw-only eraser cursor outside canvasBackdrop so cursor motion never triggers backdrop blur/recomposition
-        FreeCanvasEraserCursorOverlay(
-          eraserCursorCanvasFlow = repository.liveEraserCursorCanvasPosition,
-          panOffset = uiState.panOffset,
-          zoom = uiState.zoom,
-          eraserWorldThicknessPx = uiState.effectiveToolWorldThicknessPx(DrawingTool.ERASER),
-        )
+        if (!uiState.isPdfViewMode) {
+          // Lightweight draw-only eraser cursor outside canvasBackdrop so cursor motion never triggers backdrop blur/recomposition
+          FreeCanvasEraserCursorOverlay(
+            eraserCursorCanvasFlow = repository.liveEraserCursorCanvasPosition,
+            panOffset = uiState.panOffset,
+            zoom = uiState.zoom,
+            eraserWorldThicknessPx = uiState.effectiveToolWorldThicknessPx(DrawingTool.ERASER),
+          )
+        }
 
         // Unclickable canvas scrollbar indicators (appear on pan/zoom and fade smoothly)
         FreeCanvasScrollbars(
@@ -1455,88 +1889,102 @@ private fun FreeCanvasWorkspace(
           )
         }
 
-        // Floating tool overlay (live-blurred unless disableBlur is enabled)
-        FreeCanvasToolOverlay(
-          uiState = uiState,
-          chromeVisible = true,
-          backExitProgress = overlayBackExitProgress,
-          disableBlur = disableBlur,
-          isCollapsed = isPillCollapsed,
-          openPopover = openPopover,
-          backdrop = canvasBackdrop,
-          topBarBottomPx = activeTopBarBottomPx,
-          topBarLeftPx = activeTopBarLeftPx,
-          onDismissPopover = { openPopover = OverlayPopover.NONE },
-          onSelectTool = { tool ->
-            openPopover = OverlayPopover.NONE
-            repository.selectTool(tool)
-          },
-          onClickTextTool = {
-            openPopover = OverlayPopover.NONE
-            repository.placeNewTextAtViewportCenter()
-          },
-          onLongPressBrush = {
-            repository.selectTool(DrawingTool.BRUSH)
-            openPopover =
-              if (openPopover == OverlayPopover.BRUSH_SETTINGS) OverlayPopover.NONE
-              else OverlayPopover.BRUSH_SETTINGS
-          },
-          onLongPressHighlight = {
-            repository.selectTool(DrawingTool.HIGHLIGHTER)
-            openPopover =
-              if (openPopover == OverlayPopover.HIGHLIGHT_SETTINGS) OverlayPopover.NONE
-              else OverlayPopover.HIGHLIGHT_SETTINGS
-          },
-          onLongPressText = {
-            openPopover =
-              if (openPopover == OverlayPopover.TEXT_SETTINGS) OverlayPopover.NONE
-              else OverlayPopover.TEXT_SETTINGS
-          },
-          onLongPressEraser = {
-            repository.selectTool(DrawingTool.ERASER)
-            openPopover =
-              if (openPopover == OverlayPopover.CLEAR_CONFIRM) OverlayPopover.NONE
-              else OverlayPopover.CLEAR_CONFIRM
-          },
-          onUndo = {
-            openPopover = OverlayPopover.NONE
-            repository.undo()
-          },
-          onRedo = {
-            openPopover = OverlayPopover.NONE
-            repository.redo()
-          },
-          onToggleCollapse = {
-            openPopover = OverlayPopover.NONE
-            isPillCollapsed = !isPillCollapsed
-          },
-          onClearCanvas = { repository.clearCanvas() },
-          onBrushThicknessChange = { repository.setOverlayBrushThickness(it) },
-          onSelectColor = { repository.selectColor(it) },
-          onHighlightThicknessChange = { repository.setOverlayHighlightThickness(it) },
-          onHighlightOpacityChange = { repository.setAppHighlightOpacity(it) },
-          onSelectHighlightColor = { repository.selectHighlightColor(it) },
-          onTextFontSizeChange = repository::setTextFontSize,
-          onSelectTextColorIndex = repository::setTextColorIndex,
-          onEraserThicknessChange = { repository.setAppEraserThickness(it) },
-          onUpdateBrushPaletteColor = { idx, color -> repository.setPaletteColor(idx, color) },
-          onResetBrushPaletteColor = { idx -> repository.resetPaletteColor(idx) },
-          onUpdateHighlightPaletteColor = { idx, color ->
-            repository.setHighlightPaletteColor(idx, color)
-          },
-          onResetHighlightPaletteColor = { idx -> repository.resetHighlightPaletteColor(idx) },
-          onSelectSize = { repository.setOverlaySize(it) },
-          onSelectTransparency = { repository.setOverlayTransparency(it) },
-        )
+        if (!uiState.isPdfViewMode) {
+          // Floating tool overlay (live-blurred unless disableBlur is enabled)
+          FreeCanvasToolOverlay(
+            uiState = uiState,
+            chromeVisible = true,
+            backExitProgress = overlayBackExitProgress,
+            disableBlur = disableBlur,
+            isCollapsed = isPillCollapsed,
+            openPopover = openPopover,
+            backdrop = canvasBackdrop,
+            topBarBottomPx = activeTopBarBottomPx,
+            topBarLeftPx = activeTopBarLeftPx,
+            onDismissPopover = { openPopover = OverlayPopover.NONE },
+            onSelectTool = { tool ->
+              openPopover = OverlayPopover.NONE
+              repository.selectTool(tool)
+            },
+            onClickTextTool = {
+              openPopover = OverlayPopover.NONE
+              repository.placeNewTextAtViewportCenter()
+            },
+            onToggleTouchMode = {
+              openPopover = OverlayPopover.NONE
+              repository.toggleTouchMode()
+            },
+            onLongPressBrush = {
+              repository.selectTool(DrawingTool.BRUSH)
+              openPopover =
+                if (openPopover == OverlayPopover.BRUSH_SETTINGS) OverlayPopover.NONE
+                else OverlayPopover.BRUSH_SETTINGS
+            },
+            onLongPressHighlight = {
+              repository.selectTool(DrawingTool.HIGHLIGHTER)
+              openPopover =
+                if (openPopover == OverlayPopover.HIGHLIGHT_SETTINGS) OverlayPopover.NONE
+                else OverlayPopover.HIGHLIGHT_SETTINGS
+            },
+            onLongPressText = {
+              openPopover =
+                if (openPopover == OverlayPopover.TEXT_SETTINGS) OverlayPopover.NONE
+                else OverlayPopover.TEXT_SETTINGS
+            },
+            onLongPressEraser = {
+              repository.selectTool(DrawingTool.ERASER)
+              openPopover =
+                if (openPopover == OverlayPopover.CLEAR_CONFIRM) OverlayPopover.NONE
+                else OverlayPopover.CLEAR_CONFIRM
+            },
+            onUndo = {
+              openPopover = OverlayPopover.NONE
+              repository.undo()
+            },
+            onRedo = {
+              openPopover = OverlayPopover.NONE
+              repository.redo()
+            },
+            onToggleCollapse = {
+              openPopover = OverlayPopover.NONE
+              isPillCollapsed = !isPillCollapsed
+            },
+            onClearCanvas = { repository.clearCanvas() },
+            onBrushThicknessChange = { repository.setOverlayBrushThickness(it) },
+            onSelectColor = { repository.selectColor(it) },
+            onHighlightThicknessChange = { repository.setOverlayHighlightThickness(it) },
+            onHighlightOpacityChange = { repository.setAppHighlightOpacity(it) },
+            onSelectHighlightColor = { repository.selectHighlightColor(it) },
+            onTextFontSizeChange = repository::setTextFontSize,
+            onSelectTextColorIndex = repository::setTextColorIndex,
+            onEraserThicknessChange = { repository.setAppEraserThickness(it) },
+            onUpdateBrushPaletteColor = { idx, color -> repository.setPaletteColor(idx, color) },
+            onResetBrushPaletteColor = { idx -> repository.resetPaletteColor(idx) },
+            onUpdateHighlightPaletteColor = { idx, color ->
+              repository.setHighlightPaletteColor(idx, color)
+            },
+            onResetHighlightPaletteColor = { idx -> repository.resetHighlightPaletteColor(idx) },
+            onSelectSize = { repository.setOverlaySize(it) },
+            onSelectTransparency = { repository.setOverlayTransparency(it) },
+          )
+        }
 
+        val activeSlotIdx =
+          uiState.activeSaveSlotId
+            ?.let { id -> uiState.saveSlots.indexOfFirst { it.id == id } }
+            ?.takeIf { it >= 0 }
+        val activeSlot = activeSlotIdx?.let { uiState.saveSlots[it] }
         val activeSlotName =
-          if (uiState.activeSaveSlotId != null && (uiState.hasAnyDrawing || uiState.isViewingPdf)) {
-            uiState.saveSlots.firstOrNull { it.id == uiState.activeSaveSlotId }?.name
+          if (activeSlot != null && (uiState.hasAnyDrawing || uiState.isViewingPdf)) {
+            activeSlot.name
           } else {
             null
           }
+        val pdfViewTitle = uiState.pdfViewDisplayName?.takeIf { uiState.isPdfViewMode && it.isNotBlank() }
+        val hasSaveInfoTarget = uiState.isPdfViewMode || activeSlotName != null
         val topBarTitle =
-          activeSlotName
+          pdfViewTitle
+            ?: activeSlotName
             ?: stringResource(
               if (renderedTopBarLandscape) R.string.free_canvas_title_landscape_two_line
               else R.string.free_canvas_title
@@ -1573,6 +2021,15 @@ private fun FreeCanvasWorkspace(
             backdrop = canvasBackdrop,
             isLandscape = renderedTopBarLandscape,
             titleText = topBarTitle,
+            isPdfViewMode = uiState.isPdfViewMode,
+            isTitleClickable = hasSaveInfoTarget,
+            onTitleClick = {
+              if (hasSaveInfoTarget) {
+                openPopover = OverlayPopover.NONE
+                repository.commitOrClearTextFocus()
+                showSaveInfoModal = true
+              }
+            },
             scrollOffsetProvider = { uiState.panZoomRevision.toInt() },
             onSaveClick = {
               openPopover = OverlayPopover.NONE
@@ -1582,6 +2039,15 @@ private fun FreeCanvasWorkspace(
             onSettingsClick = {
               openPopover = OverlayPopover.NONE
               showSettingsModal = true
+            },
+            onImportPdfViewClick = {
+              openPopover = OverlayPopover.NONE
+              val imported = repository.importCurrentPdfViewToEditableSlot(context)
+              if (imported != null) {
+                repository.showHudMessage(
+                  context.getString(R.string.free_canvas_pdf_view_imported_toast, imported.name)
+                )
+              }
             },
             onCloseClick = requestCloseWithCheck,
             onSizeMeasured = { sz ->
@@ -1782,6 +2248,7 @@ private fun FreeCanvasWorkspace(
           },
           onResetExportLocation = { repository.setExportLocation(null, null) },
           onToggleAutoSave = repository::setAutoSaveEnabled,
+          onToggleAutoSaveManualSavesOnly = repository::setAutoSaveManualSavesOnly,
           onToggleSaveViewpointLocation = repository::setSaveViewpointLocationEnabled,
           onTogglePreserveCanvasBackground = repository::setPreserveCanvasBackground,
           onOpenGestureConfigurator = { showGestureConfigurator = true },
@@ -1882,42 +2349,7 @@ private fun FreeCanvasWorkspace(
             val stateSnapshot = prepared?.second ?: uiState
             showSaveModal = false
             if (slot != null) {
-              val activePdfPageIndex =
-                if (
-                  slot.isPdfDocument &&
-                  stateSnapshot.activeSaveSlotId == slot.id &&
-                  stateSnapshot.activePdfDocument != null
-                ) {
-                  computePdfScrollMetrics(
-                    doc = stateSnapshot.activePdfDocument,
-                    panOffset = stateSnapshot.panOffset,
-                    zoom = stateSnapshot.zoom,
-                    viewportSize = stateSnapshot.viewportSize,
-                    minZoom = stateSnapshot.minZoom,
-                    maxZoom = stateSnapshot.maxZoom,
-                  ).currentPage - 1
-                } else {
-                  0
-                }
-              coroutineScope.launch {
-                val result =
-                  withContext(Dispatchers.IO) {
-                    exportFreeCanvasSlotToPng(
-                      context = context,
-                      slot = slot,
-                      uiState = stateSnapshot,
-                      targetPdfPageIndex = activePdfPageIndex,
-                    )
-                  }
-                if (result.success && result.displayName != null) {
-                  lastShareResult = result
-                  pendingShareResult = result
-                } else {
-                  repository.showHudMessage(
-                    context.getString(R.string.free_canvas_export_failed_toast)
-                  )
-                }
-              }
+              launchExportImage(slot, stateSnapshot)
             }
           },
           onExportSlotAsPdf = { slotIndex ->
@@ -1926,24 +2358,7 @@ private fun FreeCanvasWorkspace(
             val stateSnapshot = prepared?.second ?: uiState
             showSaveModal = false
             if (slot != null) {
-              coroutineScope.launch {
-                val result =
-                  withContext(Dispatchers.IO) {
-                    exportFreeCanvasSlotToPdf(
-                      context = context,
-                      slot = slot,
-                      uiState = stateSnapshot,
-                    )
-                  }
-                if (result.success && result.displayName != null) {
-                  lastShareResult = result
-                  pendingShareResult = result
-                } else {
-                  repository.showHudMessage(
-                    context.getString(R.string.free_canvas_export_failed_toast)
-                  )
-                }
-              }
+              launchExportPdf(slot, stateSnapshot)
             }
           },
           onExportSlotAsFile = { slotIndex ->
@@ -1952,32 +2367,7 @@ private fun FreeCanvasWorkspace(
             val stateSnapshot = prepared?.second ?: uiState
             showSaveModal = false
             if (slot != null) {
-              coroutineScope.launch {
-                dcfExportProgressFlow.value = 0.02f
-                val result =
-                  try {
-                    withContext(Dispatchers.IO) {
-                      exportFreeCanvasSlotToDcf(
-                        context = context,
-                        slot = slot,
-                        uiState = stateSnapshot,
-                        onProgress = { prog ->
-                          dcfExportProgressFlow.value = prog.coerceIn(0f, 1f)
-                        },
-                      )
-                    }
-                  } finally {
-                    dcfExportProgressFlow.value = null
-                  }
-                if (result.success && result.displayName != null) {
-                  lastShareResult = result
-                  pendingShareResult = result
-                } else {
-                  repository.showHudMessage(
-                    context.getString(R.string.free_canvas_export_failed_toast)
-                  )
-                }
-              }
+              launchExportFile(slot, stateSnapshot)
             }
           },
           onNewEmptyCanvas = {
@@ -2015,6 +2405,117 @@ private fun FreeCanvasWorkspace(
             )
           },
           onRenameSlot = repository::renameSaveSlot,
+        )
+      }
+
+      if (saveInfoModalActive) {
+        val activeSlotIdx =
+          uiState.activeSaveSlotId
+            ?.let { id -> uiState.saveSlots.indexOfFirst { it.id == id } }
+            ?.takeIf { it >= 0 }
+        val activeSlot = activeSlotIdx?.let { uiState.saveSlots[it] }
+        val previewSlot =
+          if (uiState.isPdfViewMode) {
+            remember(
+              uiState.pdfViewDisplayName,
+              uiState.activePdfDocument?.pdfFileId,
+              uiState.pdfViewBookmarks,
+            ) {
+              repository.preparePdfViewSnapshotForExport()?.first
+            }
+          } else {
+            activeSlot
+          }
+        val pageMetrics =
+          uiState.activePdfDocument?.let { doc ->
+            computePdfScrollMetrics(
+              doc = doc,
+              panOffset = uiState.panOffset,
+              zoom = uiState.zoom,
+              viewportSize = uiState.viewportSize,
+              minZoom = uiState.minZoom,
+              maxZoom = uiState.maxZoom,
+            )
+          }
+        val infoCurrentPage = pageMetrics?.currentPage ?: 1
+        val infoTotalPages = (pageMetrics?.pageCount ?: 1).coerceAtLeast(1)
+        val infoBookmarks =
+          if (uiState.isPdfViewMode) uiState.pdfViewBookmarks else activeSlot?.bookmarks.orEmpty()
+
+        FreeCanvasSaveInfoModal(
+          visible = showSaveInfoModal,
+          visibleState = saveInfoVisibleState,
+          uiState = uiState,
+          slot = previewSlot,
+          isPdfViewMode = uiState.isPdfViewMode,
+          pdfStoragePath = uiState.pdfViewStoragePath,
+          currentPage = infoCurrentPage,
+          totalPages = infoTotalPages,
+          bookmarks = infoBookmarks,
+          disableBlur = disableBlur,
+          canvasBackdrop = settingsBackdrop,
+          onDismiss = { showSaveInfoModal = false },
+          onRenameSave = { editedName ->
+            activeSlot?.let { repository.renameSaveSlotById(it.id, editedName) }
+          },
+          onExportAsImage = {
+            val prepared =
+              if (uiState.isPdfViewMode) repository.preparePdfViewSnapshotForExport()
+              else activeSlotIdx?.let { repository.prepareSlotSnapshotForExport(it) }
+            showSaveInfoModal = false
+            if (prepared != null) {
+              launchExportImage(prepared.first, prepared.second)
+            }
+          },
+          onExportAsPdf = {
+            val prepared =
+              if (uiState.isPdfViewMode) repository.preparePdfViewSnapshotForExport()
+              else activeSlotIdx?.let { repository.prepareSlotSnapshotForExport(it) }
+            showSaveInfoModal = false
+            if (prepared != null) {
+              launchExportPdf(prepared.first, prepared.second)
+            }
+          },
+          onExportAsFile = {
+            val prepared =
+              if (uiState.isPdfViewMode) repository.preparePdfViewSnapshotForExport()
+              else activeSlotIdx?.let { repository.prepareSlotSnapshotForExport(it) }
+            showSaveInfoModal = false
+            if (prepared != null) {
+              launchExportFile(prepared.first, prepared.second)
+            }
+          },
+          onJumpToPage = { page ->
+            if (repository.jumpToPage(page)) {
+              repository.showHudMessage(
+                context.getString(R.string.free_canvas_save_info_jumped_page_toast, page)
+              )
+            }
+          },
+          onToggleBookmark = { page ->
+            val added = repository.toggleBookmarkForActivePage(page)
+            repository.showHudMessage(
+              context.getString(
+                if (added) R.string.free_canvas_save_info_bookmark_added_toast
+                else R.string.free_canvas_save_info_bookmark_removed_toast,
+                page,
+              )
+            )
+          },
+          onRenameBookmark = repository::renameBookmark,
+          onDeleteSave = {
+            val idx = activeSlotIdx
+            showSaveInfoModal = false
+            if (idx != null && idx >= 0) {
+              val deleted = repository.deleteSaveSlot(idx)
+              val slotLabel =
+                deleted?.name
+                  ?: context.getString(R.string.free_canvas_slot_default_name, idx + 1)
+              repository.showHudMessage(
+                context.getString(R.string.free_canvas_deleted_toast, slotLabel)
+              )
+            }
+          },
         )
       }
 
@@ -2233,9 +2734,11 @@ private fun FreeCanvasWorkspace(
             val msg = uiState.gestureHudMessage.orEmpty()
             val iconTint =
               when {
-                msg == "Brush Selected" -> uiState.selectedColor
-                msg == "Highlighter Selected" -> uiState.selectedHighlightColor
-                msg == "Eraser Selected" -> MaterialTheme.colorScheme.tertiary
+                msg == "Brush Selected" || msg == "Brush Active" -> uiState.selectedColor
+                msg == "Highlighter Selected" || msg == "Highlighter Active" ->
+                  uiState.selectedHighlightColor
+                msg == "Eraser Selected" || msg == "Eraser Active" ->
+                  MaterialTheme.colorScheme.tertiary
                 msg == "Canvas Cleared" ||
                   msg.startsWith(deletedToastPrefix) ||
                   msg == dcfImagesIgnoredText ->
@@ -2243,16 +2746,18 @@ private fun FreeCanvasWorkspace(
                 else -> MaterialTheme.colorScheme.primary
               }
             when {
-              msg == "Brush Selected" ->
+              msg == "Touch Mode Active" ->
+                Icon(Icons.Rounded.TouchApp, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+              msg == "Brush Selected" || msg == "Brush Active" ->
                 Icon(Icons.Rounded.Brush, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
-              msg == "Highlighter Selected" ->
+              msg == "Highlighter Selected" || msg == "Highlighter Active" ->
                 Icon(
                   painter = painterResource(id = R.drawable.ic_highlighter_tool),
                   contentDescription = null,
                   tint = iconTint,
                   modifier = Modifier.size(16.dp),
                 )
-              msg == "Eraser Selected" ->
+              msg == "Eraser Selected" || msg == "Eraser Active" ->
                 Icon(
                   painter = painterResource(id = R.drawable.ic_eraser_tool),
                   contentDescription = null,
@@ -2420,72 +2925,7 @@ private fun FreeCanvasWorkspace(
       }
     }
 
-    if (closeConfirmActive) {
-      val activeSlotIdx =
-        uiState.activeSaveSlotId
-          ?.let { id -> uiState.saveSlots.indexOfFirst { it.id == id } }
-          ?.takeIf { it >= 0 }
-      val activeSlot = activeSlotIdx?.let { uiState.saveSlots[it] }
-      val activeSlotName =
-        activeSlot?.name
-          ?: stringResource(R.string.free_canvas_slot_default_name, (activeSlotIdx ?: 0) + 1)
-      AnimatedVisibility(
-        visibleState = closeConfirmVisibleState,
-        enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
-        exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
-      ) {
-        val backVal = closeConfirmBackProgress.value.coerceIn(0f, 1f)
-        Box(
-          modifier =
-            Modifier.fillMaxSize()
-              .background(
-                Color.Black.copy(alpha = (0.42f * (1f - 0.72f * backVal)).coerceIn(0f, 0.42f))
-              )
-              .pointerInput(Unit) {
-                detectTapGestures { showCloseConfirm = false }
-              }
-        )
-      }
-
-      AnimatedVisibility(
-        visibleState = closeConfirmVisibleState,
-        enter =
-          slideInVertically(
-            initialOffsetY = { it },
-            animationSpec =
-              spring(
-                dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = 400f,
-                visibilityThreshold = IntOffset.VisibilityThreshold,
-              ),
-          ),
-        exit =
-          slideOutVertically(
-            targetOffsetY = { it },
-            animationSpec = tween(180, easing = FastOutSlowInEasing),
-          ),
-        modifier = Modifier.fillMaxSize(),
-      ) {
-        FreeCanvasCloseUnsavedDialog(
-          hasActiveSaveSlot = uiState.activeSaveSlotId != null,
-          activeSlotName = activeSlotName,
-          disableBlur = disableBlur,
-          backdrop = topModalBackdrop,
-          backProgress = closeConfirmBackProgress.value.coerceIn(0f, 1f),
-          onDismiss = { showCloseConfirm = false },
-          onSaveAndClose = {
-            repository.saveAndCloseCurrentCanvas()
-            showCloseConfirm = false
-            onClose()
-          },
-          onDiscardAndClose = {
-            repository.discardUnsavedChangesForClose()
-            showCloseConfirm = false
-            onClose()
-          },
-        )
-      }
-    }
+    // Unsaved Close Confirm dialog is now hosted at FreeCanvasHost level for 80%/20% back choreography
   }
 }
 
@@ -2495,9 +2935,13 @@ private fun FreeCanvasTopBar(
   backdrop: BackdropCaptureState?,
   isLandscape: Boolean,
   titleText: String,
+  isPdfViewMode: Boolean = false,
+  isTitleClickable: Boolean = false,
+  onTitleClick: () -> Unit = {},
   scrollOffsetProvider: () -> Int,
   onSaveClick: () -> Unit,
   onSettingsClick: () -> Unit,
+  onImportPdfViewClick: () -> Unit = {},
   onCloseClick: () -> Unit,
   onSizeMeasured: (IntSize) -> Unit,
 ) {
@@ -2514,11 +2958,15 @@ private fun FreeCanvasTopBar(
   val saveTactile = rememberTactileMotion(saveInteraction, pressedScale = 0.90f)
   val settingsInteraction = remember { MutableInteractionSource() }
   val settingsTactile = rememberTactileMotion(settingsInteraction, pressedScale = 0.90f)
+  val importInteraction = remember { MutableInteractionSource() }
+  val importTactile = rememberTactileMotion(importInteraction, pressedScale = 0.90f)
   val closeInteraction = remember { MutableInteractionSource() }
   val closeTactile = rememberTactileMotion(closeInteraction, pressedScale = 0.94f)
 
   val saveDesc = stringResource(R.string.cd_canvas_save)
   val settingsDesc = stringResource(R.string.cd_canvas_settings)
+  val importDesc = stringResource(R.string.free_canvas_pdf_view_import_cd)
+  val saveInfoCd = stringResource(R.string.free_canvas_save_info_cd)
   val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
   val animScope = rememberCoroutineScope()
   var saveIconAnimKey by remember { mutableIntStateOf(0) }
@@ -2565,6 +3013,21 @@ private fun FreeCanvasTopBar(
           Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier =
+              Modifier.clip(RoundedCornerShape(14.dp))
+                .then(
+                  if (isTitleClickable) {
+                    Modifier.clickable(
+                      role = Role.Button,
+                      onClick = onTitleClick,
+                    )
+                      .semantics { contentDescription = saveInfoCd }
+                      .testTag("free_canvas_topbar_save_info_button")
+                  } else {
+                    Modifier
+                  }
+                )
+                .padding(horizontal = 4.dp, vertical = 4.dp),
           ) {
             Surface(
               shape = RoundedCornerShape(12.dp),
@@ -2605,57 +3068,83 @@ private fun FreeCanvasTopBar(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            FilledTonalIconButton(
-              onClick = {
-                saveTactile.triggerClickBounce()
-                saveIconAnimKey++
-                onSaveClick()
-              },
-              interactionSource = saveInteraction,
-              colors =
-                IconButtonDefaults.filledTonalIconButtonColors(
-                  containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                  contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                ),
-              modifier =
-                Modifier.size(48.dp)
-                  .tactileScale(saveTactile)
-                  .semantics { contentDescription = saveDesc }
-                  .testTag("free_canvas_save_button"),
-            ) {
-              AnimatedSaveLoadIcon(
-                triggerKey = saveIconAnimKey,
-                modifier = Modifier.size(20.dp),
-              )
-            }
-
-            FilledTonalIconButton(
-              onClick = {
-                settingsTactile.triggerClickBounce()
-                animScope.launch {
-                  settingsGearRot.snapTo(0f)
-                  settingsGearRot.animateTo(360f, tween(200, easing = FastOutSlowInEasing))
-                }
-                onSettingsClick()
-              },
-              interactionSource = settingsInteraction,
-              colors =
-                IconButtonDefaults.filledTonalIconButtonColors(
-                  containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                  contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                ),
-              modifier =
-                Modifier.size(48.dp)
-                  .tactileScale(settingsTactile)
-                  .semantics { contentDescription = settingsDesc }
-                  .testTag("free_canvas_settings_button"),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Settings,
-                contentDescription = null,
+            if (isPdfViewMode) {
+              FilledTonalIconButton(
+                onClick = {
+                  importTactile.triggerClickBounce()
+                  onImportPdfViewClick()
+                },
+                interactionSource = importInteraction,
+                colors =
+                  IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                  ),
                 modifier =
-                  Modifier.size(20.dp).graphicsLayer { rotationZ = settingsGearRot.value },
-              )
+                  Modifier.size(48.dp)
+                    .tactileScale(importTactile)
+                    .semantics { contentDescription = importDesc }
+                    .testTag("free_canvas_pdf_view_import_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.UploadFile,
+                  contentDescription = null,
+                  modifier = Modifier.size(20.dp),
+                )
+              }
+            } else {
+              FilledTonalIconButton(
+                onClick = {
+                  saveTactile.triggerClickBounce()
+                  saveIconAnimKey++
+                  onSaveClick()
+                },
+                interactionSource = saveInteraction,
+                colors =
+                  IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                  ),
+                modifier =
+                  Modifier.size(48.dp)
+                    .tactileScale(saveTactile)
+                    .semantics { contentDescription = saveDesc }
+                    .testTag("free_canvas_save_button"),
+              ) {
+                AnimatedSaveLoadIcon(
+                  triggerKey = saveIconAnimKey,
+                  modifier = Modifier.size(20.dp),
+                )
+              }
+
+              FilledTonalIconButton(
+                onClick = {
+                  settingsTactile.triggerClickBounce()
+                  animScope.launch {
+                    settingsGearRot.snapTo(0f)
+                    settingsGearRot.animateTo(360f, tween(200, easing = FastOutSlowInEasing))
+                  }
+                  onSettingsClick()
+                },
+                interactionSource = settingsInteraction,
+                colors =
+                  IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                  ),
+                modifier =
+                  Modifier.size(48.dp)
+                    .tactileScale(settingsTactile)
+                    .semantics { contentDescription = settingsDesc }
+                    .testTag("free_canvas_settings_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Settings,
+                  contentDescription = null,
+                  modifier =
+                    Modifier.size(20.dp).graphicsLayer { rotationZ = settingsGearRot.value },
+                )
+              }
             }
 
             FilledTonalIconButton(
@@ -2724,7 +3213,21 @@ private fun FreeCanvasTopBar(
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
         Row(
-          modifier = Modifier.weight(1f).padding(end = 8.dp),
+          modifier =
+            Modifier.weight(1f)
+              .padding(end = 8.dp)
+              .clip(RoundedCornerShape(14.dp))
+              .then(
+                if (isTitleClickable) {
+                  Modifier.heightIn(min = 48.dp)
+                    .clickable(role = Role.Button, onClick = onTitleClick)
+                    .semantics { contentDescription = saveInfoCd }
+                    .testTag("free_canvas_topbar_save_info_button")
+                } else {
+                  Modifier
+                }
+              )
+              .padding(horizontal = 2.dp, vertical = 2.dp),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -2765,57 +3268,83 @@ private fun FreeCanvasTopBar(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-          FilledTonalIconButton(
-            onClick = {
-              saveTactile.triggerClickBounce()
-              saveIconAnimKey++
-              onSaveClick()
-            },
-            interactionSource = saveInteraction,
-            colors =
-              IconButtonDefaults.filledTonalIconButtonColors(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-              ),
-            modifier =
-              Modifier.size(48.dp)
-                .tactileScale(saveTactile)
-                .semantics { contentDescription = saveDesc }
-                .testTag("free_canvas_save_button"),
-          ) {
-            AnimatedSaveLoadIcon(
-              triggerKey = saveIconAnimKey,
-              modifier = Modifier.size(20.dp),
-            )
-          }
-
-          FilledTonalIconButton(
-            onClick = {
-              settingsTactile.triggerClickBounce()
-              animScope.launch {
-                settingsGearRot.snapTo(0f)
-                settingsGearRot.animateTo(360f, tween(200, easing = FastOutSlowInEasing))
-              }
-              onSettingsClick()
-            },
-            interactionSource = settingsInteraction,
-            colors =
-              IconButtonDefaults.filledTonalIconButtonColors(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-              ),
-            modifier =
-              Modifier.size(48.dp)
-                .tactileScale(settingsTactile)
-                .semantics { contentDescription = settingsDesc }
-                .testTag("free_canvas_settings_button"),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Settings,
-              contentDescription = null,
+          if (isPdfViewMode) {
+            FilledTonalIconButton(
+              onClick = {
+                importTactile.triggerClickBounce()
+                onImportPdfViewClick()
+              },
+              interactionSource = importInteraction,
+              colors =
+                IconButtonDefaults.filledTonalIconButtonColors(
+                  containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                  contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ),
               modifier =
-                Modifier.size(20.dp).graphicsLayer { rotationZ = settingsGearRot.value },
-            )
+                Modifier.size(48.dp)
+                  .tactileScale(importTactile)
+                  .semantics { contentDescription = importDesc }
+                  .testTag("free_canvas_pdf_view_import_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.UploadFile,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+              )
+            }
+          } else {
+            FilledTonalIconButton(
+              onClick = {
+                saveTactile.triggerClickBounce()
+                saveIconAnimKey++
+                onSaveClick()
+              },
+              interactionSource = saveInteraction,
+              colors =
+                IconButtonDefaults.filledTonalIconButtonColors(
+                  containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                  contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ),
+              modifier =
+                Modifier.size(48.dp)
+                  .tactileScale(saveTactile)
+                  .semantics { contentDescription = saveDesc }
+                  .testTag("free_canvas_save_button"),
+            ) {
+              AnimatedSaveLoadIcon(
+                triggerKey = saveIconAnimKey,
+                modifier = Modifier.size(20.dp),
+              )
+            }
+
+            FilledTonalIconButton(
+              onClick = {
+                settingsTactile.triggerClickBounce()
+                animScope.launch {
+                  settingsGearRot.snapTo(0f)
+                  settingsGearRot.animateTo(360f, tween(200, easing = FastOutSlowInEasing))
+                }
+                onSettingsClick()
+              },
+              interactionSource = settingsInteraction,
+              colors =
+                IconButtonDefaults.filledTonalIconButtonColors(
+                  containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                  contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ),
+              modifier =
+                Modifier.size(48.dp)
+                  .tactileScale(settingsTactile)
+                  .semantics { contentDescription = settingsDesc }
+                  .testTag("free_canvas_settings_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Settings,
+                contentDescription = null,
+                modifier =
+                  Modifier.size(20.dp).graphicsLayer { rotationZ = settingsGearRot.value },
+              )
+            }
           }
 
           Button(

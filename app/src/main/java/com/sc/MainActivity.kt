@@ -8,6 +8,7 @@ import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.View
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -57,6 +58,11 @@ class MainActivity : ComponentActivity() {
   private fun consumeIncomingIntent(incoming: Intent?) {
     if (incoming == null) return
     if (incoming.action == ACTION_OPEN_FREE_CANVAS_SHORTCUT) {
+      val systemDark =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+          Configuration.UI_MODE_NIGHT_YES
+      viewModel.freeCanvasRepository.updateSystemDarkTheme(systemDark)
+      viewModel.freeCanvasRepository.expediteInitialLoad()
       openFreeCanvasShortcutTrigger++
       incoming.action = Intent.ACTION_MAIN
       return
@@ -99,50 +105,46 @@ class MainActivity : ComponentActivity() {
 
   private fun handleIncomingDocumentUris(uris: List<Uri>, intentMimeType: String?) {
     val repo = viewModel.freeCanvasRepository
-    openFreeCanvasShortcutTrigger++
-    repo.setExternalImportLoading(true)
     lifecycleScope.launch {
-      try {
-        val (pdfUris, dcfUris) =
-          withContext(Dispatchers.IO) {
-            repo.awaitInitialLoad()
-            uris.partition { uri -> isPdfUri(uri, intentMimeType) }
-          }
+      val (pdfUris, dcfUris) =
+        withContext(Dispatchers.IO) {
+          repo.awaitInitialLoad()
+          uris.partition { uri -> isPdfUri(uri, intentMimeType) }
+        }
 
-        val importedPdfSlots =
-          pdfUris.mapNotNull { uri -> repo.importPdfFromUri(applicationContext, uri) }
+      if (pdfUris.isNotEmpty()) {
+        val stagedOk = viewModel.stageIncomingPdfUris(applicationContext, pdfUris)
+        if (!stagedOk) {
+          Toast.makeText(
+            applicationContext,
+            getString(R.string.free_canvas_import_pdf_failed_toast),
+            Toast.LENGTH_SHORT,
+          ).show()
+        }
+      }
 
-        val dcfPackages =
-          if (dcfUris.isNotEmpty()) {
+      if (dcfUris.isNotEmpty()) {
+        if (pdfUris.isEmpty()) {
+          openFreeCanvasShortcutTrigger++
+        }
+        repo.setExternalImportLoading(true)
+        try {
+          val dcfPackages =
             withContext(Dispatchers.IO) {
               dcfUris.mapNotNull { uri -> readAndDecodeDcfPackageUri(applicationContext, uri) }
             }
-          } else {
-            emptyList()
+          if (dcfPackages.isNotEmpty()) {
+            repo.beginDcfPackageImport(
+              context = applicationContext,
+              packages = dcfPackages,
+              openFirst = pdfUris.isEmpty(),
+            )
+          } else if (pdfUris.isEmpty()) {
+            repo.showHudMessage(getString(R.string.free_canvas_import_failed_toast))
           }
-
-        if (dcfPackages.isNotEmpty()) {
-          repo.beginDcfPackageImport(
-            context = applicationContext,
-            packages = dcfPackages,
-            openFirst = importedPdfSlots.isEmpty(),
-          )
-        } else if (importedPdfSlots.isNotEmpty()) {
-          val msg =
-            if (importedPdfSlots.size == 1) {
-              getString(R.string.free_canvas_imported_single_toast, importedPdfSlots.first().name)
-            } else {
-              getString(R.string.free_canvas_imported_multi_toast, importedPdfSlots.size)
-            }
-          repo.showHudMessage(msg)
-        } else {
-          val errRes =
-            if (pdfUris.isNotEmpty() && dcfUris.isEmpty()) R.string.free_canvas_import_pdf_failed_toast
-            else R.string.free_canvas_import_failed_toast
-          repo.showHudMessage(getString(errRes))
+        } finally {
+          repo.setExternalImportLoading(false)
         }
-      } finally {
-        repo.setExternalImportLoading(false)
       }
     }
   }
@@ -157,6 +159,13 @@ class MainActivity : ComponentActivity() {
     super.onStop()
     if (!isChangingConfigurations) {
       viewModel.freeCanvasRepository.pruneEmptyCanvasSavesOnAppStop()
+    }
+  }
+
+  override fun onDestroy() {
+    super.onDestroy()
+    if (!isChangingConfigurations) {
+      viewModel.cleanupTemporaryPdfCaches(applicationContext)
     }
   }
 
@@ -220,6 +229,8 @@ class MainActivity : ComponentActivity() {
         }
         val lifecycleOwner = LocalLifecycleOwner.current
         val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+        val pendingExternalPdfChoice by
+          viewModel.pendingExternalPdfChoice.collectAsStateWithLifecycle()
 
         DisposableEffect(uiState.screenAlwaysOn) {
           if (uiState.screenAlwaysOn) {
@@ -321,6 +332,7 @@ class MainActivity : ComponentActivity() {
           onToggleShapeAutoCorrection = viewModel::setShapeAutoCorrectionEnabled,
           onToggleAlignToEightAxis = viewModel::setAlignToEightAxisEnabled,
           onToggleScreenAlwaysOn = viewModel::setScreenAlwaysOn,
+          onToggleAutoHideTopBarInFreeCanvas = viewModel::setAutoHideTopBarInFreeCanvas,
           onToggleDisableBlur = viewModel::setDisableBlur,
           onUnlockEasterEgg = viewModel::unlockEasterEgg,
           onToggleEasterEgg = viewModel::setEasterEggEnabled,
@@ -328,7 +340,52 @@ class MainActivity : ComponentActivity() {
           onSaveGestureBindings = viewModel::setGestureBindings,
           onResetAllSettings = viewModel::resetAllSettings,
           onStopActiveOverlay = stopActiveOverlayIfRunning,
+          onCloseApp = { finish() },
           openFreeCanvasShortcutTrigger = openFreeCanvasShortcutTrigger,
+          pendingExternalPdfChoice = pendingExternalPdfChoice,
+          onDismissExternalPdfChoice = { viewModel.dismissExternalPdfChoice(applicationContext) },
+          onChooseViewExternalPdf = {
+            lifecycleScope.launch {
+              val repo = viewModel.freeCanvasRepository
+              repo.setExternalImportLoading(true)
+              val opened =
+                try {
+                  viewModel.chooseViewExternalPdf(applicationContext)
+                } finally {
+                  repo.setExternalImportLoading(false)
+                }
+              if (opened) {
+                openFreeCanvasShortcutTrigger++
+              } else {
+                Toast.makeText(
+                  applicationContext,
+                  getString(R.string.free_canvas_import_pdf_failed_toast),
+                  Toast.LENGTH_SHORT,
+                ).show()
+              }
+            }
+          },
+          onChooseEditExternalPdf = {
+            lifecycleScope.launch {
+              val repo = viewModel.freeCanvasRepository
+              repo.setExternalImportLoading(true)
+              val importedOk =
+                try {
+                  viewModel.chooseEditExternalPdf(applicationContext)
+                } finally {
+                  repo.setExternalImportLoading(false)
+                }
+              if (importedOk) {
+                openFreeCanvasShortcutTrigger++
+              } else {
+                Toast.makeText(
+                  applicationContext,
+                  getString(R.string.free_canvas_import_pdf_failed_toast),
+                  Toast.LENGTH_SHORT,
+                ).show()
+              }
+            }
+          },
           freeCanvasRepository = viewModel.freeCanvasRepository,
           waterCanvasRepository = viewModel.waterCanvasRepository,
         )

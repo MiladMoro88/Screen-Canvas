@@ -59,8 +59,12 @@ internal object FreeCanvasPrefKeys {
   val TEXT_CUSTOM_FONT_ID = stringPreferencesKey("free_canvas_text_custom_font_id")
   val IMPORTED_FONTS_JSON = stringPreferencesKey("free_canvas_imported_fonts_v1")
   val AUTO_SAVE_ENABLED = booleanPreferencesKey("free_canvas_auto_save_enabled")
+  val AUTO_SAVE_MANUAL_SAVES_ONLY =
+    booleanPreferencesKey("free_canvas_auto_save_manual_saves_only")
   val SAVE_VIEWPOINT_LOCATION = booleanPreferencesKey("free_canvas_save_viewpoint_location")
   val ALIGN_TO_EIGHT_AXIS = booleanPreferencesKey("free_canvas_align_to_eight_axis_enabled")
+  val V210_TOUCH_MODE_GESTURE_MIGRATED =
+    booleanPreferencesKey("free_canvas_v210_touch_mode_gesture_migrated")
 }
 
 internal object FreeCanvasRepositoryPersistence {
@@ -108,8 +112,7 @@ internal object FreeCanvasRepositoryPersistence {
         if (
           trigger != null &&
             action != null &&
-            trigger.group != GestureFingerGroup.TWO_FINGERS &&
-            action != GestureAction.TOGGLE_TOUCH_MODE
+            trigger.group != GestureFingerGroup.TWO_FINGERS
         ) {
           merged[trigger] = action
         }
@@ -148,6 +151,19 @@ internal object FreeCanvasRepositoryPersistence {
         textArr.put(FreeCanvasDcfCodec.encodeTextItemToJson(item))
       }
       obj.put("textElements", textArr)
+      if (slot.bookmarks.isNotEmpty()) {
+        val bookmarksArr = JSONArray()
+        slot.bookmarks.forEach { bm ->
+          bookmarksArr.put(
+            JSONObject().apply {
+              put("id", bm.id)
+              put("pageNumber", bm.pageNumber)
+              put("name", bm.name)
+            }
+          )
+        }
+        obj.put("bookmarks", bookmarksArr)
+      }
       slot.schemaMetadataJson?.let { rawMeta ->
         runCatching { JSONObject(rawMeta) }.getOrNull()?.let { meta ->
           val keys = meta.keys()
@@ -222,6 +238,19 @@ internal object FreeCanvasRepositoryPersistence {
           FreeCanvasDcfCodec.normalizeInterleavedZOrders(parsedStrokes, parsedTextItems)
         onZOrderSync(normalizedSlotStrokes, normalizedSlotTexts)
         val futureMeta = FreeCanvasDcfCodec.extractFutureSchemaMetadata(obj)
+        val parsedBookmarks =
+          obj.optJSONArray("bookmarks")?.let { bmArr ->
+            val bms = ArrayList<FreeCanvasBookmark>(bmArr.length())
+            for (b in 0 until bmArr.length()) {
+              val bObj = bmArr.optJSONObject(b) ?: continue
+              val bmPage = bObj.optInt("pageNumber", 0).coerceAtLeast(1)
+              val bmId = bObj.optLong("id", (b + 1).toLong())
+              val bmName =
+                bObj.optString("name", "Page $bmPage").ifBlank { "Page $bmPage" }
+              bms.add(FreeCanvasBookmark(id = bmId, pageNumber = bmPage, name = bmName))
+            }
+            bms
+          } ?: emptyList()
         result.add(
           FreeCanvasSaveSlot(
             id = slotId,
@@ -240,6 +269,7 @@ internal object FreeCanvasRepositoryPersistence {
             viewportZoom = if (validViewport) rawVpZoom else 1f,
             updatedAtMs = updatedAtMs,
             schemaMetadataJson = futureMeta,
+            bookmarks = parsedBookmarks,
           )
         )
       }

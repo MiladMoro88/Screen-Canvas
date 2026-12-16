@@ -1,6 +1,7 @@
 package com.sc.freecanvas
 
 import android.content.Context
+import android.content.res.Configuration
 import android.net.Uri
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -38,7 +39,11 @@ import kotlinx.coroutines.withContext
 class FreeCanvasRepository private constructor(private val appContext: Context?) {
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-  private val _state = MutableStateFlow(FreeCanvasUiState())
+  private val initialSystemDark =
+    appContext != null &&
+      (appContext.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+      Configuration.UI_MODE_NIGHT_YES
+  private val _state = MutableStateFlow(FreeCanvasUiState(isDarkTheme = initialSystemDark))
   val state: StateFlow<FreeCanvasUiState> = _state.asStateFlow()
   private val _liveEraserCursorCanvasPosition = MutableStateFlow<Offset?>(null)
   val liveEraserCursorCanvasPosition: StateFlow<Offset?> =
@@ -52,6 +57,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   private var nextSparkleId = 1L
   private var nextGestureFeedbackId = 1L
   private var nextSaveSlotId = 1L
+  private var nextBookmarkId = 1L
   @Volatile private var prefsLoaded = false
   @Volatile private var userResetWorkspaceExplicitly = false
   @Volatile private var openSlotRequestedBeforeLoad = false
@@ -152,16 +158,27 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             )
           val beta11GesturesMigrated =
             prefs[FreeCanvasPrefKeys.BETA11_GESTURE_DEFAULTS_MIGRATED] == true
+          val v210TouchGestureMigrated =
+            prefs[FreeCanvasPrefKeys.V210_TOUCH_MODE_GESTURE_MIGRATED] == true
           var migratedGestureBindings: Map<GestureTrigger, GestureAction>? = null
           val resolvedGestureBindings =
-            if (!beta11GesturesMigrated) {
+            if (!beta11GesturesMigrated || !v210TouchGestureMigrated) {
               val base =
                 (savedGestureBindings ?: FreeCanvasGestureDefaults.defaultBindings).toMutableMap()
               var changed = false
-              FreeCanvasGestureDefaults.beta11DefaultMigrations.forEach { (trigger, defaultAction) ->
-                val existing = base[trigger]
-                if (existing == null || existing == GestureAction.NONE) {
-                  base[trigger] = defaultAction
+              if (!beta11GesturesMigrated) {
+                FreeCanvasGestureDefaults.beta11DefaultMigrations.forEach { (trigger, defaultAction) ->
+                  val existing = base[trigger]
+                  if (existing == null || existing == GestureAction.NONE) {
+                    base[trigger] = defaultAction
+                    changed = true
+                  }
+                }
+              }
+              if (!v210TouchGestureMigrated) {
+                val existingHold = base[GestureTrigger.THREE_FINGER_HOLD]
+                if (existingHold == null || existingHold == GestureAction.NONE) {
+                  base[GestureTrigger.THREE_FINGER_HOLD] = GestureAction.TOGGLE_TOUCH_MODE
                   changed = true
                 }
               }
@@ -196,6 +213,11 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               },
               onZOrderSync = { s, t -> syncNextZOrderFromContent(s, t) },
             )
+          loadedSaveSlots.forEach { slot ->
+            slot.bookmarks.forEach { bm ->
+              if (bm.id >= nextBookmarkId) nextBookmarkId = bm.id + 1L
+            }
+          }
           val savedExportTreeUri =
             prefs[FreeCanvasPrefKeys.EXPORT_TREE_URI]?.takeIf { it.isNotBlank() }
           val savedExportLocationDisplay =
@@ -203,6 +225,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               ?: DEFAULT_EXPORT_LOCATION_DISPLAY
           val savedPreserveBg = prefs[FreeCanvasPrefKeys.PRESERVE_CANVAS_BACKGROUND]
           val savedAutoSaveEnabled = prefs[FreeCanvasPrefKeys.AUTO_SAVE_ENABLED]
+          val savedAutoSaveManualOnly = prefs[FreeCanvasPrefKeys.AUTO_SAVE_MANUAL_SAVES_ONLY]
           val savedSaveViewpointEnabled = prefs[FreeCanvasPrefKeys.SAVE_VIEWPOINT_LOCATION]
           val savedTextFontSize =
             prefs[FreeCanvasPrefKeys.TEXT_FONT_SIZE]?.coerceIn(
@@ -291,6 +314,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               exportLocationDisplay = savedExportLocationDisplay,
               preserveCanvasBackground = savedPreserveBg ?: current.preserveCanvasBackground,
               autoSaveEnabled = savedAutoSaveEnabled ?: current.autoSaveEnabled,
+              autoSaveManualSavesOnly =
+                savedAutoSaveManualOnly ?: current.autoSaveManualSavesOnly,
               saveViewpointLocationEnabled =
                 savedSaveViewpointEnabled ?: current.saveViewpointLocationEnabled,
               textFontSizeWorld = savedTextFontSize ?: current.textFontSizeWorld,
@@ -327,7 +352,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           if (
             adaptedSlotsAfterLoad != null ||
               savedLastThemeIsDark != syncedThemeValue ||
-              !beta11GesturesMigrated
+              !beta11GesturesMigrated ||
+              !v210TouchGestureMigrated
           ) {
             ctx.freeCanvasDataStore.edit { editPrefs ->
               if (savedLastThemeIsDark != syncedThemeValue) {
@@ -337,12 +363,13 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
                 editPrefs[FreeCanvasPrefKeys.SAVE_SLOTS_JSON] =
                   FreeCanvasRepositoryPersistence.encodeSaveSlotsJson(updatedSlots)
               }
-              if (!beta11GesturesMigrated) {
+              if (!beta11GesturesMigrated || !v210TouchGestureMigrated) {
                 migratedGestureBindings?.let { updated ->
                   editPrefs[FreeCanvasPrefKeys.GESTURE_BINDINGS] =
                     FreeCanvasRepositoryPersistence.serializeGestureBindings(updated)
                 }
                 editPrefs[FreeCanvasPrefKeys.BETA11_GESTURE_DEFAULTS_MIGRATED] = true
+                editPrefs[FreeCanvasPrefKeys.V210_TOUCH_MODE_GESTURE_MIGRATED] = true
               }
             }
           }
@@ -354,6 +381,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             ensureInitialSlotOnOpen()
           }
           scope.launch {
+            FreeCanvasPdfStorage.clearPdfViewCache(ctx)
             kotlinx.coroutines.delay(3_000L)
             FreeCanvasDcfCacheCleaner.pruneStaleCacheFiles(ctx.cacheDir, minAgeMs = 60_000L)
           }
@@ -718,22 +746,101 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     }
   }
 
+  fun applySingleFingerTouchPan(panDelta: Offset) {
+    applyTwoFingerTransform(
+      panDelta = panDelta,
+      zoomFactor = 1f,
+      focalViewPoint = Offset.Zero,
+    )
+  }
+
+  fun computeTouchDoubleTapTargetZoom(current: FreeCanvasUiState = _state.value): Float {
+    val pdfDoc = current.activePdfDocument
+    val baseline =
+      if (pdfDoc != null && current.viewportSize.width > 0) {
+        ((current.viewportSize.width.toFloat() * 0.94f) / pdfDoc.totalWidth.coerceAtLeast(1f))
+          .coerceIn(current.minZoom, current.maxZoom)
+      } else {
+        1f.coerceIn(current.minZoom, current.maxZoom)
+      }
+    val expanded = (baseline * 2.25f).coerceIn(current.minZoom, current.maxZoom)
+    return if (current.zoom >= baseline * 1.35f) baseline else expanded
+  }
+
+  fun applyFocalZoomTo(targetZoom: Float, focalViewPoint: Offset) {
+    val current = _state.value
+    val prevZoom = current.zoom.coerceIn(current.minZoom, current.maxZoom)
+    val clampedTarget = targetZoom.coerceIn(current.minZoom, current.maxZoom)
+    if (prevZoom <= 0f) return
+    val factor = clampedTarget / prevZoom
+    if (factor.isFinite() && factor > 0f) {
+      applyTwoFingerTransform(
+        panDelta = Offset.Zero,
+        zoomFactor = factor,
+        focalViewPoint = focalViewPoint,
+      )
+    }
+  }
+
+  fun toggleTouchZoomAt(focalViewPoint: Offset) {
+    val targetZoom = computeTouchDoubleTapTargetZoom(_state.value)
+    applyFocalZoomTo(targetZoom, focalViewPoint)
+  }
+
   fun selectTool(tool: DrawingTool) {
     clearEraseTracking()
     _state.update {
+      if (it.isPdfViewMode) return@update it
       it.copy(
         selectedTool = tool,
+        isTouchMode = false,
         eraserCursorCanvasPosition = null,
       )
     }
   }
 
+  fun toggleTouchMode(): Boolean {
+    val current = _state.value
+    if (current.isPdfViewMode) return false
+    var resultTouchMode = false
+    if (!current.isTouchMode) {
+      commitOrClearTextFocus()
+    }
+    clearEraseTracking()
+    _state.update { state ->
+      if (state.isPdfViewMode) {
+        resultTouchMode = false
+        return@update state
+      }
+      if (state.isTouchMode) {
+        resultTouchMode = false
+        state.copy(
+          isTouchMode = false,
+          selectedTool = state.previousToolBeforeTouch,
+          eraserCursorCanvasPosition = null,
+          activeStroke = null,
+        )
+      } else {
+        resultTouchMode = true
+        state.copy(
+          isTouchMode = true,
+          previousToolBeforeTouch = state.selectedTool,
+          eraserCursorCanvasPosition = null,
+          activeStroke = null,
+        )
+      }
+    }
+    return resultTouchMode
+  }
+
   fun selectColor(color: Color) {
     clearEraseTracking()
     _state.update {
+      if (it.isPdfViewMode) return@update it
       it.copy(
         selectedColor = color,
         selectedTool = DrawingTool.BRUSH,
+        isTouchMode = false,
       )
     }
     persistColor(color)
@@ -742,9 +849,11 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   fun selectHighlightColor(color: Color) {
     clearEraseTracking()
     _state.update {
+      if (it.isPdfViewMode) return@update it
       it.copy(
         selectedHighlightColor = color,
         selectedTool = DrawingTool.HIGHLIGHTER,
+        isTouchMode = false,
       )
     }
     persistHighlightColor(color)
@@ -909,6 +1018,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         ctx.freeCanvasDataStore.edit { prefs ->
           prefs[FreeCanvasPrefKeys.GESTURE_BINDINGS] = serialized
           prefs[FreeCanvasPrefKeys.BETA11_GESTURE_DEFAULTS_MIGRATED] = true
+          prefs[FreeCanvasPrefKeys.V210_TOUCH_MODE_GESTURE_MIGRATED] = true
         }
       }
     }
@@ -1526,6 +1636,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         selectedTextId = newId,
         editingTextId = newId,
         textFocusRequestToken = current.textFocusRequestToken + 1L,
+        isTouchMode = false,
         activeStroke = null,
         eraserCursorCanvasPosition = null,
       )
@@ -2479,6 +2590,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         isTextOverTrash = false,
         deletingText = null,
         activeSaveSlotId = null,
+        isActiveSlotAutoSaveEligible = false,
         hasUnsavedChanges = false,
         activePdfDocument = null,
         undoHistory = emptyList(),
@@ -2579,7 +2691,13 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       val pre = _state.value
       val liveHasContent =
         pre.strokes.isNotEmpty() || pre.textItems.any { it.text.isNotBlank() }
-      if (pre.activeSaveSlotId != null && pre.autoSaveEnabled && pre.hasUnsavedChanges && liveHasContent) {
+      if (
+        pre.activeSaveSlotId != null &&
+          pre.autoSaveEnabled &&
+          (!pre.autoSaveManualSavesOnly || pre.isActiveSlotAutoSaveEligible) &&
+          pre.hasUnsavedChanges &&
+          liveHasContent
+      ) {
         autoSaveActiveSlotIfNeeded()
       }
     }
@@ -2615,6 +2733,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       current.copy(
         saveSlots = remaining,
         activeSaveSlotId = if (activeRemoved) null else current.activeSaveSlotId,
+        isActiveSlotAutoSaveEligible =
+          if (activeRemoved) false else current.isActiveSlotAutoSaveEligible,
         hasUnsavedChanges = if (activeRemoved) false else current.hasUnsavedChanges,
       )
     }
@@ -2645,6 +2765,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       current.copy(
         saveSlots = nextSlots,
         activeSaveSlotId = slot.id,
+        isActiveSlotAutoSaveEligible = false,
         hasUnsavedChanges = false,
       )
     }
@@ -2709,12 +2830,14 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         isTextOverTrash = false,
         deletingText = null,
         activeSaveSlotId = newSlot.id,
+        isActiveSlotAutoSaveEligible = false,
         hasUnsavedChanges = false,
         activePdfDocument = null,
         undoHistory = emptyList(),
         redoHistory = emptyList(),
         activeStroke = null,
         selectedTool = DrawingTool.BRUSH,
+        isTouchMode = false,
         panOffset = centeredPan,
         zoom = 1f,
         viewportCentered = hasViewport,
@@ -2737,6 +2860,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     userResetWorkspaceExplicitly = true
     var prunedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
     var currentDarkTheme = false
+    val oldCacheViewPdfId =
+      _state.value.activePdfDocument?.pdfFileId?.takeIf { FreeCanvasPdfStorage.isCacheViewPdfId(it) }
     _state.update { current ->
       val targetList = current.saveSlots.toMutableList()
       val previousActiveId = current.activeSaveSlotId
@@ -2772,12 +2897,18 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         isTextOverTrash = false,
         deletingText = null,
         activeSaveSlotId = null,
+        isActiveSlotAutoSaveEligible = false,
         hasUnsavedChanges = false,
         activePdfDocument = null,
+        isPdfViewMode = false,
+        pdfViewDisplayName = null,
+        pdfViewStoragePath = null,
+        pdfViewBookmarks = emptyList(),
         undoHistory = emptyList(),
         redoHistory = emptyList(),
         activeStroke = null,
         selectedTool = DrawingTool.BRUSH,
+        isTouchMode = false,
         panOffset = centeredPan,
         zoom = 1f,
         viewportCentered = hasViewport,
@@ -2787,6 +2918,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         shapeCorrectionSparkle = null,
       )
     }
+    oldCacheViewPdfId?.let { FreeCanvasPdfBitmapCache.clearForPdf(it) }
+    appContext?.let { FreeCanvasPdfStorage.clearPdfViewCache(it) }
     prunedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
   }
 
@@ -2946,6 +3079,17 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     }
   }
 
+  fun setAutoSaveManualSavesOnly(enabled: Boolean) {
+    _state.update { it.copy(autoSaveManualSavesOnly = enabled) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.freeCanvasDataStore.edit { prefs ->
+          prefs[FreeCanvasPrefKeys.AUTO_SAVE_MANUAL_SAVES_ONLY] = enabled
+        }
+      }
+    }
+  }
+
   fun setSaveViewpointLocationEnabled(enabled: Boolean) {
     _state.update { it.copy(saveViewpointLocationEnabled = enabled) }
     appContext?.let { ctx ->
@@ -2963,15 +3107,22 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
    */
   fun autoSaveActiveSlotIfNeeded(): Boolean {
     val snap = _state.value
+    if (snap.isPdfViewMode) return false
     val activeSlotId = snap.activeSaveSlotId ?: return false
     if (!snap.autoSaveEnabled || !snap.hasUnsavedChanges) return false
+    if (snap.autoSaveManualSavesOnly && !snap.isActiveSlotAutoSaveEligible) return false
     var didAutoSave = false
     var updatedSlotsSnapshot: List<FreeCanvasSaveSlot> = emptyList()
     var currentDarkTheme = false
     val nowMs = System.currentTimeMillis()
     _state.update { current ->
       val idx = current.saveSlots.indexOfFirst { it.id == activeSlotId }
-      if (idx < 0 || !current.autoSaveEnabled || !current.hasUnsavedChanges) {
+      if (
+        idx < 0 ||
+          !current.autoSaveEnabled ||
+          !current.hasUnsavedChanges ||
+          (current.autoSaveManualSavesOnly && !current.isActiveSlotAutoSaveEligible)
+      ) {
         return@update current
       }
       val existingSlot = current.saveSlots[idx]
@@ -3151,6 +3302,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       current.copy(
         saveSlots = updatedSlotsSnapshot,
         activeSaveSlotId = updatedSlot.id,
+        isActiveSlotAutoSaveEligible = true,
         hasUnsavedChanges = false,
       )
     }
@@ -3297,8 +3449,14 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         isTextOverTrash = false,
         deletingText = null,
         activeSaveSlotId = slot.id,
+        isActiveSlotAutoSaveEligible = true,
         hasUnsavedChanges = false,
         activePdfDocument = loadedPdfDoc,
+        isPdfViewMode = false,
+        pdfViewDisplayName = null,
+        pdfViewStoragePath = null,
+        pdfViewBookmarks = emptyList(),
+        isTouchMode = false,
         undoHistory = emptyList(),
         redoHistory = emptyList(),
         activeStroke = null,
@@ -3378,6 +3536,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         current.copy(
           saveSlots = nextSlots,
           activeSaveSlotId = null,
+          isActiveSlotAutoSaveEligible = false,
           hasUnsavedChanges = false,
           activePdfDocument = null,
           strokes = emptyList(),
@@ -3402,6 +3561,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         current.copy(
           saveSlots = nextSlots,
           activeSaveSlotId = if (deletedWasActive) null else current.activeSaveSlotId,
+          isActiveSlotAutoSaveEligible =
+            if (deletedWasActive) false else current.isActiveSlotAutoSaveEligible,
           hasUnsavedChanges = if (deletedWasActive) false else current.hasUnsavedChanges,
         )
       }
@@ -3440,6 +3601,494 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       current.copy(saveSlots = nextSlots)
     }
     updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
+  }
+
+  fun renameSaveSlotById(slotId: Long, newName: String) {
+    val idx = _state.value.saveSlots.indexOfFirst { it.id == slotId }
+    if (idx >= 0) {
+      renameSaveSlot(idx, newName)
+    }
+  }
+
+  fun jumpToPage(pageNumber: Int): Boolean {
+    var jumped = false
+    _state.update { current ->
+      val pdfDoc = current.activePdfDocument
+      val totalPages = (pdfDoc?.pageCount ?: 1).coerceAtLeast(1)
+      if (pageNumber !in 1..totalPages) return@update current
+      jumped = true
+      if (pdfDoc == null) {
+        if (current.viewportSize.width > 0 && current.viewportSize.height > 0) {
+          val safeZoom =
+            if (current.zoom.isFinite()) current.zoom.coerceIn(current.minZoom, current.maxZoom)
+            else 1f
+          val centeredY = current.viewportSize.height / 2f - (current.worldHeight * safeZoom) / 2f
+          val clampedPan =
+            clampFreeCanvasPan(
+              pan = Offset(current.panOffset.x, centeredY),
+              zoom = safeZoom,
+              viewportSize = current.viewportSize,
+              canvasWidth = current.worldWidth,
+              canvasHeight = current.worldHeight,
+              minZoom = current.minZoom,
+              maxZoom = current.maxZoom,
+              isPdf = false,
+            )
+          return@update current.copy(
+            panOffset = clampedPan,
+            panZoomRevision = current.panZoomRevision + 1,
+          )
+        }
+        return@update current
+      }
+      val pageIdx = pageNumber - 1
+      val targetPage =
+        pdfDoc.pages.getOrNull(pageIdx)
+          ?: pdfDoc.pages.firstOrNull { it.pageIndex == pageIdx }
+          ?: return@update current
+      val safeZoom =
+        if (current.zoom.isFinite()) current.zoom.coerceIn(current.minZoom, current.maxZoom)
+        else current.minZoom
+      val vh = current.viewportSize.height.toFloat()
+      val topMargin = if (vh > 0f) (vh * 0.06f).coerceIn(16f, 64f) else 0f
+      val rawTargetPanY = -(targetPage.top * safeZoom) + topMargin
+      val clampedPan =
+        clampFreeCanvasPan(
+          pan = Offset(current.panOffset.x, rawTargetPanY),
+          zoom = safeZoom,
+          viewportSize = current.viewportSize,
+          canvasWidth = current.worldWidth,
+          canvasHeight = current.worldHeight,
+          minZoom = current.minZoom,
+          maxZoom = current.maxZoom,
+          isPdf = true,
+        )
+      current.copy(
+        panOffset = clampedPan,
+        viewportCentered = true,
+        panZoomRevision = current.panZoomRevision + 1,
+      )
+    }
+    return jumped
+  }
+
+  fun toggleBookmarkForActivePage(pageNumber: Int): Boolean {
+    var added = false
+    var updatedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
+    var currentDarkTheme = false
+    _state.update { current ->
+      val totalPages = (current.activePdfDocument?.pageCount ?: 1).coerceAtLeast(1)
+      val safePage = pageNumber.coerceIn(1, totalPages)
+      if (current.isPdfViewMode) {
+        val existingIdx = current.pdfViewBookmarks.indexOfFirst { it.pageNumber == safePage }
+        val nextBookmarks =
+          if (existingIdx >= 0) {
+            added = false
+            current.pdfViewBookmarks.filterNot { it.pageNumber == safePage }
+          } else {
+            added = true
+            (current.pdfViewBookmarks +
+              FreeCanvasBookmark(
+                id = nextBookmarkId++,
+                pageNumber = safePage,
+                name = "Page $safePage",
+              ))
+              .sortedBy { it.pageNumber }
+          }
+        return@update current.copy(pdfViewBookmarks = nextBookmarks)
+      }
+      val activeId = current.activeSaveSlotId ?: return@update current
+      val slotIdx = current.saveSlots.indexOfFirst { it.id == activeId }
+      if (slotIdx < 0) return@update current
+      val slot = current.saveSlots[slotIdx]
+      val existingIdx = slot.bookmarks.indexOfFirst { it.pageNumber == safePage }
+      val nextBookmarks =
+        if (existingIdx >= 0) {
+          added = false
+          slot.bookmarks.filterNot { it.pageNumber == safePage }
+        } else {
+          added = true
+          (slot.bookmarks +
+            FreeCanvasBookmark(
+              id = nextBookmarkId++,
+              pageNumber = safePage,
+              name = "Page $safePage",
+            ))
+            .sortedBy { it.pageNumber }
+        }
+      val mutableSlots = current.saveSlots.toMutableList()
+      mutableSlots[slotIdx] = slot.copy(bookmarks = nextBookmarks)
+      val nextSlots = mutableSlots.toList()
+      updatedSlotsSnapshot = nextSlots
+      currentDarkTheme = current.isDarkTheme
+      current.copy(saveSlots = nextSlots)
+    }
+    updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
+    return added
+  }
+
+  fun renameBookmark(bookmarkId: Long, newName: String) {
+    var updatedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
+    var currentDarkTheme = false
+    _state.update { current ->
+      if (current.isPdfViewMode) {
+        val updated =
+          current.pdfViewBookmarks.map { bm ->
+            if (bm.id == bookmarkId) {
+              val clean = newName.trim().ifEmpty { "Page ${bm.pageNumber}" }
+              bm.copy(name = clean)
+            } else {
+              bm
+            }
+          }
+        return@update current.copy(pdfViewBookmarks = updated)
+      }
+      val activeId = current.activeSaveSlotId ?: return@update current
+      val slotIdx = current.saveSlots.indexOfFirst { it.id == activeId }
+      if (slotIdx < 0) return@update current
+      val slot = current.saveSlots[slotIdx]
+      val updatedBookmarks =
+        slot.bookmarks.map { bm ->
+          if (bm.id == bookmarkId) {
+            val clean = newName.trim().ifEmpty { "Page ${bm.pageNumber}" }
+            bm.copy(name = clean)
+          } else {
+            bm
+          }
+        }
+      val mutableSlots = current.saveSlots.toMutableList()
+      mutableSlots[slotIdx] = slot.copy(bookmarks = updatedBookmarks)
+      val nextSlots = mutableSlots.toList()
+      updatedSlotsSnapshot = nextSlots
+      currentDarkTheme = current.isDarkTheme
+      current.copy(saveSlots = nextSlots)
+    }
+    updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
+  }
+
+  suspend fun openStagedPdfInViewMode(
+    context: Context,
+    stagedPdfFile: File,
+    displayName: String,
+    storagePath: String?,
+  ): Boolean {
+    val preparedDoc =
+      withContext(Dispatchers.IO) {
+        if (!stagedPdfFile.isFile || stagedPdfFile.length() < 8L) return@withContext null
+        val cachePdfId = FreeCanvasPdfStorage.allocateCacheViewPdfId()
+        val copiedFile = FreeCanvasPdfStorage.pdfFileForId(context, cachePdfId)
+        FreeCanvasPdfStorage.closeRendererForFile(copiedFile)
+        copiedFile.parentFile?.mkdirs()
+        val copiedOk =
+          runCatching {
+            stagedPdfFile.inputStream().use { input ->
+              copiedFile.outputStream().use { output ->
+                input.copyTo(output, bufferSize = 64 * 1024)
+                output.flush()
+              }
+            }
+            copiedFile.isFile && copiedFile.length() >= 8L
+          }.getOrDefault(false)
+        if (!copiedOk) {
+          runCatching { copiedFile.delete() }
+          return@withContext null
+        }
+        val pageSizes = FreeCanvasPdfStorage.parsePdfPageSizes(copiedFile)
+        if (pageSizes.isNullOrEmpty()) {
+          runCatching { copiedFile.delete() }
+          return@withContext null
+        }
+        FreeCanvasPdfDocument.buildFromPageSizes(
+          pdfFileId = cachePdfId,
+          pageSizes = pageSizes,
+          sourceFileName = "$displayName.pdf",
+        )
+      } ?: return false
+
+    clearEraseTracking()
+    preEditTextSnapshot = null
+    preTransformTextSnapshot = null
+    prePlacedSliderSnapshot = null
+    draggingTextPointerView = null
+    userResetWorkspaceExplicitly = false
+    val previousCachePdfId =
+      _state.value.activePdfDocument?.pdfFileId?.takeIf { FreeCanvasPdfStorage.isCacheViewPdfId(it) }
+    _state.update { current ->
+      val hasViewport = current.viewportSize.width > 0 && current.viewportSize.height > 0
+      val (initialPan, initialZoom) =
+        if (hasViewport) {
+          computePdfInitialPanAndZoom(preparedDoc, current.viewportSize)
+        } else {
+          Offset.Zero to 1f
+        }
+      current.copy(
+        strokes = emptyList(),
+        textItems = emptyList(),
+        selectedTextId = null,
+        editingTextId = null,
+        isDraggingText = false,
+        isTextOverTrash = false,
+        deletingText = null,
+        activeSaveSlotId = null,
+        isActiveSlotAutoSaveEligible = false,
+        hasUnsavedChanges = false,
+        activePdfDocument = preparedDoc,
+        isPdfViewMode = true,
+        pdfViewDisplayName = displayName,
+        pdfViewStoragePath = storagePath,
+        pdfViewBookmarks = emptyList(),
+        isTouchMode = false,
+        undoHistory = emptyList(),
+        redoHistory = emptyList(),
+        activeStroke = null,
+        eraserCursorCanvasPosition = null,
+        shapeCorrectionSparkle = null,
+        panOffset = initialPan,
+        zoom = initialZoom,
+        viewportCentered = hasViewport,
+        pendingRestoreViewport = null,
+        panZoomRevision = current.panZoomRevision + 1,
+      )
+    }
+    if (previousCachePdfId != null && previousCachePdfId != preparedDoc.pdfFileId) {
+      FreeCanvasPdfBitmapCache.clearForPdf(previousCachePdfId)
+    }
+    return true
+  }
+
+  suspend fun importPdfFilesFromStagedFiles(
+    context: Context,
+    stagedItems: List<Pair<File, String>>,
+  ): List<FreeCanvasSaveSlot> {
+    if (stagedItems.isEmpty()) return emptyList()
+    val payloads =
+      withContext(Dispatchers.IO) {
+        stagedItems.mapNotNull { (stagedFile, rawName) ->
+          if (!stagedFile.isFile || stagedFile.length() < 8L) return@mapNotNull null
+          val pdfFileId = FreeCanvasPdfStorage.allocatePdfFileId()
+          val destFile = FreeCanvasPdfStorage.pdfFileForId(context, pdfFileId)
+          FreeCanvasPdfStorage.closeRendererForFile(destFile)
+          destFile.parentFile?.mkdirs()
+          val copied =
+            runCatching {
+              stagedFile.inputStream().use { input ->
+                destFile.outputStream().use { output ->
+                  input.copyTo(output, bufferSize = 64 * 1024)
+                  output.flush()
+                }
+              }
+              destFile.isFile && destFile.length() >= 8L
+            }.getOrDefault(false)
+          if (!copied) {
+            runCatching { destFile.delete() }
+            return@mapNotNull null
+          }
+          val pageSizes = FreeCanvasPdfStorage.parsePdfPageSizes(destFile)
+          if (pageSizes.isNullOrEmpty()) {
+            runCatching { destFile.delete() }
+            return@mapNotNull null
+          }
+          val baseName = rawName.ifBlank { "PDF Document" }
+          val pdfDoc =
+            FreeCanvasPdfDocument.buildFromPageSizes(
+              pdfFileId = pdfFileId,
+              pageSizes = pageSizes,
+              sourceFileName = "$baseName.pdf",
+            )
+          FreeCanvasDcfSlotPayload(
+            name = baseName,
+            strokes = emptyList(),
+            textItems = emptyList(),
+            lightBackgroundColor = FreeCanvasBackgroundPresets.defaultLightColor,
+            darkBackgroundColor = FreeCanvasBackgroundPresets.defaultDarkColor,
+            activeBackgroundOverride = null,
+            pageDecoration = FreeCanvasPageDecoration.BLANK,
+            pageDecorationType = FreeCanvasPageDecorationType.SOLID,
+            hasSavedBackground = false,
+            updatedAtMs = System.currentTimeMillis(),
+            schemaMetadataJson = pdfDoc.toSchemaMetadataJson(),
+          )
+        }
+      }
+    if (payloads.isEmpty()) return emptyList()
+    return importSaveSlots(payloads, openFirst = true)
+  }
+
+  fun importCurrentPdfViewToEditableSlot(context: Context? = null): FreeCanvasSaveSlot? {
+    val ctx = (context ?: appContext)?.applicationContext ?: return null
+    val snapshot = _state.value
+    if (!snapshot.isPdfViewMode) return null
+    val viewPdfDoc = snapshot.activePdfDocument ?: return null
+    val persistentPdfId = FreeCanvasPdfStorage.allocatePdfFileId()
+    val promotedFile =
+      FreeCanvasPdfStorage.promoteCachePdfToPersistentFile(
+        context = ctx,
+        cachePdfFileId = viewPdfDoc.pdfFileId,
+        persistentPdfFileId = persistentPdfId,
+      ) ?: return null
+    if (!promotedFile.isFile) return null
+    val persistentDoc = viewPdfDoc.copy(pdfFileId = persistentPdfId)
+    val baseName =
+      snapshot.pdfViewDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+        ?: viewPdfDoc.sourceFileName?.let { FreeCanvasPdfStorage.stripPdfExtension(it) }?.ifBlank { "PDF Document" }
+        ?: "PDF Document"
+    var createdSlot: FreeCanvasSaveSlot? = null
+    var updatedSlotsSnapshot: List<FreeCanvasSaveSlot> = emptyList()
+    var currentDarkTheme = false
+    val nowMs = System.currentTimeMillis()
+    _state.update { current ->
+      val targetList = current.saveSlots.toMutableList()
+      val usedNames = targetList.map { it.name.trim().lowercase() }.toMutableSet()
+      val resolvedName =
+        if (baseName.lowercase() !in usedNames) {
+          baseName
+        } else {
+          var suffix = 2
+          var candidate = "$baseName ($suffix)"
+          while (candidate.lowercase() in usedNames) {
+            suffix++
+            candidate = "$baseName ($suffix)"
+          }
+          candidate
+        }
+      val saveViewport = current.saveViewpointLocationEnabled
+      val safeZoom = if (current.zoom.isFinite() && current.zoom > 0f) current.zoom else 1f
+      val safePanX = if (current.panOffset.x.isFinite()) current.panOffset.x else 0f
+      val safePanY = if (current.panOffset.y.isFinite()) current.panOffset.y else 0f
+      val newSlot =
+        FreeCanvasSaveSlot(
+          id = nextSaveSlotId++,
+          name = resolvedName,
+          strokes = emptyList(),
+          textItems = emptyList(),
+          lightBackgroundColor = FreeCanvasBackgroundPresets.defaultLightColor,
+          darkBackgroundColor = FreeCanvasBackgroundPresets.defaultDarkColor,
+          activeBackgroundOverride = null,
+          pageDecoration = FreeCanvasPageDecoration.BLANK,
+          pageDecorationType = FreeCanvasPageDecorationType.SOLID,
+          hasSavedBackground = false,
+          hasSavedViewport = saveViewport,
+          viewportPanX = if (saveViewport) safePanX else 0f,
+          viewportPanY = if (saveViewport) safePanY else 0f,
+          viewportZoom = if (saveViewport) safeZoom else 1f,
+          updatedAtMs = nowMs,
+          schemaMetadataJson = persistentDoc.toSchemaMetadataJson(),
+          bookmarks = current.pdfViewBookmarks,
+        )
+      targetList.add(newSlot)
+      createdSlot = newSlot
+      updatedSlotsSnapshot = targetList.toList()
+      currentDarkTheme = current.isDarkTheme
+      current.copy(
+        saveSlots = updatedSlotsSnapshot,
+        activeSaveSlotId = newSlot.id,
+        isActiveSlotAutoSaveEligible = true,
+        hasUnsavedChanges = false,
+        activePdfDocument = persistentDoc,
+        isPdfViewMode = false,
+        pdfViewDisplayName = null,
+        pdfViewStoragePath = null,
+        pdfViewBookmarks = emptyList(),
+        selectedTool = DrawingTool.BRUSH,
+        isTouchMode = false,
+        undoHistory = emptyList(),
+        redoHistory = emptyList(),
+      )
+    }
+    FreeCanvasPdfBitmapCache.clearForPdf(viewPdfDoc.pdfFileId)
+    FreeCanvasPdfStorage.clearPdfViewCache(ctx)
+    persistSaveSlots(updatedSlotsSnapshot, currentDarkTheme)
+    return createdSlot
+  }
+
+  fun preparePdfViewSnapshotForExport(): Pair<FreeCanvasSaveSlot, FreeCanvasUiState>? {
+    val snapshot = _state.value
+    if (!snapshot.isPdfViewMode) return null
+    val pdfDoc = snapshot.activePdfDocument ?: return null
+    val liveZoom = if (snapshot.zoom.isFinite() && snapshot.zoom > 0f) snapshot.zoom else 1f
+    val livePanX = if (snapshot.panOffset.x.isFinite()) snapshot.panOffset.x else 0f
+    val livePanY = if (snapshot.panOffset.y.isFinite()) snapshot.panOffset.y else 0f
+    val slotName =
+      snapshot.pdfViewDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+        ?: pdfDoc.sourceFileName?.let { FreeCanvasPdfStorage.stripPdfExtension(it) }?.ifBlank { "PDF Document" }
+        ?: "PDF Document"
+    val transientSlot =
+      FreeCanvasSaveSlot(
+        id = -1L,
+        name = slotName,
+        strokes = emptyList(),
+        textItems = emptyList(),
+        lightBackgroundColor = FreeCanvasBackgroundPresets.defaultLightColor,
+        darkBackgroundColor = FreeCanvasBackgroundPresets.defaultDarkColor,
+        activeBackgroundOverride = null,
+        pageDecoration = FreeCanvasPageDecoration.BLANK,
+        pageDecorationType = FreeCanvasPageDecorationType.SOLID,
+        hasSavedBackground = false,
+        hasSavedViewport = true,
+        viewportPanX = livePanX,
+        viewportPanY = livePanY,
+        viewportZoom = liveZoom,
+        updatedAtMs = System.currentTimeMillis(),
+        schemaMetadataJson = pdfDoc.toSchemaMetadataJson(),
+        bookmarks = snapshot.pdfViewBookmarks,
+      )
+    return transientSlot to snapshot
+  }
+
+  fun exitPdfViewMode(context: Context? = null) {
+    val ctx = (context ?: appContext)?.applicationContext
+    val viewPdfId =
+      _state.value.activePdfDocument?.pdfFileId?.takeIf { FreeCanvasPdfStorage.isCacheViewPdfId(it) }
+    clearEraseTracking()
+    preEditTextSnapshot = null
+    preTransformTextSnapshot = null
+    prePlacedSliderSnapshot = null
+    draggingTextPointerView = null
+    _state.update { current ->
+      if (!current.isPdfViewMode && current.pdfViewBookmarks.isEmpty()) {
+        return@update current
+      }
+      val hasViewport = current.viewportSize.width > 0 && current.viewportSize.height > 0
+      val centeredPan =
+        if (hasViewport) {
+          Offset(
+            x = current.viewportSize.width / 2f - FREE_CANVAS_WORLD_WIDTH / 2f,
+            y = current.viewportSize.height / 2f - FREE_CANVAS_WORLD_HEIGHT / 2f,
+          )
+        } else {
+          Offset.Zero
+        }
+      current.copy(
+        strokes = emptyList(),
+        textItems = emptyList(),
+        selectedTextId = null,
+        editingTextId = null,
+        isDraggingText = false,
+        isTextOverTrash = false,
+        deletingText = null,
+        activeSaveSlotId = null,
+        isActiveSlotAutoSaveEligible = false,
+        hasUnsavedChanges = false,
+        activePdfDocument = null,
+        isPdfViewMode = false,
+        pdfViewDisplayName = null,
+        pdfViewStoragePath = null,
+        pdfViewBookmarks = emptyList(),
+        isTouchMode = false,
+        undoHistory = emptyList(),
+        redoHistory = emptyList(),
+        activeStroke = null,
+        eraserCursorCanvasPosition = null,
+        shapeCorrectionSparkle = null,
+        panOffset = centeredPan,
+        zoom = 1f,
+        viewportCentered = hasViewport,
+        pendingRestoreViewport = null,
+        panZoomRevision = current.panZoomRevision + 1,
+      )
+    }
+    viewPdfId?.let { FreeCanvasPdfBitmapCache.clearForPdf(it) }
+    ctx?.let { FreeCanvasPdfStorage.clearPdfViewCache(it) }
   }
 
   suspend fun importPdfFromUri(context: Context, uri: Uri): FreeCanvasSaveSlot? {
@@ -3730,6 +4379,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         isDarkTheme = current.isDarkTheme,
         saveSlots = current.saveSlots,
         activeSaveSlotId = current.activeSaveSlotId,
+        isActiveSlotAutoSaveEligible = current.isActiveSlotAutoSaveEligible,
         hasUnsavedChanges = current.hasUnsavedChanges,
         activePdfDocument = current.activePdfDocument,
         importedFonts = current.importedFonts,
@@ -3841,13 +4491,32 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     onCloseCanvas: () -> Unit = {},
     onOpenGesturePopup: (GestureAction) -> Unit = {},
   ) {
+    if (_state.value.isPdfViewMode) return
     when (action) {
-      GestureAction.NONE,
-      GestureAction.TOGGLE_TOUCH_MODE -> return
+      GestureAction.NONE -> return
+      GestureAction.TOGGLE_TOUCH_MODE -> {
+        val nowTouch = toggleTouchMode()
+        val msg =
+          if (nowTouch) {
+            "Touch Mode Active"
+          } else {
+            when (_state.value.selectedTool) {
+              DrawingTool.BRUSH -> "Brush Active"
+              DrawingTool.HIGHLIGHTER -> "Highlighter Active"
+              DrawingTool.ERASER -> "Eraser Active"
+            }
+          }
+        showHudMessage(msg)
+      }
       GestureAction.SELECT_BRUSH -> {
         clearEraseTracking()
         _state.update {
-          it.copy(activeStroke = null, eraserCursorCanvasPosition = null, selectedTool = DrawingTool.BRUSH)
+          it.copy(
+            activeStroke = null,
+            eraserCursorCanvasPosition = null,
+            selectedTool = DrawingTool.BRUSH,
+            isTouchMode = false,
+          )
         }
         showHudMessage("Brush Selected")
       }
@@ -3858,6 +4527,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             activeStroke = null,
             eraserCursorCanvasPosition = null,
             selectedTool = DrawingTool.HIGHLIGHTER,
+            isTouchMode = false,
           )
         }
         showHudMessage("Highlighter Selected")
@@ -3865,7 +4535,12 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       GestureAction.SELECT_ERASER -> {
         clearEraseTracking()
         _state.update {
-          it.copy(activeStroke = null, eraserCursorCanvasPosition = null, selectedTool = DrawingTool.ERASER)
+          it.copy(
+            activeStroke = null,
+            eraserCursorCanvasPosition = null,
+            selectedTool = DrawingTool.ERASER,
+            isTouchMode = false,
+          )
         }
         showHudMessage("Eraser Selected")
       }

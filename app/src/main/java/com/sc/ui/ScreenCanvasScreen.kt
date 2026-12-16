@@ -102,6 +102,7 @@ import com.sc.drawing.GestureTrigger
 import com.sc.drawing.OverlayDirection
 import com.sc.drawing.OverlaySize
 import com.sc.drawing.OverlayTransparency
+import com.sc.freecanvas.ExternalPdfChoiceModal
 import com.sc.freecanvas.FreeCanvasHost
 import com.sc.freecanvas.FreeCanvasRepository
 import com.sc.freecanvas.FreeCanvasUiState
@@ -146,13 +147,19 @@ fun ScreenCanvasScreen(
   onToggleShapeAutoCorrection: (Boolean) -> Unit = {},
   onToggleAlignToEightAxis: (Boolean) -> Unit = {},
   onToggleScreenAlwaysOn: (Boolean) -> Unit = {},
+  onToggleAutoHideTopBarInFreeCanvas: (Boolean) -> Unit = {},
   onToggleDisableBlur: (Boolean) -> Unit = {},
   onUnlockEasterEgg: () -> Unit = {},
   onToggleEasterEgg: (Boolean) -> Unit = {},
   onForgetEasterEgg: () -> Unit = {},
   onResetAllSettings: () -> Unit = {},
   onStopActiveOverlay: () -> Unit = {},
+  onCloseApp: () -> Unit = {},
   openFreeCanvasShortcutTrigger: Int = 0,
+  pendingExternalPdfChoice: PendingExternalPdfChoice? = null,
+  onDismissExternalPdfChoice: () -> Unit = {},
+  onChooseViewExternalPdf: () -> Unit = {},
+  onChooseEditExternalPdf: () -> Unit = {},
   freeCanvasUiState: FreeCanvasUiState? = null,
   freeCanvasRepository: FreeCanvasRepository? = null,
   waterCanvasUiState: WaterCanvasUiState? = null,
@@ -166,10 +173,16 @@ fun ScreenCanvasScreen(
   val colorPickerVisibleState = remember { MutableTransitionState(false) }
   val resetConfirmVisibleState = remember { MutableTransitionState(false) }
   val forgetConfirmVisibleState = remember { MutableTransitionState(false) }
+  val externalPdfChoiceVisibleState = remember { MutableTransitionState(false) }
+  var lastPendingExternalPdfSummary by remember { mutableStateOf("") }
+  if (pendingExternalPdfChoice != null) {
+    lastPendingExternalPdfSummary = pendingExternalPdfChoice.summaryName
+  }
   gestureModalVisibleState.targetState = showGestureConfigurator
   colorPickerVisibleState.targetState = editingPaletteTarget != null
   resetConfirmVisibleState.targetState = showResetConfirm
   forgetConfirmVisibleState.targetState = showForgetEasterEggConfirm
+  externalPdfChoiceVisibleState.targetState = pendingExternalPdfChoice != null
 
   val effectiveFreeCanvasRepo =
     freeCanvasRepository ?: remember { FreeCanvasRepository.createForTesting() }
@@ -215,9 +228,19 @@ fun ScreenCanvasScreen(
         collectedWaterState
       }
     }
-  var freeCanvasVisible by rememberSaveable { mutableStateOf(false) }
-  var freeCanvasOpenDirectToken by rememberSaveable { mutableIntStateOf(0) }
-  var handledShortcutTrigger by rememberSaveable { mutableIntStateOf(0) }
+  val initialShortcutOpen = openFreeCanvasShortcutTrigger > 0
+  var freeCanvasVisible by rememberSaveable { mutableStateOf(initialShortcutOpen) }
+  var freeCanvasOpenDirectToken by rememberSaveable {
+    mutableIntStateOf(if (initialShortcutOpen) 1 else 0)
+  }
+  var handledShortcutTrigger by rememberSaveable {
+    mutableIntStateOf(openFreeCanvasShortcutTrigger)
+  }
+  if (openFreeCanvasShortcutTrigger > handledShortcutTrigger) {
+    handledShortcutTrigger = openFreeCanvasShortcutTrigger
+    freeCanvasOpenDirectToken++
+    freeCanvasVisible = true
+  }
   var freeCanvasButtonBounds by remember { mutableStateOf<Rect?>(null) }
   var waterSubModalBlockingBack by remember { mutableStateOf(false) }
 
@@ -288,9 +311,13 @@ fun ScreenCanvasScreen(
     }
   }
 
-  LaunchedEffect(openFreeCanvasShortcutTrigger) {
-    if (openFreeCanvasShortcutTrigger > handledShortcutTrigger) {
-      handledShortcutTrigger = openFreeCanvasShortcutTrigger
+  LaunchedEffect(freeCanvasOpenDirectToken) {
+    if (freeCanvasOpenDirectToken > 0) {
+      onStopActiveOverlay()
+    }
+  }
+  LaunchedEffect(freeCanvasUiState?.isPdfViewMode) {
+    if (freeCanvasUiState?.isPdfViewMode == true && !freeCanvasVisible) {
       onStopActiveOverlay()
       freeCanvasOpenDirectToken++
       freeCanvasVisible = true
@@ -320,6 +347,8 @@ fun ScreenCanvasScreen(
     resetConfirmVisibleState.currentState || resetConfirmVisibleState.targetState
   val forgetConfirmActive =
     forgetConfirmVisibleState.currentState || forgetConfirmVisibleState.targetState
+  val externalPdfChoiceActive =
+    externalPdfChoiceVisibleState.currentState || externalPdfChoiceVisibleState.targetState
   val stickyTopBarActive =
     stickyTopBarVisibleState.currentState || stickyTopBarVisibleState.targetState
   val modalConsumerRefreshRunning =
@@ -328,14 +357,18 @@ fun ScreenCanvasScreen(
         (colorPickerVisibleState.currentState != colorPickerVisibleState.targetState) ||
         (resetConfirmVisibleState.currentState != resetConfirmVisibleState.targetState) ||
         (forgetConfirmVisibleState.currentState != forgetConfirmVisibleState.targetState) ||
+        (externalPdfChoiceVisibleState.currentState != externalPdfChoiceVisibleState.targetState) ||
         (stickyTopBarVisibleState.currentState != stickyTopBarVisibleState.targetState))
 
+  var freeCanvasUnsavedBackdropActive by remember { mutableStateOf(false) }
   val captureScreenForOverlayChrome =
     !uiState.disableBlur &&
       (gestureModalActive ||
         colorPickerActive ||
         resetConfirmActive ||
         forgetConfirmActive ||
+        externalPdfChoiceActive ||
+        freeCanvasUnsavedBackdropActive ||
         stickyTopBarActive ||
         isWaterTransitionChrome ||
         (waterCanvasInteractive && !waterHostSettled))
@@ -976,6 +1009,7 @@ fun ScreenCanvasScreen(
                 SettingsContainerCard(
                   uiState = uiState,
                   onToggleScreenAlwaysOn = onToggleScreenAlwaysOn,
+                  onToggleAutoHideTopBarInFreeCanvas = onToggleAutoHideTopBarInFreeCanvas,
                   onToggleDisableBlur = onToggleDisableBlur,
                   onToggleEasterEgg = onToggleEasterEgg,
                   onSelectDirection = onSelectDirection,
@@ -1260,10 +1294,29 @@ fun ScreenCanvasScreen(
         originBoundsInRoot = freeCanvasButtonBounds,
         uiState = freeCanvasUiState,
         disableBlur = uiState.disableBlur,
+        autoHideTopBarEnabled = uiState.autoHideTopBarInFreeCanvas,
         openDirectlyToken = freeCanvasOpenDirectToken,
+        screenBackdrop = screenBackdrop,
+        onUnsavedBackdropNeededChanged = { freeCanvasUnsavedBackdropActive = it },
         repository = effectiveFreeCanvasRepo,
         onRequestClose = { freeCanvasVisible = false },
+        onCloseApp = onCloseApp,
       )
+
+      if (externalPdfChoiceActive) {
+        Box(modifier = Modifier.fillMaxSize().zIndex(20f)) {
+          ExternalPdfChoiceModal(
+            visible = pendingExternalPdfChoice != null,
+            visibleState = externalPdfChoiceVisibleState,
+            pdfFileSummary = pendingExternalPdfChoice?.summaryName ?: lastPendingExternalPdfSummary,
+            disableBlur = uiState.disableBlur,
+            screenBackdrop = screenBackdrop,
+            onDismiss = onDismissExternalPdfChoice,
+            onChooseView = onChooseViewExternalPdf,
+            onChooseEdit = onChooseEditExternalPdf,
+          )
+        }
+      }
     }
   }
 }

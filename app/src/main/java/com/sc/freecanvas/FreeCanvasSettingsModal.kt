@@ -128,6 +128,8 @@ import com.sc.ui.components.BackdropCaptureState
 import com.sc.ui.components.BrushPaletteSection
 import com.sc.ui.components.BrushSizeSection
 import com.sc.ui.components.EraserSizeSection
+import com.sc.ui.components.ExpressiveExpandOffsetSpring
+import com.sc.ui.components.ExpressiveExpandSizeSpring
 import com.sc.ui.components.GesturesSection
 import com.sc.ui.components.HighlightOpacitySection
 import com.sc.ui.components.HighlightPaletteSection
@@ -147,6 +149,7 @@ import com.sc.ui.components.SingleLineAutoSizeText
 import com.sc.ui.components.StrokeEraserSection
 import com.sc.ui.components.decorationStrokeStyle
 import com.sc.ui.components.liveBackdropBlur
+import com.sc.ui.components.openTopDrawerBorder
 import com.sc.ui.components.rememberSliderHaptics
 import com.sc.ui.components.rememberSliderTouchMotion
 import com.sc.ui.components.rememberSwipeDownDismissState
@@ -196,6 +199,7 @@ internal fun FreeCanvasSettingsModal(
   onResetExportLocation: () -> Unit = {},
   onTogglePreserveCanvasBackground: (Boolean) -> Unit = {},
   onToggleAutoSave: (Boolean) -> Unit = {},
+  onToggleAutoSaveManualSavesOnly: (Boolean) -> Unit = {},
   onToggleSaveViewpointLocation: (Boolean) -> Unit = {},
   onOpenGestureConfigurator: () -> Unit,
   onToggleShapeAutoCorrection: (Boolean) -> Unit,
@@ -635,21 +639,11 @@ internal fun FreeCanvasSettingsModal(
                     )
                   },
                 ) {
-                  SettingsToggleCard(
-                    title = stringResource(R.string.auto_save_title),
-                    subtitle = stringResource(R.string.auto_save_subtitle),
-                    checked = uiState.autoSaveEnabled,
-                    cardTag = "auto_save_card",
-                    switchTag = "auto_save_switch",
-                    onToggle = onToggleAutoSave,
-                    iconContent = {
-                      Icon(
-                        imageVector = Icons.Rounded.Save,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
-                      )
-                    },
+                  AutoSaveSection(
+                    autoSaveEnabled = uiState.autoSaveEnabled,
+                    onToggleAutoSave = onToggleAutoSave,
+                    manualSavesOnlyEnabled = uiState.autoSaveManualSavesOnly,
+                    onToggleManualSavesOnly = onToggleAutoSaveManualSavesOnly,
                   )
                   SettingsDivider()
                   SettingsToggleCard(
@@ -1144,6 +1138,104 @@ private fun SaveExportLocationSection(
 }
 
 @Composable
+private fun AutoSaveSection(
+  autoSaveEnabled: Boolean,
+  onToggleAutoSave: (Boolean) -> Unit,
+  manualSavesOnlyEnabled: Boolean,
+  onToggleManualSavesOnly: (Boolean) -> Unit,
+) {
+  val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
+  val parentBottomCornerDp by
+    animateDpAsState(
+      targetValue = if (autoSaveEnabled) 0.dp else 20.dp,
+      animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+      label = "autoSaveParentBottomCorner",
+    )
+  val parentShape =
+    RoundedCornerShape(
+      topStart = 20.dp,
+      topEnd = 20.dp,
+      bottomStart = parentBottomCornerDp,
+      bottomEnd = parentBottomCornerDp,
+    )
+  val drawerShape =
+    RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
+
+  Column(verticalArrangement = Arrangement.spacedBy(0.dp), modifier = Modifier.fillMaxWidth()) {
+    SettingsToggleCard(
+      title = stringResource(R.string.auto_save_title),
+      subtitle = stringResource(R.string.auto_save_subtitle),
+      checked = autoSaveEnabled,
+      cardTag = "auto_save_card",
+      switchTag = "auto_save_switch",
+      onToggle = onToggleAutoSave,
+      shape = parentShape,
+      border = BorderStroke(1.dp, borderColor),
+      iconContent = {
+        Icon(
+          imageVector = Icons.Rounded.Save,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(20.dp),
+        )
+      },
+    )
+    AnimatedVisibility(
+      visible = autoSaveEnabled,
+      enter =
+        fadeIn(tween(140, easing = LinearOutSlowInEasing)) +
+          expandVertically(
+            expandFrom = Alignment.Top,
+            animationSpec = ExpressiveExpandSizeSpring,
+          ),
+      exit =
+        fadeOut(tween(120, easing = FastOutSlowInEasing)) +
+          shrinkVertically(
+            shrinkTowards = Alignment.Top,
+            animationSpec = tween(140, easing = CanvasModalAccelerateEasing),
+          ),
+    ) {
+      Surface(
+        shape = drawerShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = null,
+        modifier =
+          Modifier.fillMaxWidth()
+            .openTopDrawerBorder(
+              color = borderColor,
+              cornerRadius = 20.dp,
+              strokeWidth = 1.dp,
+            )
+            .testTag("auto_save_manual_only_container"),
+      ) {
+        Box(
+          contentAlignment = Alignment.Center,
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
+        ) {
+          SettingsToggleCard(
+            title = stringResource(R.string.auto_save_manual_only_title),
+            subtitle = stringResource(R.string.auto_save_manual_only_subtitle),
+            checked = manualSavesOnlyEnabled,
+            cardTag = "auto_save_manual_only_card",
+            switchTag = "auto_save_manual_only_switch",
+            onToggle = onToggleManualSavesOnly,
+            modifier = Modifier.fillMaxWidth(),
+            iconContent = {
+              Icon(
+                imageVector = Icons.Rounded.FolderOpen,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+              )
+            },
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
 private fun PreserveCanvasBackgroundSection(
   enabled: Boolean,
   interactive: Boolean = true,
@@ -1467,11 +1559,11 @@ internal fun PageDecorationSection(
       enter =
         expandVertically(
           expandFrom = Alignment.Top,
-          animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f),
+          animationSpec = ExpressiveExpandSizeSpring,
         ) +
           slideInVertically(
             initialOffsetY = { -it / 3 },
-            animationSpec = tween(durationMillis = 200, easing = CanvasModalDecelerateEasing),
+            animationSpec = ExpressiveExpandOffsetSpring,
           ) +
           fadeIn(animationSpec = tween(durationMillis = 170, easing = LinearOutSlowInEasing)),
       exit =

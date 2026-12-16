@@ -34,6 +34,7 @@ const val DCF_MIME_TYPE = "application/vnd.screencanvas.dcf"
 const val DCF_FORMAT_ID = "screen_canvas_dcf"
 const val DCF_SCHEMA_VERSION = 1
 const val DCF_METADATA_ENTRY_NAME = "metadata.xml"
+const val DCF_BOOKMARKS_ENTRY_NAME = "bookmarks.xml"
 const val DCF_XML_ENTRY_NAME = "modifications.xml"
 const val DCF_ICON_ENTRY_NAME = "icon.png"
 const val DCF_XML_VERSION = 1
@@ -87,6 +88,7 @@ data class FreeCanvasDcfSlotPayload(
   val viewportZoom: Float = 1f,
   val updatedAtMs: Long = 0L,
   val schemaMetadataJson: String? = null,
+  val bookmarks: List<FreeCanvasBookmark> = emptyList(),
   val embeddedPdfBytes: ByteArray? = null,
   val embeddedPdfTempFilePath: String? = null,
 ) {
@@ -108,6 +110,7 @@ data class FreeCanvasDcfSlotPayload(
       viewportZoom = viewportZoom,
       updatedAtMs = updatedAtMs,
       schemaMetadataJson = schemaMetadataJson,
+      bookmarks = bookmarks,
     )
 
   override fun equals(other: Any?): Boolean {
@@ -128,6 +131,7 @@ data class FreeCanvasDcfSlotPayload(
       viewportZoom == other.viewportZoom &&
       updatedAtMs == other.updatedAtMs &&
       schemaMetadataJson == other.schemaMetadataJson &&
+      bookmarks == other.bookmarks &&
       (embeddedPdfBytes contentEquals other.embeddedPdfBytes) &&
       embeddedPdfTempFilePath == other.embeddedPdfTempFilePath
   }
@@ -148,6 +152,7 @@ data class FreeCanvasDcfSlotPayload(
     result = 31 * result + viewportZoom.hashCode()
     result = 31 * result + updatedAtMs.hashCode()
     result = 31 * result + (schemaMetadataJson?.hashCode() ?: 0)
+    result = 31 * result + bookmarks.hashCode()
     result = 31 * result + (embeddedPdfBytes?.contentHashCode() ?: 0)
     result = 31 * result + (embeddedPdfTempFilePath?.hashCode() ?: 0)
     return result
@@ -472,6 +477,32 @@ object FreeCanvasDcfCodec {
     }
   }
 
+  fun encodeDcfBookmarksXml(
+    slot: FreeCanvasSaveSlot,
+    exportedAtMs: Long = System.currentTimeMillis(),
+  ): String {
+    return buildString(512) {
+      append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+      append("<bookmarks")
+      appendAttr("version", DCF_XML_VERSION.toString())
+      appendAttr("format", DCF_FORMAT_ID)
+      appendAttr("exportedAtMs", exportedAtMs.toString())
+      if (slot.bookmarks.isEmpty()) {
+        append(" />\n")
+      } else {
+        append(">\n")
+        slot.bookmarks.forEach { bm ->
+          append("  <bookmark")
+          appendAttr("id", bm.id.toString())
+          appendAttr("pageNumber", bm.pageNumber.toString())
+          appendAttr("name", bm.name)
+          append(" />\n")
+        }
+        append("</bookmarks>\n")
+      }
+    }
+  }
+
   fun encodeDcfModificationsXml(
     slot: FreeCanvasSaveSlot,
     exportedAtMs: Long = System.currentTimeMillis(),
@@ -592,6 +623,15 @@ object FreeCanvasDcfCodec {
         ).toByteArray(Charsets.UTF_8)
       zos.putNextEntry(ZipEntry(DCF_XML_ENTRY_NAME))
       zos.write(modificationsXmlBytes)
+      zos.closeEntry()
+
+      val bookmarksXmlBytes =
+        encodeDcfBookmarksXml(
+          slot = slot,
+          exportedAtMs = exportedAtMs,
+        ).toByteArray(Charsets.UTF_8)
+      zos.putNextEntry(ZipEntry(DCF_BOOKMARKS_ENTRY_NAME))
+      zos.write(bookmarksXmlBytes)
       zos.closeEntry()
       onProgress?.invoke(0.10f)
 
@@ -761,6 +801,7 @@ object FreeCanvasDcfCodec {
     val updatedAtMs: Long,
     val schemaMetadataJson: String?,
     val xmlImageCount: Int,
+    val bookmarks: List<FreeCanvasBookmark> = emptyList(),
   )
 
   private data class ModificationsDecodeOutput(
@@ -810,6 +851,7 @@ object FreeCanvasDcfCodec {
       var pdfTotalHeight = 0f
       val pdfLayoutExtraAttrs = LinkedHashMap<String, String>()
       val parsedPages = ArrayList<FreeCanvasPdfPage>()
+      val parsedBookmarks = ArrayList<FreeCanvasBookmark>()
       var extensionsRaw: String? = null
       var xmlImageCount = 0
 
@@ -922,6 +964,27 @@ object FreeCanvasDcfCodec {
             "extensions" -> {
               extensionsRaw = safeReadNextText(parser)
             }
+            "bookmark" -> {
+              val pageNumber =
+                parser.getAttributeValue(null, "pageNumber")?.toIntOrNull()?.coerceAtLeast(1)
+              if (pageNumber != null) {
+                val bmId =
+                  parser.getAttributeValue(null, "id")?.toLongOrNull()
+                    ?: (parsedBookmarks.size + 1).toLong()
+                val bmName =
+                  parser.getAttributeValue(null, "name")?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: "Page $pageNumber"
+                if (parsedBookmarks.none { it.pageNumber == pageNumber }) {
+                  parsedBookmarks.add(
+                    FreeCanvasBookmark(
+                      id = bmId,
+                      pageNumber = pageNumber,
+                      name = bmName,
+                    )
+                  )
+                }
+              }
+            }
             "image", "imageElement" -> {
               xmlImageCount++
             }
@@ -967,6 +1030,7 @@ object FreeCanvasDcfCodec {
         updatedAtMs = updatedAtMs,
         schemaMetadataJson = schemaMetadataJson,
         xmlImageCount = xmlImageCount,
+        bookmarks = parsedBookmarks.toList(),
       )
     }.getOrNull()
   }
@@ -1155,6 +1219,54 @@ object FreeCanvasDcfCodec {
     }.getOrNull()
   }
 
+  private fun decodeDcfBookmarksXml(rawXml: String): List<FreeCanvasBookmark>? {
+    val sanitized = sanitizeXml10Input(rawXml).trimStart()
+    val firstTagIdx = sanitized.indexOf('<')
+    if (firstTagIdx < 0) return null
+    val cleanXml = sanitized.substring(firstTagIdx)
+    return runCatching {
+      val factory = XmlPullParserFactory.newInstance()
+      factory.isNamespaceAware = false
+      val parser = factory.newPullParser()
+      parser.setInput(StringReader(cleanXml))
+
+      var sawBookmarksRoot = false
+      val parsedBookmarks = ArrayList<FreeCanvasBookmark>()
+      var eventType = parser.eventType
+      while (eventType != XmlPullParser.END_DOCUMENT) {
+        if (eventType == XmlPullParser.START_TAG) {
+          when (parser.name) {
+            "bookmarks" -> sawBookmarksRoot = true
+            "bookmark" -> {
+              val pageNumber =
+                parser.getAttributeValue(null, "pageNumber")?.toIntOrNull()?.coerceAtLeast(1)
+              if (pageNumber != null) {
+                val bmId =
+                  parser.getAttributeValue(null, "id")?.toLongOrNull()
+                    ?: (parsedBookmarks.size + 1).toLong()
+                val bmName =
+                  parser.getAttributeValue(null, "name")?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: "Page $pageNumber"
+                if (parsedBookmarks.none { it.pageNumber == pageNumber }) {
+                  parsedBookmarks.add(
+                    FreeCanvasBookmark(
+                      id = bmId,
+                      pageNumber = pageNumber,
+                      name = bmName,
+                    )
+                  )
+                }
+              }
+            }
+          }
+        }
+        eventType = parser.next()
+      }
+      if (!sawBookmarksRoot) return null
+      parsedBookmarks.toList()
+    }.getOrNull()
+  }
+
   private fun buildSchemaMetadataJsonFromXml(
     layoutMode: String,
     sawPdfLayoutTag: Boolean,
@@ -1253,6 +1365,8 @@ object FreeCanvasDcfCodec {
     var metadataXmlIsExact: Boolean = false
     var modificationsXmlText: String? = null
     var modificationsXmlIsExact: Boolean = false
+    var bookmarksXmlText: String? = null
+    var bookmarksXmlIsExact: Boolean = false
     var preferredPdfBytes: ByteArray? = null
     var fallbackPdfBytes: ByteArray? = null
     var preferredPdfTempFile: File? = null
@@ -1308,6 +1422,16 @@ object FreeCanvasDcfCodec {
               if (text.isNotBlank()) {
                 modificationsXmlText = text
                 modificationsXmlIsExact = isExact
+              }
+            }
+          }
+          lowerPath == DCF_BOOKMARKS_ENTRY_NAME || lowerPath.endsWith("/$DCF_BOOKMARKS_ENTRY_NAME") -> {
+            val isExact = lowerPath == DCF_BOOKMARKS_ENTRY_NAME
+            if (bookmarksXmlText == null || (isExact && !bookmarksXmlIsExact)) {
+              val text = decodeUtfTextBytes(openStream().readBytes())
+              if (text.isNotBlank()) {
+                bookmarksXmlText = text
+                bookmarksXmlIsExact = isExact
               }
             }
           }
@@ -1413,6 +1537,9 @@ object FreeCanvasDcfCodec {
           )
         }
 
+      val decodedBookmarks =
+        bookmarksXmlText?.let { decodeDcfBookmarksXml(it) } ?: decodedMeta.bookmarks
+
       val basePayload =
         FreeCanvasDcfSlotPayload(
           name = decodedMeta.resolvedName,
@@ -1430,6 +1557,7 @@ object FreeCanvasDcfCodec {
           viewportZoom = decodedMeta.viewportZoom,
           updatedAtMs = decodedMeta.updatedAtMs,
           schemaMetadataJson = decodedMeta.schemaMetadataJson,
+          bookmarks = decodedBookmarks,
         )
       val payloadWithPdf =
         when {

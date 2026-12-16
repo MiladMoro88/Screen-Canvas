@@ -643,8 +643,13 @@ fun AnimatedColorPickerModal(
 
           AnimatedVisibility(
             visible = isModified,
-            enter = fadeIn(tween(150)) + expandVertically(tween(150)),
-            exit = fadeOut(tween(120)) + shrinkVertically(tween(120)),
+            enter =
+              fadeIn(tween(140)) +
+                expandVertically(
+                  expandFrom = Alignment.Top,
+                  animationSpec = ExpressiveExpandSizeSpring,
+                ),
+            exit = fadeOut(tween(120)) + shrinkVertically(tween(135)),
           ) {
             val resetInteraction = remember { MutableInteractionSource() }
             val resetTactile = rememberTactileMotion(resetInteraction, pressedScale = 0.94f)

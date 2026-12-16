@@ -1,6 +1,20 @@
 package com.sc.freecanvas
 
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -43,6 +57,7 @@ import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -59,6 +74,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -83,8 +99,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.sc.R
+import com.sc.ui.StickyBarAccelerateEasing
+import com.sc.ui.StickyBarDecelerateEasing
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.launch
 import com.sc.ui.components.BackdropCaptureState
 import com.sc.ui.components.POPUP_BLUR_ACTIVE_ALPHA
 import com.sc.ui.components.PopupDragHandleBar
@@ -2530,6 +2551,284 @@ internal fun FreeCanvasDeleteFontConfirmDialog(
               textAlign = TextAlign.Center,
               modifier = Modifier.weight(1f, fill = false),
             )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+internal fun ExternalPdfChoiceModal(
+  visible: Boolean,
+  visibleState: MutableTransitionState<Boolean>,
+  pdfFileSummary: String,
+  disableBlur: Boolean,
+  screenBackdrop: BackdropCaptureState?,
+  onDismiss: () -> Unit,
+  onChooseView: () -> Unit,
+  onChooseEdit: () -> Unit,
+) {
+  val blurEnabled = !disableBlur && screenBackdrop != null
+  val modalShowing = visibleState.currentState || visibleState.targetState
+  val modalTransitioning = visibleState.currentState != visibleState.targetState
+  val coroutineScope = rememberCoroutineScope()
+  val backProgress = remember { Animatable(0f) }
+  val swipeState = rememberSwipeDownDismissState(resetKey = visible, onDismiss = onDismiss)
+
+  LaunchedEffect(visible) {
+    if (visible) backProgress.snapTo(0f)
+  }
+  LaunchedEffect(modalShowing) {
+    if (!modalShowing) backProgress.snapTo(0f)
+  }
+
+  LaunchedEffect(
+    blurEnabled,
+    modalShowing,
+    modalTransitioning,
+    backProgress.isRunning,
+    swipeState.isDragging,
+    swipeState.offsetPx > 0.5f,
+  ) {
+    if (
+      blurEnabled &&
+        modalShowing &&
+        (modalTransitioning ||
+          backProgress.isRunning ||
+          swipeState.isDragging ||
+          swipeState.offsetPx > 0.5f)
+    ) {
+      while (true) {
+        withFrameNanos { screenBackdrop.invalidateConsumers() }
+      }
+    }
+  }
+
+  if (LocalOnBackPressedDispatcherOwner.current != null) {
+    PredictiveBackHandler(enabled = visible) { progress ->
+      try {
+        progress.collect { backEvent ->
+          backProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+          if (blurEnabled) screenBackdrop.invalidateConsumers()
+        }
+        coroutineScope.launch {
+          backProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 115, easing = StickyBarAccelerateEasing),
+          )
+        }
+        onDismiss()
+      } catch (e: CancellationException) {
+        coroutineScope.launch {
+          backProgress.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 160, easing = StickyBarDecelerateEasing),
+          )
+        }
+        throw e
+      }
+    }
+  }
+
+  Box(modifier = Modifier.fillMaxSize()) {
+    AnimatedVisibility(
+      visibleState = visibleState,
+      enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+      exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
+    ) {
+      val swipeFrac = (swipeState.offsetPx / (swipeState.dismissThresholdPx * 2f)).coerceIn(0f, 1f)
+      val dismissFrac = maxOf(backProgress.value, swipeFrac)
+      val scrimAlpha = (0.42f * (1f - 0.72f * dismissFrac)).coerceIn(0f, 0.42f)
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .background(Color.Black.copy(alpha = scrimAlpha))
+            .pointerInput(Unit) { detectTapGestures { onDismiss() } }
+      )
+    }
+
+    AnimatedVisibility(
+      visibleState = visibleState,
+      enter =
+        slideInVertically(
+          initialOffsetY = { it },
+          animationSpec =
+            spring(
+              dampingRatio = Spring.DampingRatioNoBouncy,
+              stiffness = 380f,
+              visibilityThreshold = IntOffset.VisibilityThreshold,
+            ),
+        ),
+      exit =
+        slideOutVertically(
+          targetOffsetY = { it },
+          animationSpec = tween(190, easing = StickyBarAccelerateEasing),
+        ),
+      modifier = Modifier.fillMaxSize(),
+    ) {
+      val dialogShape = RoundedCornerShape(28.dp)
+      val popupTint =
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+          alpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 1f
+        )
+      val borderColor =
+        MaterialTheme.colorScheme.outlineVariant.copy(
+          alpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 0.75f
+        )
+
+      Box(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        Surface(
+          shape = dialogShape,
+          color = Color.Transparent,
+          contentColor = MaterialTheme.colorScheme.onSurface,
+          border = BorderStroke(1.dp, borderColor),
+          tonalElevation = if (blurEnabled) 0.dp else 8.dp,
+          shadowElevation = if (blurEnabled) 0.dp else 12.dp,
+          modifier =
+            Modifier.widthIn(max = 360.dp)
+              .fillMaxWidth()
+              .graphicsLayer {
+                val p = backProgress.value.coerceIn(0f, 1f)
+                val dy = swipeState.offsetPx
+                if (p > 0f || dy > 0.01f) {
+                  translationY = (p * size.height * 0.45f) + dy
+                }
+                if (dy > 0.01f) {
+                  val fadeT = (dy / (swipeState.dismissThresholdPx * 2.5f)).coerceIn(0f, 1f)
+                  alpha = (1f - 0.16f * fadeT).coerceIn(0.6f, 1f)
+                }
+              }
+              .pointerInput(Unit) { detectTapGestures {} }
+              .testTag("external_pdf_choice_dialog"),
+        ) {
+          Column(
+            modifier =
+              Modifier.liveBackdropBlur(
+                backdrop = screenBackdrop,
+                enabled = blurEnabled,
+                shape = dialogShape,
+              )
+                .background(popupTint)
+                .swipeDownDismissHandle(swipeState)
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            PopupDragHandleBar(verticalPadding = 0.dp)
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(42.dp),
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  Icon(
+                    imageVector = Icons.Rounded.PictureAsPdf,
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                  )
+                }
+              }
+              Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+              ) {
+                Text(
+                  text = stringResource(R.string.external_pdf_choice_title),
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (pdfFileSummary.isNotBlank()) {
+                  Text(
+                    text = pdfFileSummary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+              }
+            }
+
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              val viewInteraction = remember { MutableInteractionSource() }
+              val viewTactile = rememberTactileMotion(viewInteraction, pressedScale = 0.96f)
+              Button(
+                onClick = {
+                  viewTactile.triggerClickBounce()
+                  onChooseView()
+                },
+                interactionSource = viewInteraction,
+                shape = RoundedCornerShape(18.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .tactileScale(viewTactile)
+                    .testTag("external_pdf_view_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Visibility,
+                  contentDescription = null,
+                  modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                SingleLineAutoSizeText(
+                  text = stringResource(R.string.external_pdf_action_view),
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.Bold,
+                  textAlign = TextAlign.Center,
+                  modifier = Modifier.weight(1f, fill = false),
+                )
+              }
+
+              val editInteraction = remember { MutableInteractionSource() }
+              val editTactile = rememberTactileMotion(editInteraction, pressedScale = 0.96f)
+              FilledTonalButton(
+                onClick = {
+                  editTactile.triggerClickBounce()
+                  onChooseEdit()
+                },
+                interactionSource = editInteraction,
+                shape = RoundedCornerShape(18.dp),
+                colors =
+                  ButtonDefaults.filledTonalButtonColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                  ),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .tactileScale(editTactile)
+                    .testTag("external_pdf_edit_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Edit,
+                  contentDescription = null,
+                  modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                SingleLineAutoSizeText(
+                  text = stringResource(R.string.external_pdf_action_edit),
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.Bold,
+                  textAlign = TextAlign.Center,
+                  modifier = Modifier.weight(1f, fill = false),
+                )
+              }
+            }
           }
         }
       }

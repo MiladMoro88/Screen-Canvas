@@ -6,6 +6,7 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -922,6 +924,29 @@ internal fun ScreenAlwaysOnSection(
 }
 
 @Composable
+internal fun AutoHideTopBarSection(
+  enabled: Boolean,
+  onToggle: (Boolean) -> Unit,
+) {
+  SettingsToggleCard(
+    title = stringResource(R.string.auto_hide_topbar_title),
+    subtitle = stringResource(R.string.auto_hide_topbar_subtitle),
+    checked = enabled,
+    cardTag = "auto_hide_topbar_card",
+    switchTag = "auto_hide_topbar_switch",
+    onToggle = onToggle,
+    iconContent = {
+      Icon(
+        imageVector = Icons.Rounded.VerticalAlignTop,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(20.dp),
+      )
+    },
+  )
+}
+
+@Composable
 internal fun DisableBlurSection(
   disabled: Boolean,
   onToggle: (Boolean) -> Unit,
@@ -974,8 +999,13 @@ internal fun OverlayPermissionCard(
 ) {
   AnimatedVisibility(
     visible = visible,
-    enter = fadeIn(tween(150)) + expandVertically(tween(150)),
-    exit = fadeOut(tween(150)) + shrinkVertically(tween(150)),
+    enter =
+      fadeIn(tween(150, easing = LinearOutSlowInEasing)) +
+        expandVertically(
+          expandFrom = Alignment.Top,
+          animationSpec = com.sc.ui.components.ExpressiveExpandSizeSpring,
+        ),
+    exit = fadeOut(tween(140)) + shrinkVertically(tween(150)),
     modifier = Modifier.fillMaxWidth(),
   ) {
     val permInteraction = remember { MutableInteractionSource() }

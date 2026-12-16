@@ -274,6 +274,7 @@ data class DrawingUiState(
   val isOverlayActive: Boolean = false,
   val isScreenInteractable: Boolean = false,
   val screenAlwaysOn: Boolean = true,
+  val autoHideTopBarInFreeCanvas: Boolean = true,
   val disableBlur: Boolean = false,
   val overlayDirection: OverlayDirection = OverlayDirection.VERTICAL,
   val horizontalLeftToRight: Boolean = false,

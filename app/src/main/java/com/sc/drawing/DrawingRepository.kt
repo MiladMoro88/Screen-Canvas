@@ -86,6 +86,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
           val savedShapeAutoCorrection = prefs[KEY_SHAPE_AUTO_CORRECTION]
           val savedAlignToEightAxis = prefs[KEY_ALIGN_TO_EIGHT_AXIS]
           val savedScreenAlwaysOn = prefs[KEY_SCREEN_ALWAYS_ON]
+          val savedAutoHideTopBar = prefs[KEY_AUTO_HIDE_TOPBAR_IN_FREE_CANVAS]
           val savedDisableBlur = prefs[KEY_DISABLE_BLUR]
           val pre1EasterEggMigrated = prefs[KEY_PRE1_EASTER_EGG_RESET_MIGRATED] == true
           val savedEasterEggDiscovered =
@@ -148,6 +149,8 @@ class DrawingRepository private constructor(private val appContext: Context?) {
               alignToEightAxisEnabled =
                 savedAlignToEightAxis ?: current.alignToEightAxisEnabled,
               screenAlwaysOn = savedScreenAlwaysOn ?: current.screenAlwaysOn,
+              autoHideTopBarInFreeCanvas =
+                savedAutoHideTopBar ?: current.autoHideTopBarInFreeCanvas,
               disableBlur = savedDisableBlur ?: current.disableBlur,
               easterEggDiscovered = savedEasterEggDiscovered,
               easterEggEnabled = savedEasterEggEnabled,
@@ -340,6 +343,17 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     appContext?.let { ctx ->
       scope.launch {
         ctx.drawingDataStore.edit { prefs -> prefs[KEY_SCREEN_ALWAYS_ON] = enabled }
+      }
+    }
+  }
+
+  fun setAutoHideTopBarInFreeCanvas(enabled: Boolean) {
+    _state.update { it.copy(autoHideTopBarInFreeCanvas = enabled) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.drawingDataStore.edit { prefs ->
+          prefs[KEY_AUTO_HIDE_TOPBAR_IN_FREE_CANVAS] = enabled
+        }
       }
     }
   }
@@ -1089,6 +1103,8 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     private val KEY_SHAPE_AUTO_CORRECTION = booleanPreferencesKey("shape_auto_correction_enabled")
     private val KEY_ALIGN_TO_EIGHT_AXIS = booleanPreferencesKey("align_to_eight_axis_enabled")
     private val KEY_SCREEN_ALWAYS_ON = booleanPreferencesKey("screen_always_on")
+    private val KEY_AUTO_HIDE_TOPBAR_IN_FREE_CANVAS =
+      booleanPreferencesKey("auto_hide_topbar_in_free_canvas")
     private val KEY_DISABLE_BLUR = booleanPreferencesKey("disable_blur")
     private val KEY_EASTER_EGG_DISCOVERED = booleanPreferencesKey("easter_egg_discovered")
     private val KEY_EASTER_EGG_ENABLED = booleanPreferencesKey("easter_egg_enabled")

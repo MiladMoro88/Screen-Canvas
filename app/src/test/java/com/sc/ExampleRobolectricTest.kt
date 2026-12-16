@@ -110,7 +110,7 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertEquals("Screen Canvas", appName)
-    assertEquals("2.0.2", BuildConfig.VERSION_NAME)
+    assertEquals("2.1.0", BuildConfig.VERSION_NAME)
     assertEquals("com.miladmoro88.screencanvas", context.packageName)
   }
 
@@ -6074,7 +6074,17 @@ class ExampleRobolectricTest {
 
       repo.setScreenAlwaysOn(false)
       assertFalse(repo.state.value.screenAlwaysOn)
-      Thread.sleep(200)
+      val flushDeadline = System.currentTimeMillis() + 2000L
+      while (System.currentTimeMillis() < flushDeadline) {
+        val persisted =
+          kotlinx.coroutines.runBlocking {
+            val fresh = DrawingRepository.createForTesting(context)
+            fresh.awaitInitialLoad()
+            fresh.state.value.screenAlwaysOn
+          }
+        if (!persisted) break
+        Thread.sleep(25)
+      }
 
       // Recreating repository reloads persisted false preference
       val reloadedRepo = DrawingRepository.createForTesting(context)

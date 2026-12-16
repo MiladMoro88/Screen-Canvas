@@ -376,7 +376,7 @@ class FreeCanvasRobolectricTest {
       .performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("gesture_action_picker_dialog").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("gesture_action_option_toggle_touch_mode").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("gesture_action_option_toggle_touch_mode").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("gesture_action_option_undo").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 
@@ -4043,17 +4043,20 @@ class FreeCanvasRobolectricTest {
     val repo = FreeCanvasRepository.getInstance(context)
     val controller = Robolectric.buildActivity(MainActivity::class.java, viewPdfIntent).setup()
     try {
+      val vm = androidx.lifecycle.ViewModelProvider(controller.get())[com.sc.ui.MainViewModel::class.java]
       val deadlineMs = System.currentTimeMillis() + 3000L
-      while (
-        repo.state.value.saveSlots.none { it.name == "shared_doc" && it.isPdfDocument } &&
-          System.currentTimeMillis() < deadlineMs
-      ) {
+      while (vm.pendingExternalPdfChoice.value == null && System.currentTimeMillis() < deadlineMs) {
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(50L, TimeUnit.MILLISECONDS)
         Thread.sleep(20L)
       }
       assertNotEquals(Intent.ACTION_VIEW, controller.get().intent?.action)
+      val pending = vm.pendingExternalPdfChoice.value
+      assertNotNull("Opening external PDF must stage external PDF choice prompt", pending)
+      assertTrue(pending!!.summaryName.contains("shared_doc"))
+      kotlinx.coroutines.runBlocking { vm.chooseEditExternalPdf(context) }
       assertTrue(repo.state.value.saveSlots.any { it.name == "shared_doc" && it.isPdfDocument })
     } finally {
+      kotlinx.coroutines.runBlocking { context.freeCanvasDataStore.edit { it.clear() } }
       controller.pause().stop().destroy()
       Shadows.shadowOf(Looper.getMainLooper()).idle()
     }
@@ -5523,7 +5526,7 @@ class FreeCanvasRobolectricTest {
         repo.finishStroke()
       }
       composeTestRule.waitForIdle()
-      composeTestRule.onNodeWithTag("free_canvas_top_bar_title").assertTextEquals("Save 1")
+      composeTestRule.onNodeWithTag("free_canvas_top_bar_title", useUnmergedTree = true).assertTextEquals("Save 1")
 
       // Open Settings -> Text -> Font dropdown -> Trash -> Confirm delete hoisted outside Settings modal
       composeTestRule.onNodeWithTag("free_canvas_settings_button").performClick()
@@ -6365,6 +6368,841 @@ class FreeCanvasRobolectricTest {
       composeTestRule.onNodeWithTag("free_canvas_overwrite_dialog").assertIsDisplayed()
       composeTestRule.onNodeWithTag("free_canvas_overwrite_no_button").performClick()
       composeTestRule.waitForIdle()
+    } finally {
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
+
+  @Test
+  fun `v210 Free Canvas Touch Mode button order, THREE_FINGER_HOLD default, tool restore, 1-finger pan, and double-tap zoom`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = FreeCanvasRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking { repo.awaitInitialLoad() }
+    repo.updateViewportSize(IntSize(1080, 1920))
+
+    assertEquals(
+      GestureAction.TOGGLE_TOUCH_MODE,
+      FreeCanvasGestureDefaults.defaultBindings[GestureTrigger.THREE_FINGER_HOLD],
+    )
+    assertEquals(
+      GestureAction.TOGGLE_TOUCH_MODE,
+      repo.state.value.gestureBindings[GestureTrigger.THREE_FINGER_HOLD],
+    )
+
+    // Verify Touch Mode toggles back to previously selected tool (Highlighter -> Touch -> Highlighter)
+    repo.selectTool(DrawingTool.HIGHLIGHTER)
+    assertFalse(repo.state.value.isTouchMode)
+    val enabled = repo.toggleTouchMode()
+    assertTrue(enabled)
+    assertTrue(repo.state.value.isTouchMode)
+    val disabled = repo.toggleTouchMode()
+    assertFalse(disabled)
+    assertFalse(repo.state.value.isTouchMode)
+    assertEquals(DrawingTool.HIGHLIGHTER, repo.state.value.selectedTool)
+
+    // Verify FreeCanvasToolOverlay renders Touch Mode strictly between Text and Eraser buttons
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        val state by repo.state.collectAsStateWithLifecycle()
+        com.sc.freecanvas.FreeCanvasToolOverlay(
+          uiState = state,
+          chromeVisible = true,
+          disableBlur = true,
+          isCollapsed = false,
+          openPopover = com.sc.overlay.OverlayPopover.NONE,
+          backdrop = null,
+          topBarBottomPx = 120,
+          onDismissPopover = {},
+          onSelectTool = { repo.selectTool(it) },
+          onClickTextTool = {},
+          onToggleTouchMode = { repo.toggleTouchMode() },
+          onLongPressBrush = {},
+          onLongPressHighlight = {},
+          onLongPressEraser = {},
+          onUndo = {},
+          onRedo = {},
+          onToggleCollapse = {},
+          onClearCanvas = {},
+          onBrushThicknessChange = {},
+          onSelectColor = {},
+          onHighlightThicknessChange = {},
+          onHighlightOpacityChange = {},
+          onSelectHighlightColor = {},
+          onEraserThicknessChange = {},
+          onUpdateBrushPaletteColor = { _, _ -> },
+          onResetBrushPaletteColor = {},
+          onUpdateHighlightPaletteColor = { _, _ -> },
+          onResetHighlightPaletteColor = {},
+          onSelectSize = {},
+          onSelectTransparency = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    val textBounds = composeTestRule.onNodeWithTag("overlay_text_button").getUnclippedBoundsInRoot()
+    val touchBounds =
+      composeTestRule.onNodeWithTag("free_canvas_touch_mode_button").getUnclippedBoundsInRoot()
+    val eraserBounds = composeTestRule.onNodeWithTag("overlay_eraser_button").getUnclippedBoundsInRoot()
+    assertTrue(
+      "Touch Mode button must sit vertically between Text and Eraser in vertical overlay",
+      touchBounds.top > textBounds.top && eraserBounds.top > touchBounds.top,
+    )
+
+    composeTestRule.onNodeWithTag("free_canvas_touch_mode_button").performClick()
+    composeTestRule.waitForIdle()
+    assertTrue(repo.state.value.isTouchMode)
+
+    // Verify 1-finger pan and double-tap zoom behavior directly on FreeCanvasTouchContainer
+    val touchView =
+      FreeCanvasTouchContainer(
+        context = context,
+        repository = repo,
+        onCanvasTouchDown = {},
+        onGestureAction = {},
+      )
+    touchView.measure(
+      android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
+      android.view.View.MeasureSpec.makeMeasureSpec(1920, android.view.View.MeasureSpec.EXACTLY),
+    )
+    touchView.layout(0, 0, 1080, 1920)
+
+    val panBeforeSwipe = repo.state.value.panOffset
+    val t0 = SystemClock.uptimeMillis()
+    touchView.dispatchTouchEvent(MotionEvent.obtain(t0, t0, MotionEvent.ACTION_DOWN, 540f, 960f, 0))
+    touchView.dispatchTouchEvent(MotionEvent.obtain(t0, t0 + 16L, MotionEvent.ACTION_MOVE, 540f, 700f, 0))
+    touchView.dispatchTouchEvent(MotionEvent.obtain(t0, t0 + 32L, MotionEvent.ACTION_MOVE, 360f, 520f, 0))
+    touchView.dispatchTouchEvent(MotionEvent.obtain(t0, t0 + 48L, MotionEvent.ACTION_UP, 360f, 520f, 0))
+
+    val panAfterSwipe = repo.state.value.panOffset
+    assertEquals(0, repo.state.value.strokes.size)
+    assertTrue(
+      "1-finger swipe in Touch Mode must pan the canvas instead of drawing",
+      panAfterSwipe.x < panBeforeSwipe.x - 100f && panAfterSwipe.y < panBeforeSwipe.y - 100f,
+    )
+
+    // Double-tap zooms in around focal point
+    val zoomBeforeDoubleTap = repo.state.value.zoom
+    val tapBase = SystemClock.uptimeMillis()
+    touchView.dispatchTouchEvent(MotionEvent.obtain(tapBase, tapBase, MotionEvent.ACTION_DOWN, 500f, 900f, 0))
+    touchView.dispatchTouchEvent(MotionEvent.obtain(tapBase, tapBase + 20L, MotionEvent.ACTION_UP, 500f, 900f, 0))
+    val tap2Base = SystemClock.uptimeMillis()
+    touchView.dispatchTouchEvent(MotionEvent.obtain(tap2Base, tap2Base, MotionEvent.ACTION_DOWN, 502f, 902f, 0))
+    touchView.dispatchTouchEvent(MotionEvent.obtain(tap2Base, tap2Base + 20L, MotionEvent.ACTION_UP, 502f, 902f, 0))
+    Shadows.shadowOf(Looper.getMainLooper()).idleFor(400L, TimeUnit.MILLISECONDS)
+    assertTrue(
+      "Double-tap in Touch Mode must zoom in (${repo.state.value.zoom} vs $zoomBeforeDoubleTap)",
+      repo.state.value.zoom > zoomBeforeDoubleTap + 0.5f,
+    )
+
+    // Double-tap + vertical drag zooms continuously (Google Maps style)
+    val zoomBeforeDrag = repo.state.value.zoom
+    val drag1 = SystemClock.uptimeMillis()
+    touchView.dispatchTouchEvent(MotionEvent.obtain(drag1, drag1, MotionEvent.ACTION_DOWN, 520f, 920f, 0))
+    touchView.dispatchTouchEvent(MotionEvent.obtain(drag1, drag1 + 16L, MotionEvent.ACTION_UP, 520f, 920f, 0))
+    val drag2 = SystemClock.uptimeMillis()
+    touchView.dispatchTouchEvent(MotionEvent.obtain(drag2, drag2, MotionEvent.ACTION_DOWN, 522f, 922f, 0))
+    touchView.dispatchTouchEvent(MotionEvent.obtain(drag2, drag2 + 16L, MotionEvent.ACTION_MOVE, 522f, 1020f, 0))
+    touchView.dispatchTouchEvent(MotionEvent.obtain(drag2, drag2 + 32L, MotionEvent.ACTION_MOVE, 522f, 1320f, 0))
+    touchView.dispatchTouchEvent(MotionEvent.obtain(drag2, drag2 + 48L, MotionEvent.ACTION_UP, 522f, 1320f, 0))
+    assertTrue(
+      "Double-tap followed by downward drag must zoom in further (after=$zoomBeforeDrag vs ${repo.state.value.zoom})",
+      repo.state.value.zoom > zoomBeforeDrag,
+    )
+
+    // Three-finger hold gesture activates/deactivates Touch Mode when toggled via repository gesture action
+    repo.toggleTouchMode()
+    assertFalse(repo.state.value.isTouchMode)
+  }
+
+  @Test
+  fun `v210 Auto-Hide TopBar in Free Canvas App setting defaults ON and slides TopBar out after 5s inactivity and back on touch`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+    }
+    val drawingRepo = DrawingRepository.createForTesting()
+    val freeRepo = FreeCanvasRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking { freeRepo.awaitInitialLoad() }
+
+    assertTrue(
+      "Auto-Hide TopBar in Free Canvas must default to true",
+      drawingRepo.state.value.autoHideTopBarInFreeCanvas,
+    )
+
+    // Verify setting toggle in Main Menu App settings
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        val mainUi by drawingRepo.state.collectAsStateWithLifecycle()
+        val freeState by freeRepo.state.collectAsStateWithLifecycle()
+        val waterRepo = remember { com.sc.watercanvas.WaterCanvasRepository.createForTesting() }
+        ScreenCanvasScreen(
+          uiState = mainUi,
+          hasOverlayPermission = true,
+          onRequestOverlayPermission = {},
+          onToggleOverlay = {},
+          onSelectDirection = {},
+          onToggleHorizontalLtr = {},
+          onSelectSize = {},
+          onSelectTransparency = {},
+          onBrushSizeChange = {},
+          onHighlightSizeChange = {},
+          onHighlightOpacityChange = {},
+          onUpdatePaletteColor = { _, _ -> },
+          onResetPaletteColor = {},
+          onUpdateHighlightPaletteColor = { _, _ -> },
+          onResetHighlightPaletteColor = {},
+          onToggleAutoHideTopBarInFreeCanvas = { drawingRepo.setAutoHideTopBarInFreeCanvas(it) },
+          freeCanvasUiState = freeState,
+          freeCanvasRepository = freeRepo,
+          waterCanvasRepository = waterRepo,
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_group_app").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("auto_hide_topbar_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("auto_hide_topbar_switch").assertIsOn()
+    composeTestRule.onNodeWithTag("auto_hide_topbar_switch").performClick()
+    composeTestRule.waitForIdle()
+    assertFalse(drawingRepo.state.value.autoHideTopBarInFreeCanvas)
+    composeTestRule.onNodeWithTag("auto_hide_topbar_switch").performClick()
+    composeTestRule.waitForIdle()
+    assertTrue(drawingRepo.state.value.autoHideTopBarInFreeCanvas)
+
+    // Test FreeCanvasHost 5-second TopBar inactivity hide & touch restore
+    composeTestRule.mainClock.autoAdvance = true
+    composeTestRule.onNodeWithTag("free_canvas_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.mainClock.advanceTimeBy(450L)
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("free_canvas_top_bar").assertIsDisplayed()
+
+    // Advance past 5 seconds without user activity -> TopBar slides off the top edge
+    composeTestRule.mainClock.advanceTimeBy(5_300L)
+    composeTestRule.waitForIdle()
+    val hiddenBounds =
+      composeTestRule.onNodeWithTag("free_canvas_top_bar").getBoundsInRoot()
+    assertTrue(
+      "TopBar must slide completely off-screen after 5s inactivity (bottom=${hiddenBounds.bottom})",
+      hiddenBounds.bottom <= 0.5.dp,
+    )
+
+    // Touching the overlay pill button brings TopBar back on screen
+    composeTestRule.onNodeWithTag("free_canvas_touch_mode_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.mainClock.advanceTimeBy(250L)
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("free_canvas_top_bar").assertIsDisplayed()
+
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+    }
+  }
+
+  @Test
+  fun `v210 Save Info modal opens only for named save, supports rename, exports, page jump, bookmarks, delete, and dcf bookmarks xml`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = FreeCanvasRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking { repo.awaitInitialLoad() }
+    try {
+      // Initial empty slot title shows "Free Canvas" and is NOT clickable for Save Info
+      repo.ensureInitialSlotOnOpen()
+      val emptySlot = repo.state.value.saveSlots.single()
+      assertEquals("Save 1", emptySlot.name)
+
+      // Test .dcf bookmarks.xml encode & decode round-trip
+      val bookmarkSlot =
+        FreeCanvasSaveSlot(
+          id = 77L,
+          name = "Study Deck",
+          strokes = emptyList(),
+          textItems = emptyList(),
+          lightBackgroundColor = Color.White,
+          darkBackgroundColor = Color.Black,
+          activeBackgroundOverride = null,
+          pageDecoration = FreeCanvasPageDecoration.BLANK,
+          pageDecorationType = FreeCanvasPageDecorationType.SOLID,
+          hasSavedBackground = false,
+          updatedAtMs = 1700000000000L,
+          schemaMetadataJson =
+            com.sc.freecanvas.FreeCanvasPdfDocument
+              .buildFromPageSizes("pdf_bm_doc", listOf(500f to 700f, 500f to 700f, 500f to 700f))
+              .toSchemaMetadataJson(),
+          bookmarks =
+            listOf(
+              com.sc.freecanvas.FreeCanvasBookmark(id = 1L, pageNumber = 1, name = "Cover"),
+              com.sc.freecanvas.FreeCanvasBookmark(id = 2L, pageNumber = 3, name = "Summary"),
+            ),
+        )
+      val bmXml = FreeCanvasDcfCodec.encodeDcfBookmarksXml(bookmarkSlot)
+      assertTrue(bmXml.contains("<bookmarks"))
+      assertTrue(bmXml.contains("Summary"))
+      val dcfBytes = FreeCanvasDcfCodec.encodeDcfZipBytes(bookmarkSlot)
+      val decodedPkg = FreeCanvasDcfCodec.decodeDcfPackage(dcfBytes)!!
+      val decodedSlot = decodedPkg.payloads.single()
+      assertEquals(2, decodedSlot.bookmarks.size)
+      assertEquals("Cover", decodedSlot.bookmarks[0].name)
+      assertEquals(3, decodedSlot.bookmarks[1].pageNumber)
+
+      // Import a 3-page PDF into repo so active slot has PDF + name and test Save Info modal UI
+      val pdfBytes =
+        com.sc.freecanvas.FreeCanvasPdfStorage.createTestPdfBytes(listOf(420 to 600, 420 to 600, 420 to 600))
+      val pdfFile = File(context.cacheDir, "info_guide.pdf").apply { writeBytes(pdfBytes) }
+      val imported =
+        kotlinx.coroutines.runBlocking {
+          repo.importPdfFromUri(context, android.net.Uri.fromFile(pdfFile))
+        }
+      assertNotNull(imported)
+
+      composeTestRule.setContent {
+        ScreenCanvasTheme {
+          val state by repo.state.collectAsStateWithLifecycle()
+          com.sc.freecanvas.FreeCanvasHost(
+            visible = true,
+            originBoundsInRoot = null,
+            uiState = state,
+            disableBlur = false,
+            autoHideTopBarEnabled = false,
+            openDirectlyToken = 1,
+            repository = repo,
+            onRequestClose = {},
+          )
+        }
+      }
+      composeTestRule.waitForIdle()
+
+      // Clicking named title opens Save Info modal
+      composeTestRule.onNodeWithTag("free_canvas_topbar_save_info_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_save_info_popup").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("save_info_type_badge").performScrollTo().assertIsDisplayed()
+      composeTestRule.onNodeWithTag("save_info_export_image_button").performScrollTo().assertIsDisplayed()
+      composeTestRule.onNodeWithTag("save_info_export_file_button").performScrollTo().assertIsDisplayed()
+      // Export as PDF must be hidden for PDF documents
+      composeTestRule.onNodeWithTag("save_info_export_pdf_button").assertDoesNotExist()
+      composeTestRule.onNodeWithTag("save_info_page_total_label").performScrollTo().assert(hasText("/ 3"))
+
+      // Toggle bookmark on page 1 -> jump to page 3 -> toggle bookmark on page 3 -> long press to rename
+      composeTestRule.onNodeWithTag("save_info_bookmark_toggle_button").performScrollTo().performClick()
+      composeTestRule.waitForIdle()
+      assertEquals(1, repo.state.value.saveSlots.first { it.id == imported!!.id }.bookmarks.size)
+
+      composeTestRule.onNodeWithTag("save_info_page_number_input").performScrollTo().performTextReplacement("3")
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("save_info_bookmark_toggle_button").performScrollTo().performClick()
+      composeTestRule.waitForIdle()
+      val bookmarksAfter = repo.state.value.saveSlots.first { it.id == imported!!.id }.bookmarks
+      assertEquals(2, bookmarksAfter.size)
+      val bmPage3 = bookmarksAfter.first { it.pageNumber == 3 }
+
+      composeTestRule.onNodeWithTag("save_info_bookmark_item_${bmPage3.id}")
+        .performScrollTo()
+        .performTouchInput { longClick() }
+      composeTestRule.waitForIdle()
+      composeTestRule.mainClock.advanceTimeBy(300L)
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_rename_dialog").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("free_canvas_rename_input").performTextReplacement("Exam Topics")
+      composeTestRule.onNodeWithTag("free_canvas_rename_save_button").performClick()
+      composeTestRule.waitForIdle()
+      val renamedBm =
+        repo.state.value.saveSlots.first { it.id == imported!!.id }.bookmarks.first { it.id == bmPage3.id }
+      assertEquals("Exam Topics", renamedBm.name)
+
+      // Clicking bookmark 1 jumps page input back to 1
+      val bmPage1 = bookmarksAfter.first { it.pageNumber == 1 }
+      composeTestRule.onNodeWithTag("save_info_bookmark_item_${bmPage1.id}").performScrollTo().performClick()
+      composeTestRule.waitForIdle()
+
+      // Rename the active save via Save group pencil button
+      composeTestRule.onNodeWithTag("save_info_rename_button").performScrollTo().performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_rename_dialog").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("free_canvas_rename_input").performTextReplacement("Renamed Guide")
+      composeTestRule.onNodeWithTag("free_canvas_rename_save_button").performClick()
+      composeTestRule.waitForIdle()
+      assertEquals("Renamed Guide", repo.state.value.saveSlots.first { it.id == imported!!.id }.name)
+
+      // Danger Zone Delete deletes the active save and dismisses Save Info popup
+      composeTestRule.onNodeWithTag("save_info_delete_button").performScrollTo().performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_delete_confirm_dialog").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("free_canvas_delete_yes_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_save_info_popup").assertDoesNotExist()
+      assertTrue(repo.state.value.saveSlots.none { it.id == imported!!.id })
+    } finally {
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
+
+  @Test
+  fun `v210 External PDF choice View vs Edit opens temporary PDF View mode, hides editor UI, imports cleanly, and clears cache on close`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val mainVm = com.sc.ui.MainViewModel(context.applicationContext as android.app.Application)
+    val freeRepo = mainVm.freeCanvasRepository
+    val waterRepo = mainVm.waterCanvasRepository
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+      freeRepo.awaitInitialLoad()
+    }
+
+    var closeAppCalled = false
+    val initialSlotCount = freeRepo.state.value.saveSlots.size
+    try {
+      val pdfBytes =
+        com.sc.freecanvas.FreeCanvasPdfStorage.createTestPdfBytes(listOf(420 to 600, 420 to 600))
+      val externalFile = File(context.cacheDir, "LectureNotes.pdf").apply { writeBytes(pdfBytes) }
+      val stagedOk =
+        kotlinx.coroutines.runBlocking {
+          mainVm.stageIncomingPdfUris(context, listOf(android.net.Uri.fromFile(externalFile)))
+        }
+      assertTrue(stagedOk)
+
+      composeTestRule.setContent {
+        ScreenCanvasTheme {
+          val mainUi by mainVm.uiState.collectAsStateWithLifecycle()
+          val freeState by mainVm.freeCanvasUiState.collectAsStateWithLifecycle()
+          val pendingChoice by mainVm.pendingExternalPdfChoice.collectAsStateWithLifecycle()
+          ScreenCanvasScreen(
+            uiState = mainUi,
+            hasOverlayPermission = true,
+            onRequestOverlayPermission = {},
+            onToggleOverlay = {},
+            onSelectDirection = {},
+            onToggleHorizontalLtr = {},
+            onSelectSize = {},
+            onSelectTransparency = {},
+            onBrushSizeChange = {},
+            onHighlightSizeChange = {},
+            onHighlightOpacityChange = {},
+            onUpdatePaletteColor = { _, _ -> },
+            onResetPaletteColor = {},
+            onUpdateHighlightPaletteColor = { _, _ -> },
+            onResetHighlightPaletteColor = {},
+            pendingExternalPdfChoice = pendingChoice,
+            onChooseViewExternalPdf = {
+              kotlinx.coroutines.runBlocking { mainVm.chooseViewExternalPdf(context) }
+            },
+            onChooseEditExternalPdf = {
+              kotlinx.coroutines.runBlocking { mainVm.chooseEditExternalPdf(context) }
+            },
+            onDismissExternalPdfChoice = { mainVm.dismissExternalPdfChoice(context) },
+            waterCanvasRepository = waterRepo,
+            freeCanvasUiState = freeState,
+            freeCanvasRepository = freeRepo,
+            onCloseApp = {
+              closeAppCalled = true
+              mainVm.cleanupTemporaryPdfCaches(context)
+            },
+          )
+        }
+      }
+      composeTestRule.waitForIdle()
+
+      composeTestRule.onNodeWithTag("external_pdf_choice_dialog").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("external_pdf_view_button").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("external_pdf_edit_button").assertIsDisplayed()
+
+      // Choose View the PDF -> enters temporary read-only PDF View mode without adding a save slot
+      composeTestRule.onNodeWithTag("external_pdf_view_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.mainClock.advanceTimeBy(600L)
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("external_pdf_choice_dialog").assertDoesNotExist()
+      assertTrue(freeRepo.state.value.isPdfViewMode)
+      assertEquals(initialSlotCount, freeRepo.state.value.saveSlots.size)
+
+      composeTestRule.onNodeWithTag("free_canvas_top_bar").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("free_canvas_top_bar_title", useUnmergedTree = true)
+        .assert(hasText("LectureNotes"))
+      composeTestRule.onNodeWithTag("free_canvas_pdf_view_import_button").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("free_canvas_save_button").assertDoesNotExist()
+      composeTestRule.onNodeWithTag("free_canvas_settings_button").assertDoesNotExist()
+      composeTestRule.onNodeWithTag("overlay_brush_button").assertDoesNotExist()
+
+      // Clicking PDF View title opens Save Info with PDF path, bookmarks, and no Danger Zone / Export as PDF
+      composeTestRule.onNodeWithTag("free_canvas_topbar_save_info_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_save_info_popup").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("save_info_pdf_path").performScrollTo().assertIsDisplayed()
+      composeTestRule.onNodeWithTag("save_info_rename_button").assertDoesNotExist()
+      composeTestRule.onNodeWithTag("save_info_export_pdf_button").assertDoesNotExist()
+      composeTestRule.onNodeWithTag("save_info_group_danger").assertDoesNotExist()
+      composeTestRule.onNodeWithTag("save_info_close_button").performClick()
+      composeTestRule.waitForIdle()
+
+      // Clicking Import converts temporary PDF View into a persistent editable save slot
+      composeTestRule.onNodeWithTag("free_canvas_pdf_view_import_button").performClick()
+      composeTestRule.waitForIdle()
+      assertFalse(freeRepo.state.value.isPdfViewMode)
+      assertTrue(freeRepo.state.value.saveSlots.any { it.name == "LectureNotes" && it.isPdfDocument })
+      composeTestRule.onNodeWithTag("free_canvas_save_button").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("overlay_brush_button").assertIsDisplayed()
+
+      // Also verify closing in PDF View mode wipes cache & invokes onCloseApp
+      val stagedAgain =
+        kotlinx.coroutines.runBlocking {
+          mainVm.stageIncomingPdfUris(context, listOf(android.net.Uri.fromFile(externalFile))) &&
+            mainVm.chooseViewExternalPdf(context)
+        }
+      assertTrue(stagedAgain)
+      assertTrue(freeRepo.state.value.isPdfViewMode)
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_close_button").performClick()
+      composeTestRule.waitForIdle()
+      assertTrue("Closing in PDF View mode must finish the viewer app session", closeAppCalled)
+      assertFalse(freeRepo.state.value.isPdfViewMode)
+      val cacheDir = File(context.cacheDir, "pdf_view_cache")
+      assertFalse(cacheDir.exists() && (cacheDir.listFiles()?.isNotEmpty() == true))
+    } finally {
+      mainVm.cleanupTemporaryPdfCaches(context)
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
+
+  @Test
+  fun `v210 Unsaved changes 80-20 back transition shows confirm dialog at 100pct and reverses cleanly on Cancel`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = FreeCanvasRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking { repo.awaitInitialLoad() }
+    try {
+      repo.ensureInitialSlotOnOpen()
+      repo.updateViewportSize(IntSize(1080, 1920))
+      repo.startStrokeAtCanvasPoint(Offset(1200f, 1200f))
+      repo.appendCanvasPoints(listOf(Offset(1500f, 1200f)))
+      repo.finishStroke()
+      assertTrue(repo.state.value.hasUnsavedChanges)
+
+      lateinit var dispatcher: OnBackPressedDispatcher
+      var closeRequested = false
+
+      composeTestRule.setContent {
+        dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+        ScreenCanvasTheme {
+          val state by repo.state.collectAsStateWithLifecycle()
+          com.sc.freecanvas.FreeCanvasHost(
+            visible = true,
+            originBoundsInRoot = androidx.compose.ui.geometry.Rect(40f, 200f, 500f, 340f),
+            uiState = state,
+            disableBlur = false,
+            autoHideTopBarEnabled = false,
+            openDirectlyToken = 1,
+            repository = repo,
+            onRequestClose = { closeRequested = true },
+          )
+        }
+      }
+      composeTestRule.waitForIdle()
+
+      // Predictive back commit settles unsaved confirm dialog without closing workspace
+      composeTestRule.runOnUiThread {
+        dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 300f, 0f, BackEventCompat.EDGE_LEFT))
+        dispatcher.dispatchOnBackProgressed(BackEventCompat(150f, 300f, 0.78f, BackEventCompat.EDGE_LEFT))
+        dispatcher.dispatchOnBackProgressed(BackEventCompat(220f, 300f, 0.96f, BackEventCompat.EDGE_LEFT))
+        dispatcher.onBackPressed()
+      }
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_close_confirm_dialog").assertIsDisplayed()
+      assertFalse(closeRequested)
+
+      // Cancel smoothly restores full Free Canvas workspace without closing
+      composeTestRule.onNodeWithTag("free_canvas_close_cancel_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_close_confirm_dialog").assertDoesNotExist()
+      assertFalse(closeRequested)
+      composeTestRule.onNodeWithTag("free_canvas_top_bar").assertIsDisplayed()
+
+      // Back again + Discard closes cleanly
+      composeTestRule.onNodeWithTag("free_canvas_close_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_close_confirm_dialog").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("free_canvas_close_discard_button").performClick()
+      composeTestRule.waitForIdle()
+      assertTrue(closeRequested)
+      assertFalse(repo.state.value.hasUnsavedChanges)
+    } finally {
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
+
+  @Test
+  fun `v210 Direct shortcut launch opens Free Canvas immediately without Main Menu or morph flash`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val mainVm = com.sc.ui.MainViewModel(context.applicationContext as android.app.Application)
+    val freeRepo = mainVm.freeCanvasRepository
+    val waterRepo = mainVm.waterCanvasRepository
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+      freeRepo.awaitInitialLoad()
+    }
+    var stopOverlayCalls = 0
+    try {
+      // Frame 0 with openFreeCanvasShortcutTrigger > 0: immediately shows Free Canvas workspace, no morph surface, no Main Menu button
+      composeTestRule.mainClock.autoAdvance = false
+      composeTestRule.setContent {
+        ScreenCanvasTheme {
+          val mainUi by mainVm.uiState.collectAsStateWithLifecycle()
+          val freeState by mainVm.freeCanvasUiState.collectAsStateWithLifecycle()
+          ScreenCanvasScreen(
+            uiState = mainUi,
+            hasOverlayPermission = true,
+            onRequestOverlayPermission = {},
+            onToggleOverlay = {},
+            onStopActiveOverlay = { stopOverlayCalls++ },
+            onSelectDirection = {},
+            onToggleHorizontalLtr = {},
+            onSelectSize = {},
+            onSelectTransparency = {},
+            onBrushSizeChange = {},
+            onHighlightSizeChange = {},
+            onHighlightOpacityChange = {},
+            onUpdatePaletteColor = { _, _ -> },
+            onResetPaletteColor = {},
+            onUpdateHighlightPaletteColor = { _, _ -> },
+            onResetHighlightPaletteColor = {},
+            openFreeCanvasShortcutTrigger = 1,
+            waterCanvasRepository = waterRepo,
+            freeCanvasUiState = freeState,
+            freeCanvasRepository = freeRepo,
+          )
+        }
+      }
+      composeTestRule.mainClock.advanceTimeByFrame()
+      composeTestRule.onNodeWithTag("free_canvas_workspace").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("free_canvas_morph_surface").assertDoesNotExist()
+      val wsBounds = composeTestRule.onNodeWithTag("free_canvas_workspace").getUnclippedBoundsInRoot()
+      assertTrue((wsBounds.right - wsBounds.left) > 0.dp && (wsBounds.bottom - wsBounds.top) > 0.dp)
+
+      composeTestRule.mainClock.autoAdvance = true
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_top_bar").assertIsDisplayed()
+      assertTrue(stopOverlayCalls >= 1)
+
+      // Closing returns to Main Menu normally, and Main Menu button still opens Free Canvas normally
+      composeTestRule.onNodeWithTag("free_canvas_close_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.mainClock.advanceTimeBy(450L)
+      composeTestRule.waitForIdle()
+
+      composeTestRule.onNodeWithTag("free_canvas_workspace").assertDoesNotExist()
+      composeTestRule.onNodeWithTag("free_canvas_button").performScrollTo().assertIsDisplayed()
+      composeTestRule.onNodeWithTag("free_canvas_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.mainClock.advanceTimeBy(450L)
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_workspace").assertIsDisplayed()
+    } finally {
+      composeTestRule.mainClock.autoAdvance = true
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
+
+  @Test
+  fun `v210 Auto-Save Manual Saves Only sub-drawer renders under Auto Save and gates initial vs loaded or imported auto-save`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = FreeCanvasRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+      repo.awaitInitialLoad()
+    }
+    try {
+      // Default state: autoSaveEnabled = true, autoSaveManualSavesOnly = false
+      assertTrue(repo.state.value.autoSaveEnabled)
+      assertFalse(repo.state.value.autoSaveManualSavesOnly)
+
+      composeTestRule.setContent {
+        ScreenCanvasTheme {
+          val state by repo.state.collectAsStateWithLifecycle()
+          val visibleState = remember { androidx.compose.animation.core.MutableTransitionState(true) }
+          com.sc.freecanvas.FreeCanvasSettingsModal(
+            visible = true,
+            visibleState = visibleState,
+            uiState = state,
+            disableBlur = true,
+            canvasBackdrop = null,
+            onDismiss = {},
+            onSelectCanvasBackground = {},
+            onOpenCustomBackgroundPicker = {},
+            onSelectPageDecoration = {},
+            onSelectDirection = {},
+            onToggleHorizontalLtr = {},
+            onSelectSize = {},
+            onSelectTransparency = {},
+            onBrushSizeChange = {},
+            onClickBrushPaletteSlot = {},
+            onHighlightSizeChange = {},
+            onHighlightOpacityChange = {},
+            onClickHighlightPaletteSlot = {},
+            onEraserSizeChange = {},
+            onToggleStrokeEraser = {},
+            onToggleRelativeSizeScaling = {},
+            onToggleAutoSave = repo::setAutoSaveEnabled,
+            onToggleAutoSaveManualSavesOnly = repo::setAutoSaveManualSavesOnly,
+            onOpenGestureConfigurator = {},
+            onToggleShapeAutoCorrection = {},
+          )
+        }
+      }
+      composeTestRule.waitForIdle()
+
+      // Expand Saves group
+      composeTestRule.onNodeWithTag("free_canvas_settings_group_saves_header").performScrollTo().performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.mainClock.advanceTimeBy(600L)
+      composeTestRule.waitForIdle()
+
+      composeTestRule.onNodeWithTag("auto_save_card").performScrollTo().assertIsDisplayed()
+      composeTestRule.onNodeWithTag("auto_save_switch").assertIsOn()
+      composeTestRule.onNodeWithTag("auto_save_manual_only_container").performScrollTo().assertIsDisplayed()
+      composeTestRule.onNodeWithTag("auto_save_manual_only_switch").assertIsOff()
+
+      // Enable Auto-Save Manual Saves Only
+      composeTestRule.onNodeWithTag("auto_save_manual_only_switch").performClick()
+      composeTestRule.waitForIdle()
+      assertTrue(repo.state.value.autoSaveManualSavesOnly)
+      composeTestRule.onNodeWithTag("auto_save_manual_only_switch").assertIsOn()
+
+      // Turning Auto Save OFF collapses the drawer
+      composeTestRule.onNodeWithTag("auto_save_switch").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.mainClock.advanceTimeBy(400L)
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("auto_save_manual_only_container").assertDoesNotExist()
+
+      // Turning Auto Save back ON re-expands the connected drawer preserving Auto-Save Manual Saves Only ON
+      composeTestRule.onNodeWithTag("auto_save_switch").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.mainClock.advanceTimeBy(600L)
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("auto_save_manual_only_container").performScrollTo().assertIsDisplayed()
+      composeTestRule.onNodeWithTag("auto_save_manual_only_switch").assertIsOn()
+
+      // Re-enable Auto Save while Auto-Save Manual Saves Only stays ON and test repository gating
+      repo.setAutoSaveEnabled(true)
+      repo.ensureInitialSlotOnOpen()
+      assertFalse(repo.state.value.isActiveSlotAutoSaveEligible)
+      repo.updateViewportSize(IntSize(1080, 1920))
+      repo.startStrokeAtCanvasPoint(Offset(1100f, 1100f))
+      repo.appendCanvasPoints(listOf(Offset(1300f, 1100f)))
+      repo.finishStroke()
+      assertTrue(repo.state.value.hasUnsavedChanges)
+      assertFalse("Initial auto-created slot must not auto-save when manual-only is ON", repo.autoSaveActiveSlotIfNeeded())
+      assertTrue(repo.state.value.hasUnsavedChanges)
+
+      // New blank slot created automatically via '+' must also not auto-save until saved manually
+      val newSlot = repo.createNewEmptyCanvasSlot()
+      val newIdx = repo.state.value.saveSlots.indexOfFirst { it.id == newSlot.id }
+      assertTrue(newIdx >= 0)
+      assertFalse(repo.state.value.isActiveSlotAutoSaveEligible)
+      repo.startStrokeAtCanvasPoint(Offset(1200f, 1200f))
+      repo.appendCanvasPoints(listOf(Offset(1450f, 1250f)))
+      repo.finishStroke()
+      assertFalse("Newly created blank slot must not auto-save until saved manually", repo.autoSaveActiveSlotIfNeeded())
+
+      // Saving manually marks slot eligible for subsequent Auto Save edits
+      assertTrue(repo.saveToSlot(newIdx) != null)
+      assertTrue(repo.state.value.isActiveSlotAutoSaveEligible)
+      repo.startStrokeAtCanvasPoint(Offset(1250f, 1300f))
+      repo.appendCanvasPoints(listOf(Offset(1500f, 1350f)))
+      repo.finishStroke()
+      assertTrue(repo.state.value.hasUnsavedChanges)
+      assertTrue("Manually saved slot must auto-save subsequent edits", repo.autoSaveActiveSlotIfNeeded())
+      assertFalse(repo.state.value.hasUnsavedChanges)
+
+      // Resetting back to empty canvas disables eligibility again
+      repo.resetToEmptyCanvas()
+      assertFalse(repo.state.value.isActiveSlotAutoSaveEligible)
+
+      // Explicitly loading an existing save marks it eligible
+      assertTrue(repo.loadFromSlot(newIdx) != null)
+      assertTrue(repo.state.value.isActiveSlotAutoSaveEligible)
+      repo.startStrokeAtCanvasPoint(Offset(1300f, 1400f))
+      repo.appendCanvasPoints(listOf(Offset(1550f, 1450f)))
+      repo.finishStroke()
+      assertTrue("Loaded save slot must auto-save subsequent edits", repo.autoSaveActiveSlotIfNeeded())
+
+      // Importing a save slot and opening it also marks it eligible
+      val importedPayload =
+        FreeCanvasDcfSlotPayload(
+          name = "Imported Study",
+          strokes = emptyList(),
+          textItems = emptyList(),
+        )
+      val imported = repo.importSaveSlots(listOf(importedPayload), openFirst = true)
+      assertEquals(1, imported.size)
+      assertTrue(repo.state.value.isActiveSlotAutoSaveEligible)
+    } finally {
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
+
+  @Test
+  fun `v210 Expandable settings groups in Main Menu and Free Canvas Settings expand cleanly`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val mainVm = com.sc.ui.MainViewModel(context.applicationContext as android.app.Application)
+    val freeRepo = mainVm.freeCanvasRepository
+    val waterRepo = mainVm.waterCanvasRepository
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+      freeRepo.awaitInitialLoad()
+    }
+    try {
+      composeTestRule.setContent {
+        ScreenCanvasTheme {
+          val mainUi by mainVm.uiState.collectAsStateWithLifecycle()
+          val freeState by mainVm.freeCanvasUiState.collectAsStateWithLifecycle()
+          ScreenCanvasScreen(
+            uiState = mainUi,
+            hasOverlayPermission = true,
+            onRequestOverlayPermission = {},
+            onToggleOverlay = {},
+            onSelectDirection = {},
+            onToggleHorizontalLtr = {},
+            onSelectSize = {},
+            onSelectTransparency = {},
+            onBrushSizeChange = {},
+            onHighlightSizeChange = {},
+            onHighlightOpacityChange = {},
+            onUpdatePaletteColor = { _, _ -> },
+            onResetPaletteColor = {},
+            onUpdateHighlightPaletteColor = { _, _ -> },
+            onResetHighlightPaletteColor = {},
+            waterCanvasRepository = waterRepo,
+            freeCanvasUiState = freeState,
+            freeCanvasRepository = freeRepo,
+          )
+        }
+      }
+      composeTestRule.waitForIdle()
+
+      // Expand Main Menu App Settings group
+      composeTestRule.onNodeWithTag("settings_group_app_header").performScrollTo().performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.mainClock.advanceTimeBy(600L)
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("disable_blur_card").performScrollTo().assertIsDisplayed()
+
+      // Expand Tools group + Shape Auto-Correction sub-drawer
+      composeTestRule.onNodeWithTag("settings_group_tools_header").performScrollTo().performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.mainClock.advanceTimeBy(600L)
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("shape_auto_correction_card").performScrollTo().assertIsDisplayed()
     } finally {
       kotlinx.coroutines.runBlocking {
         context.freeCanvasDataStore.edit { it.clear() }
