@@ -375,6 +375,13 @@ fun ScreenCanvasScreen(
   val screenBackdrop =
     if (!uiState.disableBlur) rememberBackdropCaptureState() else null
 
+  LaunchedEffect(captureScreenForOverlayChrome, screenBackdrop) {
+    if (captureScreenForOverlayChrome && screenBackdrop != null) {
+      withFrameNanos { screenBackdrop.invalidate() }
+      withFrameNanos { screenBackdrop.invalidateConsumers() }
+    }
+  }
+
   LaunchedEffect(modalConsumerRefreshRunning, screenBackdrop) {
     if (modalConsumerRefreshRunning && screenBackdrop != null) {
       while (true) {

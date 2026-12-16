@@ -1005,7 +1005,12 @@ internal fun OverlayPermissionCard(
           expandFrom = Alignment.Top,
           animationSpec = com.sc.ui.components.ExpressiveExpandSizeSpring,
         ),
-    exit = fadeOut(tween(140)) + shrinkVertically(tween(150)),
+    exit =
+      com.sc.ui.components.expressiveCollapseFadeOut() +
+        shrinkVertically(
+          shrinkTowards = Alignment.Top,
+          animationSpec = com.sc.ui.components.ExpressiveCollapseSizeSpec,
+        ),
     modifier = Modifier.fillMaxWidth(),
   ) {
     val permInteraction = remember { MutableInteractionSource() }

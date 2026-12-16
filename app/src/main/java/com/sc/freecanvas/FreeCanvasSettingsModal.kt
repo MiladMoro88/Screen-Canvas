@@ -117,6 +117,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.sc.R
@@ -128,8 +129,12 @@ import com.sc.ui.components.BackdropCaptureState
 import com.sc.ui.components.BrushPaletteSection
 import com.sc.ui.components.BrushSizeSection
 import com.sc.ui.components.EraserSizeSection
+import com.sc.ui.components.ExpressiveCollapseDpSpec
+import com.sc.ui.components.ExpressiveCollapseOffsetSpec
+import com.sc.ui.components.ExpressiveCollapseSizeSpec
 import com.sc.ui.components.ExpressiveExpandOffsetSpring
 import com.sc.ui.components.ExpressiveExpandSizeSpring
+import com.sc.ui.components.expressiveCollapseFadeOut
 import com.sc.ui.components.GesturesSection
 import com.sc.ui.components.HighlightOpacitySection
 import com.sc.ui.components.HighlightPaletteSection
@@ -1148,15 +1153,21 @@ private fun AutoSaveSection(
   val parentBottomCornerDp by
     animateDpAsState(
       targetValue = if (autoSaveEnabled) 0.dp else 20.dp,
-      animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+      animationSpec =
+        if (autoSaveEnabled) {
+          spring(dampingRatio = 0.56f, stiffness = 380f, visibilityThreshold = Dp.VisibilityThreshold)
+        } else {
+          ExpressiveCollapseDpSpec
+        },
       label = "autoSaveParentBottomCorner",
     )
+  val safeParentBottomCornerDp = parentBottomCornerDp.coerceAtLeast(0.dp)
   val parentShape =
     RoundedCornerShape(
       topStart = 20.dp,
       topEnd = 20.dp,
-      bottomStart = parentBottomCornerDp,
-      bottomEnd = parentBottomCornerDp,
+      bottomStart = safeParentBottomCornerDp,
+      bottomEnd = safeParentBottomCornerDp,
     )
   val drawerShape =
     RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
@@ -1189,10 +1200,10 @@ private fun AutoSaveSection(
             animationSpec = ExpressiveExpandSizeSpring,
           ),
       exit =
-        fadeOut(tween(120, easing = FastOutSlowInEasing)) +
+        expressiveCollapseFadeOut() +
           shrinkVertically(
             shrinkTowards = Alignment.Top,
-            animationSpec = tween(140, easing = CanvasModalAccelerateEasing),
+            animationSpec = ExpressiveCollapseSizeSpec,
           ),
     ) {
       Surface(
@@ -1569,13 +1580,13 @@ internal fun PageDecorationSection(
       exit =
         shrinkVertically(
           shrinkTowards = Alignment.Top,
-          animationSpec = tween(durationMillis = 190, easing = CanvasModalAccelerateEasing),
+          animationSpec = ExpressiveCollapseSizeSpec,
         ) +
           slideOutVertically(
-            targetOffsetY = { -it / 3 },
-            animationSpec = tween(durationMillis = 180, easing = CanvasModalAccelerateEasing),
+            targetOffsetY = { -it / 4 },
+            animationSpec = ExpressiveCollapseOffsetSpec,
           ) +
-          fadeOut(animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing)),
+          expressiveCollapseFadeOut(),
     ) {
       Column(
         verticalArrangement = Arrangement.spacedBy(10.dp),

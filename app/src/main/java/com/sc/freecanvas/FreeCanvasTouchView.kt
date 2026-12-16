@@ -186,6 +186,7 @@ internal class FreeCanvasTouchContainer(
           lastFlingX = currX
           lastFlingY = currY
           if (dx != 0f || dy != 0f) {
+            onUserActivity()
             repository.applySingleFingerTouchPan(Offset(dx, dy))
           }
           if (!flingScroller.isFinished) {
@@ -403,6 +404,7 @@ internal class FreeCanvasTouchContainer(
     val snapshot = repository.state.value
     val startZoom = snapshot.zoom.coerceIn(snapshot.minZoom, snapshot.maxZoom)
     val targetZoom = repository.computeTouchDoubleTapTargetZoom(snapshot)
+    onUserActivity()
     if (abs(targetZoom - startZoom) < 0.002f) return
     val anim =
       ValueAnimator.ofFloat(startZoom, targetZoom).apply {
@@ -420,6 +422,7 @@ internal class FreeCanvasTouchContainer(
   private fun handleTouchNavigationSingleFinger(ev: MotionEvent): Boolean {
     when (ev.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
+        onUserActivity()
         stopTouchNavFling()
         stopTouchNavZoomAnim()
         val pt = Offset(ev.x, ev.y)
@@ -465,12 +468,14 @@ internal class FreeCanvasTouchContainer(
               isDoubleTapDragZooming = true
               touchNavMoved = true
               prevDoubleTapDragY = pt.y
+              onUserActivity()
             }
             return true
           }
           val dy = pt.y - prevDoubleTapDragY
           prevDoubleTapDragY = pt.y
           if (abs(dy) > 0.01f) {
+            onUserActivity()
             // Google Maps style: drag down zooms in, drag up zooms out around double-tap anchor
             val factor = exp((dy * doubleTapZoomDragSensitivity).toDouble()).toFloat().coerceIn(0.75f, 1.35f)
             repository.applyTwoFingerTransform(
@@ -487,6 +492,7 @@ internal class FreeCanvasTouchContainer(
         val delta = pt - prevTouchNavPt
         prevTouchNavPt = pt
         if (touchNavMoved && (delta.x != 0f || delta.y != 0f)) {
+          onUserActivity()
           repository.applySingleFingerTouchPan(delta)
         }
         return true
@@ -548,7 +554,6 @@ internal class FreeCanvasTouchContainer(
   }
 
   override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-    onUserActivity()
     when (ev.actionMasked) {
       MotionEvent.ACTION_DOWN,
       MotionEvent.ACTION_POINTER_DOWN -> {
@@ -1086,6 +1091,7 @@ internal class FreeCanvasTouchContainer(
           prevNavAngleDeg = angleDeg
         } else if (panDelta != Offset.Zero || zoomFactor != 1f) {
           // 2-finger pan/zoom runs without gesture animations, ripples, or HUD banners
+          onUserActivity()
           repository.applyTwoFingerTransform(
             panDelta = panDelta,
             zoomFactor = zoomFactor,

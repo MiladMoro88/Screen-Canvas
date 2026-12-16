@@ -6870,7 +6870,7 @@ class FreeCanvasRobolectricTest {
   }
 
   @Test
-  fun `v210 Unsaved changes 80-20 back transition shows confirm dialog at 100pct and reverses cleanly on Cancel`() {
+  fun `v210 Unsaved changes 70-30 back transition shows confirm dialog at 100pct and reverses cleanly on Cancel`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val repo = FreeCanvasRepository.createForTesting(context)
     kotlinx.coroutines.runBlocking { repo.awaitInitialLoad() }
@@ -7203,6 +7203,389 @@ class FreeCanvasRobolectricTest {
       composeTestRule.mainClock.advanceTimeBy(600L)
       composeTestRule.waitForIdle()
       composeTestRule.onNodeWithTag("shape_auto_correction_card").performScrollTo().assertIsDisplayed()
+    } finally {
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
+
+  @Test
+  fun `v211 Auto-Hide TopBar ignores drawing, erasing, highlighting, and text edits, but wakes on touch mode and pan zoom`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = FreeCanvasRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+      repo.awaitInitialLoad()
+    }
+    try {
+      repo.ensureInitialSlotOnOpen()
+      repo.updateViewportSize(IntSize(1080, 1920))
+
+      var rootComposeView: android.view.View? = null
+      var touchContainer: com.sc.freecanvas.FreeCanvasTouchContainer? = null
+      composeTestRule.setContent {
+        rootComposeView = androidx.compose.ui.platform.LocalView.current
+        ScreenCanvasTheme {
+          val state by repo.state.collectAsStateWithLifecycle()
+          com.sc.freecanvas.FreeCanvasHost(
+            visible = true,
+            originBoundsInRoot = null,
+            uiState = state,
+            disableBlur = true,
+            autoHideTopBarEnabled = true,
+            openDirectlyToken = 1,
+            repository = repo,
+            onRequestClose = {},
+          )
+        }
+      }
+      composeTestRule.waitForIdle()
+      composeTestRule.mainClock.advanceTimeBy(450L)
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_top_bar").assertIsDisplayed()
+
+      fun findTouchContainer(view: android.view.View): com.sc.freecanvas.FreeCanvasTouchContainer? {
+        if (view is com.sc.freecanvas.FreeCanvasTouchContainer) return view
+        if (view is android.view.ViewGroup) {
+          for (i in 0 until view.childCount) {
+            findTouchContainer(view.getChildAt(i))?.let { return it }
+          }
+        }
+        return null
+      }
+      composeTestRule.runOnUiThread {
+        touchContainer = findTouchContainer(requireNotNull(rootComposeView).rootView)
+      }
+      val tc = requireNotNull(touchContainer) { "FreeCanvasTouchContainer must be mounted" }
+
+      // Wait 5s -> TopBar slides off top edge
+      composeTestRule.mainClock.advanceTimeBy(5_300L)
+      composeTestRule.waitForIdle()
+      assertTrue(
+        "TopBar must auto-hide after 5s",
+        composeTestRule.onNodeWithTag("free_canvas_top_bar").getBoundsInRoot().bottom <= 0.5.dp,
+      )
+
+      // 1. Clicking drawing tool buttons (Brush, Highlighter, Eraser, Text) MUST NOT wake TopBar
+      composeTestRule.onNodeWithTag("overlay_highlight_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.mainClock.advanceTimeBy(300L)
+      composeTestRule.waitForIdle()
+      assertTrue(
+        "Selecting Highlighter must keep TopBar hidden",
+        composeTestRule.onNodeWithTag("free_canvas_top_bar").getBoundsInRoot().bottom <= 0.5.dp,
+      )
+
+      composeTestRule.onNodeWithTag("overlay_eraser_button").performClick()
+      composeTestRule.waitForIdle()
+      assertTrue(
+        "Selecting Eraser must keep TopBar hidden",
+        composeTestRule.onNodeWithTag("free_canvas_top_bar").getBoundsInRoot().bottom <= 0.5.dp,
+      )
+
+      composeTestRule.onNodeWithTag("overlay_brush_button").performClick()
+      composeTestRule.waitForIdle()
+      assertTrue(
+        "Selecting Brush must keep TopBar hidden",
+        composeTestRule.onNodeWithTag("free_canvas_top_bar").getBoundsInRoot().bottom <= 0.5.dp,
+      )
+
+      // 2. Drawing on the canvas with 1 finger MUST NOT wake TopBar
+      val strokeTime = SystemClock.uptimeMillis()
+      tc.dispatchTouchEvent(MotionEvent.obtain(strokeTime, strokeTime, MotionEvent.ACTION_DOWN, 120f, 300f, 0))
+      tc.dispatchTouchEvent(MotionEvent.obtain(strokeTime, strokeTime + 30L, MotionEvent.ACTION_MOVE, 240f, 340f, 0))
+      tc.dispatchTouchEvent(MotionEvent.obtain(strokeTime, strokeTime + 60L, MotionEvent.ACTION_UP, 300f, 380f, 0))
+      composeTestRule.waitForIdle()
+      composeTestRule.mainClock.advanceTimeBy(250L)
+      composeTestRule.waitForIdle()
+      assertTrue(
+        "1-finger brush stroke must NOT wake auto-hidden TopBar",
+        composeTestRule.onNodeWithTag("free_canvas_top_bar").getBoundsInRoot().bottom <= 0.5.dp,
+      )
+
+      // 3. Placing & editing text MUST NOT wake TopBar
+      composeTestRule.onNodeWithTag("overlay_text_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.mainClock.advanceTimeBy(250L)
+      composeTestRule.waitForIdle()
+      assertTrue(
+        "Placing a text box must NOT wake auto-hidden TopBar",
+        composeTestRule.onNodeWithTag("free_canvas_top_bar").getBoundsInRoot().bottom <= 0.5.dp,
+      )
+
+      // 4. Two-finger pan/zoom outside Touch Mode MUST wake TopBar
+      val twoDown = SystemClock.uptimeMillis()
+      val props = arrayOf(
+        MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER },
+        MotionEvent.PointerProperties().apply { id = 1; toolType = MotionEvent.TOOL_TYPE_FINGER },
+      )
+      val coordsStart = arrayOf(
+        MotionEvent.PointerCoords().apply { x = 70f; y = 180f },
+        MotionEvent.PointerCoords().apply { x = 190f; y = 180f },
+      )
+      val coordsZoom = arrayOf(
+        MotionEvent.PointerCoords().apply { x = 40f; y = 210f },
+        MotionEvent.PointerCoords().apply { x = 250f; y = 210f },
+      )
+      tc.dispatchTouchEvent(MotionEvent.obtain(twoDown, twoDown, MotionEvent.ACTION_DOWN, 1, props, coordsStart, 0, 0, 1f, 1f, 0, 0, 0, 0))
+      tc.dispatchTouchEvent(
+        MotionEvent.obtain(
+          twoDown,
+          twoDown + 16L,
+          MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+          2,
+          props,
+          coordsStart,
+          0,
+          0,
+          1f,
+          1f,
+          0,
+          0,
+          0,
+          0,
+        )
+      )
+      tc.dispatchTouchEvent(MotionEvent.obtain(twoDown, twoDown + 40L, MotionEvent.ACTION_MOVE, 2, props, coordsZoom, 0, 0, 1f, 1f, 0, 0, 0, 0))
+      tc.dispatchTouchEvent(
+        MotionEvent.obtain(
+          twoDown,
+          twoDown + 60L,
+          MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+          2,
+          props,
+          coordsZoom,
+          0,
+          0,
+          1f,
+          1f,
+          0,
+          0,
+          0,
+          0,
+        )
+      )
+      tc.dispatchTouchEvent(MotionEvent.obtain(twoDown, twoDown + 76L, MotionEvent.ACTION_UP, 1, props, coordsZoom, 0, 0, 1f, 1f, 0, 0, 0, 0))
+      composeTestRule.waitForIdle()
+      composeTestRule.mainClock.advanceTimeBy(300L)
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_top_bar").assertIsDisplayed()
+
+      // Wait another 5s -> hides again, then Touch Mode button wakes TopBar back up
+      composeTestRule.mainClock.advanceTimeBy(5_300L)
+      composeTestRule.waitForIdle()
+      assertTrue(
+        composeTestRule.onNodeWithTag("free_canvas_top_bar").getBoundsInRoot().bottom <= 0.5.dp,
+      )
+      composeTestRule.onNodeWithTag("free_canvas_touch_mode_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.mainClock.advanceTimeBy(300L)
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_top_bar").assertIsDisplayed()
+      assertTrue(repo.state.value.isTouchMode)
+    } finally {
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
+
+  @Test
+  fun `v211 Unsaved 70-30 predictive back blurs popup immediately while single back collapses 100pct first`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val drawingRepo = DrawingRepository.createForTesting()
+    val freeRepo = FreeCanvasRepository.createForTesting(context)
+    val waterRepo = com.sc.watercanvas.WaterCanvasRepository.createForTesting()
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+      freeRepo.awaitInitialLoad()
+    }
+    try {
+      freeRepo.ensureInitialSlotOnOpen()
+      freeRepo.updateViewportSize(IntSize(1080, 1920))
+
+      lateinit var dispatcher: OnBackPressedDispatcher
+      composeTestRule.setContent {
+        dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+        ScreenCanvasTheme {
+          val mainUi by drawingRepo.state.collectAsStateWithLifecycle()
+          val freeState by freeRepo.state.collectAsStateWithLifecycle()
+          ScreenCanvasScreen(
+            uiState = mainUi,
+            hasOverlayPermission = true,
+            onRequestOverlayPermission = {},
+            onToggleOverlay = {},
+            onSelectDirection = {},
+            onToggleHorizontalLtr = {},
+            onSelectSize = {},
+            onSelectTransparency = {},
+            onBrushSizeChange = {},
+            onHighlightSizeChange = {},
+            onHighlightOpacityChange = {},
+            onUpdatePaletteColor = { _, _ -> },
+            onResetPaletteColor = {},
+            onUpdateHighlightPaletteColor = { _, _ -> },
+            onResetHighlightPaletteColor = {},
+            freeCanvasUiState = freeState,
+            freeCanvasRepository = freeRepo,
+            waterCanvasRepository = waterRepo,
+          )
+        }
+      }
+      composeTestRule.waitForIdle()
+
+      // Open Free Canvas from Main Menu
+      composeTestRule.onNodeWithTag("free_canvas_button").performScrollTo().performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.mainClock.advanceTimeBy(450L)
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_workspace").assertIsDisplayed()
+
+      // Draw a stroke -> unsaved changes true
+      freeRepo.startStrokeAtCanvasPoint(Offset(1400f, 1400f))
+      freeRepo.appendCanvasPoints(listOf(Offset(1700f, 1450f)))
+      freeRepo.finishStroke()
+      composeTestRule.waitForIdle()
+      assertTrue(freeRepo.state.value.hasUnsavedChanges)
+      assertFalse(drawingRepo.state.value.disableBlur)
+
+      // 1. Predictive back drag: progress < 70% normalized (0.50 / 0.72 = 0.694) has NOT shown confirm dialog yet
+      composeTestRule.runOnUiThread {
+        dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 300f, 0f, BackEventCompat.EDGE_LEFT))
+        dispatcher.dispatchOnBackProgressed(BackEventCompat(80f, 300f, 0.25f, BackEventCompat.EDGE_LEFT))
+        dispatcher.dispatchOnBackProgressed(BackEventCompat(160f, 300f, 0.50f, BackEventCompat.EDGE_LEFT))
+      }
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_close_confirm_dialog").assertDoesNotExist()
+
+      // Past 70% normalized (0.53 / 0.72 = 0.736 enters, 0.70 / 0.72 = 0.972 settled into viewport):
+      // dialog appears AND immediately carries live blur semantics without dragging dialog
+      composeTestRule.runOnUiThread {
+        dispatcher.dispatchOnBackProgressed(BackEventCompat(180f, 300f, 0.53f, BackEventCompat.EDGE_LEFT))
+      }
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_close_confirm_dialog").assertExists()
+
+      composeTestRule.runOnUiThread {
+        dispatcher.dispatchOnBackProgressed(BackEventCompat(230f, 300f, 0.70f, BackEventCompat.EDGE_LEFT))
+      }
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_close_confirm_dialog").assertIsDisplayed()
+      val blurNodesPredictive =
+        composeTestRule.onAllNodes(
+          androidx.compose.ui.test.SemanticsMatcher.expectValue(
+            com.sc.ui.components.BackdropBlurActiveSemanticsKey,
+            true,
+          )
+        ).fetchSemanticsNodes()
+      assertTrue(
+        "Predictive back unsaved dialog in last 30% must apply live backdrop blur without dragging dialog",
+        blurNodesPredictive.isNotEmpty(),
+      )
+
+      // Commit predictive back -> settle, then Cancel -> restores workspace
+      composeTestRule.runOnUiThread { dispatcher.onBackPressed() }
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_close_cancel_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.mainClock.advanceTimeBy(550L)
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_close_confirm_dialog").assertDoesNotExist()
+      composeTestRule.onNodeWithTag("free_canvas_top_bar").assertIsDisplayed()
+
+      // 2. Single back tap (non-dragged): MUST run full 100% Free Canvas collapse first BEFORE showing confirm dialog
+      composeTestRule.mainClock.autoAdvance = false
+      composeTestRule.runOnUiThread {
+        dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 300f, 0f, BackEventCompat.EDGE_LEFT))
+        dispatcher.onBackPressed()
+      }
+      composeTestRule.mainClock.advanceTimeBy(100L)
+      composeTestRule.onNodeWithTag("free_canvas_morph_surface").assertExists()
+      composeTestRule.onNodeWithTag("free_canvas_close_confirm_dialog").assertDoesNotExist()
+
+      // After full collapse finishes, standalone blurred unsaved confirm dialog enters separately
+      composeTestRule.mainClock.advanceTimeBy(450L)
+      composeTestRule.onNodeWithTag("free_canvas_close_confirm_dialog").assertIsDisplayed()
+      val blurNodesStandalone =
+        composeTestRule.onAllNodes(
+          androidx.compose.ui.test.SemanticsMatcher.expectValue(
+            com.sc.ui.components.BackdropBlurActiveSemanticsKey,
+            true,
+          )
+        ).fetchSemanticsNodes()
+      assertTrue(
+        "Standalone post-collapse unsaved dialog must apply live backdrop blur",
+        blurNodesStandalone.isNotEmpty(),
+      )
+    } finally {
+      composeTestRule.mainClock.autoAdvance = true
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
+
+  @Test
+  fun `v211 TopBar save title plays click interaction and opens Save Info in portrait and landscape`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = FreeCanvasRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+      repo.awaitInitialLoad()
+    }
+    try {
+      repo.ensureInitialSlotOnOpen()
+      repo.updateViewportSize(IntSize(1080, 1920))
+      repo.startStrokeAtCanvasPoint(Offset(1200f, 1200f))
+      repo.appendCanvasPoints(listOf(Offset(1450f, 1250f)))
+      repo.finishStroke()
+
+      var landscapeOverride by mutableStateOf(false)
+      composeTestRule.setContent {
+        val baseConfig = androidx.compose.ui.platform.LocalConfiguration.current
+        val customConfig =
+          android.content.res.Configuration(baseConfig).apply {
+            orientation =
+              if (landscapeOverride) android.content.res.Configuration.ORIENTATION_LANDSCAPE
+              else android.content.res.Configuration.ORIENTATION_PORTRAIT
+          }
+        androidx.compose.runtime.CompositionLocalProvider(
+          androidx.compose.ui.platform.LocalConfiguration provides customConfig,
+        ) {
+          ScreenCanvasTheme {
+            val state by repo.state.collectAsStateWithLifecycle()
+            com.sc.freecanvas.FreeCanvasHost(
+              visible = true,
+              originBoundsInRoot = null,
+              uiState = state,
+              disableBlur = true,
+              autoHideTopBarEnabled = false,
+              openDirectlyToken = 1,
+              repository = repo,
+              onRequestClose = {},
+            )
+          }
+        }
+      }
+      composeTestRule.waitForIdle()
+
+      // Portrait: Save 1 title click opens Save Info modal
+      composeTestRule.onNodeWithTag("free_canvas_topbar_save_info_button").assertIsDisplayed().performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_save_info_popup").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("save_info_close_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_save_info_popup").assertDoesNotExist()
+
+      // Landscape: TopBar left rail save title also plays click visual & opens Save Info cleanly
+      landscapeOverride = true
+      composeTestRule.waitForIdle()
+      composeTestRule.mainClock.advanceTimeBy(350L)
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_topbar_save_info_button").assertIsDisplayed().performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_save_info_popup").assertIsDisplayed()
     } finally {
       kotlinx.coroutines.runBlocking {
         context.freeCanvasDataStore.edit { it.clear() }

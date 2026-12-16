@@ -396,7 +396,12 @@ internal fun OverlayGestureColorPickerPopup(
       AnimatedVisibility(
         visible = showCustomEditor,
         enter = fadeIn(tween(150)) + expandVertically(tween(170)),
-        exit = fadeOut(tween(120)) + shrinkVertically(tween(150)),
+        exit =
+          com.sc.ui.components.expressiveCollapseFadeOut() +
+            shrinkVertically(
+              shrinkTowards = Alignment.Top,
+              animationSpec = com.sc.ui.components.ExpressiveCollapseSizeSpec,
+            ),
       ) {
         val editorView = LocalView.current
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

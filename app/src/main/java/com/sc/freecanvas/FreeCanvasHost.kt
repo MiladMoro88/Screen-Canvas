@@ -42,6 +42,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -192,6 +193,10 @@ import kotlinx.coroutines.withContext
 
 private const val FREE_CANVAS_MORPH_DURATION_MS = 260
 private const val FREE_CANVAS_CLOSE_MORPH_DURATION_MS = 240
+private const val FREE_CANVAS_PREDICTIVE_SHRINK_FRAC = 0.70f
+private const val FREE_CANVAS_PREDICTIVE_DIALOG_FRAC = 0.30f
+private const val FREE_CANVAS_UNSAVED_CANCEL_MORPH_MS = 420
+private const val FREE_CANVAS_UNSAVED_RESTORE_MS = 360
 private val FreeCanvasBoundsEasing = CubicBezierEasing(0.32f, 0f, 0.14f, 1f)
 private val FreeCanvasColorEasing = CubicBezierEasing(0.28f, 0.10f, 0.22f, 1f)
 private val FreeCanvasCornerFinalEasing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
@@ -305,6 +310,15 @@ internal fun FreeCanvasHost(
   val unsavedBackProgress = remember { Animatable(0f) }
   var unsavedDialogSettled by remember { mutableStateOf(false) }
   var isFinalizingUnsavedClose by remember { mutableStateOf(false) }
+  var standaloneUnsavedCollapseActive by remember { mutableStateOf(false) }
+  var showStandaloneUnsavedDialog by remember { mutableStateOf(false) }
+  val standaloneUnsavedVisibleState = remember { MutableTransitionState(false) }
+  standaloneUnsavedVisibleState.targetState = showStandaloneUnsavedDialog
+  val standaloneUnsavedDialogActive =
+    standaloneUnsavedVisibleState.currentState || standaloneUnsavedVisibleState.targetState
+  val standaloneUnsavedTransitioning =
+    standaloneUnsavedVisibleState.currentState != standaloneUnsavedVisibleState.targetState
+  val standaloneUnsavedBackProgress = remember { Animatable(0f) }
   val coroutineScope = rememberCoroutineScope()
 
   if (visible && openDirectlyToken > lastHandledDirectToken) {
@@ -312,6 +326,8 @@ internal fun FreeCanvasHost(
     predictiveBackActive = false
     unsavedDialogSettled = false
     isFinalizingUnsavedClose = false
+    standaloneUnsavedCollapseActive = false
+    showStandaloneUnsavedDialog = false
     phase = FreeCanvasLaunchPhase.OPEN
     hasCompletedOpen = true
     pendingSnapDirectMorph = true
@@ -330,7 +346,10 @@ internal fun FreeCanvasHost(
       wasVisible = false
       unsavedDialogSettled = false
       isFinalizingUnsavedClose = false
+      standaloneUnsavedCollapseActive = false
+      showStandaloneUnsavedDialog = false
       unsavedBackProgress.snapTo(0f)
+      standaloneUnsavedBackProgress.snapTo(0f)
       onUnsavedBackdropNeededChanged(false)
       repository.commitOrClearTextFocus()
       repository.cancelOrRollbackRecentEdgeStroke()
@@ -348,22 +367,32 @@ internal fun FreeCanvasHost(
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
   }
 
-  LaunchedEffect(visible, openDirectlyToken, predictiveBackActive, pendingSnapDirectMorph) {
+  LaunchedEffect(
+    visible,
+    openDirectlyToken,
+    predictiveBackActive,
+    pendingSnapDirectMorph,
+    standaloneUnsavedCollapseActive,
+  ) {
     if (visible) {
-      if (predictiveBackActive) return@LaunchedEffect
+      if (predictiveBackActive || standaloneUnsavedCollapseActive) return@LaunchedEffect
       if (pendingSnapDirectMorph || openDirectlyToken > lastHandledDirectToken) {
         pendingSnapDirectMorph = false
         lastHandledDirectToken = openDirectlyToken
         backProgress.snapTo(0f)
         unsavedBackProgress.snapTo(0f)
+        standaloneUnsavedBackProgress.snapTo(0f)
         unsavedDialogSettled = false
+        showStandaloneUnsavedDialog = false
         morphProgress.snapTo(1f)
         phase = FreeCanvasLaunchPhase.OPEN
         hasCompletedOpen = true
       } else if (phase == FreeCanvasLaunchPhase.CLOSED && hasCompletedOpen) {
         backProgress.snapTo(0f)
         unsavedBackProgress.snapTo(0f)
+        standaloneUnsavedBackProgress.snapTo(0f)
         unsavedDialogSettled = false
+        showStandaloneUnsavedDialog = false
         morphProgress.snapTo(1f)
         phase = FreeCanvasLaunchPhase.OPEN
       } else if (
@@ -373,7 +402,9 @@ internal fun FreeCanvasHost(
       ) {
         backProgress.snapTo(0f)
         unsavedBackProgress.snapTo(0f)
+        standaloneUnsavedBackProgress.snapTo(0f)
         unsavedDialogSettled = false
+        showStandaloneUnsavedDialog = false
         if (phase == FreeCanvasLaunchPhase.CLOSED) {
           morphProgress.snapTo(0f)
         }
@@ -388,9 +419,13 @@ internal fun FreeCanvasHost(
         hasCompletedOpen = true
       }
     } else if (
-      phase == FreeCanvasLaunchPhase.OPEN || phase == FreeCanvasLaunchPhase.MORPHING_OPEN
+      phase == FreeCanvasLaunchPhase.OPEN ||
+        phase == FreeCanvasLaunchPhase.MORPHING_OPEN ||
+        standaloneUnsavedCollapseActive
     ) {
-      val unsavedVisual = (1f - (unsavedBackProgress.value / 0.80f).coerceIn(0f, 1f)).coerceIn(0f, 1f)
+      val unsavedVisual =
+        (1f - (unsavedBackProgress.value / FREE_CANVAS_PREDICTIVE_SHRINK_FRAC).coerceIn(0f, 1f))
+          .coerceIn(0f, 1f)
       val startingVisual =
         when {
           unsavedDialogSettled || unsavedBackProgress.value > 0.001f -> unsavedVisual
@@ -403,11 +438,18 @@ internal fun FreeCanvasHost(
             }
           else -> morphProgress.value.coerceIn(0f, 1f)
         }
-      val skipMorphClose = isFinalizingUnsavedClose || (unsavedDialogSettled && unsavedBackProgress.value >= 0.78f)
+      val skipMorphClose =
+        isFinalizingUnsavedClose ||
+          (unsavedDialogSettled &&
+            unsavedBackProgress.value >= FREE_CANVAS_PREDICTIVE_SHRINK_FRAC - 0.02f) ||
+          (standaloneUnsavedCollapseActive && morphProgress.value <= 0.02f)
       predictiveBackActive = false
       unsavedDialogSettled = false
       isFinalizingUnsavedClose = false
+      standaloneUnsavedCollapseActive = false
+      showStandaloneUnsavedDialog = false
       unsavedBackProgress.snapTo(0f)
+      standaloneUnsavedBackProgress.snapTo(0f)
       onUnsavedBackdropNeededChanged(false)
       backProgress.snapTo(0f)
       repository.clearTransientEffects()
@@ -454,6 +496,10 @@ internal fun FreeCanvasHost(
         resolvedUiState.activeSaveSlotId != null ||
         resolvedUiState.isViewingPdf) &&
       !resolvedUiState.isPdfViewMode
+  val latestNeedsUnsavedConfirm by rememberUpdatedState(needsUnsavedConfirm)
+  val hostFallbackBackdrop =
+    if (!disableBlur && screenBackdrop == null) rememberBackdropCaptureState() else null
+  val resolvedUnsavedBackdrop = screenBackdrop ?: hostFallbackBackdrop
 
   val performDirectClose: () -> Unit = {
     val currentState = repository.state.value
@@ -466,17 +512,34 @@ internal fun FreeCanvasHost(
     }
   }
 
-  val triggerUnsavedCloseConfirm: () -> Unit = {
-    if (!unsavedDialogSettled && !isFinalizingUnsavedClose) {
+  val triggerStandaloneUnsavedCloseConfirm: () -> Unit = {
+    if (
+      !unsavedDialogSettled &&
+        !isFinalizingUnsavedClose &&
+        !standaloneUnsavedCollapseActive &&
+        !showStandaloneUnsavedDialog
+    ) {
       predictiveBackActive = false
       repository.cancelOrRollbackRecentEdgeStroke()
       repository.commitOrClearTextFocus()
-      unsavedDialogSettled = true
+      repository.clearTransientEffects()
+      val startingVisual =
+        if (phase == FreeCanvasLaunchPhase.OPEN) (1f - backProgress.value).coerceIn(0f, 1f)
+        else morphProgress.value.coerceIn(0f, 1f)
+      standaloneUnsavedCollapseActive = true
+      showStandaloneUnsavedDialog = false
       coroutineScope.launch {
-        unsavedBackProgress.animateTo(
-          targetValue = 1f,
-          animationSpec = tween(durationMillis = 240, easing = TopBarDecelerateEasing),
+        backProgress.snapTo(0f)
+        morphProgress.snapTo(startingVisual)
+        phase = FreeCanvasLaunchPhase.MORPHING_CLOSED
+        val closeMs =
+          (FREE_CANVAS_CLOSE_MORPH_DURATION_MS * startingVisual).roundToInt().coerceAtLeast(80)
+        morphProgress.animateTo(
+          targetValue = 0f,
+          animationSpec = tween(durationMillis = closeMs, easing = LinearEasing),
         )
+        standaloneUnsavedBackProgress.snapTo(0f)
+        showStandaloneUnsavedDialog = true
       }
     }
   }
@@ -487,9 +550,33 @@ internal fun FreeCanvasHost(
       coroutineScope.launch {
         unsavedBackProgress.animateTo(
           targetValue = 0f,
-          animationSpec = tween(durationMillis = 250, easing = TopBarDecelerateEasing),
+          animationSpec =
+            tween(durationMillis = FREE_CANVAS_UNSAVED_CANCEL_MORPH_MS, easing = FastOutSlowInEasing),
         )
         predictiveBackActive = false
+      }
+    }
+  }
+
+  val cancelStandaloneUnsavedCloseConfirm: () -> Unit = {
+    if (!isFinalizingUnsavedClose && (standaloneUnsavedCollapseActive || showStandaloneUnsavedDialog)) {
+      showStandaloneUnsavedDialog = false
+      coroutineScope.launch {
+        standaloneUnsavedBackProgress.snapTo(0f)
+        delay(60L)
+        if (latestVisible && !isFinalizingUnsavedClose) {
+          phase = FreeCanvasLaunchPhase.MORPHING_OPEN
+          val remainingFrac = (1f - morphProgress.value).coerceIn(0f, 1f)
+          val restoreMs =
+            (FREE_CANVAS_UNSAVED_RESTORE_MS * remainingFrac).roundToInt().coerceAtLeast(160)
+          morphProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = restoreMs, easing = LinearEasing),
+          )
+          phase = FreeCanvasLaunchPhase.OPEN
+          hasCompletedOpen = true
+          standaloneUnsavedCollapseActive = false
+        }
       }
     }
   }
@@ -497,19 +584,23 @@ internal fun FreeCanvasHost(
   val finalizeUnsavedClose: (saveFirst: Boolean) -> Unit = { saveFirst ->
     if (!isFinalizingUnsavedClose) {
       isFinalizingUnsavedClose = true
+      val fromStandalone = standaloneUnsavedCollapseActive || showStandaloneUnsavedDialog
       if (saveFirst) {
         repository.saveAndCloseCurrentCanvas()
       } else {
         repository.discardUnsavedChangesForClose()
       }
+      showStandaloneUnsavedDialog = false
       coroutineScope.launch {
-        if (unsavedBackProgress.value > 0.80f) {
+        if (!fromStandalone && unsavedBackProgress.value > FREE_CANVAS_PREDICTIVE_SHRINK_FRAC) {
           unsavedBackProgress.animateTo(
-            targetValue = 0.80f,
+            targetValue = FREE_CANVAS_PREDICTIVE_SHRINK_FRAC,
             animationSpec = tween(durationMillis = 130, easing = FastOutSlowInEasing),
           )
         }
         unsavedDialogSettled = false
+        standaloneUnsavedCollapseActive = false
+        standaloneUnsavedBackProgress.snapTo(0f)
         onUnsavedBackdropNeededChanged(false)
         repository.commitOrClearTextFocus()
         repository.cancelOrRollbackRecentEdgeStroke()
@@ -538,42 +629,64 @@ internal fun FreeCanvasHost(
       (phase == FreeCanvasLaunchPhase.OPEN || phase == FreeCanvasLaunchPhase.MORPHING_OPEN) &&
       !workspaceHasInnerOverlay &&
       !unsavedDialogSettled &&
+      !standaloneUnsavedCollapseActive &&
+      !showStandaloneUnsavedDialog &&
       !isFinalizingUnsavedClose
 
   if (LocalOnBackPressedDispatcherOwner.current != null) {
     PredictiveBackHandler(enabled = hostBackEnabled) { progress ->
       var clearedEdgeOnStart = false
       var startedUnsavedFlow = false
+      var sawDragEvents = false
+      var dragEventCount = 0
       try {
         progress.collect { backEvent ->
+          dragEventCount++
+          if (dragEventCount >= 2 || backEvent.progress > 0.02f) {
+            sawDragEvents = true
+          }
           if (!clearedEdgeOnStart) {
             clearedEdgeOnStart = true
-            startedUnsavedFlow = needsUnsavedConfirm && phase == FreeCanvasLaunchPhase.OPEN
+            startedUnsavedFlow = latestNeedsUnsavedConfirm && phase == FreeCanvasLaunchPhase.OPEN
             interruptedOpenProgress =
               if (phase == FreeCanvasLaunchPhase.OPEN) 1f
               else morphProgress.value.coerceIn(0.05f, 1f)
-            predictiveBackActive = true
+            if (!startedUnsavedFlow || sawDragEvents) {
+              predictiveBackActive = true
+            }
             repository.cancelOrRollbackRecentEdgeStroke()
             repository.commitOrClearTextFocus()
           }
           // Offset progress so completing the system swipe reaches 100% cleanly
           val p = (backEvent.progress / 0.72f).coerceIn(0f, 1f)
           if (startedUnsavedFlow) {
-            unsavedBackProgress.snapTo(p)
+            if (sawDragEvents) {
+              predictiveBackActive = true
+              unsavedBackProgress.snapTo(p)
+              if (p >= FREE_CANVAS_PREDICTIVE_SHRINK_FRAC && !disableBlur) {
+                resolvedUnsavedBackdrop?.invalidateConsumers()
+              }
+            }
           } else {
             backProgress.snapTo(p)
           }
         }
-        if (startedUnsavedFlow) {
-          predictiveBackActive = false
-          repository.cancelOrRollbackRecentEdgeStroke()
-          repository.commitOrClearTextFocus()
-          unsavedDialogSettled = true
-          coroutineScope.launch {
-            unsavedBackProgress.animateTo(
-              targetValue = 1f,
-              animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-            )
+        if (startedUnsavedFlow || (latestNeedsUnsavedConfirm && phase == FreeCanvasLaunchPhase.OPEN)) {
+          if (sawDragEvents && unsavedBackProgress.value > 0.01f) {
+            predictiveBackActive = false
+            repository.cancelOrRollbackRecentEdgeStroke()
+            repository.commitOrClearTextFocus()
+            unsavedDialogSettled = true
+            coroutineScope.launch {
+              unsavedBackProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+              )
+            }
+          } else {
+            predictiveBackActive = false
+            unsavedBackProgress.snapTo(0f)
+            triggerStandaloneUnsavedCloseConfirm()
           }
         } else {
           val finalVisual =
@@ -591,7 +704,11 @@ internal fun FreeCanvasHost(
           coroutineScope.launch {
             unsavedBackProgress.animateTo(
               targetValue = 0f,
-              animationSpec = tween(durationMillis = 200, easing = TopBarDecelerateEasing),
+              animationSpec =
+                tween(
+                  durationMillis = FREE_CANVAS_UNSAVED_CANCEL_MORPH_MS,
+                  easing = FastOutSlowInEasing,
+                ),
             )
             predictiveBackActive = false
           }
@@ -621,7 +738,13 @@ internal fun FreeCanvasHost(
       try {
         progress.collect { backEvent ->
           val p = (backEvent.progress / 0.72f).coerceIn(0f, 1f)
-          unsavedBackProgress.snapTo((1f - p * 0.20f).coerceIn(0.80f, 1f))
+          unsavedBackProgress.snapTo(
+            (1f - p * FREE_CANVAS_PREDICTIVE_DIALOG_FRAC)
+              .coerceIn(FREE_CANVAS_PREDICTIVE_SHRINK_FRAC, 1f)
+          )
+          if (!disableBlur) {
+            resolvedUnsavedBackdrop?.invalidateConsumers()
+          }
         }
         cancelUnsavedCloseConfirm()
       } catch (e: CancellationException) {
@@ -636,19 +759,46 @@ internal fun FreeCanvasHost(
         throw e
       }
     }
+
+    PredictiveBackHandler(
+      enabled = visible && showStandaloneUnsavedDialog && !isFinalizingUnsavedClose
+    ) { progress ->
+      try {
+        progress.collect { backEvent ->
+          standaloneUnsavedBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+          if (!disableBlur) {
+            resolvedUnsavedBackdrop?.invalidateConsumers()
+          }
+        }
+        cancelStandaloneUnsavedCloseConfirm()
+      } catch (e: CancellationException) {
+        coroutineScope.launch {
+          if (showStandaloneUnsavedDialog && !isFinalizingUnsavedClose) {
+            standaloneUnsavedBackProgress.animateTo(
+              targetValue = 0f,
+              animationSpec = tween(durationMillis = 150, easing = TopBarDecelerateEasing),
+            )
+          }
+        }
+        throw e
+      }
+    }
   } else {
     BackHandler(enabled = hostBackEnabled) {
       predictiveBackActive = false
       repository.cancelOrRollbackRecentEdgeStroke()
       repository.commitOrClearTextFocus()
-      if (needsUnsavedConfirm) {
-        triggerUnsavedCloseConfirm()
+      if (latestNeedsUnsavedConfirm) {
+        triggerStandaloneUnsavedCloseConfirm()
       } else {
         performDirectClose()
       }
     }
     BackHandler(enabled = visible && unsavedDialogSettled && !isFinalizingUnsavedClose) {
       cancelUnsavedCloseConfirm()
+    }
+    BackHandler(enabled = visible && showStandaloneUnsavedDialog && !isFinalizingUnsavedClose) {
+      cancelStandaloneUnsavedCloseConfirm()
     }
   }
 
@@ -667,9 +817,12 @@ internal fun FreeCanvasHost(
 
     val unsavedTimeline = unsavedBackProgress.value.coerceIn(0f, 1f)
     val unsavedPhaseActive = unsavedDialogSettled || unsavedTimeline > 0.001f || isFinalizingUnsavedClose
-    val unsavedDialogT = ((unsavedTimeline - 0.80f) / 0.20f).coerceIn(0f, 1f)
+    val unsavedDialogT =
+      ((unsavedTimeline - FREE_CANVAS_PREDICTIVE_SHRINK_FRAC) / FREE_CANVAS_PREDICTIVE_DIALOG_FRAC)
+        .coerceIn(0f, 1f)
     val unsavedDialogOverlayActive =
-      (unsavedDialogSettled || unsavedTimeline > 0.80f) && unsavedDialogT > 0.001f
+      (unsavedDialogSettled || unsavedTimeline > FREE_CANVAS_PREDICTIVE_SHRINK_FRAC) &&
+        unsavedDialogT > 0.001f
 
     val isPredictiveBacking =
       (phase == FreeCanvasLaunchPhase.OPEN || phase == FreeCanvasLaunchPhase.MORPHING_OPEN) &&
@@ -677,11 +830,14 @@ internal fun FreeCanvasHost(
     val isClosingMorph = phase == FreeCanvasLaunchPhase.MORPHING_CLOSED
     val isShrinkActive =
       isClosingMorph ||
+        standaloneUnsavedCollapseActive ||
         (phase == FreeCanvasLaunchPhase.OPEN && isPredictiveBacking) ||
         unsavedPhaseActive
     val rawVisualProgress =
       when {
-        unsavedPhaseActive -> (1f - (unsavedTimeline / 0.80f).coerceIn(0f, 1f)).coerceIn(0f, 1f)
+        unsavedPhaseActive ->
+          (1f - (unsavedTimeline / FREE_CANVAS_PREDICTIVE_SHRINK_FRAC).coerceIn(0f, 1f))
+            .coerceIn(0f, 1f)
         phase == FreeCanvasLaunchPhase.OPEN -> (1f - backProgress.value).coerceIn(0f, 1f)
         phase == FreeCanvasLaunchPhase.MORPHING_OPEN ->
           if (predictiveBackActive) (interruptedOpenProgress * (1f - backProgress.value)).coerceIn(0f, 1f)
@@ -692,24 +848,30 @@ internal fun FreeCanvasHost(
     val overlayBackExitProgress =
       if (isShrinkActive) ((1f - rawVisualProgress) / 0.20f).coerceIn(0f, 1f) else 0f
 
-    val hostFallbackBackdrop =
-      if (!disableBlur && screenBackdrop == null) rememberBackdropCaptureState() else null
-    val resolvedUnsavedBackdrop = screenBackdrop ?: hostFallbackBackdrop
     val unsavedBlurNeed =
-      !disableBlur && (unsavedDialogSettled || unsavedTimeline > 0.78f || unsavedDialogOverlayActive)
+      !disableBlur && (unsavedPhaseActive || standaloneUnsavedCollapseActive || standaloneUnsavedDialogActive)
     LaunchedEffect(unsavedBlurNeed) { onUnsavedBackdropNeededChanged(unsavedBlurNeed) }
     LaunchedEffect(
       unsavedBlurNeed,
-      unsavedBackProgress.isRunning,
-      unsavedTimeline,
       resolvedUnsavedBackdrop,
+      unsavedBackProgress.isRunning,
+      unsavedDialogOverlayActive,
+      standaloneUnsavedDialogActive,
+      standaloneUnsavedTransitioning,
+      standaloneUnsavedBackProgress.isRunning,
     ) {
       if (unsavedBlurNeed && resolvedUnsavedBackdrop != null) {
-        if (unsavedBackProgress.isRunning) {
+        withFrameNanos { resolvedUnsavedBackdrop.invalidate() }
+        if (
+          unsavedBackProgress.isRunning ||
+            standaloneUnsavedTransitioning ||
+            standaloneUnsavedBackProgress.isRunning
+        ) {
           while (true) {
             withFrameNanos { resolvedUnsavedBackdrop.invalidateConsumers() }
           }
         } else {
+          withFrameNanos { resolvedUnsavedBackdrop.invalidate() }
           withFrameNanos { resolvedUnsavedBackdrop.invalidateConsumers() }
         }
       }
@@ -845,13 +1007,13 @@ internal fun FreeCanvasHost(
               overlayBackExitProgress = overlayBackExitProgress,
               repository = repository,
               onInnerOverlayStateChanged = { workspaceHasInnerOverlay = it },
-              onRequestUnsavedCloseConfirm = triggerUnsavedCloseConfirm,
+              onRequestUnsavedCloseConfirm = triggerStandaloneUnsavedCloseConfirm,
               onClose = performDirectClose,
               onCloseApp = onCloseApp,
             )
           }
 
-          if (isClosingMorph || unsavedPhaseActive) {
+          if (isClosingMorph || unsavedPhaseActive || standaloneUnsavedCollapseActive) {
             Box(modifier = Modifier.fillMaxSize().pointerInput(Unit) {})
           }
 
@@ -937,7 +1099,74 @@ internal fun FreeCanvasHost(
             disableBlur = disableBlur,
             backdrop = resolvedUnsavedBackdrop,
             backProgress = 0f,
+            scrollOffsetProvider = { (unsavedDialogT * 1000f).roundToInt() },
             onDismiss = cancelUnsavedCloseConfirm,
+            onSaveAndClose = { finalizeUnsavedClose(true) },
+            onDiscardAndClose = { finalizeUnsavedClose(false) },
+          )
+        }
+      }
+
+      if (standaloneUnsavedDialogActive) {
+        val activeSlotIdx =
+          resolvedUiState.activeSaveSlotId
+            ?.let { id -> resolvedUiState.saveSlots.indexOfFirst { it.id == id } }
+            ?.takeIf { it >= 0 }
+        val activeSlot = activeSlotIdx?.let { resolvedUiState.saveSlots[it] }
+        val activeSlotName =
+          activeSlot?.name
+            ?: stringResource(R.string.free_canvas_slot_default_name, (activeSlotIdx ?: 0) + 1)
+
+        AnimatedVisibility(
+          visibleState = standaloneUnsavedVisibleState,
+          enter = fadeIn(tween(180, easing = LinearOutSlowInEasing)),
+          exit = fadeOut(tween(150, easing = FastOutSlowInEasing)),
+        ) {
+          val backVal = standaloneUnsavedBackProgress.value.coerceIn(0f, 1f)
+          Box(
+            modifier =
+              Modifier.fillMaxSize()
+                .background(
+                  Color.Black.copy(alpha = (0.42f * (1f - 0.72f * backVal)).coerceIn(0f, 0.42f))
+                )
+                .pointerInput(Unit) {
+                  detectTapGestures { cancelStandaloneUnsavedCloseConfirm() }
+                }
+          )
+        }
+
+        AnimatedVisibility(
+          visibleState = standaloneUnsavedVisibleState,
+          enter =
+            fadeIn(tween(180, easing = LinearOutSlowInEasing)) +
+              slideInVertically(
+                initialOffsetY = { it / 2 },
+                animationSpec =
+                  spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = 380f,
+                    visibilityThreshold = IntOffset.VisibilityThreshold,
+                  ),
+              ),
+          exit =
+            fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+              slideOutVertically(
+                targetOffsetY = { it / 2 },
+                animationSpec = tween(170, easing = FastOutSlowInEasing),
+              ),
+          modifier = Modifier.fillMaxSize(),
+        ) {
+          FreeCanvasCloseUnsavedDialog(
+            hasActiveSaveSlot = resolvedUiState.activeSaveSlotId != null,
+            activeSlotName = activeSlotName,
+            disableBlur = disableBlur,
+            backdrop = resolvedUnsavedBackdrop,
+            backProgress = standaloneUnsavedBackProgress.value.coerceIn(0f, 1f),
+            scrollOffsetProvider = {
+              (standaloneUnsavedBackProgress.value * 1000f).roundToInt() +
+                (if (standaloneUnsavedTransitioning) 1 else 0)
+            },
+            onDismiss = cancelStandaloneUnsavedCloseConfirm,
             onSaveAndClose = { finalizeUnsavedClose(true) },
             onDiscardAndClose = { finalizeUnsavedClose(false) },
           )
@@ -1300,26 +1529,34 @@ private fun FreeCanvasWorkspace(
     activityPulseToken++
   }
 
+  val topBarPausingOverlay =
+    showSettingsModal ||
+      showSaveModal ||
+      showSaveInfoModal ||
+      pendingShareResult != null ||
+      showGestureConfigurator ||
+      editingPaletteTarget != null ||
+      pendingDeleteFont != null
+
   LaunchedEffect(
     autoHideTopBarEnabled,
     activityPulseToken,
-    hasInnerOverlay,
-    uiState.editingTextId,
+    topBarPausingOverlay,
     isInteractiveWorkspace,
     uiState.isPdfViewMode,
   ) {
     if (
       !autoHideTopBarEnabled ||
-        hasInnerOverlay ||
-        uiState.editingTextId != null ||
+        topBarPausingOverlay ||
         !isInteractiveWorkspace
     ) {
       isTopBarAutoHidden = false
     } else {
       delay(5_000L)
-      if (repository.state.value.activeStroke == null) {
-        isTopBarAutoHidden = true
+      while (repository.state.value.activeStroke != null) {
+        delay(120L)
       }
+      isTopBarAutoHidden = true
     }
   }
 
@@ -1595,14 +1832,6 @@ private fun FreeCanvasWorkspace(
   Box(
     modifier =
       Modifier.fillMaxSize()
-        .pointerInput(Unit) {
-          awaitPointerEventScope {
-            while (true) {
-              awaitPointerEvent(PointerEventPass.Initial)
-              markUserActivity()
-            }
-          }
-        }
         .onGloballyPositioned { workspaceRootPosInRoot = it.positionInRoot() }
         .onSizeChanged { size: IntSize ->
           if (reportViewportSize) {
@@ -1842,6 +2071,9 @@ private fun FreeCanvasWorkspace(
                 }
               },
             )
+            if (gesture.action == GestureAction.TOGGLE_TOUCH_MODE && repository.state.value.isTouchMode) {
+              markUserActivity()
+            }
           },
           modifier = Modifier.fillMaxSize(),
         )
@@ -1884,8 +2116,14 @@ private fun FreeCanvasWorkspace(
             canvasBackgroundColor = uiState.canvasBackgroundColor,
             minZoom = uiState.minZoom,
             maxZoom = uiState.maxZoom,
-            onGrabStart = repository::cancelActiveStroke,
-            onScrollFractionChange = repository::setPdfVerticalScrollFraction,
+            onGrabStart = {
+              markUserActivity()
+              repository.cancelActiveStroke()
+            },
+            onScrollFractionChange = { frac ->
+              markUserActivity()
+              repository.setPdfVerticalScrollFraction(frac)
+            },
           )
         }
 
@@ -1912,7 +2150,9 @@ private fun FreeCanvasWorkspace(
             },
             onToggleTouchMode = {
               openPopover = OverlayPopover.NONE
-              repository.toggleTouchMode()
+              if (repository.toggleTouchMode()) {
+                markUserActivity()
+              }
             },
             onLongPressBrush = {
               repository.selectTool(DrawingTool.BRUSH)
@@ -1996,6 +2236,16 @@ private fun FreeCanvasWorkspace(
             Modifier.align(
               if (renderedTopBarLandscape) Alignment.CenterStart else Alignment.TopCenter
             )
+              .pointerInput(Unit) {
+                awaitPointerEventScope {
+                  while (true) {
+                    awaitPointerEvent(PointerEventPass.Initial)
+                    if (!isTopBarAutoHidden) {
+                      markUserActivity()
+                    }
+                  }
+                }
+              }
               .graphicsLayer {
                 val p = topBarEnterProgress.value
                 val clampedBackExit = overlayBackExitProgress.coerceIn(0f, 1f)
@@ -2971,6 +3221,23 @@ private fun FreeCanvasTopBar(
   val animScope = rememberCoroutineScope()
   var saveIconAnimKey by remember { mutableIntStateOf(0) }
   val settingsGearRot = remember { Animatable(0f) }
+  val titleInteraction = remember { MutableInteractionSource() }
+  val isTitlePressed by titleInteraction.collectIsPressedAsState()
+  val titleTactile = rememberTactileMotion(titleInteraction, pressedScale = 0.94f)
+  val titleFlashAlpha = remember { Animatable(0f) }
+  val titleHighlightAlpha =
+    if (isTitleClickable) {
+      maxOf(if (isTitlePressed) 1f else 0f, titleFlashAlpha.value).coerceIn(0f, 1f)
+    } else {
+      0f
+    }
+  val titleBg = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f * titleHighlightAlpha)
+  val titleLabelColor =
+    lerp(
+      MaterialTheme.colorScheme.onSurface,
+      MaterialTheme.colorScheme.onSecondaryContainer,
+      titleHighlightAlpha,
+    )
 
   if (isLandscape) {
     val closeDesc = stringResource(R.string.cd_canvas_close)
@@ -3014,13 +3281,26 @@ private fun FreeCanvasTopBar(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier =
-              Modifier.clip(RoundedCornerShape(14.dp))
+              Modifier.then(if (isTitleClickable) Modifier.tactileScale(titleTactile) else Modifier)
+                .clip(RoundedCornerShape(14.dp))
+                .background(titleBg)
                 .then(
                   if (isTitleClickable) {
                     Modifier.clickable(
+                      interactionSource = titleInteraction,
+                      indication = null,
                       role = Role.Button,
-                      onClick = onTitleClick,
-                    )
+                    ) {
+                      titleTactile.triggerClickBounce()
+                      animScope.launch {
+                        titleFlashAlpha.snapTo(1f)
+                        titleFlashAlpha.animateTo(
+                          targetValue = 0f,
+                          animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
+                        )
+                      }
+                      onTitleClick()
+                    }
                       .semantics { contentDescription = saveInfoCd }
                       .testTag("free_canvas_topbar_save_info_button")
                   } else {
@@ -3054,7 +3334,7 @@ private fun FreeCanvasTopBar(
                 text = animatedTitle,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = titleLabelColor,
                 textAlign = TextAlign.Center,
                 lineHeight = 16.sp,
                 maxLines = 2,
@@ -3216,18 +3496,34 @@ private fun FreeCanvasTopBar(
           modifier =
             Modifier.weight(1f)
               .padding(end = 8.dp)
+              .then(if (isTitleClickable) Modifier.tactileScale(titleTactile) else Modifier)
               .clip(RoundedCornerShape(14.dp))
+              .background(titleBg)
               .then(
                 if (isTitleClickable) {
                   Modifier.heightIn(min = 48.dp)
-                    .clickable(role = Role.Button, onClick = onTitleClick)
+                    .clickable(
+                      interactionSource = titleInteraction,
+                      indication = null,
+                      role = Role.Button,
+                    ) {
+                      titleTactile.triggerClickBounce()
+                      animScope.launch {
+                        titleFlashAlpha.snapTo(1f)
+                        titleFlashAlpha.animateTo(
+                          targetValue = 0f,
+                          animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
+                        )
+                      }
+                      onTitleClick()
+                    }
                     .semantics { contentDescription = saveInfoCd }
                     .testTag("free_canvas_topbar_save_info_button")
                 } else {
                   Modifier
                 }
               )
-              .padding(horizontal = 2.dp, vertical = 2.dp),
+              .padding(horizontal = 4.dp, vertical = 2.dp),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -3256,7 +3552,7 @@ private fun FreeCanvasTopBar(
               text = animatedTitle,
               style = MaterialTheme.typography.titleMedium,
               fontWeight = FontWeight.Bold,
-              color = MaterialTheme.colorScheme.onSurface,
+              color = titleLabelColor,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.testTag("free_canvas_top_bar_title"),

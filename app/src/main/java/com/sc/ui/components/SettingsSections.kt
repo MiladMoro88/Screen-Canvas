@@ -1,10 +1,13 @@
 package com.sc.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
@@ -115,12 +118,46 @@ import com.sc.drawing.DrawingRepository
 import com.sc.drawing.OverlayDirection
 import com.sc.drawing.OverlaySize
 import com.sc.drawing.OverlayTransparency
+import kotlin.math.PI
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val SectionExpandEasing = CubicBezierEasing(0.18f, 0.9f, 0.28f, 1f)
 private val SectionCollapseEasing = CubicBezierEasing(0.32f, 0f, 0.58f, 1f)
+
+internal val ExpressiveCollapseBounceEasing = Easing { raw ->
+  val t = raw.coerceIn(0f, 1f)
+  when {
+    t < 0.54f -> {
+      val u = t / 0.54f
+      u * u
+    }
+    t < 0.88f -> {
+      val v = (t - 0.54f) / 0.34f
+      1f - 0.14f * sin(v * PI.toFloat())
+    }
+    else -> {
+      val w = (t - 0.88f) / 0.12f
+      1f - 0.025f * sin(w * PI.toFloat())
+    }
+  }
+}
+
+internal val ExpressiveCollapseSizeSpec: FiniteAnimationSpec<IntSize> =
+  tween(durationMillis = 360, easing = ExpressiveCollapseBounceEasing)
+
+internal val ExpressiveCollapseOffsetSpec: FiniteAnimationSpec<IntOffset> =
+  tween(durationMillis = 360, easing = ExpressiveCollapseBounceEasing)
+
+internal val ExpressiveCollapseDpSpec: FiniteAnimationSpec<Dp> =
+  tween(durationMillis = 340, easing = ExpressiveCollapseBounceEasing)
+
+internal fun expressiveCollapseFadeOut(): ExitTransition =
+  fadeOut(
+    animationSpec = tween(durationMillis = 240, delayMillis = 55, easing = FastOutSlowInEasing)
+  )
 
 internal val ExpressiveExpandSizeSpring =
   spring(
@@ -441,14 +478,14 @@ internal fun SettingsGroupBox(
             fadeIn(animationSpec = tween(durationMillis = 140, easing = LinearOutSlowInEasing)),
         exit =
           shrinkVertically(
-            animationSpec = tween(durationMillis = 145, easing = SectionCollapseEasing),
+            animationSpec = ExpressiveCollapseSizeSpec,
             shrinkTowards = Alignment.Top,
           ) +
             slideOutVertically(
-              targetOffsetY = { -it / 4 },
-              animationSpec = tween(durationMillis = 145, easing = SectionCollapseEasing),
+              targetOffsetY = { -it / 5 },
+              animationSpec = ExpressiveCollapseOffsetSpec,
             ) +
-            fadeOut(animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing)),
+            expressiveCollapseFadeOut(),
       ) {
         Column(
           modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
@@ -619,14 +656,14 @@ internal fun OverlayDirectionSection(
             animationSpec = ExpressiveExpandSizeSpring,
           ),
       exit =
-        fadeOut(tween(115, easing = FastOutSlowInEasing)) +
+        expressiveCollapseFadeOut() +
           slideOutVertically(
-            targetOffsetY = { -it / 2 },
-            animationSpec = tween(130, easing = SectionCollapseEasing),
+            targetOffsetY = { -it / 4 },
+            animationSpec = ExpressiveCollapseOffsetSpec,
           ) +
           shrinkVertically(
             shrinkTowards = Alignment.Top,
-            animationSpec = tween(130, easing = SectionCollapseEasing),
+            animationSpec = ExpressiveCollapseSizeSpec,
           ),
     ) {
       SettingsToggleCard(
@@ -1543,15 +1580,21 @@ internal fun ShapeAutoCorrectionSection(
   val parentBottomCornerDp by
     animateDpAsState(
       targetValue = if (drawerExpanded) 0.dp else 20.dp,
-      animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+      animationSpec =
+        if (drawerExpanded) {
+          spring(dampingRatio = 0.56f, stiffness = 380f, visibilityThreshold = Dp.VisibilityThreshold)
+        } else {
+          ExpressiveCollapseDpSpec
+        },
       label = "shapeAutoCorrectionParentBottomCorner",
     )
+  val safeParentBottomCornerDp = parentBottomCornerDp.coerceAtLeast(0.dp)
   val parentShape =
     RoundedCornerShape(
       topStart = 20.dp,
       topEnd = 20.dp,
-      bottomStart = parentBottomCornerDp,
-      bottomEnd = parentBottomCornerDp,
+      bottomStart = safeParentBottomCornerDp,
+      bottomEnd = safeParentBottomCornerDp,
     )
   val drawerShape =
     RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
@@ -1585,10 +1628,10 @@ internal fun ShapeAutoCorrectionSection(
               animationSpec = ExpressiveExpandSizeSpring,
             ),
         exit =
-          fadeOut(tween(120, easing = FastOutSlowInEasing)) +
+          expressiveCollapseFadeOut() +
             shrinkVertically(
               shrinkTowards = Alignment.Top,
-              animationSpec = tween(140, easing = SectionCollapseEasing),
+              animationSpec = ExpressiveCollapseSizeSpec,
             ),
       ) {
         Surface(

@@ -1982,6 +1982,7 @@ internal fun FreeCanvasCloseUnsavedDialog(
   disableBlur: Boolean,
   backdrop: BackdropCaptureState?,
   backProgress: Float,
+  scrollOffsetProvider: (() -> Int)? = null,
   onDismiss: () -> Unit,
   onSaveAndClose: () -> Unit,
   onDiscardAndClose: () -> Unit,
@@ -1994,6 +1995,13 @@ internal fun FreeCanvasCloseUnsavedDialog(
     )
   val swipeState =
     rememberSwipeDownDismissState(resetKey = hasActiveSaveSlot, onDismiss = onDismiss)
+
+  LaunchedEffect(blurEnabled, backdrop) {
+    if (blurEnabled) {
+      withFrameNanos { backdrop.invalidate() }
+      withFrameNanos { backdrop.invalidateConsumers() }
+    }
+  }
 
   LaunchedEffect(blurEnabled, swipeState.isDragging, swipeState.offsetPx) {
     if (blurEnabled && (swipeState.isDragging || swipeState.offsetPx > 0.5f)) {
@@ -2038,6 +2046,7 @@ internal fun FreeCanvasCloseUnsavedDialog(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = dialogShape,
+            scrollOffsetProvider = scrollOffsetProvider,
           )
             .background(dialogTint)
             .swipeDownDismissHandle(swipeState)

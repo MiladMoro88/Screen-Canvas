@@ -101,8 +101,11 @@ import com.sc.ui.components.BrushPaletteSection
 import com.sc.ui.components.BrushSizeSection
 import com.sc.ui.components.EraserSizeSection
 import com.sc.ui.components.ExpressiveChevronSpring
+import com.sc.ui.components.ExpressiveCollapseOffsetSpec
+import com.sc.ui.components.ExpressiveCollapseSizeSpec
 import com.sc.ui.components.ExpressiveExpandOffsetSpring
 import com.sc.ui.components.ExpressiveExpandSizeSpring
+import com.sc.ui.components.expressiveCollapseFadeOut
 import com.sc.ui.components.GesturesSection
 import com.sc.ui.components.HighlightOpacitySection
 import com.sc.ui.components.HighlightPaletteSection
@@ -226,10 +229,10 @@ internal fun SettingsContainerCard(
                 animationSpec = ExpressiveExpandSizeSpring,
               ),
           exit =
-            fadeOut(tween(140)) +
+            expressiveCollapseFadeOut() +
               shrinkVertically(
                 shrinkTowards = Alignment.Top,
-                animationSpec = tween(160, easing = SectionCollapseEasing),
+                animationSpec = ExpressiveCollapseSizeSpec,
               ),
         ) {
           Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -862,14 +865,14 @@ internal fun OverlayGestureGuideCard(
             fadeIn(animationSpec = tween(durationMillis = 140, easing = LinearOutSlowInEasing)),
         exit =
           shrinkVertically(
-            animationSpec = tween(durationMillis = 145, easing = SectionCollapseEasing),
+            animationSpec = ExpressiveCollapseSizeSpec,
             shrinkTowards = Alignment.Top,
           ) +
             slideOutVertically(
-              targetOffsetY = { -it / 4 },
-              animationSpec = tween(durationMillis = 145, easing = SectionCollapseEasing),
+              targetOffsetY = { -it / 5 },
+              animationSpec = ExpressiveCollapseOffsetSpec,
             ) +
-            fadeOut(animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing)),
+            expressiveCollapseFadeOut(),
       ) {
         Column(
           modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp),
