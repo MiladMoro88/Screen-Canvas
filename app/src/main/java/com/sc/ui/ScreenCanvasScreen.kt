@@ -1001,6 +1001,8 @@ fun ScreenCanvasScreen(
                   onToggleOverlay = onToggleOverlay,
                   onRequestOverlayPermission = onRequestOverlayPermission,
                   onOpenFreeCanvas = {
+                    effectiveFreeCanvasRepo.expediteInitialLoad()
+                    effectiveFreeCanvasRepo.ensureInitialSlotOnOpen()
                     onStopActiveOverlay()
                     freeCanvasVisible = true
                   },

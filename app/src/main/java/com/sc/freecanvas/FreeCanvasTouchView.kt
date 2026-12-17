@@ -102,9 +102,9 @@ internal class FreeCanvasTouchContainer(
       },
     )
   private val density = context.resources.displayMetrics.density
+  private val viewConfig = ViewConfiguration.get(context)
   private val holdJitterRadiusPx = 10f * density
-  private val touchSlopPx =
-    ViewConfiguration.get(context).scaledTouchSlop.toFloat().coerceAtLeast(10f * density)
+  private val touchSlopPx = viewConfig.scaledTouchSlop.toFloat().coerceAtLeast(10f * density)
   private val edgeBackSlopPx = 48f * density
   private val topEdgeStatusSlopPx = 42f * density
   private val topBarPullZonePx = 36f * density
@@ -152,11 +152,11 @@ internal class FreeCanvasTouchContainer(
   private val doubleTapTimeoutMs =
     ViewConfiguration.getDoubleTapTimeout().toLong().coerceIn(220L, 420L)
   private val doubleTapSlopPx =
-    ViewConfiguration.get(context).scaledDoubleTapSlop.toFloat().coerceAtLeast(36f * density)
+    viewConfig.scaledDoubleTapSlop.toFloat().coerceAtLeast(36f * density)
   private val minFlingVelocityPx =
-    ViewConfiguration.get(context).scaledMinimumFlingVelocity.toFloat().coerceAtLeast(50f)
+    viewConfig.scaledMinimumFlingVelocity.toFloat().coerceAtLeast(50f)
   private val maxFlingVelocityPx =
-    ViewConfiguration.get(context).scaledMaximumFlingVelocity.toFloat().coerceAtLeast(4000f)
+    viewConfig.scaledMaximumFlingVelocity.toFloat().coerceAtLeast(4000f)
   private val doubleTapZoomDragSensitivity = 0.0085f / density.coerceAtLeast(1f)
   private val flingScroller = OverScroller(context)
   private var velocityTracker: VelocityTracker? = null
@@ -680,17 +680,20 @@ internal class FreeCanvasTouchContainer(
 
         val stateNow = repository.state.value
         val hadTextFocus = stateNow.selectedTextId != null || stateNow.editingTextId != null
-        val worldPt = stateNow.viewToCanvas(startPt)
         val hitItem =
-          hitTestTextItemsWorld(
-            items = stateNow.textItems,
-            worldPt = worldPt,
-            context = context,
-            zoom = stateNow.zoom,
-            importedFonts = stateNow.importedFonts,
-            fallbackFontOption = stateNow.defaultTextFont,
-            fallbackCustomFontId = stateNow.defaultCustomFontId,
-          )
+          if (stateNow.textItems.isNotEmpty()) {
+            hitTestTextItemsWorld(
+              items = stateNow.textItems,
+              worldPt = stateNow.viewToCanvas(startPt),
+              context = context,
+              zoom = stateNow.zoom,
+              importedFonts = stateNow.importedFonts,
+              fallbackFontOption = stateNow.defaultTextFont,
+              fallbackCustomFontId = stateNow.defaultCustomFontId,
+            )
+          } else {
+            null
+          }
         if (hitItem != null) {
           hitTextIdOnDown = hitItem.id
           hitTextWasSelectedOnDown =
@@ -931,7 +934,7 @@ internal class FreeCanvasTouchContainer(
 
         if (wasTapOnText) {
           val now = SystemClock.uptimeMillis()
-          val doubleTapWindowMs = ViewConfiguration.getDoubleTapTimeout().toLong().coerceAtLeast(300L)
+          val doubleTapWindowMs = maxOf(doubleTapTimeoutMs, 300L)
           val isDoubleTap =
             lastTappedTextId == tappedTextId &&
               (now - lastTappedTextTimeMs) <= doubleTapWindowMs &&

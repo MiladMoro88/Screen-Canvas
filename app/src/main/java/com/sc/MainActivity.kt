@@ -249,12 +249,15 @@ class MainActivity : ComponentActivity() {
 
         LaunchedEffect(Unit) {
           // Wait until initial window SurfaceSyncGroup transactions (#0/#1) settle before
-          // warming overlay-only helpers off the main thread.
-          delay(1200)
+          // warming drawing & Free Canvas helpers off the main thread.
+          delay(450)
           withContext(Dispatchers.Default) {
             runCatching {
               GestureFingerGroup.entries.forEach { GestureTrigger.forGroup(it) }
               ShapeCorrector
+              com.sc.drawing.StrokeEraseHelper
+              com.sc.freecanvas.FreeCanvasGestureDefaults.defaultBindings
+              viewModel.freeCanvasRepository.expediteInitialLoad()
             }
           }
         }

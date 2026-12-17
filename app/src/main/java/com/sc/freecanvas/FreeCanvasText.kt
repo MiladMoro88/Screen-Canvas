@@ -648,6 +648,7 @@ internal fun hitTestTextItemsWorld(
   fallbackFontOption: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
   fallbackCustomFontId: String? = null,
 ): FreeCanvasTextItem? {
+  if (items.isEmpty()) return null
   val safeZoom = zoom.coerceAtLeast(0.05f)
   val extraWorld = extraScreenPaddingPx / safeZoom
   for (item in items.sortedByDescending { it.zOrder }) {

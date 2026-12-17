@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.semantics.SemanticsPropertyKey
@@ -48,6 +49,7 @@ class BackdropCaptureState(
   val layer: GraphicsLayer,
 ) {
   var originInWindow: Offset by mutableStateOf(Offset.Zero)
+  internal var originCoords: LayoutCoordinates? = null
   internal var captureTick: Long by mutableLongStateOf(0L)
   internal var blurTick: Long by mutableLongStateOf(0L)
 
@@ -92,6 +94,7 @@ fun Modifier.captureBackdrop(
   state.isCaptureActive = active
   return this
     .onGloballyPositioned { coords ->
+      state.originCoords = coords
       if (!active) return@onGloballyPositioned
       val pos = coords.positionInWindow()
       if (pos != state.originInWindow) {
@@ -245,6 +248,8 @@ fun Modifier.endCurvedSideBarBorder(
     }
   }
 
+private class BackdropCoordsHolder(var coords: LayoutCoordinates? = null)
+
 @Composable
 fun Modifier.liveBackdropBlur(
   backdrop: BackdropCaptureState?,
@@ -255,6 +260,7 @@ fun Modifier.liveBackdropBlur(
 ): Modifier {
   val blurredLayer = rememberGraphicsLayer()
   var targetOriginInWindow by remember { mutableStateOf(Offset.Zero) }
+  val targetCoordsHolder = remember { BackdropCoordsHolder() }
   val blurEffect =
     remember(enabled, radiusPx) {
       if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -278,6 +284,7 @@ fun Modifier.liveBackdropBlur(
     }
     .clip(shape)
     .onGloballyPositioned { coords ->
+      targetCoordsHolder.coords = coords
       if (!enabled) return@onGloballyPositioned
       val pos = coords.positionInWindow()
       if (pos != targetOriginInWindow) {
@@ -291,8 +298,12 @@ fun Modifier.liveBackdropBlur(
       // Subscribe to blurTick and optional scrollOffsetProvider so scroll updates blur in the same frame.
       backdrop.blurTick
       scrollOffsetProvider?.invoke()
-      val backdropOrigin = backdrop.originInWindow
-      val currentTargetOrigin = targetOriginInWindow
+      val backdropOrigin =
+        backdrop.originCoords?.takeIf { it.isAttached }?.positionInWindow()
+          ?: backdrop.originInWindow
+      val currentTargetOrigin =
+        targetCoordsHolder.coords?.takeIf { it.isAttached }?.positionInWindow()
+          ?: targetOriginInWindow
 
       val width = size.width
       val height = size.height

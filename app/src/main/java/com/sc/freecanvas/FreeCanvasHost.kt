@@ -1120,8 +1120,8 @@ internal fun FreeCanvasHost(
         Box(
           modifier =
             Modifier.fillMaxSize()
+              .offset { IntOffset(0, ((1f - unsavedDialogT) * fullH).roundToInt()) }
               .graphicsLayer {
-                translationY = (1f - unsavedDialogT) * fullH
                 alpha = unsavedDialogT.coerceIn(0f, 1f)
               }
         ) {
@@ -2178,9 +2178,7 @@ private fun FreeCanvasWorkspace(
             },
             onToggleTouchMode = {
               openPopover = OverlayPopover.NONE
-              if (repository.toggleTouchMode()) {
-                markUserActivity()
-              }
+              repository.toggleTouchMode()
             },
             onLongPressBrush = {
               repository.selectTool(DrawingTool.BRUSH)

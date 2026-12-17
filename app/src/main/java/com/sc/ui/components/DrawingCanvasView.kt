@@ -90,6 +90,7 @@ fun DrawingStrokesCanvas(
 ) {
   val renderCache = remember { FinishedStrokesRenderCache() }
   val activePathCache = remember { ActiveStrokePathCache() }
+  val shaderWarmup = remember { CanvasShaderWarmupState() }
 
   Box(modifier = modifier.fillMaxSize()) {
     Canvas(
@@ -100,6 +101,10 @@ fun DrawingStrokesCanvas(
             compositingStrategy = CompositingStrategy.Offscreen,
           )
     ) {
+      prewarmStrokeShadersIfNeeded(
+        warmupState = shaderWarmup,
+        activePathCache = activePathCache,
+      )
       if (strokes.isNotEmpty()) {
         renderCache.drawCachedStrokes(this, strokes)
       } else {
@@ -170,6 +175,7 @@ fun FreeCanvasStrokesCanvas(
   val activePathCache = remember { ActiveStrokePathCache() }
   val finishedContentLayer = rememberGraphicsLayer()
   val finishedCacheKey = remember { FreeCanvasFinishedContentCacheKey() }
+  val shaderWarmup = remember { CanvasShaderWarmupState() }
   var pdfBitmapRevision by remember { mutableLongStateOf(0L) }
   val worldW = activePdfDocument?.totalWidth ?: FREE_CANVAS_WORLD_WIDTH
   val worldH = activePdfDocument?.totalHeight ?: FREE_CANVAS_WORLD_HEIGHT
@@ -193,6 +199,16 @@ fun FreeCanvasStrokesCanvas(
         Modifier.fillMaxSize()
           .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
     ) {
+      if (!shaderWarmup.isWarmed && size.width > 4f && size.height > 4f) {
+        if (strokes.isEmpty() && textItems.isEmpty()) {
+          finishedContentLayer.record(size = IntSize(2, 2)) {}
+          drawLayer(finishedContentLayer)
+        }
+        prewarmStrokeShadersIfNeeded(
+          warmupState = shaderWarmup,
+          activePathCache = activePathCache,
+        )
+      }
       if (activePdfDocument != null && textItems.isNotEmpty()) {
         // Re-evaluate auto text contrast once a visible PDF page bitmap finishes loading
         @Suppress("UNUSED_VARIABLE")
@@ -1553,12 +1569,61 @@ private fun computeStrokesBounds(
   return Rect(minX - pad, minY - pad, maxX + pad, maxY + pad)
 }
 
+private class CanvasShaderWarmupState(var isWarmed: Boolean = false)
+
+private fun DrawScope.prewarmStrokeShadersIfNeeded(
+  warmupState: CanvasShaderWarmupState,
+  activePathCache: ActiveStrokePathCache,
+) {
+  if (warmupState.isWarmed || size.width <= 4f || size.height <= 4f) return
+  warmupState.isWarmed = true
+  activePathCache.prewarm()
+  clipRect(0f, 0f, 2f, 2f) {
+    val hintColor = Color(0x01010101)
+    drawCircle(color = hintColor, radius = 0.75f, center = Offset(1f, 1f))
+    drawRect(color = hintColor, topLeft = Offset.Zero, size = Size(2f, 2f))
+    val samplePath =
+      Path().apply {
+        moveTo(0.2f, 0.2f)
+        quadraticTo(0.9f, 0.4f, 1.4f, 1.1f)
+        lineTo(1.8f, 1.8f)
+      }
+    drawPath(
+      path = samplePath,
+      color = hintColor,
+      style = Stroke(width = 1.5f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+    )
+    drawPath(
+      path = samplePath,
+      color = hintColor,
+      style = Fill,
+    )
+    drawRect(
+      color = Color.Black,
+      topLeft = Offset.Zero,
+      size = Size(2f, 2f),
+      blendMode = BlendMode.Clear,
+    )
+  }
+}
+
 internal class ActiveStrokePathCache {
   private var cachedId: Long = Long.MIN_VALUE
   private var cachedUseSharp: Boolean = false
   private var cachedPointCount: Int = 0
   private val basePath: Path = Path()
   private val renderPath: Path = Path()
+
+  fun prewarm() {
+    if (cachedPointCount != 0 || cachedId != Long.MIN_VALUE) return
+    basePath.reset()
+    basePath.moveTo(0f, 0f)
+    basePath.quadraticTo(1f, 0.5f, 2f, 1f)
+    renderPath.asAndroidPath().set(basePath.asAndroidPath())
+    renderPath.lineTo(2.5f, 1.5f)
+    basePath.reset()
+    renderPath.reset()
+  }
 
   fun reset() {
     if (cachedPointCount != 0 || cachedId != Long.MIN_VALUE) {
