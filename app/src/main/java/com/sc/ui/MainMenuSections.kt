@@ -66,9 +66,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -835,7 +837,7 @@ internal fun VersionLabelPillButton(
   onClickUnlock: () -> Unit,
   onLongPressForget: () -> Unit,
 ) {
-  val clickPillAlpha = remember { Animatable(0f) }
+  var flashHoldActive by remember { mutableStateOf(false) }
   val scope = rememberCoroutineScope()
   val latestOnClickUnlock by rememberUpdatedState(onClickUnlock)
   val latestOnLongPressForget by rememberUpdatedState(onLongPressForget)
@@ -848,8 +850,18 @@ internal fun VersionLabelPillButton(
       val interactionSource = remember { MutableInteractionSource() }
       val isPressed by interactionSource.collectIsPressedAsState()
       val pillTactile = rememberTactileMotion(interactionSource, pressedScale = 0.94f)
-      val highlightAlpha = maxOf(if (isPressed) 1f else 0f, clickPillAlpha.value).coerceIn(0f, 1f)
-      val pillBg = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f * highlightAlpha)
+      val showHighlight = isPressed || flashHoldActive
+      val highlightAlpha by
+        androidx.compose.animation.core.animateFloatAsState(
+          targetValue = if (showHighlight) 1f else 0f,
+          animationSpec =
+            tween(
+              durationMillis = if (showHighlight) 130 else 220,
+              easing = FastOutSlowInEasing,
+            ),
+          label = "versionLabelHighlightAlpha",
+        )
+      val pillBg = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f * highlightAlpha)
       val labelColor =
         lerp(
           MaterialTheme.colorScheme.onSurfaceVariant,
@@ -871,11 +883,9 @@ internal fun VersionLabelPillButton(
               onClick = {
                 pillTactile.triggerClickBounce()
                 scope.launch {
-                  clickPillAlpha.snapTo(1f)
-                  clickPillAlpha.animateTo(
-                    targetValue = 0f,
-                    animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
-                  )
+                  flashHoldActive = true
+                  kotlinx.coroutines.delay(140L)
+                  flashHoldActive = false
                 }
                 latestOnClickUnlock()
               },

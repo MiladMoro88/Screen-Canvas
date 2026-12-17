@@ -1285,8 +1285,8 @@ private fun FreePillToolButtons(
   }
 
   if (isHorizontal && reverseHorizontalOrder) {
-    eraserButton()
     touchModeButton()
+    eraserButton()
     textButton()
     highlightButton()
     brushButton()
@@ -1294,7 +1294,7 @@ private fun FreePillToolButtons(
     brushButton()
     highlightButton()
     textButton()
-    touchModeButton()
     eraserButton()
+    touchModeButton()
   }
 }

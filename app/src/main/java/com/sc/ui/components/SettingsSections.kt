@@ -130,33 +130,33 @@ private val SectionCollapseEasing = CubicBezierEasing(0.32f, 0f, 0.58f, 1f)
 internal val ExpressiveCollapseBounceEasing = Easing { raw ->
   val t = raw.coerceIn(0f, 1f)
   when {
-    t < 0.54f -> {
-      val u = t / 0.54f
+    t < 0.46f -> {
+      val u = t / 0.46f
       u * u
     }
-    t < 0.88f -> {
-      val v = (t - 0.54f) / 0.34f
-      1f - 0.14f * sin(v * PI.toFloat())
+    t < 0.78f -> {
+      val v = (t - 0.46f) / 0.32f
+      1f - 0.24f * sin(v * PI.toFloat())
     }
     else -> {
-      val w = (t - 0.88f) / 0.12f
-      1f - 0.025f * sin(w * PI.toFloat())
+      val w = (t - 0.78f) / 0.22f
+      1f - 0.055f * sin(w * PI.toFloat())
     }
   }
 }
 
 internal val ExpressiveCollapseSizeSpec: FiniteAnimationSpec<IntSize> =
-  tween(durationMillis = 360, easing = ExpressiveCollapseBounceEasing)
+  tween(durationMillis = 420, easing = ExpressiveCollapseBounceEasing)
 
 internal val ExpressiveCollapseOffsetSpec: FiniteAnimationSpec<IntOffset> =
-  tween(durationMillis = 360, easing = ExpressiveCollapseBounceEasing)
+  tween(durationMillis = 420, easing = ExpressiveCollapseBounceEasing)
 
 internal val ExpressiveCollapseDpSpec: FiniteAnimationSpec<Dp> =
-  tween(durationMillis = 340, easing = ExpressiveCollapseBounceEasing)
+  tween(durationMillis = 380, easing = ExpressiveCollapseBounceEasing)
 
 internal fun expressiveCollapseFadeOut(): ExitTransition =
   fadeOut(
-    animationSpec = tween(durationMillis = 240, delayMillis = 55, easing = FastOutSlowInEasing)
+    animationSpec = tween(durationMillis = 190, delayMillis = 190, easing = FastOutSlowInEasing)
   )
 
 internal val ExpressiveExpandSizeSpring =

@@ -4,11 +4,13 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -51,7 +53,6 @@ class BackdropCaptureState(
 
   private val mainHandler = Handler(Looper.getMainLooper())
   private var consumerRefreshPosted = false
-  private var lastObservedScrollOffset: Int = Int.MIN_VALUE
   internal var isRecording: Boolean = false
   @Volatile internal var isCaptureActive: Boolean = false
 
@@ -64,23 +65,6 @@ class BackdropCaptureState(
   /** Refreshes blurred consumers without re-invoking the backdrop source capture pass. */
   fun invalidateConsumers() {
     blurTick++
-  }
-
-  internal fun requestConsumerRefreshIfContentChanged(
-    currentScrollOffset: Int,
-    hasScrollOffsetProvider: Boolean = true,
-  ) {
-    val prevScrollOffset = lastObservedScrollOffset
-    lastObservedScrollOffset = currentScrollOffset
-    // When scroll offset changed after initial capture, consumers sharing scrollOffsetProvider already redraw in this frame.
-    if (
-      hasScrollOffsetProvider &&
-        prevScrollOffset != Int.MIN_VALUE &&
-        currentScrollOffset != prevScrollOffset
-    ) {
-      return
-    }
-    requestConsumerRefresh()
   }
 
   internal fun requestConsumerRefresh() {
@@ -119,9 +103,9 @@ fun Modifier.captureBackdrop(
         drawContent()
         return@drawWithContent
       }
-      // Read captureTick and optional scrollOffsetProvider so scroll frames capture synchronously.
+      // Read captureTick and optional scrollOffsetProvider so scroll/pan updates re-record synchronously.
       state.captureTick
-      val scrollOffset = scrollOffsetProvider?.invoke() ?: 0
+      scrollOffsetProvider?.invoke()
       state.isRecording = true
       try {
         state.layer.record {
@@ -131,11 +115,8 @@ fun Modifier.captureBackdrop(
         state.isRecording = false
       }
       drawLayer(state.layer)
-      // Only post a coalesced consumer refresh when static content changed outside scroll updates.
-      state.requestConsumerRefreshIfContentChanged(
-        currentScrollOffset = scrollOffset,
-        hasScrollOffsetProvider = scrollOffsetProvider != null,
-      )
+      // Always coalesce a consumer refresh so blurred overlays using distinct/no scrollOffsetProviders stay live.
+      state.requestConsumerRefresh()
     }
 }
 
@@ -282,6 +263,13 @@ fun Modifier.liveBackdropBlur(
         null
       }
     }
+
+  LaunchedEffect(backdrop, enabled) {
+    if (enabled && backdrop != null) {
+      withFrameNanos { backdrop.invalidate() }
+      withFrameNanos { backdrop.invalidateConsumers() }
+    }
+  }
 
   return this
     .semantics {

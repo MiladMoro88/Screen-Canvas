@@ -315,7 +315,7 @@
     <string name="free_canvas_load_save_button">Save and load</string>
     <string name="free_canvas_load_discard_button">Discard changes and load</string>
     <string name="auto_hide_topbar_title">Auto-Hide TopBar in Free Canvas</string>
-    <string name="auto_hide_topbar_subtitle">Hide the top bar after 5 seconds of inactivity and show it again on any touch or swipe</string>
+    <string name="auto_hide_topbar_subtitle">Hide the top bar after 3 seconds of inactivity and show it again on any touch or swipe</string>
     <string name="free_canvas_save_info_group_save">Save</string>
     <string name="free_canvas_save_info_group_export">Export</string>
     <string name="free_canvas_save_info_group_page">Page</string>

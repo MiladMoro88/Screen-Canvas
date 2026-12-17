@@ -6447,8 +6447,8 @@ class FreeCanvasRobolectricTest {
       composeTestRule.onNodeWithTag("free_canvas_touch_mode_button").getUnclippedBoundsInRoot()
     val eraserBounds = composeTestRule.onNodeWithTag("overlay_eraser_button").getUnclippedBoundsInRoot()
     assertTrue(
-      "Touch Mode button must sit vertically between Text and Eraser in vertical overlay",
-      touchBounds.top > textBounds.top && eraserBounds.top > touchBounds.top,
+      "Touch Mode button must sit vertically below Eraser in vertical overlay",
+      eraserBounds.top > textBounds.top && touchBounds.top > eraserBounds.top,
     )
 
     composeTestRule.onNodeWithTag("free_canvas_touch_mode_button").performClick()
@@ -6581,13 +6581,13 @@ class FreeCanvasRobolectricTest {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_top_bar").assertIsDisplayed()
 
-    // Advance past 5 seconds without user activity -> TopBar slides off the top edge
-    composeTestRule.mainClock.advanceTimeBy(5_300L)
+    // Advance past 3 seconds without user activity -> TopBar slides off the top edge
+    composeTestRule.mainClock.advanceTimeBy(3_300L)
     composeTestRule.waitForIdle()
     val hiddenBounds =
       composeTestRule.onNodeWithTag("free_canvas_top_bar").getBoundsInRoot()
     assertTrue(
-      "TopBar must slide completely off-screen after 5s inactivity (bottom=${hiddenBounds.bottom})",
+      "TopBar must slide completely off-screen after 3s inactivity (bottom=${hiddenBounds.bottom})",
       hiddenBounds.bottom <= 0.5.dp,
     )
 
@@ -7259,11 +7259,11 @@ class FreeCanvasRobolectricTest {
       }
       val tc = requireNotNull(touchContainer) { "FreeCanvasTouchContainer must be mounted" }
 
-      // Wait 5s -> TopBar slides off top edge
-      composeTestRule.mainClock.advanceTimeBy(5_300L)
+      // Wait 3s -> TopBar slides off top edge
+      composeTestRule.mainClock.advanceTimeBy(3_300L)
       composeTestRule.waitForIdle()
       assertTrue(
-        "TopBar must auto-hide after 5s",
+        "TopBar must auto-hide after 3s",
         composeTestRule.onNodeWithTag("free_canvas_top_bar").getBoundsInRoot().bottom <= 0.5.dp,
       )
 
@@ -7372,8 +7372,8 @@ class FreeCanvasRobolectricTest {
       composeTestRule.waitForIdle()
       composeTestRule.onNodeWithTag("free_canvas_top_bar").assertIsDisplayed()
 
-      // Wait another 5s -> hides again, then Touch Mode button wakes TopBar back up
-      composeTestRule.mainClock.advanceTimeBy(5_300L)
+      // Wait another 3s -> hides again, then Touch Mode button wakes TopBar back up
+      composeTestRule.mainClock.advanceTimeBy(3_300L)
       composeTestRule.waitForIdle()
       assertTrue(
         composeTestRule.onNodeWithTag("free_canvas_top_bar").getBoundsInRoot().bottom <= 0.5.dp,
@@ -7592,5 +7592,307 @@ class FreeCanvasRobolectricTest {
       }
     }
   }
+
+  @Test
+  fun `v212 Auto-Hide TopBar hides in 3s across PDF view mode, removes topbar hitbox, and never flashes on back`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val drawingRepo = DrawingRepository.createForTesting()
+    val freeRepo = FreeCanvasRepository.createForTesting(context)
+    val waterRepo = com.sc.watercanvas.WaterCanvasRepository.createForTesting()
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+      freeRepo.awaitInitialLoad()
+    }
+    try {
+      // Subtitle reflects 3 seconds
+      val subtitle = context.getString(R.string.auto_hide_topbar_subtitle)
+      assertTrue(
+        "Auto-hide subtitle must mention 3 seconds ($subtitle)",
+        subtitle.contains("3 seconds"),
+      )
+
+      // Test in PDF Read-Only View Mode + auto-hide enabled
+      val pdfBytes =
+        com.sc.freecanvas.FreeCanvasPdfStorage.createTestPdfBytes(listOf(420 to 600, 420 to 600))
+      val pdfFile = java.io.File(context.cacheDir, "v212_view_mode_autohide.pdf").apply {
+        writeBytes(pdfBytes)
+      }
+      val openedViewMode =
+        kotlinx.coroutines.runBlocking {
+          freeRepo.openStagedPdfInViewMode(
+            context = context,
+            stagedPdfFile = pdfFile,
+            displayName = "ViewAutoHide",
+            storagePath = pdfFile.absolutePath,
+          )
+        }
+      assertTrue(openedViewMode)
+      freeRepo.updateViewportSize(IntSize(1080, 1920))
+
+      lateinit var dispatcher: OnBackPressedDispatcher
+      var rootView: android.view.View? = null
+      composeTestRule.setContent {
+        dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+        rootView = androidx.compose.ui.platform.LocalView.current
+        ScreenCanvasTheme {
+          val mainUi by drawingRepo.state.collectAsStateWithLifecycle()
+          val freeState by freeRepo.state.collectAsStateWithLifecycle()
+          ScreenCanvasScreen(
+            uiState = mainUi,
+            hasOverlayPermission = true,
+            onRequestOverlayPermission = {},
+            onToggleOverlay = {},
+            onSelectDirection = {},
+            onToggleHorizontalLtr = {},
+            onSelectSize = {},
+            onSelectTransparency = {},
+            onBrushSizeChange = {},
+            onHighlightSizeChange = {},
+            onHighlightOpacityChange = {},
+            onUpdatePaletteColor = { _, _ -> },
+            onResetPaletteColor = {},
+            onUpdateHighlightPaletteColor = { _, _ -> },
+            onResetHighlightPaletteColor = {},
+            freeCanvasUiState = freeState,
+            freeCanvasRepository = freeRepo,
+            waterCanvasRepository = waterRepo,
+          )
+        }
+      }
+      composeTestRule.waitForIdle()
+      composeTestRule.mainClock.advanceTimeBy(450L)
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_top_bar").assertIsDisplayed()
+
+      // Hides cleanly in 3.3s even in read-only PDF View Mode
+      composeTestRule.mainClock.advanceTimeBy(3_300L)
+      composeTestRule.waitForIdle()
+      val hiddenBarBounds =
+        composeTestRule.onNodeWithTag("free_canvas_top_bar").getBoundsInRoot()
+      assertTrue(
+        "PDF View Mode TopBar must hide in 3s and move off-screen (bottom=${hiddenBarBounds.bottom})",
+        hiddenBarBounds.bottom <= 0.5.dp,
+      )
+      val hiddenImportBounds =
+        composeTestRule.onNodeWithTag("free_canvas_pdf_view_import_button").getBoundsInRoot()
+      assertTrue(
+        "Auto-hidden TopBar buttons must also have off-screen bounds so hitbox cannot block top-edge strokes",
+        hiddenImportBounds.bottom <= 0.5.dp,
+      )
+
+      // Touching directly inside y=30..90 inside the root canvas where TopBar used to sit can pan without tapping TopBar
+      fun findTouchContainer(view: android.view.View): com.sc.freecanvas.FreeCanvasTouchContainer? {
+        if (view is com.sc.freecanvas.FreeCanvasTouchContainer) return view
+        if (view is android.view.ViewGroup) {
+          for (i in 0 until view.childCount) {
+            findTouchContainer(view.getChildAt(i))?.let { return it }
+          }
+        }
+        return null
+      }
+      var touchContainer: com.sc.freecanvas.FreeCanvasTouchContainer? = null
+      composeTestRule.runOnUiThread {
+        touchContainer = findTouchContainer(requireNotNull(rootView).rootView)
+      }
+      val tc = requireNotNull(touchContainer)
+      val panBefore = freeRepo.state.value.panOffset
+      val tDown = SystemClock.uptimeMillis()
+      tc.dispatchTouchEvent(MotionEvent.obtain(tDown, tDown, MotionEvent.ACTION_DOWN, 540f, 40f, 0))
+      tc.dispatchTouchEvent(MotionEvent.obtain(tDown, tDown + 20L, MotionEvent.ACTION_MOVE, 540f, 240f, 0))
+      tc.dispatchTouchEvent(MotionEvent.obtain(tDown, tDown + 40L, MotionEvent.ACTION_UP, 540f, 240f, 0))
+      composeTestRule.waitForIdle()
+      composeTestRule.mainClock.advanceTimeBy(250L)
+      composeTestRule.waitForIdle()
+      assertTrue(
+        "Swiping in former TopBar area in PDF view mode must scroll the document and reveal TopBar",
+        freeRepo.state.value.panOffset.y != panBefore.y,
+      )
+      composeTestRule.onNodeWithTag("free_canvas_top_bar").assertIsDisplayed()
+
+      // Wait 3.3s for hide again -> start predictive back -> TopBar must stay hidden and NOT flash visible
+      composeTestRule.mainClock.advanceTimeBy(3_300L)
+      composeTestRule.waitForIdle()
+      assertTrue(
+        composeTestRule.onNodeWithTag("free_canvas_top_bar").getBoundsInRoot().bottom <= 0.5.dp,
+      )
+      composeTestRule.runOnUiThread {
+        dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 300f, 0f, BackEventCompat.EDGE_LEFT))
+        dispatcher.dispatchOnBackProgressed(BackEventCompat(60f, 300f, 0.25f, BackEventCompat.EDGE_LEFT))
+      }
+      composeTestRule.waitForIdle()
+      val workspaceBoundsDuringBack =
+        composeTestRule.onNodeWithTag("free_canvas_workspace").getBoundsInRoot()
+      val barBoundsDuringBack =
+        composeTestRule.onNodeWithTag("free_canvas_top_bar").getBoundsInRoot()
+      assertTrue(
+        "Hidden TopBar must remain above workspace top rather than flashing visible when starting back (barBottom=${barBoundsDuringBack.bottom}, wsTop=${workspaceBoundsDuringBack.top})",
+        barBoundsDuringBack.bottom <= workspaceBoundsDuringBack.top + 0.5.dp,
+      )
+      composeTestRule.runOnUiThread { dispatcher.dispatchOnBackCancelled() }
+      composeTestRule.waitForIdle()
+    } finally {
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
+
+  @Test
+  fun `v212 manual-save-only hides Save 1 title until saved, Save Info header matches Settings parity, and Relative Scaling applies to new text`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = FreeCanvasRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+      repo.awaitInitialLoad()
+    }
+    try {
+      repo.ensureInitialSlotOnOpen()
+      repo.updateViewportSize(IntSize(1080, 1920))
+
+      // 1. Relative Size Scaling scales newly placed text inversely by zoom
+      repo.setRelativeSizeScaling(true)
+      repo.setTextFontSize(44f)
+      repo.applyFocalZoomTo(targetZoom = 2.0f, focalViewPoint = Offset.Zero)
+      repo.placeNewTextAtViewportCenter()
+      val scaledText = repo.state.value.textItems.last()
+      assertEquals(22f, scaledText.fontSizeWorld, 0.05f)
+
+      repo.setRelativeSizeScaling(false)
+      repo.placeNewTextAtViewportCenter()
+      val unscaledText = repo.state.value.textItems.last()
+      assertEquals(44f, unscaledText.fontSizeWorld, 0.05f)
+      repo.commitOrClearTextFocus()
+
+      // Clear text and verify autoSaveManualSavesOnly suppresses "Save 1" TopBar title until manually saved
+      repo.clearCanvas()
+      repo.setAutoSaveManualSavesOnly(true)
+      repo.startStrokeAtCanvasPoint(Offset(1400f, 1400f))
+      repo.appendCanvasPoints(listOf(Offset(1700f, 1450f)))
+      repo.finishStroke()
+
+      composeTestRule.setContent {
+        ScreenCanvasTheme {
+          val state by repo.state.collectAsStateWithLifecycle()
+          com.sc.freecanvas.FreeCanvasHost(
+            visible = true,
+            originBoundsInRoot = null,
+            uiState = state,
+            disableBlur = true,
+            autoHideTopBarEnabled = false,
+            openDirectlyToken = 1,
+            repository = repo,
+            onRequestClose = {},
+          )
+        }
+      }
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_top_bar_title", useUnmergedTree = true)
+        .assertTextEquals(context.getString(R.string.free_canvas_title))
+      composeTestRule.onNodeWithTag("free_canvas_topbar_save_info_button").assertDoesNotExist()
+
+      // Manually saving promotes slot to auto-save eligible -> shows "Save 1" & clickable Save Info button
+      composeTestRule.runOnUiThread { repo.saveToSlot(0, customName = "Save 1") }
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_top_bar_title", useUnmergedTree = true)
+        .assertTextEquals("Save 1")
+      composeTestRule.onNodeWithTag("free_canvas_topbar_save_info_button").performClick()
+      composeTestRule.waitForIdle()
+
+      // Verify Save Info header has Save icon badge & thin HorizontalDivider for parity with Settings/Saves
+      composeTestRule.onNodeWithTag("free_canvas_save_info_popup").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("save_info_header_icon", useUnmergedTree = true).assertIsDisplayed()
+      composeTestRule.onNodeWithTag("save_info_header_divider", useUnmergedTree = true).assertIsDisplayed()
+    } finally {
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
+
+  @Test
+  fun `v212 unsaved dialog Discard slides down smoothly without flashing Free Canvas open`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val drawingRepo = DrawingRepository.createForTesting()
+    val freeRepo = FreeCanvasRepository.createForTesting(context)
+    val waterRepo = com.sc.watercanvas.WaterCanvasRepository.createForTesting()
+    kotlinx.coroutines.runBlocking {
+      context.freeCanvasDataStore.edit { it.clear() }
+      freeRepo.awaitInitialLoad()
+    }
+    try {
+      composeTestRule.setContent {
+        ScreenCanvasTheme {
+          val mainUi by drawingRepo.state.collectAsStateWithLifecycle()
+          val freeState by freeRepo.state.collectAsStateWithLifecycle()
+          ScreenCanvasScreen(
+            uiState = mainUi,
+            hasOverlayPermission = true,
+            onRequestOverlayPermission = {},
+            onToggleOverlay = {},
+            onSelectDirection = {},
+            onToggleHorizontalLtr = {},
+            onSelectSize = {},
+            onSelectTransparency = {},
+            onBrushSizeChange = {},
+            onHighlightSizeChange = {},
+            onHighlightOpacityChange = {},
+            onUpdatePaletteColor = { _, _ -> },
+            onResetPaletteColor = {},
+            onUpdateHighlightPaletteColor = { _, _ -> },
+            onResetHighlightPaletteColor = {},
+            freeCanvasUiState = freeState,
+            freeCanvasRepository = freeRepo,
+            waterCanvasRepository = waterRepo,
+          )
+        }
+      }
+      composeTestRule.waitForIdle()
+
+      composeTestRule.onNodeWithTag("free_canvas_button").performScrollTo().performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.mainClock.advanceTimeBy(450L)
+      composeTestRule.waitForIdle()
+
+      freeRepo.startStrokeAtCanvasPoint(Offset(1400f, 1400f))
+      freeRepo.appendCanvasPoints(listOf(Offset(1700f, 1450f)))
+      freeRepo.finishStroke()
+      composeTestRule.waitForIdle()
+      assertTrue(freeRepo.state.value.hasUnsavedChanges)
+
+      // Tap Close -> collapses Free Canvas & opens standalone unsaved confirm dialog
+      composeTestRule.onNodeWithTag("free_canvas_close_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.mainClock.advanceTimeBy(450L)
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_close_confirm_dialog").assertIsDisplayed()
+
+      // Tap Discard changes -> pause autoAdvance and check intermediate frame slides dialog down while keeping morph surface opaque/collapsed
+      composeTestRule.mainClock.autoAdvance = false
+      composeTestRule.onNodeWithTag("free_canvas_close_discard_button").performClick()
+      composeTestRule.mainClock.advanceTimeBy(80L)
+      composeTestRule.onNodeWithTag("free_canvas_close_confirm_dialog").assertExists()
+      composeTestRule.onNodeWithTag("free_canvas_morph_surface").assertExists()
+      composeTestRule.onNodeWithTag("free_canvas_back_tint_overlay").assertExists()
+      val wsAt80 = composeTestRule.onNodeWithTag("free_canvas_workspace").getBoundsInRoot()
+      val barAt80 = composeTestRule.onNodeWithTag("free_canvas_top_bar").getBoundsInRoot()
+      assertTrue(
+        "TopBar must remain hidden during Discard slide-down (barBottom=${barAt80.bottom}, wsTop=${wsAt80.top})",
+        barAt80.bottom <= wsAt80.top + 0.5.dp,
+      )
+
+      composeTestRule.mainClock.autoAdvance = true
+      composeTestRule.mainClock.advanceTimeBy(600L)
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_close_confirm_dialog").assertDoesNotExist()
+      composeTestRule.onNodeWithTag("free_canvas_workspace").assertDoesNotExist()
+      composeTestRule.onNodeWithTag("free_canvas_button").assertExists()
+    } finally {
+      composeTestRule.mainClock.autoAdvance = true
+      kotlinx.coroutines.runBlocking {
+        context.freeCanvasDataStore.edit { it.clear() }
+      }
+    }
+  }
 }
+
 

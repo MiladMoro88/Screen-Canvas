@@ -1618,13 +1618,25 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       preEditTextSnapshot = current.textItems.toList()
       val newId = nextTextId++
       val assignedZOrder = allocateNextZOrderLocked(current.strokes, current.textItems)
+      val safeZoom =
+        if (current.zoom.isFinite()) current.zoom.coerceIn(current.minZoom, current.maxZoom)
+        else 1f
+      val placedFontSizeWorld =
+        if (current.relativeSizeScaling) {
+          (current.textFontSizeWorld / safeZoom).coerceIn(
+            FreeCanvasTextPalette.MIN_PINCH_FONT_SIZE_WORLD,
+            FreeCanvasTextPalette.MAX_PINCH_FONT_SIZE_WORLD,
+          )
+        } else {
+          current.textFontSizeWorld
+        }
       val newItem =
         FreeCanvasTextItem(
           id = newId,
           text = "",
           centerX = worldCenter.x,
           centerY = worldCenter.y,
-          fontSizeWorld = current.textFontSizeWorld,
+          fontSizeWorld = placedFontSizeWorld,
           colorIndex = current.selectedTextColorIndex,
           fontOption = current.defaultTextFont,
           customFontId = current.defaultCustomFontId,

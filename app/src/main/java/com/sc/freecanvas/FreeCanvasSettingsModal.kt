@@ -450,7 +450,7 @@ internal fun FreeCanvasSettingsModal(
             ) {
               Column(
                 modifier =
-                  Modifier.fillMaxSize()
+                  Modifier.fillMaxWidth()
                     .verticalScroll(listScrollState)
                     .testTag("free_canvas_settings_list"),
                 verticalArrangement = Arrangement.spacedBy(12.dp),

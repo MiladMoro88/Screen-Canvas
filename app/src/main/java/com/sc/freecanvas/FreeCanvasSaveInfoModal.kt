@@ -504,15 +504,35 @@ internal fun FreeCanvasSaveInfoModal(
                   verticalAlignment = Alignment.CenterVertically,
                   horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                  Text(
-                    text = resolvedTitle,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.weight(1f).padding(end = 8.dp),
-                  )
+                  ) {
+                    Surface(
+                      shape = RoundedCornerShape(14.dp),
+                      color = MaterialTheme.colorScheme.primaryContainer,
+                      contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                      modifier = Modifier.size(40.dp).testTag("save_info_header_icon"),
+                    ) {
+                      Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                          imageVector = Icons.Rounded.Save,
+                          contentDescription = null,
+                          modifier = Modifier.size(22.dp),
+                        )
+                      }
+                    }
+                    Text(
+                      text = resolvedTitle,
+                      style = MaterialTheme.typography.titleLarge,
+                      fontWeight = FontWeight.Bold,
+                      color = MaterialTheme.colorScheme.onSurface,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.weight(1f),
+                    )
+                  }
                   val closeInteraction = remember { MutableInteractionSource() }
                   val closeTactile = rememberTactileMotion(closeInteraction, pressedScale = 0.88f)
                   IconButton(
@@ -534,6 +554,12 @@ internal fun FreeCanvasSaveInfoModal(
                   }
                 }
               }
+
+              HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                thickness = 1.dp,
+                modifier = Modifier.testTag("save_info_header_divider"),
+              )
 
               Column(
                 modifier =

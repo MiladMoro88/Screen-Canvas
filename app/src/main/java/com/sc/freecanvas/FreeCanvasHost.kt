@@ -190,6 +190,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val FREE_CANVAS_MORPH_DURATION_MS = 260
 private const val FREE_CANVAS_CLOSE_MORPH_DURATION_MS = 240
@@ -373,9 +374,12 @@ internal fun FreeCanvasHost(
     predictiveBackActive,
     pendingSnapDirectMorph,
     standaloneUnsavedCollapseActive,
+    isFinalizingUnsavedClose,
   ) {
     if (visible) {
-      if (predictiveBackActive || standaloneUnsavedCollapseActive) return@LaunchedEffect
+      if (predictiveBackActive || standaloneUnsavedCollapseActive || isFinalizingUnsavedClose) {
+        return@LaunchedEffect
+      }
       if (pendingSnapDirectMorph || openDirectlyToken > lastHandledDirectToken) {
         pendingSnapDirectMorph = false
         lastHandledDirectToken = openDirectlyToken
@@ -590,23 +594,44 @@ internal fun FreeCanvasHost(
       } else {
         repository.discardUnsavedChangesForClose()
       }
-      showStandaloneUnsavedDialog = false
       coroutineScope.launch {
-        if (!fromStandalone && unsavedBackProgress.value > FREE_CANVAS_PREDICTIVE_SHRINK_FRAC) {
-          unsavedBackProgress.animateTo(
-            targetValue = FREE_CANVAS_PREDICTIVE_SHRINK_FRAC,
-            animationSpec = tween(durationMillis = 130, easing = FastOutSlowInEasing),
-          )
+        if (fromStandalone) {
+          showStandaloneUnsavedDialog = false
+          withTimeoutOrNull(260L) {
+            while (
+              standaloneUnsavedVisibleState.currentState ||
+                standaloneUnsavedVisibleState.targetState
+            ) {
+              withFrameNanos {}
+            }
+          }
+        } else {
+          val startBack = unsavedBackProgress.value
+          if (startBack > FREE_CANVAS_PREDICTIVE_SHRINK_FRAC) {
+            unsavedBackProgress.animateTo(
+              targetValue = FREE_CANVAS_PREDICTIVE_SHRINK_FRAC,
+              animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+            )
+          }
         }
+        // Switch phase to MORPHING_CLOSED with morphProgress at 0f BEFORE resetting unsaved flags so full canvas never flashes open.
+        morphProgress.snapTo(0f)
+        backProgress.snapTo(0f)
+        phase = FreeCanvasLaunchPhase.MORPHING_CLOSED
         unsavedDialogSettled = false
         standaloneUnsavedCollapseActive = false
+        unsavedBackProgress.snapTo(0f)
         standaloneUnsavedBackProgress.snapTo(0f)
         onUnsavedBackdropNeededChanged(false)
         repository.commitOrClearTextFocus()
         repository.cancelOrRollbackRecentEdgeStroke()
         repository.clearTransientEffects()
         onRequestClose()
-        withFrameNanos {}
+        withTimeoutOrNull(160L) {
+          while (latestVisible) {
+            withFrameNanos {}
+          }
+        }
         if (!latestVisible) {
           morphProgress.snapTo(0f)
           backProgress.snapTo(0f)
@@ -639,6 +664,7 @@ internal fun FreeCanvasHost(
       var startedUnsavedFlow = false
       var sawDragEvents = false
       var dragEventCount = 0
+      var invalidatedThresholdCapture = false
       try {
         progress.collect { backEvent ->
           dragEventCount++
@@ -664,7 +690,12 @@ internal fun FreeCanvasHost(
               predictiveBackActive = true
               unsavedBackProgress.snapTo(p)
               if (p >= FREE_CANVAS_PREDICTIVE_SHRINK_FRAC && !disableBlur) {
-                resolvedUnsavedBackdrop?.invalidateConsumers()
+                if (!invalidatedThresholdCapture) {
+                  invalidatedThresholdCapture = true
+                  resolvedUnsavedBackdrop?.invalidate()
+                } else {
+                  resolvedUnsavedBackdrop?.invalidateConsumers()
+                }
               }
             }
           } else {
@@ -816,7 +847,8 @@ internal fun FreeCanvasHost(
         )
 
     val unsavedTimeline = unsavedBackProgress.value.coerceIn(0f, 1f)
-    val unsavedPhaseActive = unsavedDialogSettled || unsavedTimeline > 0.001f || isFinalizingUnsavedClose
+    val unsavedPhaseActive =
+      !standaloneUnsavedCollapseActive && (unsavedDialogSettled || unsavedTimeline > 0.001f)
     val unsavedDialogT =
       ((unsavedTimeline - FREE_CANVAS_PREDICTIVE_SHRINK_FRAC) / FREE_CANVAS_PREDICTIVE_DIALOG_FRAC)
         .coerceIn(0f, 1f)
@@ -1149,10 +1181,10 @@ internal fun FreeCanvasHost(
                   ),
               ),
           exit =
-            fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+            fadeOut(tween(180, easing = FastOutSlowInEasing)) +
               slideOutVertically(
-                targetOffsetY = { it / 2 },
-                animationSpec = tween(170, easing = FastOutSlowInEasing),
+                targetOffsetY = { it },
+                animationSpec = tween(200, easing = FastOutSlowInEasing),
               ),
           modifier = Modifier.fillMaxSize(),
         ) {
@@ -1545,14 +1577,10 @@ private fun FreeCanvasWorkspace(
     isInteractiveWorkspace,
     uiState.isPdfViewMode,
   ) {
-    if (
-      !autoHideTopBarEnabled ||
-        topBarPausingOverlay ||
-        !isInteractiveWorkspace
-    ) {
+    if (!autoHideTopBarEnabled || topBarPausingOverlay) {
       isTopBarAutoHidden = false
-    } else {
-      delay(5_000L)
+    } else if (isInteractiveWorkspace) {
+      delay(3_000L)
       while (repository.state.value.activeStroke != null) {
         delay(120L)
       }
@@ -2214,12 +2242,11 @@ private fun FreeCanvasWorkspace(
             ?.let { id -> uiState.saveSlots.indexOfFirst { it.id == id } }
             ?.takeIf { it >= 0 }
         val activeSlot = activeSlotIdx?.let { uiState.saveSlots[it] }
-        val activeSlotName =
-          if (activeSlot != null && (uiState.hasAnyDrawing || uiState.isViewingPdf)) {
-            activeSlot.name
-          } else {
-            null
-          }
+        val canShowActiveSlotName =
+          activeSlot != null &&
+            (uiState.hasAnyDrawing || uiState.isViewingPdf) &&
+            (!uiState.autoSaveManualSavesOnly || uiState.isActiveSlotAutoSaveEligible)
+        val activeSlotName = if (canShowActiveSlotName) activeSlot.name else null
         val pdfViewTitle = uiState.pdfViewDisplayName?.takeIf { uiState.isPdfViewMode && it.isNotBlank() }
         val hasSaveInfoTarget = uiState.isPdfViewMode || activeSlotName != null
         val topBarTitle =
@@ -2229,41 +2256,46 @@ private fun FreeCanvasWorkspace(
               if (renderedTopBarLandscape) R.string.free_canvas_title_landscape_two_line
               else R.string.free_canvas_title
             )
+        val topBarInteractionEnabled = !isTopBarAutoHidden && overlayBackExitProgress <= 0.01f
 
-        // Top bar slides in cleanly from top (portrait) or left (landscape) once measured (liveBackdropBlur unless disableBlur)
+        // Top bar slides in cleanly from top (portrait) or left (landscape) once measured and physically offsets off-screen when hidden
         Box(
           modifier =
             Modifier.align(
               if (renderedTopBarLandscape) Alignment.CenterStart else Alignment.TopCenter
             )
-              .pointerInput(Unit) {
-                awaitPointerEventScope {
-                  while (true) {
-                    awaitPointerEvent(PointerEventPass.Initial)
-                    if (!isTopBarAutoHidden) {
-                      markUserActivity()
-                    }
-                  }
-                }
-              }
-              .graphicsLayer {
+              .offset {
                 val p = topBarEnterProgress.value
                 val clampedBackExit = overlayBackExitProgress.coerceIn(0f, 1f)
                 val exitFrac = maxOf(1f - p, clampedBackExit)
+                if (!topBarMeasured) {
+                  IntOffset.Zero
+                } else if (renderedTopBarLandscape) {
+                  IntOffset(x = (-topBarSize.width * exitFrac).roundToInt(), y = 0)
+                } else {
+                  IntOffset(x = 0, y = (-topBarSize.height * exitFrac).roundToInt())
+                }
+              }
+              .then(
+                if (topBarInteractionEnabled) {
+                  Modifier.pointerInput(Unit) {
+                    awaitPointerEventScope {
+                      while (true) {
+                        awaitPointerEvent(PointerEventPass.Initial)
+                        markUserActivity()
+                      }
+                    }
+                  }
+                } else {
+                  Modifier
+                }
+              )
+              .graphicsLayer {
+                val p = topBarEnterProgress.value
+                val clampedBackExit = overlayBackExitProgress.coerceIn(0f, 1f)
                 val backAlpha =
                   (1f - ((clampedBackExit - 0.65f).coerceAtLeast(0f) / 0.35f)).coerceIn(0f, 1f)
-                if (!topBarMeasured) {
-                  alpha = 0f
-                } else {
-                  if (renderedTopBarLandscape) {
-                    translationX = -size.width * exitFrac
-                    translationY = 0f
-                  } else {
-                    translationX = 0f
-                    translationY = -size.height * exitFrac
-                  }
-                  alpha = ((p / 0.55f).coerceIn(0f, 1f)) * backAlpha
-                }
+                alpha = if (!topBarMeasured) 0f else ((p / 0.55f).coerceIn(0f, 1f)) * backAlpha
               }
         ) {
           FreeCanvasTopBar(
@@ -2273,6 +2305,7 @@ private fun FreeCanvasWorkspace(
             titleText = topBarTitle,
             isPdfViewMode = uiState.isPdfViewMode,
             isTitleClickable = hasSaveInfoTarget,
+            interactionEnabled = topBarInteractionEnabled,
             onTitleClick = {
               if (hasSaveInfoTarget) {
                 openPopover = OverlayPopover.NONE
@@ -3175,7 +3208,7 @@ private fun FreeCanvasWorkspace(
       }
     }
 
-    // Unsaved Close Confirm dialog is now hosted at FreeCanvasHost level for 80%/20% back choreography
+    // Unsaved Close Confirm dialog is now hosted at FreeCanvasHost level for 70%/30% back choreography
   }
 }
 
@@ -3187,6 +3220,7 @@ private fun FreeCanvasTopBar(
   titleText: String,
   isPdfViewMode: Boolean = false,
   isTitleClickable: Boolean = false,
+  interactionEnabled: Boolean = true,
   onTitleClick: () -> Unit = {},
   scrollOffsetProvider: () -> Int,
   onSaveClick: () -> Unit,
@@ -3224,14 +3258,20 @@ private fun FreeCanvasTopBar(
   val titleInteraction = remember { MutableInteractionSource() }
   val isTitlePressed by titleInteraction.collectIsPressedAsState()
   val titleTactile = rememberTactileMotion(titleInteraction, pressedScale = 0.94f)
-  val titleFlashAlpha = remember { Animatable(0f) }
-  val titleHighlightAlpha =
-    if (isTitleClickable) {
-      maxOf(if (isTitlePressed) 1f else 0f, titleFlashAlpha.value).coerceIn(0f, 1f)
-    } else {
-      0f
-    }
-  val titleBg = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f * titleHighlightAlpha)
+  var titleFlashHold by remember { mutableStateOf(false) }
+  val showTitleHighlight =
+    isTitleClickable && interactionEnabled && (isTitlePressed || titleFlashHold)
+  val titleHighlightAlpha by
+    animateFloatAsState(
+      targetValue = if (showTitleHighlight) 1f else 0f,
+      animationSpec =
+        tween(
+          durationMillis = if (showTitleHighlight) 130 else 220,
+          easing = FastOutSlowInEasing,
+        ),
+      label = "freeCanvasTopBarTitleHighlightAlpha",
+    )
+  val titleBg = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f * titleHighlightAlpha)
   val titleLabelColor =
     lerp(
       MaterialTheme.colorScheme.onSurface,
@@ -3287,17 +3327,16 @@ private fun FreeCanvasTopBar(
                 .then(
                   if (isTitleClickable) {
                     Modifier.clickable(
+                      enabled = interactionEnabled,
                       interactionSource = titleInteraction,
                       indication = null,
                       role = Role.Button,
                     ) {
                       titleTactile.triggerClickBounce()
                       animScope.launch {
-                        titleFlashAlpha.snapTo(1f)
-                        titleFlashAlpha.animateTo(
-                          targetValue = 0f,
-                          animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
-                        )
+                        titleFlashHold = true
+                        delay(140L)
+                        titleFlashHold = false
                       }
                       onTitleClick()
                     }
@@ -3354,11 +3393,14 @@ private fun FreeCanvasTopBar(
                   importTactile.triggerClickBounce()
                   onImportPdfViewClick()
                 },
+                enabled = interactionEnabled,
                 interactionSource = importInteraction,
                 colors =
                   IconButtonDefaults.filledTonalIconButtonColors(
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    disabledContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    disabledContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                   ),
                 modifier =
                   Modifier.size(48.dp)
@@ -3379,11 +3421,14 @@ private fun FreeCanvasTopBar(
                   saveIconAnimKey++
                   onSaveClick()
                 },
+                enabled = interactionEnabled,
                 interactionSource = saveInteraction,
                 colors =
                   IconButtonDefaults.filledTonalIconButtonColors(
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    disabledContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    disabledContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                   ),
                 modifier =
                   Modifier.size(48.dp)
@@ -3406,11 +3451,14 @@ private fun FreeCanvasTopBar(
                   }
                   onSettingsClick()
                 },
+                enabled = interactionEnabled,
                 interactionSource = settingsInteraction,
                 colors =
                   IconButtonDefaults.filledTonalIconButtonColors(
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    disabledContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    disabledContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                   ),
                 modifier =
                   Modifier.size(48.dp)
@@ -3432,11 +3480,14 @@ private fun FreeCanvasTopBar(
                 closeTactile.triggerClickBounce()
                 onCloseClick()
               },
+              enabled = interactionEnabled,
               interactionSource = closeInteraction,
               colors =
                 IconButtonDefaults.filledTonalIconButtonColors(
                   containerColor = MaterialTheme.colorScheme.secondary,
                   contentColor = MaterialTheme.colorScheme.onSecondary,
+                  disabledContainerColor = MaterialTheme.colorScheme.secondary,
+                  disabledContentColor = MaterialTheme.colorScheme.onSecondary,
                 ),
               modifier =
                 Modifier.size(48.dp)
@@ -3503,17 +3554,16 @@ private fun FreeCanvasTopBar(
                 if (isTitleClickable) {
                   Modifier.heightIn(min = 48.dp)
                     .clickable(
+                      enabled = interactionEnabled,
                       interactionSource = titleInteraction,
                       indication = null,
                       role = Role.Button,
                     ) {
                       titleTactile.triggerClickBounce()
                       animScope.launch {
-                        titleFlashAlpha.snapTo(1f)
-                        titleFlashAlpha.animateTo(
-                          targetValue = 0f,
-                          animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
-                        )
+                        titleFlashHold = true
+                        delay(140L)
+                        titleFlashHold = false
                       }
                       onTitleClick()
                     }
@@ -3570,11 +3620,14 @@ private fun FreeCanvasTopBar(
                 importTactile.triggerClickBounce()
                 onImportPdfViewClick()
               },
+              enabled = interactionEnabled,
               interactionSource = importInteraction,
               colors =
                 IconButtonDefaults.filledTonalIconButtonColors(
                   containerColor = MaterialTheme.colorScheme.secondaryContainer,
                   contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                  disabledContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                  disabledContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 ),
               modifier =
                 Modifier.size(48.dp)
@@ -3595,11 +3648,14 @@ private fun FreeCanvasTopBar(
                 saveIconAnimKey++
                 onSaveClick()
               },
+              enabled = interactionEnabled,
               interactionSource = saveInteraction,
               colors =
                 IconButtonDefaults.filledTonalIconButtonColors(
                   containerColor = MaterialTheme.colorScheme.secondaryContainer,
                   contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                  disabledContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                  disabledContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 ),
               modifier =
                 Modifier.size(48.dp)
@@ -3622,11 +3678,14 @@ private fun FreeCanvasTopBar(
                 }
                 onSettingsClick()
               },
+              enabled = interactionEnabled,
               interactionSource = settingsInteraction,
               colors =
                 IconButtonDefaults.filledTonalIconButtonColors(
                   containerColor = MaterialTheme.colorScheme.secondaryContainer,
                   contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                  disabledContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                  disabledContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 ),
               modifier =
                 Modifier.size(48.dp)
@@ -3648,12 +3707,15 @@ private fun FreeCanvasTopBar(
               closeTactile.triggerClickBounce()
               onCloseClick()
             },
+            enabled = interactionEnabled,
             interactionSource = closeInteraction,
             shape = CircleShape,
             colors =
               ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.secondary,
                 contentColor = MaterialTheme.colorScheme.onSecondary,
+                disabledContainerColor = MaterialTheme.colorScheme.secondary,
+                disabledContentColor = MaterialTheme.colorScheme.onSecondary,
               ),
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
             modifier =

@@ -507,6 +507,7 @@ internal class FreeCanvasTouchContainer(
           return true
         }
         if (isDoubleTapDragZooming) {
+          onUserActivity()
           resetTouchNavSingleFingerState(clearDoubleTapHistory = true)
           return true
         }
@@ -516,6 +517,7 @@ internal class FreeCanvasTouchContainer(
           resetTouchNavSingleFingerState(clearDoubleTapHistory = false)
           return true
         }
+        onUserActivity()
         velocityTracker?.let { vt ->
           vt.addMovement(ev)
           vt.computeCurrentVelocity(1000, maxFlingVelocityPx)
@@ -1032,6 +1034,8 @@ internal class FreeCanvasTouchContainer(
         twoFingerTextMovedPastSlop = false
         if (trackingTwoFingerText) {
           repository.beginSelectedTextTransform()
+        } else {
+          onUserActivity()
         }
       }
       MotionEvent.ACTION_MOVE -> {
