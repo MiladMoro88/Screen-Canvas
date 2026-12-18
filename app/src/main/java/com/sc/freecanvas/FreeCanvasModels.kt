@@ -31,6 +31,11 @@ enum class FreeCanvasPageDecoration {
   FAR_LINES,
   SMALL_GRID,
   BIG_GRID,
+  DOTTED,
+  DENSELY_DOTTED;
+
+  val isDotGrid: Boolean
+    get() = this == DOTTED || this == DENSELY_DOTTED
 }
 
 enum class FreeCanvasPageDecorationType {
@@ -64,7 +69,7 @@ data class FreeCanvasSaveSlot(
   val lightBackgroundColor: Color = FreeCanvasBackgroundPresets.defaultLightColor,
   val darkBackgroundColor: Color = FreeCanvasBackgroundPresets.defaultDarkColor,
   val activeBackgroundOverride: Color? = null,
-  val pageDecoration: FreeCanvasPageDecoration = FreeCanvasPageDecoration.BLANK,
+  val pageDecoration: FreeCanvasPageDecoration = FreeCanvasPageDecoration.BIG_GRID,
   val pageDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
   val hasSavedBackground: Boolean = true,
   val hasSavedViewport: Boolean = false,
@@ -153,7 +158,7 @@ data class FreeCanvasUiState(
   val darkBackgroundColor: Color = FreeCanvasBackgroundPresets.defaultDarkColor,
   val isDarkTheme: Boolean = false,
   val activeBackgroundOverride: Color? = null,
-  val pageDecoration: FreeCanvasPageDecoration = FreeCanvasPageDecoration.BLANK,
+  val pageDecoration: FreeCanvasPageDecoration = FreeCanvasPageDecoration.BIG_GRID,
   val pageDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
   val strokes: List<DrawingStroke> = emptyList(),
   val textItems: List<FreeCanvasTextItem> = emptyList(),

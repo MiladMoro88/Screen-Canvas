@@ -94,6 +94,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun setAutoHideTopBarInFreeCanvas(enabled: Boolean) =
     repository.setAutoHideTopBarInFreeCanvas(enabled)
 
+  fun setRotateScreenIndependently(enabled: Boolean) =
+    repository.setRotateScreenIndependently(enabled)
+
   fun setDisableBlur(enabled: Boolean) = repository.setDisableBlur(enabled)
 
   fun unlockEasterEgg() = repository.unlockEasterEgg()

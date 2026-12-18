@@ -456,6 +456,9 @@ fun GestureConfiguratorModal(
                   backdrop = screenBackdrop,
                   enabled = blurEnabled,
                   shape = popupShape,
+                  scrollOffsetProvider = {
+                    (mainSwipeState.offsetPx + mainBackProgress.value * 1000f).roundToInt()
+                  },
                 )
                 .background(popupTint)
                 .padding(horizontal = 18.dp, vertical = 14.dp),
@@ -960,6 +963,9 @@ private fun GestureActionPickerPopup(
             backdrop = modalBackdrop,
             enabled = blurEnabled,
             shape = pickerShape,
+            scrollOffsetProvider = {
+              (swipeState.offsetPx + backProgress * 1000f).roundToInt()
+            },
           )
             .background(pickerTint)
             .padding(horizontal = 18.dp, vertical = 14.dp),

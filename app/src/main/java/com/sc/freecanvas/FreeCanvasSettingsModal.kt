@@ -372,6 +372,11 @@ internal fun FreeCanvasSettingsModal(
                   backdrop = canvasBackdrop,
                   enabled = blurEnabled,
                   shape = popupShape,
+                  scrollOffsetProvider = {
+                    (swipeState.offsetPx * 10f).toInt() +
+                      (backProgress.value * 1000f).toInt() +
+                      listScrollState.value
+                  },
                 )
                 .background(popupTint)
                 .padding(horizontal = 18.dp, vertical = 14.dp),
@@ -1157,7 +1162,7 @@ private fun AutoSaveSection(
         if (autoSaveEnabled) {
           spring(dampingRatio = 0.56f, stiffness = 380f, visibilityThreshold = Dp.VisibilityThreshold)
         } else {
-          ExpressiveCollapseDpSpec
+          spring(dampingRatio = 0.65f, stiffness = 420f, visibilityThreshold = Dp.VisibilityThreshold)
         },
       label = "autoSaveParentBottomCorner",
     )
@@ -1191,20 +1196,9 @@ private fun AutoSaveSection(
         )
       },
     )
-    AnimatedVisibility(
-      visible = autoSaveEnabled,
-      enter =
-        fadeIn(tween(140, easing = LinearOutSlowInEasing)) +
-          expandVertically(
-            expandFrom = Alignment.Top,
-            animationSpec = ExpressiveExpandSizeSpring,
-          ),
-      exit =
-        expressiveCollapseFadeOut() +
-          shrinkVertically(
-            shrinkTowards = Alignment.Top,
-            animationSpec = ExpressiveCollapseSizeSpec,
-          ),
+    com.sc.ui.components.ExpressiveExpandableSection(
+      expanded = autoSaveEnabled,
+      slideUpFraction = 0.08f,
     ) {
       Surface(
         shape = drawerShape,
@@ -1436,6 +1430,8 @@ internal fun PageDecorationSection(
             FreeCanvasPageDecoration.FAR_LINES -> R.string.cd_page_deco_far_lines
             FreeCanvasPageDecoration.SMALL_GRID -> R.string.cd_page_deco_small_grid
             FreeCanvasPageDecoration.BIG_GRID -> R.string.cd_page_deco_big_grid
+            FreeCanvasPageDecoration.DOTTED -> R.string.cd_page_deco_dotted
+            FreeCanvasPageDecoration.DENSELY_DOTTED -> R.string.cd_page_deco_densely_dotted
           }
         val contentDesc = stringResource(cdRes)
 
@@ -1559,34 +1555,44 @@ internal fun PageDecorationSection(
                   )
                 }
               }
+              FreeCanvasPageDecoration.DOTTED -> {
+                val count = 3
+                val radius = 1.3.dp.toPx()
+                for (iy in 1..count) {
+                  val y = h * iy / (count + 1)
+                  for (ix in 1..count) {
+                    val x = w * ix / (count + 1)
+                    drawCircle(
+                      color = previewPatternColor,
+                      radius = radius,
+                      center = Offset(x, y),
+                    )
+                  }
+                }
+              }
+              FreeCanvasPageDecoration.DENSELY_DOTTED -> {
+                val count = 4
+                val radius = 1.1.dp.toPx()
+                for (iy in 1..count) {
+                  val y = h * iy / (count + 1)
+                  for (ix in 1..count) {
+                    val x = w * ix / (count + 1)
+                    drawCircle(
+                      color = previewPatternColor,
+                      radius = radius,
+                      center = Offset(x, y),
+                    )
+                  }
+                }
+              }
             }
           }
         }
       }
     }
 
-    AnimatedVisibility(
-      visible = selectedDecoration != FreeCanvasPageDecoration.BLANK,
-      enter =
-        expandVertically(
-          expandFrom = Alignment.Top,
-          animationSpec = ExpressiveExpandSizeSpring,
-        ) +
-          slideInVertically(
-            initialOffsetY = { -it / 3 },
-            animationSpec = ExpressiveExpandOffsetSpring,
-          ) +
-          fadeIn(animationSpec = tween(durationMillis = 170, easing = LinearOutSlowInEasing)),
-      exit =
-        shrinkVertically(
-          shrinkTowards = Alignment.Top,
-          animationSpec = ExpressiveCollapseSizeSpec,
-        ) +
-          slideOutVertically(
-            targetOffsetY = { -it / 4 },
-            animationSpec = ExpressiveCollapseOffsetSpec,
-          ) +
-          expressiveCollapseFadeOut(),
+    com.sc.ui.components.ExpressiveExpandableSection(
+      expanded = selectedDecoration != FreeCanvasPageDecoration.BLANK && !selectedDecoration.isDotGrid,
     ) {
       Column(
         verticalArrangement = Arrangement.spacedBy(10.dp),

@@ -106,6 +106,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import android.graphics.Bitmap
+import android.os.Build
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -113,6 +114,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -1051,13 +1053,35 @@ private fun WaterCanvasHostBody(
 
 private fun colorPickerTargetIsOpen(target: PaletteEditTarget?): Boolean = target != null
 
+private val waterVectorPathCacheLock = Any()
+private val waterVectorPathCache =
+  HashMap<Pair<List<androidx.compose.ui.graphics.vector.PathNode>, PathFillType>, Path>(16)
+
+private fun getCachedVectorPath(
+  pathData: List<androidx.compose.ui.graphics.vector.PathNode>,
+  fillType: PathFillType,
+): Path {
+  val key = pathData to fillType
+  synchronized(waterVectorPathCacheLock) {
+    waterVectorPathCache[key]?.let { return it }
+  }
+  val built =
+    PathParser().addPathNodes(pathData).toPath().apply {
+      this.fillType = fillType
+    }
+  synchronized(waterVectorPathCacheLock) {
+    waterVectorPathCache[key]?.let { return it }
+    if (waterVectorPathCache.size < 64) {
+      waterVectorPathCache[key] = built
+    }
+  }
+  return built
+}
+
 private fun DrawScope.drawVectorNode(node: VectorNode, tint: Color) {
   when (node) {
     is VectorPath -> {
-      val path =
-        PathParser().addPathNodes(node.pathData).toPath().apply {
-          fillType = node.pathFillType
-        }
+      val path = getCachedVectorPath(node.pathData, node.pathFillType)
       if (node.fill != null) {
         val fillBaseAlpha = (node.fill as? SolidColor)?.value?.alpha ?: 1f
         val fillAlpha = (tint.alpha * node.fillAlpha * fillBaseAlpha).coerceIn(0f, 1f)
@@ -1096,7 +1120,7 @@ private fun DrawScope.drawVectorNode(node: VectorNode, tint: Color) {
         }
       }) {
         if (node.clipPathData.isNotEmpty()) {
-          val clip = PathParser().addPathNodes(node.clipPathData).toPath()
+          val clip = getCachedVectorPath(node.clipPathData, PathFillType.NonZero)
           clipPath(clip) {
             for (child in node) {
               drawVectorNode(child, tint)
@@ -1139,7 +1163,7 @@ internal data class WaterDefaultReservesPx(
   val bottomReservePx: Float,
 )
 
-private data class WaterSnapshotChromeLayout(
+internal class WaterSnapshotChromeLayout(
   val topH: Float,
   val rowLeft: Float,
   val rowRight: Float,
@@ -1169,6 +1193,40 @@ private data class WaterSnapshotChromeLayout(
   val shrinkRatio: Float,
   val topReservePx: Float,
   val bottomReservePx: Float,
+)
+
+internal class WaterCanvasSnapshotPrepared(
+  val outW: Int,
+  val outH: Int,
+  val scaleDown: Float,
+  val scaledDensity: Density,
+  val layoutDirection: LayoutDirection,
+  val uiState: WaterCanvasUiState,
+  val primaryObstacleColor: Color,
+  val onSurfaceColor: Color,
+  val surfaceContainerHighColor: Color,
+  val surfaceContainerHighestColor: Color,
+  val errorColor: Color,
+  val tertiaryColor: Color,
+  val outlineVariantColor: Color,
+  val primaryContainerColor: Color,
+  val onPrimaryContainerColor: Color,
+  val onPrimaryColor: Color,
+  val secondaryColor: Color,
+  val onSecondaryColor: Color,
+  val secondaryContainerColor: Color,
+  val onSecondaryContainerColor: Color,
+  val onSurfaceVariantColor: Color,
+  val titleText: String,
+  val levelText: String,
+  val scoreText: String,
+  val proceedText: String,
+  val scaledStatusTopPx: Float,
+  val scaledNavBottomPx: Float,
+  val topReserveOverrideScaledPx: Float?,
+  val bottomReserveOverrideScaledPx: Float?,
+  val disableBlur: Boolean,
+  val chrome: WaterSnapshotChromeLayout,
 )
 
 private fun computeWaterSnapshotChromeLayout(
@@ -1432,7 +1490,7 @@ internal fun computeWaterSnapshotDefaultReservesPx(
   )
 }
 
-internal fun renderWaterCanvasSnapshotBitmap(
+internal fun prepareWaterCanvasSnapshot(
   widthPx: Int,
   heightPx: Int,
   density: Density,
@@ -1464,24 +1522,108 @@ internal fun renderWaterCanvasSnapshotBitmap(
   disableBlur: Boolean = false,
   textMeasurer: TextMeasurer? = null,
   typography: Typography = Typography(),
-): ImageBitmap? {
+  maxSide: Int = 2560,
+): WaterCanvasSnapshotPrepared? {
   if (widthPx <= 0 || heightPx <= 0) return null
-  val maxSide = 2560
-  val scaleDown = minOf(1f, maxSide.toFloat() / maxOf(widthPx, heightPx).coerceAtLeast(1))
-  val outW = (widthPx * scaleDown).roundToInt().coerceIn(32, maxSide)
-  val outH = (heightPx * scaleDown).roundToInt().coerceIn(32, maxSide)
+  val safeMaxSide = maxSide.coerceAtLeast(128)
+  val scaleDown = minOf(1f, safeMaxSide.toFloat() / maxOf(widthPx, heightPx).coerceAtLeast(1))
+  val outW = (widthPx * scaleDown).roundToInt().coerceIn(32, safeMaxSide)
+  val outH = (heightPx * scaleDown).roundToInt().coerceIn(32, safeMaxSide)
   val scaledDensity =
     Density(
       density = (density.density * scaleDown).coerceAtLeast(0.5f),
       fontScale = density.fontScale,
     )
+  val scaledStatusTopPx = statusBarTopPx * scaleDown
+  val scaledNavBottomPx = navBarBottomPx * scaleDown
+  val chrome =
+    computeWaterSnapshotChromeLayout(
+      viewWidthPx = outW.toFloat(),
+      viewHeightPx = outH.toFloat(),
+      scaledDensity = scaledDensity,
+      layoutDirection = layoutDirection,
+      onSurfaceColor = onSurfaceColor,
+      primaryObstacleColor = primaryObstacleColor,
+      titleText = titleText,
+      levelText = levelText,
+      scoreText = scoreText,
+      proceedText = proceedText,
+      scaledStatusTopPx = scaledStatusTopPx,
+      scaledNavBottomPx = scaledNavBottomPx,
+      scaleDown = scaleDown,
+      textMeasurer = textMeasurer,
+      typography = typography,
+    )
+  return WaterCanvasSnapshotPrepared(
+    outW = outW,
+    outH = outH,
+    scaleDown = scaleDown,
+    scaledDensity = scaledDensity,
+    layoutDirection = layoutDirection,
+    uiState = uiState,
+    primaryObstacleColor = primaryObstacleColor,
+    onSurfaceColor = onSurfaceColor,
+    surfaceContainerHighColor = surfaceContainerHighColor,
+    surfaceContainerHighestColor = surfaceContainerHighestColor,
+    errorColor = errorColor,
+    tertiaryColor = tertiaryColor,
+    outlineVariantColor = outlineVariantColor,
+    primaryContainerColor = primaryContainerColor,
+    onPrimaryContainerColor = onPrimaryContainerColor,
+    onPrimaryColor = onPrimaryColor,
+    secondaryColor = secondaryColor,
+    onSecondaryColor = onSecondaryColor,
+    secondaryContainerColor = secondaryContainerColor,
+    onSecondaryContainerColor = onSecondaryContainerColor,
+    onSurfaceVariantColor = onSurfaceVariantColor,
+    titleText = titleText,
+    levelText = levelText,
+    scoreText = scoreText,
+    proceedText = proceedText,
+    scaledStatusTopPx = scaledStatusTopPx,
+    scaledNavBottomPx = scaledNavBottomPx,
+    topReserveOverrideScaledPx = topReserveOverridePx?.let { it * scaleDown },
+    bottomReserveOverrideScaledPx = bottomReserveOverridePx?.let { it * scaleDown },
+    disableBlur = disableBlur,
+    chrome = chrome,
+  )
+}
+
+internal fun renderPreparedWaterCanvasSnapshot(prepared: WaterCanvasSnapshotPrepared): ImageBitmap? {
+  val outW = prepared.outW
+  val outH = prepared.outH
+  val scaledDensity = prepared.scaledDensity
+  val layoutDirection = prepared.layoutDirection
+  val uiState = prepared.uiState
+  val primaryObstacleColor = prepared.primaryObstacleColor
+  val onSurfaceColor = prepared.onSurfaceColor
+  val surfaceContainerHighColor = prepared.surfaceContainerHighColor
+  val surfaceContainerHighestColor = prepared.surfaceContainerHighestColor
+  val errorColor = prepared.errorColor
+  val tertiaryColor = prepared.tertiaryColor
+  val outlineVariantColor = prepared.outlineVariantColor
+  val primaryContainerColor = prepared.primaryContainerColor
+  val onPrimaryContainerColor = prepared.onPrimaryContainerColor
+  val onPrimaryColor = prepared.onPrimaryColor
+  val secondaryColor = prepared.secondaryColor
+  val onSecondaryColor = prepared.onSecondaryColor
+  val secondaryContainerColor = prepared.secondaryContainerColor
+  val onSecondaryContainerColor = prepared.onSecondaryContainerColor
+  val onSurfaceVariantColor = prepared.onSurfaceVariantColor
+  val titleText = prepared.titleText
+  val levelText = prepared.levelText
+  val scoreText = prepared.scoreText
+  val proceedText = prepared.proceedText
+  val scaledStatusTopPx = prepared.scaledStatusTopPx
+  val scaledNavBottomPx = prepared.scaledNavBottomPx
+  val disableBlur = prepared.disableBlur
+  val chrome = prepared.chrome
+
   return runCatching {
     val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
     val composeBitmap = bmp.asImageBitmap()
     val drawScope = CanvasDrawScope()
     val size = Size(outW.toFloat(), outH.toFloat())
-    val scaledStatusTopPx = statusBarTopPx * scaleDown
-    val scaledNavBottomPx = navBarBottomPx * scaleDown
     val glassStrokeColor =
       if (uiState.canvasBackgroundColor.luminance() < 0.45f) Color(0xFFE2E8F0)
       else Color(0xFF334155)
@@ -1491,24 +1633,6 @@ internal fun renderWaterCanvasSnapshotBitmap(
     fun dp(v: Float): Float = (v * scaledDensity.density)
     fun sp(v: Float): Float = (v * scaledDensity.density * scaledDensity.fontScale)
 
-    val chrome =
-      computeWaterSnapshotChromeLayout(
-        viewWidthPx = size.width,
-        viewHeightPx = size.height,
-        scaledDensity = scaledDensity,
-        layoutDirection = layoutDirection,
-        onSurfaceColor = onSurfaceColor,
-        primaryObstacleColor = primaryObstacleColor,
-        titleText = titleText,
-        levelText = levelText,
-        scoreText = scoreText,
-        proceedText = proceedText,
-        scaledStatusTopPx = scaledStatusTopPx,
-        scaledNavBottomPx = scaledNavBottomPx,
-        scaleDown = scaleDown,
-        textMeasurer = textMeasurer,
-        typography = typography,
-      )
     val topH = chrome.topH
     val rowLeft = chrome.rowLeft
     val rowRight = chrome.rowRight
@@ -1537,9 +1661,8 @@ internal fun renderWaterCanvasSnapshotBitmap(
     val scaledPlayGap = chrome.scaledPlayGap
     val shrinkRatio = chrome.shrinkRatio
 
-    val topReservePx = topReserveOverridePx?.let { it * scaleDown } ?: chrome.topReservePx
-    val bottomReservePx =
-      bottomReserveOverridePx?.let { it * scaleDown } ?: chrome.bottomReservePx
+    val topReservePx = prepared.topReserveOverrideScaledPx ?: chrome.topReservePx
+    val bottomReservePx = prepared.bottomReserveOverrideScaledPx ?: chrome.bottomReservePx
     val horizPadPx = with(scaledDensity) { 10.dp.toPx() }
     val worldTransform =
       computeWaterWorldTransform(
@@ -1951,8 +2074,83 @@ internal fun renderWaterCanvasSnapshotBitmap(
         )
       }
     }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+      runCatching { bmp.prepareToDraw() }
+    }
     composeBitmap
   }.getOrNull()
+}
+
+internal fun renderWaterCanvasSnapshotBitmap(
+  widthPx: Int,
+  heightPx: Int,
+  density: Density,
+  layoutDirection: LayoutDirection,
+  uiState: WaterCanvasUiState,
+  primaryObstacleColor: Color,
+  onSurfaceColor: Color,
+  surfaceContainerHighColor: Color,
+  surfaceContainerHighestColor: Color,
+  errorColor: Color,
+  tertiaryColor: Color,
+  outlineVariantColor: Color,
+  primaryContainerColor: Color = primaryObstacleColor.copy(alpha = 0.22f),
+  onPrimaryContainerColor: Color = onSurfaceColor,
+  onPrimaryColor: Color = Color.White,
+  secondaryColor: Color = primaryObstacleColor,
+  onSecondaryColor: Color = Color.White,
+  secondaryContainerColor: Color = surfaceContainerHighestColor,
+  onSecondaryContainerColor: Color = onSurfaceColor,
+  onSurfaceVariantColor: Color = onSurfaceColor.copy(alpha = 0.72f),
+  titleText: String = "Water Canvas",
+  levelText: String = "Level ${uiState.levelNumber}",
+  scoreText: String = "Score: ${uiState.score}",
+  proceedText: String = "Proceed",
+  statusBarTopPx: Float = 0f,
+  navBarBottomPx: Float = 0f,
+  topReserveOverridePx: Float? = null,
+  bottomReserveOverridePx: Float? = null,
+  disableBlur: Boolean = false,
+  textMeasurer: TextMeasurer? = null,
+  typography: Typography = Typography(),
+  maxSide: Int = 2560,
+): ImageBitmap? {
+  val prepared =
+    prepareWaterCanvasSnapshot(
+      widthPx = widthPx,
+      heightPx = heightPx,
+      density = density,
+      layoutDirection = layoutDirection,
+      uiState = uiState,
+      primaryObstacleColor = primaryObstacleColor,
+      onSurfaceColor = onSurfaceColor,
+      surfaceContainerHighColor = surfaceContainerHighColor,
+      surfaceContainerHighestColor = surfaceContainerHighestColor,
+      errorColor = errorColor,
+      tertiaryColor = tertiaryColor,
+      outlineVariantColor = outlineVariantColor,
+      primaryContainerColor = primaryContainerColor,
+      onPrimaryContainerColor = onPrimaryContainerColor,
+      onPrimaryColor = onPrimaryColor,
+      secondaryColor = secondaryColor,
+      onSecondaryColor = onSecondaryColor,
+      secondaryContainerColor = secondaryContainerColor,
+      onSecondaryContainerColor = onSecondaryContainerColor,
+      onSurfaceVariantColor = onSurfaceVariantColor,
+      titleText = titleText,
+      levelText = levelText,
+      scoreText = scoreText,
+      proceedText = proceedText,
+      statusBarTopPx = statusBarTopPx,
+      navBarBottomPx = navBarBottomPx,
+      topReserveOverridePx = topReserveOverridePx,
+      bottomReserveOverridePx = bottomReserveOverridePx,
+      disableBlur = disableBlur,
+      textMeasurer = textMeasurer,
+      typography = typography,
+      maxSide = maxSide,
+    ) ?: return null
+  return renderPreparedWaterCanvasSnapshot(prepared)
 }
 
 private class WaterArenaDrawScratch {
@@ -2782,7 +2980,14 @@ private fun WaterCanvasIntroDialog(
         Column(
           modifier =
             Modifier.fillMaxWidth()
-              .liveBackdropBlur(backdrop = backdrop, enabled = blurEnabled, shape = shape)
+              .liveBackdropBlur(
+                backdrop = backdrop,
+                enabled = blurEnabled,
+                shape = shape,
+                scrollOffsetProvider = {
+                  (swipeState.offsetPx * 10f).toInt() + (backProgress.value * 1000f).toInt()
+                },
+              )
               .background(tint)
               .swipeDownDismissHandle(swipeState)
               .padding(horizontal = 20.dp, vertical = 14.dp),

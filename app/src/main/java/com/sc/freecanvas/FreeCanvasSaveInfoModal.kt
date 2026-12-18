@@ -489,6 +489,10 @@ internal fun FreeCanvasSaveInfoModal(
                     backdrop = canvasBackdrop,
                     enabled = blurEnabled,
                     shape = popupShape,
+                    scrollOffsetProvider = {
+                      (swipeState.offsetPx * 10f).toInt() +
+                        (mainBackProgress.value * 1000f).toInt()
+                    },
                   )
                   .background(popupTint)
                   .padding(horizontal = 18.dp, vertical = 14.dp),

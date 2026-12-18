@@ -576,7 +576,7 @@ class FreeCanvasRobolectricTest {
       .performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("page_decoration_card").performScrollTo().assertIsDisplayed()
-    assertEquals(FreeCanvasPageDecoration.BLANK, freeRepo.state.value.pageDecoration)
+    assertEquals(FreeCanvasPageDecoration.BIG_GRID, freeRepo.state.value.pageDecoration)
 
     FreeCanvasPageDecoration.entries.forEach { deco ->
       val tag = "page_decoration_${deco.name.lowercase()}"
@@ -586,6 +586,16 @@ class FreeCanvasRobolectricTest {
       ).assertDoesNotExist()
     }
 
+    composeTestRule.onNodeWithTag("page_decoration_type_selector").performScrollTo().assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("page_decoration_dotted").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(FreeCanvasPageDecoration.DOTTED, freeRepo.state.value.pageDecoration)
+    composeTestRule.onNodeWithTag("page_decoration_type_selector").assertDoesNotExist()
+
+    composeTestRule.onNodeWithTag("page_decoration_densely_dotted").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(FreeCanvasPageDecoration.DENSELY_DOTTED, freeRepo.state.value.pageDecoration)
     composeTestRule.onNodeWithTag("page_decoration_type_selector").assertDoesNotExist()
 
     composeTestRule.onNodeWithTag("page_decoration_small_grid").performScrollTo().performClick()
@@ -8033,6 +8043,85 @@ class FreeCanvasRobolectricTest {
         context.freeCanvasDataStore.edit { it.clear() }
       }
     }
+  }
+
+  @Test
+  fun `v214 dot-grid decorations, BIG_GRID default, portrait status bar auto-hide, and rapid group toggle settle cleanly`() {
+    assertEquals(FreeCanvasPageDecoration.BIG_GRID, FreeCanvasUiState().pageDecoration)
+    assertEquals(FreeCanvasPageDecoration.BIG_GRID, FreeCanvasSaveSlot(id = 1L, name = "Save 1", strokes = emptyList()).pageDecoration)
+    assertTrue(FreeCanvasPageDecoration.DOTTED.isDotGrid)
+    assertTrue(FreeCanvasPageDecoration.DENSELY_DOTTED.isDotGrid)
+    assertFalse(FreeCanvasPageDecoration.BIG_GRID.isDotGrid)
+    assertEquals(108f, com.sc.ui.components.freeCanvasPageDecorationSpacing(FreeCanvasPageDecoration.DOTTED), 0.1f)
+    assertEquals(52f, com.sc.ui.components.freeCanvasPageDecorationSpacing(FreeCanvasPageDecoration.DENSELY_DOTTED), 0.1f)
+
+    val freeRepo = FreeCanvasRepository.createForTesting()
+    freeRepo.setPageDecoration(FreeCanvasPageDecoration.BLANK)
+    freeRepo.resetAllSettings()
+    assertEquals(FreeCanvasPageDecoration.BIG_GRID, freeRepo.state.value.pageDecoration)
+
+    var portraitStatusBarHidden: Boolean? = null
+    var rootComposeView: android.view.View? = null
+    composeTestRule.setContent {
+      rootComposeView = androidx.compose.ui.platform.LocalView.current
+      ScreenCanvasTheme {
+        val state by freeRepo.state.collectAsStateWithLifecycle()
+        com.sc.freecanvas.FreeCanvasHost(
+          visible = true,
+          originBoundsInRoot = null,
+          uiState = state,
+          autoHideTopBarEnabled = true,
+          openDirectlyToken = 1,
+          onPortraitStatusBarHiddenChanged = { portraitStatusBarHidden = it },
+          repository = freeRepo,
+          onRequestClose = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    assertEquals(false, portraitStatusBarHidden)
+
+    // Advance past 3000ms auto-hide timeout in portrait -> hides TopBar and reports status bar hidden
+    composeTestRule.mainClock.advanceTimeBy(3_300L)
+    composeTestRule.waitForIdle()
+    assertEquals(true, portraitStatusBarHidden)
+
+    // Panning in Touch Mode wakes the TopBar and restores the portrait status bar
+    composeTestRule.onNodeWithTag("free_canvas_touch_mode_button").performClick()
+    composeTestRule.waitForIdle()
+    fun findTouchContainer(view: android.view.View): com.sc.freecanvas.FreeCanvasTouchContainer? {
+      if (view is com.sc.freecanvas.FreeCanvasTouchContainer) return view
+      if (view is android.view.ViewGroup) {
+        for (i in 0 until view.childCount) {
+          findTouchContainer(view.getChildAt(i))?.let { return it }
+        }
+      }
+      return null
+    }
+    val touchView = findTouchContainer(rootComposeView!!.rootView)
+    assertNotNull(touchView)
+    val panDown = SystemClock.uptimeMillis()
+    touchView!!.dispatchTouchEvent(MotionEvent.obtain(panDown, panDown, MotionEvent.ACTION_DOWN, 180f, 320f, 0))
+    touchView.dispatchTouchEvent(MotionEvent.obtain(panDown, panDown + 16L, MotionEvent.ACTION_MOVE, 180f, 240f, 0))
+    touchView.dispatchTouchEvent(MotionEvent.obtain(panDown, panDown + 32L, MotionEvent.ACTION_UP, 180f, 240f, 0))
+    composeTestRule.waitForIdle()
+    composeTestRule.mainClock.advanceTimeBy(250L)
+    composeTestRule.waitForIdle()
+    assertEquals(false, portraitStatusBarHidden)
+
+    // Rapid open/close toggles of Free Canvas Canvas group must settle cleanly collapsed
+    composeTestRule.onNodeWithTag("free_canvas_settings_button").performClick()
+    composeTestRule.waitForIdle()
+    val header = composeTestRule.onNodeWithTag("free_canvas_settings_group_canvas_header")
+    header.performScrollTo().performClick()
+    composeTestRule.mainClock.advanceTimeBy(60L)
+    header.performClick()
+    composeTestRule.mainClock.advanceTimeBy(50L)
+    header.performClick()
+    composeTestRule.mainClock.advanceTimeBy(60L)
+    header.performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("page_decoration_card").assertDoesNotExist()
   }
 }
 

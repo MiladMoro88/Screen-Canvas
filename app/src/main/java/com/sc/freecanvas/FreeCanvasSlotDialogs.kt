@@ -369,6 +369,36 @@ internal fun FreeCanvasSlotPreview(
               )
             }
           }
+          FreeCanvasPageDecoration.DOTTED -> {
+            val count = 3
+            val radius = 1.1.dp.toPx()
+            for (iy in 1..count) {
+              val y = h * iy / (count + 1)
+              for (ix in 1..count) {
+                val x = w * ix / (count + 1)
+                drawCircle(
+                  color = patternColor,
+                  radius = radius,
+                  center = Offset(x, y),
+                )
+              }
+            }
+          }
+          FreeCanvasPageDecoration.DENSELY_DOTTED -> {
+            val count = 5
+            val radius = 0.9.dp.toPx()
+            for (iy in 1..count) {
+              val y = h * iy / (count + 1)
+              for (ix in 1..count) {
+                val x = w * ix / (count + 1)
+                drawCircle(
+                  color = patternColor,
+                  radius = radius,
+                  center = Offset(x, y),
+                )
+              }
+            }
+          }
         }
       }
     }
@@ -496,6 +526,9 @@ internal fun FreeCanvasNewDialog(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = dialogShape,
+            scrollOffsetProvider = {
+              (swipeState.offsetPx * 10f).toInt() + (backProgress * 1000f).toInt()
+            },
           )
             .background(dialogTint)
             .then(
@@ -841,6 +874,9 @@ internal fun FreeCanvasSlotActionsDialog(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = dialogShape,
+            scrollOffsetProvider = {
+              (swipeState.offsetPx * 10f).toInt() + (backProgress * 1000f).toInt()
+            },
           )
             .background(dialogTint)
             .swipeDownDismissHandle(swipeState)
@@ -1048,6 +1084,9 @@ internal fun FreeCanvasDeleteConfirmDialog(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = dialogShape,
+            scrollOffsetProvider = {
+              (swipeState.offsetPx * 10f).toInt() + (backProgress * 1000f).toInt()
+            },
           )
             .background(dialogTint)
             .swipeDownDismissHandle(swipeState)
@@ -1222,6 +1261,9 @@ internal fun FreeCanvasExportFormatDialog(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = dialogShape,
+            scrollOffsetProvider = {
+              (swipeState.offsetPx * 10f).toInt() + (backProgress * 1000f).toInt()
+            },
           )
             .background(dialogTint)
             .swipeDownDismissHandle(swipeState)
@@ -1416,6 +1458,9 @@ internal fun FreeCanvasExportShareDialog(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = dialogShape,
+            scrollOffsetProvider = {
+              (swipeState.offsetPx * 10f).toInt() + (backProgress * 1000f).toInt()
+            },
           )
             .background(dialogTint)
             .swipeDownDismissHandle(swipeState)
@@ -1600,6 +1645,9 @@ internal fun FreeCanvasDcfFontPromptDialog(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = dialogShape,
+            scrollOffsetProvider = {
+              (swipeState.offsetPx * 10f).toInt() + (backProgress * 1000f).toInt()
+            },
           )
             .background(dialogTint)
             .swipeDownDismissHandle(swipeState)
@@ -1768,6 +1816,9 @@ internal fun FreeCanvasResetConfirmDialog(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = dialogShape,
+            scrollOffsetProvider = {
+              (swipeState.offsetPx * 10f).toInt() + (backProgress * 1000f).toInt()
+            },
           )
             .background(dialogTint)
             .swipeDownDismissHandle(swipeState)
@@ -2249,6 +2300,9 @@ internal fun FreeCanvasLoadUnsavedDialog(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = dialogShape,
+            scrollOffsetProvider = {
+              (swipeState.offsetPx * 10f).toInt() + (backProgress * 1000f).toInt()
+            },
           )
             .background(dialogTint)
             .swipeDownDismissHandle(swipeState)
@@ -2451,6 +2505,9 @@ internal fun FreeCanvasDeleteFontConfirmDialog(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = dialogShape,
+            scrollOffsetProvider = {
+              (swipeState.offsetPx * 10f).toInt() + (backProgress * 1000f).toInt()
+            },
           )
             .background(dialogTint)
             .swipeDownDismissHandle(swipeState)
@@ -2720,6 +2777,9 @@ internal fun ExternalPdfChoiceModal(
                 backdrop = screenBackdrop,
                 enabled = blurEnabled,
                 shape = dialogShape,
+                scrollOffsetProvider = {
+                  (swipeState.offsetPx * 10f).toInt() + (backProgress.value * 1000f).toInt()
+                },
               )
                 .background(popupTint)
                 .swipeDownDismissHandle(swipeState)

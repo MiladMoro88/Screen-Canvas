@@ -305,6 +305,9 @@ internal fun WaterCanvasSettingsModal(
                   backdrop = canvasBackdrop,
                   enabled = blurEnabled,
                   shape = popupShape,
+                  scrollOffsetProvider = {
+                    (swipeState.offsetPx + backProgress.value * 1000f).roundToInt()
+                  },
                 )
                 .background(popupTint)
                 .padding(horizontal = 18.dp, vertical = 14.dp),
@@ -971,7 +974,14 @@ internal fun WaterDifficultyInfoDialog(
           Column(
             modifier =
               Modifier.fillMaxWidth()
-                .liveBackdropBlur(backdrop = backdrop, enabled = blurEnabled, shape = popupShape)
+                .liveBackdropBlur(
+                  backdrop = backdrop,
+                  enabled = blurEnabled,
+                  shape = popupShape,
+                  scrollOffsetProvider = {
+                    (swipeState.offsetPx + backProgress.value * 1000f).roundToInt()
+                  },
+                )
                 .background(popupTint)
                 .padding(horizontal = 20.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),

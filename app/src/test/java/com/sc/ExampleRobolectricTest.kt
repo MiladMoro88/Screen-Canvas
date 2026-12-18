@@ -110,7 +110,7 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertEquals("Screen Canvas", appName)
-    assertEquals("2.1.3", BuildConfig.VERSION_NAME)
+    assertEquals("2.1.4", BuildConfig.VERSION_NAME)
     assertEquals("com.miladmoro88.screencanvas", context.packageName)
   }
 
@@ -2320,6 +2320,12 @@ class ExampleRobolectricTest {
     assertEquals(c0 + 1, state.captureTick)
     assertEquals(b0 + 2, state.blurTick)
 
+    state.requestConsumerRefresh()
+    Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+    assertEquals(b0 + 2, state.blurTick)
+
+    state.isCaptureActive = true
+    state.activeConsumerCount = 1
     state.requestConsumerRefresh()
     Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
     assertEquals(b0 + 3, state.blurTick)
@@ -6213,5 +6219,159 @@ class ExampleRobolectricTest {
       segPts(Offset(180f, 310f), Offset(240f, 380f), 8) +
         segPts(Offset(240f, 380f), Offset(390f, 210f), 14).drop(1)
     assertEquals(RefinedShapeKind.CHECKMARK, ShapeCorrector.refine(check)!!.kind)
+  }
+
+  @Test
+  fun `v214 dynamic Water Canvas shortcut appears only when unlocked and enabled, sensor rotation classifies orientations, and ShapeCorrector rejects sloppy curves`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+
+    // 1. Dynamic Water Canvas shortcut lifecycle (removed when unactivated or toggle disabled)
+    val xmlParser = context.resources.getXml(R.xml.shortcuts)
+    val staticShortcutIds = mutableListOf<String>()
+    while (xmlParser.eventType != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+      if (xmlParser.eventType == org.xmlpull.v1.XmlPullParser.START_TAG && xmlParser.name == "shortcut") {
+        val id = xmlParser.getAttributeValue("http://schemas.android.com/apk/res/android", "shortcutId")
+        if (id != null) staticShortcutIds.add(id)
+      }
+      xmlParser.next()
+    }
+    assertFalse("open_water_canvas must not be a permanent static shortcut", "open_water_canvas" in staticShortcutIds)
+
+    val repo = DrawingRepository.createForTesting(context)
+    try {
+      kotlinx.coroutines.runBlocking { repo.awaitInitialLoad() }
+      assertTrue(
+        "Dynamic Water Canvas shortcut must not exist before activation",
+        androidx.core.content.pm.ShortcutManagerCompat.getDynamicShortcuts(context)
+          .none { it.id == "open_water_canvas" },
+      )
+
+      repo.unlockEasterEgg()
+      val unlockedShortcuts =
+        androidx.core.content.pm.ShortcutManagerCompat.getDynamicShortcuts(context)
+      assertTrue(
+        "Dynamic Water Canvas shortcut must publish once Easter Egg is unlocked",
+        unlockedShortcuts.any { it.id == "open_water_canvas" },
+      )
+
+      repo.setEasterEggEnabled(false)
+      assertTrue(
+        "Dynamic Water Canvas shortcut must be removed when Toggle Easter Egg is turned off",
+        androidx.core.content.pm.ShortcutManagerCompat.getDynamicShortcuts(context)
+          .none { it.id == "open_water_canvas" },
+      )
+
+      repo.setEasterEggEnabled(true)
+      assertTrue(
+        "Dynamic Water Canvas shortcut must return when Toggle Easter Egg is turned back on",
+        androidx.core.content.pm.ShortcutManagerCompat.getDynamicShortcuts(context)
+          .any { it.id == "open_water_canvas" },
+      )
+
+      repo.forgetEasterEgg()
+      assertTrue(
+        "Dynamic Water Canvas shortcut must be removed when Easter Egg is forgotten",
+        androidx.core.content.pm.ShortcutManagerCompat.getDynamicShortcuts(context)
+          .none { it.id == "open_water_canvas" },
+      )
+    } finally {
+      repo.forgetEasterEgg()
+    }
+
+    // 2. Sensor-based Rotate Screen Independently default + orientation classifier + App settings toggle
+    assertFalse(DrawingUiState().rotateScreenIndependently)
+    assertEquals(
+      ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+      MainActivity.classifySensorOrientation(9.1f, 0.4f, 1.5f, ActivityInfo.SCREEN_ORIENTATION_PORTRAIT),
+    )
+    assertEquals(
+      ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+      MainActivity.classifySensorOrientation(-9.1f, 0.4f, 1.5f, ActivityInfo.SCREEN_ORIENTATION_PORTRAIT),
+    )
+    assertEquals(
+      ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
+      MainActivity.classifySensorOrientation(0.5f, 9.2f, 1.2f, ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE),
+    )
+    // Nearly flat on desk preserves current orientation
+    assertEquals(
+      ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
+      MainActivity.classifySensorOrientation(3.5f, 0.5f, 9.1f, ActivityInfo.SCREEN_ORIENTATION_PORTRAIT),
+    )
+
+    var rotateIndependently by mutableStateOf(false)
+    composeTestRule.setContent {
+      ScreenCanvasTheme {
+        ScreenCanvasScreen(
+          uiState = DrawingUiState(rotateScreenIndependently = rotateIndependently),
+          hasOverlayPermission = true,
+          onRequestOverlayPermission = {},
+          onToggleOverlay = {},
+          onSelectDirection = {},
+          onToggleHorizontalLtr = {},
+          onSelectSize = {},
+          onSelectTransparency = {},
+          onBrushSizeChange = {},
+          onHighlightSizeChange = {},
+          onHighlightOpacityChange = {},
+          onUpdatePaletteColor = { _, _ -> },
+          onResetPaletteColor = {},
+          onUpdateHighlightPaletteColor = { _, _ -> },
+          onResetHighlightPaletteColor = {},
+          onToggleRotateScreenIndependently = { rotateIndependently = it },
+        )
+      }
+    }
+    composeTestRule.onNodeWithTag("settings_group_app_header").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("rotate_screen_independently_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("rotate_screen_independently_switch").assertIsOff().performClick()
+    composeTestRule.waitForIdle()
+    assertTrue(rotateIndependently)
+    composeTestRule.onNodeWithTag("rotate_screen_independently_switch").assertIsOn()
+
+    // 3. ShapeCorrector v2.1.4: reject incomplete/scribble open strokes, keep CONIC_CURVE parabolic & symmetric,
+    // and keep context snapping strict (~14px)
+    val incompleteBracket = mutableListOf<Offset>()
+    for (i in 0..10) incompleteBracket += lerpOffset(Offset(100f, 120f), Offset(100f, 340f), i / 10f)
+    for (i in 1..10) incompleteBracket += lerpOffset(Offset(100f, 340f), Offset(320f, 340f), i / 10f)
+    for (i in 1..6) incompleteBracket += lerpOffset(Offset(320f, 340f), Offset(320f, 220f), i / 6f)
+    val bracketResult = ShapeCorrector.refine(incompleteBracket, alignToEightAxis = false)
+    assertTrue(
+      "Incomplete 3-sided bracket should not turn into SMOOTH_CURVE (was ${bracketResult?.kind})",
+      bracketResult == null || bracketResult.kind != RefinedShapeKind.SMOOTH_CURVE,
+    )
+
+    val symmetricArch =
+      (-20..20).map { i ->
+        val t = i / 20f
+        Offset(300f + t * 160f, 380f - (1f - t * t) * 110f)
+      }
+    val archResult = ShapeCorrector.refine(symmetricArch, alignToEightAxis = false)!!
+    assertEquals(RefinedShapeKind.CONIC_CURVE, archResult.kind)
+    val chordMidX = (archResult.points.first().x + archResult.points.last().x) * 0.5f
+    val leftQ = archResult.points[archResult.points.size / 4]
+    val rightQ = archResult.points[(archResult.points.size * 3) / 4]
+    assertEquals(abs(chordMidX - leftQ.x), abs(rightQ.x - chordMidX), 4f)
+    assertEquals(leftQ.y, rightQ.y, 4f)
+
+    val baseLine =
+      com.sc.drawing.DrawingStroke(
+        id = 77L,
+        points = listOf(Offset(200f, 200f), Offset(500f, 200f)),
+        color = Color.Black,
+        strokeWidthPx = 6f,
+        tool = DrawingTool.BRUSH,
+        useSharpSegments = true,
+      )
+    val farLine = (0..16).map { i -> val t = i / 16f; Offset(522f + t * 180f, 212f + t * 160f) }
+    val farSnapped =
+      ShapeCorrector.refineWithContext(
+        rawPoints = farLine,
+        existingStrokes = listOf(baseLine),
+        activeTool = DrawingTool.BRUSH,
+        activeColor = Color.Black,
+        alignToEightAxis = false,
+      )!!
+    assertEquals(522f, farSnapped.refined.points.first().x, 1.5f)
   }
 }

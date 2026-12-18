@@ -3,9 +3,12 @@ package com.sc.ui.components
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.ViewTreeObserver
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +36,7 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -52,20 +56,31 @@ class BackdropCaptureState(
   internal var originCoords: LayoutCoordinates? = null
   internal var captureTick: Long by mutableLongStateOf(0L)
   internal var blurTick: Long by mutableLongStateOf(0L)
+  internal var activeConsumerCount: Int by mutableIntStateOf(0)
 
   private val mainHandler = Handler(Looper.getMainLooper())
   private var consumerRefreshPosted = false
+  private var autoCapturePosted = false
+  private var remainingSelfDraws = 0
+  internal var lastCaptureSawBlurTick: Long = -1L
   internal var isRecording: Boolean = false
+  internal var sawDeferredConsumerDuringRecord: Boolean = false
   @Volatile internal var isCaptureActive: Boolean = false
 
   /** Forces both backdrop capture and all blurred consumers to refresh on the next frame. */
   fun invalidate() {
+    if (remainingSelfDraws < 2) {
+      remainingSelfDraws++
+    }
     captureTick++
     blurTick++
   }
 
   /** Refreshes blurred consumers without re-invoking the backdrop source capture pass. */
   fun invalidateConsumers() {
+    if (remainingSelfDraws < 2) {
+      remainingSelfDraws++
+    }
     blurTick++
   }
 
@@ -74,8 +89,41 @@ class BackdropCaptureState(
     consumerRefreshPosted = true
     mainHandler.post {
       consumerRefreshPosted = false
-      blurTick++
+      if (isCaptureActive && activeConsumerCount > 0) {
+        if (remainingSelfDraws < 2) {
+          remainingSelfDraws++
+        }
+        blurTick++
+      }
     }
+  }
+
+  internal fun onWindowFrameDrawn() {
+    if (!isCaptureActive || activeConsumerCount <= 0) {
+      remainingSelfDraws = 0
+      return
+    }
+    if (remainingSelfDraws > 0) {
+      remainingSelfDraws--
+      return
+    }
+    if (autoCapturePosted) return
+    autoCapturePosted = true
+    mainHandler.post {
+      autoCapturePosted = false
+      if (isCaptureActive && activeConsumerCount > 0) {
+        if (remainingSelfDraws < 2) {
+          remainingSelfDraws++
+        }
+        captureTick++
+        blurTick++
+      }
+    }
+  }
+
+  internal fun clearPendingAutoCapture() {
+    autoCapturePosted = false
+    remainingSelfDraws = 0
   }
 }
 
@@ -85,6 +133,7 @@ fun rememberBackdropCaptureState(): BackdropCaptureState {
   return remember(layer) { BackdropCaptureState(layer) }
 }
 
+@Composable
 fun Modifier.captureBackdrop(
   state: BackdropCaptureState?,
   active: Boolean,
@@ -92,6 +141,29 @@ fun Modifier.captureBackdrop(
 ): Modifier {
   if (state == null) return this
   state.isCaptureActive = active
+  val hostView = LocalView.current
+  val shouldWatchWindowDraws = active && state.activeConsumerCount > 0
+  DisposableEffect(hostView, state, shouldWatchWindowDraws) {
+    if (shouldWatchWindowDraws) {
+      val listener = ViewTreeObserver.OnDrawListener {
+        state.onWindowFrameDrawn()
+      }
+      val vto = hostView.viewTreeObserver
+      if (vto.isAlive) {
+        vto.addOnDrawListener(listener)
+      }
+      onDispose {
+        state.clearPendingAutoCapture()
+        val currentVto = hostView.viewTreeObserver
+        if (currentVto.isAlive) {
+          currentVto.removeOnDrawListener(listener)
+        }
+      }
+    } else {
+      state.clearPendingAutoCapture()
+      onDispose {}
+    }
+  }
   return this
     .onGloballyPositioned { coords ->
       state.originCoords = coords
@@ -109,6 +181,8 @@ fun Modifier.captureBackdrop(
       // Read captureTick and optional scrollOffsetProvider so scroll/pan updates re-record synchronously.
       state.captureTick
       scrollOffsetProvider?.invoke()
+      val capturedBlurTick = state.blurTick
+      state.sawDeferredConsumerDuringRecord = false
       state.isRecording = true
       try {
         state.layer.record {
@@ -118,8 +192,12 @@ fun Modifier.captureBackdrop(
         state.isRecording = false
       }
       drawLayer(state.layer)
-      // Always coalesce a consumer refresh so blurred overlays using distinct/no scrollOffsetProviders stay live.
-      state.requestConsumerRefresh()
+      val consumersNeedSeparateRefresh =
+        state.sawDeferredConsumerDuringRecord || capturedBlurTick == state.lastCaptureSawBlurTick
+      state.lastCaptureSawBlurTick = capturedBlurTick
+      if (consumersNeedSeparateRefresh) {
+        state.requestConsumerRefresh()
+      }
     }
 }
 
@@ -250,6 +328,8 @@ fun Modifier.endCurvedSideBarBorder(
 
 private class BackdropCoordsHolder(var coords: LayoutCoordinates? = null)
 
+private class BlurRecordHolder(var hasRecorded: Boolean = false)
+
 @Composable
 fun Modifier.liveBackdropBlur(
   backdrop: BackdropCaptureState?,
@@ -261,6 +341,7 @@ fun Modifier.liveBackdropBlur(
   val blurredLayer = rememberGraphicsLayer()
   var targetOriginInWindow by remember { mutableStateOf(Offset.Zero) }
   val targetCoordsHolder = remember { BackdropCoordsHolder() }
+  val blurRecordHolder = remember(backdrop, enabled) { BlurRecordHolder(false) }
   val blurEffect =
     remember(enabled, radiusPx) {
       if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -269,6 +350,17 @@ fun Modifier.liveBackdropBlur(
         null
       }
     }
+
+  DisposableEffect(backdrop, enabled) {
+    if (enabled && backdrop != null) {
+      backdrop.activeConsumerCount++
+      onDispose {
+        backdrop.activeConsumerCount = (backdrop.activeConsumerCount - 1).coerceAtLeast(0)
+      }
+    } else {
+      onDispose {}
+    }
+  }
 
   LaunchedEffect(backdrop, enabled) {
     if (enabled && backdrop != null) {
@@ -292,7 +384,14 @@ fun Modifier.liveBackdropBlur(
       }
     }
     .drawBehind {
-      if (!enabled || blurEffect == null || backdrop == null || backdrop.isRecording) {
+      if (!enabled || blurEffect == null || backdrop == null) {
+        return@drawBehind
+      }
+      if (backdrop.isRecording) {
+        backdrop.sawDeferredConsumerDuringRecord = true
+        if (blurRecordHolder.hasRecorded) {
+          drawLayer(blurredLayer)
+        }
         return@drawBehind
       }
       // Subscribe to blurTick and optional scrollOffsetProvider so scroll updates blur in the same frame.
@@ -323,6 +422,7 @@ fun Modifier.liveBackdropBlur(
           drawLayer(backdrop.layer)
         }
       }
+      blurRecordHolder.hasRecorded = true
       drawLayer(blurredLayer)
     }
 }

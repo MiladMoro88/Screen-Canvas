@@ -22,6 +22,8 @@
     <string name="cd_page_deco_far_lines">Wide lines</string>
     <string name="cd_page_deco_small_grid">Small grid</string>
     <string name="cd_page_deco_big_grid">Large grid</string>
+    <string name="cd_page_deco_dotted">Dotted grid</string>
+    <string name="cd_page_deco_densely_dotted">Densely dotted grid</string>
     <string name="free_canvas_gestures_subtitle">Customize 3 and 4-finger multi-touch canvas actions</string>
     <string name="cd_canvas_close">Close Free Canvas</string>
     <string name="cd_canvas_settings">Free Canvas settings</string>
@@ -316,6 +318,8 @@
     <string name="free_canvas_load_discard_button">Discard changes and load</string>
     <string name="auto_hide_topbar_title">Auto-Hide TopBar in Free Canvas</string>
     <string name="auto_hide_topbar_subtitle">Hide the top bar after 3 seconds of inactivity and show it again on any touch or swipe</string>
+    <string name="rotate_screen_independently_title">Rotate Screen Independently</string>
+    <string name="rotate_screen_independently_subtitle">Rotate the app using device orientation sensors even when system auto-rotate is off (excludes Water Canvas)</string>
     <string name="free_canvas_save_info_group_save">Save</string>
     <string name="free_canvas_save_info_group_export">Export</string>
     <string name="free_canvas_save_info_group_page">Page</string>
@@ -340,4 +344,5 @@
     <string name="free_canvas_pdf_view_import_cd">Import PDF to Free Canvas</string>
     <string name="free_canvas_pdf_view_imported_toast">Imported %1$s for editing</string>
     <string name="free_canvas_pdf_view_path_fallback">External PDF Document</string>
+    <string name="water_canvas_shortcut_disabled_message">Enable Water Canvas in Screen Canvas settings to use this shortcut.</string>
 </resources>

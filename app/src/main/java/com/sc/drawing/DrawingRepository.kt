@@ -1,15 +1,20 @@
 package com.sc.drawing
 
 import android.content.Context
+import android.content.Intent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.sc.R
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -87,6 +92,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
           val savedAlignToEightAxis = prefs[KEY_ALIGN_TO_EIGHT_AXIS]
           val savedScreenAlwaysOn = prefs[KEY_SCREEN_ALWAYS_ON]
           val savedAutoHideTopBar = prefs[KEY_AUTO_HIDE_TOPBAR_IN_FREE_CANVAS]
+          val savedRotateScreenIndependently = prefs[KEY_ROTATE_SCREEN_INDEPENDENTLY]
           val savedDisableBlur = prefs[KEY_DISABLE_BLUR]
           val pre1EasterEggMigrated = prefs[KEY_PRE1_EASTER_EGG_RESET_MIGRATED] == true
           val savedEasterEggDiscovered =
@@ -151,6 +157,8 @@ class DrawingRepository private constructor(private val appContext: Context?) {
               screenAlwaysOn = savedScreenAlwaysOn ?: current.screenAlwaysOn,
               autoHideTopBarInFreeCanvas =
                 savedAutoHideTopBar ?: current.autoHideTopBarInFreeCanvas,
+              rotateScreenIndependently =
+                savedRotateScreenIndependently ?: current.rotateScreenIndependently,
               disableBlur = savedDisableBlur ?: current.disableBlur,
               easterEggDiscovered = savedEasterEggDiscovered,
               easterEggEnabled = savedEasterEggEnabled,
@@ -173,6 +181,10 @@ class DrawingRepository private constructor(private val appContext: Context?) {
             }
           }
         } finally {
+          syncWaterCanvasSystemShortcut(
+            ctx,
+            _state.value.easterEggDiscovered && _state.value.easterEggEnabled,
+          )
           initialLoadDeferred.complete(Unit)
         }
       }
@@ -358,6 +370,17 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     }
   }
 
+  fun setRotateScreenIndependently(enabled: Boolean) {
+    _state.update { it.copy(rotateScreenIndependently = enabled) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.drawingDataStore.edit { prefs ->
+          prefs[KEY_ROTATE_SCREEN_INDEPENDENTLY] = enabled
+        }
+      }
+    }
+  }
+
   fun setDisableBlur(enabled: Boolean) {
     _state.update { it.copy(disableBlur = enabled) }
     appContext?.let { ctx ->
@@ -370,6 +393,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
   fun unlockEasterEgg() {
     _state.update { it.copy(easterEggDiscovered = true, easterEggEnabled = true) }
     appContext?.let { ctx ->
+      syncWaterCanvasSystemShortcut(ctx, true)
       scope.launch {
         ctx.drawingDataStore.edit { prefs ->
           prefs[KEY_EASTER_EGG_DISCOVERED] = true
@@ -381,8 +405,13 @@ class DrawingRepository private constructor(private val appContext: Context?) {
   }
 
   fun setEasterEggEnabled(enabled: Boolean) {
-    _state.update { it.copy(easterEggEnabled = enabled) }
+    var shortcutActive = false
+    _state.update { current ->
+      shortcutActive = current.easterEggDiscovered && enabled
+      current.copy(easterEggEnabled = enabled)
+    }
     appContext?.let { ctx ->
+      syncWaterCanvasSystemShortcut(ctx, shortcutActive)
       scope.launch {
         ctx.drawingDataStore.edit { prefs ->
           prefs[KEY_EASTER_EGG_ENABLED] = enabled
@@ -395,6 +424,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
   fun forgetEasterEgg() {
     _state.update { it.copy(easterEggDiscovered = false, easterEggEnabled = false) }
     appContext?.let { ctx ->
+      syncWaterCanvasSystemShortcut(ctx, false)
       scope.launch {
         ctx.drawingDataStore.edit { prefs ->
           prefs.remove(KEY_EASTER_EGG_DISCOVERED)
@@ -434,6 +464,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
       )
     }
     appContext?.let { ctx ->
+      syncWaterCanvasSystemShortcut(ctx, false)
       scope.launch {
         ctx.drawingDataStore.edit { prefs -> prefs.clear() }
       }
@@ -1105,6 +1136,8 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     private val KEY_SCREEN_ALWAYS_ON = booleanPreferencesKey("screen_always_on")
     private val KEY_AUTO_HIDE_TOPBAR_IN_FREE_CANVAS =
       booleanPreferencesKey("auto_hide_topbar_in_free_canvas")
+    private val KEY_ROTATE_SCREEN_INDEPENDENTLY =
+      booleanPreferencesKey("rotate_screen_independently")
     private val KEY_DISABLE_BLUR = booleanPreferencesKey("disable_blur")
     private val KEY_EASTER_EGG_DISCOVERED = booleanPreferencesKey("easter_egg_discovered")
     private val KEY_EASTER_EGG_ENABLED = booleanPreferencesKey("easter_egg_enabled")
@@ -1123,6 +1156,42 @@ class DrawingRepository private constructor(private val appContext: Context?) {
         ?: synchronized(this) {
           instance ?: DrawingRepository(context.applicationContext).also { instance = it }
         }
+    }
+
+    internal const val WATER_CANVAS_SHORTCUT_ID = "open_water_canvas"
+    internal const val ACTION_OPEN_WATER_CANVAS_SHORTCUT =
+      "com.sc.ACTION_OPEN_WATER_CANVAS_SHORTCUT"
+
+    internal fun syncWaterCanvasSystemShortcut(context: Context, enabled: Boolean) {
+      runCatching {
+        if (enabled) {
+          val shortcutIntent =
+            Intent(ACTION_OPEN_WATER_CANVAS_SHORTCUT).apply {
+              setClassName(context, "com.sc.MainActivity")
+            }
+          val shortcut =
+            ShortcutInfoCompat.Builder(context, WATER_CANVAS_SHORTCUT_ID)
+              .setShortLabel(context.getString(R.string.water_canvas_title))
+              .setLongLabel(context.getString(R.string.water_canvas_title))
+              .setIcon(
+                IconCompat.createWithResource(context, R.drawable.ic_shortcut_water_canvas)
+              )
+              .setIntent(shortcutIntent)
+              .build()
+          ShortcutManagerCompat.enableShortcuts(context, listOf(shortcut))
+          ShortcutManagerCompat.pushDynamicShortcut(context, shortcut)
+        } else {
+          ShortcutManagerCompat.removeDynamicShortcuts(
+            context,
+            listOf(WATER_CANVAS_SHORTCUT_ID),
+          )
+          ShortcutManagerCompat.disableShortcuts(
+            context,
+            listOf(WATER_CANVAS_SHORTCUT_ID),
+            context.getString(R.string.water_canvas_shortcut_disabled_message),
+          )
+        }
+      }
     }
 
     fun createForTesting(): DrawingRepository = DrawingRepository(null)

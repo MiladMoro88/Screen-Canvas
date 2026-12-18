@@ -147,6 +147,7 @@ object ShapeCorrector {
     activeTool: DrawingTool,
     activeColor: Color,
     alignToEightAxis: Boolean = true,
+    snapScale: Float = 1f,
   ): ContextualRefinedShapeResult? {
     val pts = deduplicate(rawPoints, minDist = 1.5f)
     if (pts.size < 3) return null
@@ -172,7 +173,7 @@ object ShapeCorrector {
     val resolvedSingle = single ?: return null
     val contextSnapped =
       if (existingStrokes.isNotEmpty() && activeTool != DrawingTool.ERASER) {
-        snapShapeToExistingContext(resolvedSingle, existingStrokes)
+        snapShapeToExistingContext(resolvedSingle, existingStrokes, snapScale = snapScale)
       } else {
         resolvedSingle
       }
@@ -383,6 +384,7 @@ object ShapeCorrector {
   private fun snapShapeToExistingContext(
     shape: RefinedShapeResult,
     existingStrokes: List<DrawingStroke>,
+    snapScale: Float = 1f,
   ): RefinedShapeResult {
     if (
       shape.kind != RefinedShapeKind.LINE &&
@@ -411,9 +413,13 @@ object ShapeCorrector {
     }
     if (anchorVertices.isEmpty() && sharpSegments.isEmpty()) return shape
 
+    val safeSnapScale = snapScale.coerceIn(0.25f, 2.5f)
+    val vertexThresh = 14f * safeSnapScale
+    val segThresh = 10f * safeSnapScale
+
     fun snapPoint(pt: Offset): Offset {
       var bestVertex: Offset? = null
-      var bestVertexD2 = 30f * 30f
+      var bestVertexD2 = vertexThresh * vertexThresh
       for (v in anchorVertices) {
         val d2 = (pt - v).getDistanceSquared()
         if (d2 in 0.01f..bestVertexD2) {
@@ -424,7 +430,7 @@ object ShapeCorrector {
       if (bestVertex != null) return bestVertex
 
       var bestProj: Offset? = null
-      var bestSegD2 = 20f * 20f
+      var bestSegD2 = segThresh * segThresh
       for ((a, b) in sharpSegments) {
         val abX = b.x - a.x
         val abY = b.y - a.y
@@ -2328,7 +2334,7 @@ object ShapeCorrector {
     diag: Float,
     alignToEightAxis: Boolean = true,
     precomputedArrow: ScoredShape? = null,
-  ): RefinedShapeResult {
+  ): RefinedShapeResult? {
     val start = openResampled.first()
     val end = openResampled.last()
     val chord = end - start
@@ -2347,12 +2353,12 @@ object ShapeCorrector {
 
     if (vCandidate != null) {
       val conicRms = conicCandidate?.normalizedRms ?: Float.POSITIVE_INFINITY
-      if (conicRms > 0.032f || vCandidate.normalizedRms <= conicRms * 0.78f) {
+      if (conicRms >= minOf(0.024f, vCandidate.normalizedRms * 0.65f)) {
         return vCandidate.result
       }
     }
 
-    if (conicCandidate != null && conicCandidate.normalizedRms < 0.085f) {
+    if (conicCandidate != null && conicCandidate.normalizedRms < 0.060f) {
       return if (alignToEightAxis) {
         snapCurveChordTo45DegAxes(conicCandidate.result, chordLen)
       } else {
@@ -2361,6 +2367,9 @@ object ShapeCorrector {
     }
 
     val smoothed = smoothOpenCurvePinned(openResampled, passes = 7)
+    if (!shouldSmoothOpenCurve(openResampled, smoothed, diag, chordLen)) {
+      return null
+    }
     val anchors =
       listOf(
         smoothed.first(),
@@ -2381,6 +2390,67 @@ object ShapeCorrector {
     } else {
       smoothResult
     }
+  }
+
+  private fun shouldSmoothOpenCurve(
+    openResampled: List<Offset>,
+    smoothed: List<Offset>,
+    diag: Float,
+    chordLen: Float,
+  ): Boolean {
+    if (diag < 20f || chordLen < 22f) return false
+    val pathLen = polylineLength(openResampled)
+    if (pathLen / chordLen > 4.2f) return false
+
+    val smoothRms = pointSetDistanceRms(openResampled, smoothed) / diag
+    if (smoothRms > 0.026f) return false
+
+    var maxSmoothDistSq = 0f
+    for (p in openResampled) {
+      var minD2 = Float.POSITIVE_INFINITY
+      for (i in 0 until smoothed.lastIndex) {
+        val d2 = pointToSegmentDistSq(p, smoothed[i], smoothed[i + 1])
+        if (d2 < minD2) minD2 = d2
+      }
+      if (minD2 > maxSmoothDistSq) maxSmoothDistSq = minD2
+    }
+    if (sqrt(maxSmoothDistSq) > diag * 0.060f) return false
+
+    val coarse = resampleByArcLength(openResampled, 24)
+    for (i in 0 until coarse.lastIndex - 2) {
+      for (j in i + 2 until coarse.lastIndex) {
+        if (segmentIntersection(coarse[i], coarse[i + 1], coarse[j], coarse[j + 1]) != null) {
+          return false
+        }
+      }
+    }
+
+    for (i in 4 until coarse.size - 4) {
+      val legInStart = coarse[i - 4]
+      val cornerPt = coarse[i]
+      val legOutEnd = coarse[i + 4]
+      val inVec = cornerPt - legInStart
+      val outVec = legOutEnd - cornerPt
+      val inLen = inVec.getDistance()
+      val outLen = outVec.getDistance()
+      if (inLen < maxOf(14f, diag * 0.12f) || outLen < maxOf(14f, diag * 0.12f)) continue
+      val uIn = inVec / inLen
+      val uOut = outVec / outLen
+      val dot = uIn.x * uOut.x + uIn.y * uOut.y
+      if (dot < 0.45f) {
+        val (rmsIn, maxIn) = segmentDeviationStats(coarse.subList(i - 4, i + 1), legInStart, cornerPt)
+        val (rmsOut, maxOut) = segmentDeviationStats(coarse.subList(i, i + 5), cornerPt, legOutEnd)
+        if (
+          rmsIn <= inLen * 0.045f &&
+            rmsOut <= outLen * 0.045f &&
+            maxIn <= inLen * 0.09f &&
+            maxOut <= outLen * 0.09f
+        ) {
+          return false
+        }
+      }
+    }
+    return true
   }
 
   private fun fitArrowCandidate(
@@ -2651,7 +2721,7 @@ object ShapeCorrector {
       val hit = intersectLines(start, d1, end, d2)
       if (hit != null) {
         val apexGap = (hit - corner).getDistance()
-        if (apexGap > diag * 0.055f) {
+        if (apexGap > diag * 0.056f) {
           return null
         }
         corner = hit
@@ -2666,18 +2736,18 @@ object ShapeCorrector {
     if (minLeg < maxOf(22f, diag * 0.22f)) return null
 
     val cosAngle = ((v1.x * v2.x + v1.y * v2.y) / (len1 * len2)).coerceIn(-1f, 1f)
-    if (cosAngle < -0.84f || cosAngle > 0.94f) return null
+    if (cosAngle < -0.90f || cosAngle > 0.96f) return null
 
     val leg1Pts = resampled.subList(0, bestSplit + 1)
     val leg2Pts = resampled.subList(bestSplit, n)
     val (rms1, maxDev1) = segmentDeviationStats(leg1Pts, start, corner)
     val (rms2, maxDev2) = segmentDeviationStats(leg2Pts, corner, end)
-    if (rms1 / len1 > 0.042f || rms2 / len2 > 0.042f) return null
-    if (maxDev1 / len1 > 0.105f || maxDev2 / len2 > 0.105f) return null
+    if (rms1 / len1 > 0.044f || rms2 / len2 > 0.044f) return null
+    if (maxDev1 / len1 > 0.110f || maxDev2 / len2 > 0.110f) return null
 
     val vPoly = listOf(start, corner, end)
     val vRms = polygonPerimeterRms(resampled, vPoly) / diag
-    if (vRms > 0.042f) return null
+    if (vRms > 0.045f) return null
 
     // Recognize classic checkmark ticks: shorter downward-right arm + longer upward-right arm
     val arm1Down = corner.y - start.y
@@ -2734,43 +2804,22 @@ object ShapeCorrector {
 
     val minorSide = min(abs(maxPos), abs(maxNeg))
     val majorSide = max(abs(maxPos), abs(maxNeg))
-    val isSingleConcavity = majorSide > 8f && (minorSide / majorSide) < 0.25f
+    val isSingleConcavity = majorSide > 8f && (minorSide / majorSide) < 0.16f
     if (!isSingleConcavity) return null
 
-    val peakPt = resampled[peakIdx]
-    val peakProj = (peakPt - start).x * unitChord.x + (peakPt - start).y * unitChord.y
-    val peakBase = start + unitChord * peakProj
-    val peakVec = peakPt - peakBase
     val chordMid = Offset((start.x + end.x) * 0.5f, (start.y + end.y) * 0.5f)
-
-    val weightCandidates = floatArrayOf(0.60f, 0.85f, 1.10f, 1.45f, 1.95f, 2.60f, 3.40f)
-    val kEnd = max(3, resampled.size / 6)
-    val startTan = normalizeOrNull(resampled[kEnd] - start)
-    val endTan = normalizeOrNull(end - resampled[resampled.lastIndex - kEnd])
-    val tangentIntersection =
-      if (startTan != null && endTan != null) {
-        intersectLines(start, startTan, end, endTan)?.let { hit ->
-          val hitPerp = abs((hit - start).x * unitPerp.x + (hit - start).y * unitPerp.y)
-          if (hitPerp <= peakAbs * 2.2f && (hit - peakPt).getDistance() < diag * 1.35f) hit else null
-        }
-      } else null
+    val weightCandidates = floatArrayOf(0.55f, 0.75f, 1.0f, 1.25f)
 
     var bestControl: Offset? = null
     var bestWeight = 1f
+    var bestScore = Float.POSITIVE_INFINITY
     var bestRms = Float.POSITIVE_INFINITY
 
     for (w in weightCandidates) {
       val exactHeightScale = (1f + w) / w
-      val controls = ArrayList<Offset>(7)
+      val wBias = if (w == 1.0f) 0.90f else 1.0f
       for (factor in floatArrayOf(0.94f, 1.0f, 1.06f)) {
-        controls.add(peakBase + peakVec * (exactHeightScale * factor))
-        controls.add(chordMid + unitPerp * (peakSigned * exactHeightScale * factor))
-      }
-      if (tangentIntersection != null) {
-        controls.add(tangentIntersection)
-      }
-
-      for (ctrl in controls) {
+        val ctrl = chordMid + unitPerp * (peakSigned * exactHeightScale * factor)
         val samplePts = sampleRationalBezier(start, ctrl, end, w, 40)
         var maxModelPerp = 0f
         for (sp in samplePts) {
@@ -2783,7 +2832,9 @@ object ShapeCorrector {
         val rmsA = pointSetDistanceRms(resampled, samplePts)
         val rmsB = pointSetDistanceRms(samplePts, resampled)
         val bidirRms = maxOf(rmsA, rmsB)
-        if (bidirRms < bestRms) {
+        val score = bidirRms * wBias
+        if (score < bestScore) {
+          bestScore = score
           bestRms = bidirRms
           bestControl = ctrl
           bestWeight = w
@@ -2793,7 +2844,8 @@ object ShapeCorrector {
 
     val chosenCtrl = bestControl ?: return null
     val normRms = bestRms / diag
-    val finalPts = sampleRationalBezier(start, chosenCtrl, end, bestWeight, 56)
+    if (normRms > 0.060f) return null
+    val finalPts = sampleRationalBezier(start, chosenCtrl, end, bestWeight, 57)
     val anchors =
       listOf(
         finalPts.first(),

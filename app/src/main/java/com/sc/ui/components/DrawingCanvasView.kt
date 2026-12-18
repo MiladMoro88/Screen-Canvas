@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asAndroidPath
@@ -786,6 +787,8 @@ internal fun freeCanvasPageDecorationSpacing(decoration: FreeCanvasPageDecoratio
     FreeCanvasPageDecoration.FAR_LINES -> 132f
     FreeCanvasPageDecoration.SMALL_GRID -> 52f
     FreeCanvasPageDecoration.BIG_GRID -> 116f
+    FreeCanvasPageDecoration.DOTTED -> 108f
+    FreeCanvasPageDecoration.DENSELY_DOTTED -> 52f
   }
 
 internal data class DecorationStrokeStyle(
@@ -849,6 +852,46 @@ internal fun DrawScope.drawWorldRegionPageDecoration(
 ) {
   val spacing = freeCanvasPageDecorationSpacing(decoration)
   if (spacing <= 0f || visRight <= visLeft || visBottom <= visTop) return
+  if (decoration.isDotGrid) {
+    val firstXIdx =
+      ceil(visLeft / spacing).toInt().let { idx -> if (clampToFreeCanvasSheet) idx.coerceAtLeast(1) else idx }
+    val lastXIdx = floor(visRight / spacing).toInt()
+    val firstYIdx =
+      ceil(visTop / spacing).toInt().let { idx -> if (clampToFreeCanvasSheet) idx.coerceAtLeast(1) else idx }
+    val lastYIdx = floor(visBottom / spacing).toInt()
+    val dotDiameter = (patternStrokeWidth * 2.15f).coerceAtLeast(2.2f)
+    val batchSize = 4096
+    val points = ArrayList<Offset>(batchSize)
+    for (iy in firstYIdx..lastYIdx) {
+      val y = iy * spacing
+      if (clampToFreeCanvasSheet && y >= FREE_CANVAS_WORLD_HEIGHT) break
+      for (ix in firstXIdx..lastXIdx) {
+        val x = ix * spacing
+        if (clampToFreeCanvasSheet && x >= FREE_CANVAS_WORLD_WIDTH) break
+        points.add(Offset(x, y))
+        if (points.size >= batchSize) {
+          drawPoints(
+            points = points,
+            pointMode = PointMode.Points,
+            color = lineColor,
+            strokeWidth = dotDiameter,
+            cap = StrokeCap.Round,
+          )
+          points.clear()
+        }
+      }
+    }
+    if (points.isNotEmpty()) {
+      drawPoints(
+        points = points,
+        pointMode = PointMode.Points,
+        color = lineColor,
+        strokeWidth = dotDiameter,
+        cap = StrokeCap.Round,
+      )
+    }
+    return
+  }
   val isGrid =
     decoration == FreeCanvasPageDecoration.SMALL_GRID ||
       decoration == FreeCanvasPageDecoration.BIG_GRID

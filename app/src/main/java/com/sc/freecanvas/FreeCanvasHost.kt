@@ -51,6 +51,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -60,6 +62,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -287,6 +290,7 @@ internal fun FreeCanvasHost(
   openDirectlyToken: Int = 0,
   screenBackdrop: BackdropCaptureState? = null,
   onUnsavedBackdropNeededChanged: (Boolean) -> Unit = {},
+  onPortraitStatusBarHiddenChanged: (Boolean) -> Unit = {},
   repository: FreeCanvasRepository,
   onRequestClose: () -> Unit,
   onCloseApp: () -> Unit = {},
@@ -339,6 +343,10 @@ internal fun FreeCanvasHost(
   val latestVisible by rememberUpdatedState(visible)
   var wasVisible by remember { mutableStateOf(false) }
 
+  DisposableEffect(Unit) {
+    onDispose { onPortraitStatusBarHiddenChanged(false) }
+  }
+
   LaunchedEffect(visible) {
     if (visible) {
       wasVisible = true
@@ -352,6 +360,7 @@ internal fun FreeCanvasHost(
       unsavedBackProgress.snapTo(0f)
       standaloneUnsavedBackProgress.snapTo(0f)
       onUnsavedBackdropNeededChanged(false)
+      onPortraitStatusBarHiddenChanged(false)
       repository.commitOrClearTextFocus()
       repository.cancelOrRollbackRecentEdgeStroke()
       repository.pruneEmptyCanvasSavesOnClose()
@@ -1035,10 +1044,11 @@ internal fun FreeCanvasHost(
               disableBlur = disableBlur,
               autoHideTopBarEnabled = autoHideTopBarEnabled,
               reportViewportSize = !isShrinkActive,
-              isInteractiveWorkspace = !isShrinkActive,
+              isInteractiveWorkspace = !isShrinkActive && !unsavedPhaseActive && !standaloneUnsavedCollapseActive && !isFinalizingUnsavedClose,
               overlayBackExitProgress = overlayBackExitProgress,
               repository = repository,
               onInnerOverlayStateChanged = { workspaceHasInnerOverlay = it },
+              onPortraitStatusBarHiddenChanged = onPortraitStatusBarHiddenChanged,
               onRequestUnsavedCloseConfirm = triggerStandaloneUnsavedCloseConfirm,
               onClose = performDirectClose,
               onCloseApp = onCloseApp,
@@ -1218,6 +1228,7 @@ private fun FreeCanvasWorkspace(
   overlayBackExitProgress: Float,
   repository: FreeCanvasRepository,
   onInnerOverlayStateChanged: (Boolean) -> Unit,
+  onPortraitStatusBarHiddenChanged: (Boolean) -> Unit = {},
   onRequestUnsavedCloseConfirm: () -> Unit,
   onClose: () -> Unit,
   onCloseApp: () -> Unit,
@@ -1586,6 +1597,18 @@ private fun FreeCanvasWorkspace(
       }
       isTopBarAutoHidden = true
     }
+  }
+
+  val hidePortraitStatusBar =
+    !isLandscape &&
+      isInteractiveWorkspace &&
+      isTopBarAutoHidden &&
+      overlayBackExitProgress <= 0.02f
+  LaunchedEffect(hidePortraitStatusBar) {
+    onPortraitStatusBarHiddenChanged(hidePortraitStatusBar)
+  }
+  DisposableEffect(Unit) {
+    onDispose { onPortraitStatusBarHiddenChanged(false) }
   }
 
   LaunchedEffect(
@@ -2032,7 +2055,7 @@ private fun FreeCanvasWorkspace(
         val systemBarRevealToken by repository.systemBarRevealToken.collectAsStateWithLifecycle()
         FreeCanvasTouchSurface(
           repository = repository,
-          isStatusBarHidden = isLandscape,
+          isStatusBarHidden = isLandscape || hidePortraitStatusBar,
           systemBarRevealToken = systemBarRevealToken,
           onCanvasTouchDown = {
             if (openPopover != OverlayPopover.NONE) {
@@ -3506,6 +3529,13 @@ private fun FreeCanvasTopBar(
     return
   }
 
+  val currentStatusTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+  var stablePortraitStatusTopDp by remember { mutableStateOf(currentStatusTopDp) }
+  if (currentStatusTopDp > 0.dp) {
+    stablePortraitStatusTopDp = currentStatusTopDp
+  }
+  val resolvedPortraitStatusTopDp = maxOf(currentStatusTopDp, stablePortraitStatusTopDp)
+
   Surface(
     shape = barShape,
     color = Color.Transparent,
@@ -3532,7 +3562,7 @@ private fun FreeCanvasTopBar(
             cornerRadius = 24.dp,
             strokeWidth = 1.dp,
           )
-          .statusBarsPadding()
+          .padding(top = resolvedPortraitStatusTopDp)
           .padding(horizontal = 12.dp, vertical = 10.dp),
       contentAlignment = Alignment.Center,
     ) {

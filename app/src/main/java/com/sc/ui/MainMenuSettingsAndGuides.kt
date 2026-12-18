@@ -105,6 +105,7 @@ import com.sc.ui.components.ExpressiveCollapseOffsetSpec
 import com.sc.ui.components.ExpressiveCollapseSizeSpec
 import com.sc.ui.components.ExpressiveExpandOffsetSpring
 import com.sc.ui.components.ExpressiveExpandSizeSpring
+import com.sc.ui.components.ExpressiveExpandableSection
 import com.sc.ui.components.expressiveCollapseFadeOut
 import com.sc.ui.components.GesturesSection
 import com.sc.ui.components.HighlightOpacitySection
@@ -128,6 +129,7 @@ import com.sc.ui.components.rememberSwipeDownDismissState
 import com.sc.ui.components.rememberTactileMotion
 import com.sc.ui.components.swipeDownDismissHandle
 import com.sc.ui.components.tactileScale
+import kotlin.math.roundToInt
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
 
@@ -139,6 +141,7 @@ internal fun SettingsContainerCard(
   uiState: DrawingUiState,
   onToggleScreenAlwaysOn: (Boolean) -> Unit = {},
   onToggleAutoHideTopBarInFreeCanvas: (Boolean) -> Unit = {},
+  onToggleRotateScreenIndependently: (Boolean) -> Unit = {},
   onToggleDisableBlur: (Boolean) -> Unit,
   onToggleEasterEgg: (Boolean) -> Unit,
   onSelectDirection: (OverlayDirection) -> Unit,
@@ -216,24 +219,18 @@ internal fun SettingsContainerCard(
           onToggle = onToggleAutoHideTopBarInFreeCanvas,
         )
         SettingsDivider()
+        RotateScreenIndependentlySection(
+          enabled = uiState.rotateScreenIndependently,
+          onToggle = onToggleRotateScreenIndependently,
+        )
+        SettingsDivider()
         DisableBlurSection(
           disabled = uiState.disableBlur,
           onToggle = onToggleDisableBlur,
         )
-        AnimatedVisibility(
-          visible = uiState.easterEggDiscovered,
-          enter =
-            fadeIn(tween(150)) +
-              expandVertically(
-                expandFrom = Alignment.Top,
-                animationSpec = ExpressiveExpandSizeSpring,
-              ),
-          exit =
-            expressiveCollapseFadeOut() +
-              shrinkVertically(
-                shrinkTowards = Alignment.Top,
-                animationSpec = ExpressiveCollapseSizeSpec,
-              ),
+        ExpressiveExpandableSection(
+          expanded = uiState.easterEggDiscovered,
+          slideUpFraction = 0.14f,
         ) {
           Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SettingsDivider()
@@ -662,6 +659,9 @@ private fun ConfirmActionModal(
                 backdrop = screenBackdrop,
                 enabled = blurEnabled,
                 shape = dialogShape,
+                scrollOffsetProvider = {
+                  (swipeState.offsetPx + backProgress.value * 1000f).roundToInt()
+                },
               )
                 .background(popupTint)
                 .swipeDownDismissHandle(swipeState)
@@ -851,28 +851,9 @@ internal fun OverlayGestureGuideCard(
         )
       }
 
-      AnimatedVisibility(
-        visible = expanded,
-        enter =
-          expandVertically(
-            animationSpec = ExpressiveExpandSizeSpring,
-            expandFrom = Alignment.Top,
-          ) +
-            slideInVertically(
-              initialOffsetY = { -it / 6 },
-              animationSpec = ExpressiveExpandOffsetSpring,
-            ) +
-            fadeIn(animationSpec = tween(durationMillis = 140, easing = LinearOutSlowInEasing)),
-        exit =
-          shrinkVertically(
-            animationSpec = ExpressiveCollapseSizeSpec,
-            shrinkTowards = Alignment.Top,
-          ) +
-            slideOutVertically(
-              targetOffsetY = { -it / 5 },
-              animationSpec = ExpressiveCollapseOffsetSpec,
-            ) +
-            expressiveCollapseFadeOut(),
+      ExpressiveExpandableSection(
+        expanded = expanded,
+        slideUpFraction = 0.16f,
       ) {
         Column(
           modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp),

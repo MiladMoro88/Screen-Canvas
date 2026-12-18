@@ -35,16 +35,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.Edit
@@ -91,6 +97,7 @@ import com.sc.R
 import com.sc.drawing.CanvasHighlightPalette
 import com.sc.drawing.CanvasPalette
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 private val ColorPickerDecelerateEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
@@ -395,15 +402,25 @@ fun AnimatedColorPickerModal(
   var hue by remember { mutableFloatStateOf(0f) }
   var saturation by remember { mutableFloatStateOf(1f) }
   var value by remember { mutableFloatStateOf(1f) }
+  var syncedTargetKey by remember { mutableStateOf<Pair<PaletteEditTarget, Int>?>(null) }
 
-  LaunchedEffect(editingTarget, initialColor) {
-    if (editingTarget != null) {
-      backProgress.snapTo(0f)
+  if (editingTarget != null) {
+    val currentKey = editingTarget to initialColor.toArgb()
+    if (syncedTargetKey != currentKey) {
       val hsv = FloatArray(3)
       AndroidColor.colorToHSV(initialColor.toArgb(), hsv)
       hue = hsv[0]
       saturation = hsv[1]
       value = hsv[2]
+      syncedTargetKey = currentKey
+    }
+  } else if (!dialogShowing && syncedTargetKey != null) {
+    syncedTargetKey = null
+  }
+
+  LaunchedEffect(editingTarget, initialColor) {
+    if (editingTarget != null) {
+      backProgress.snapTo(0f)
     }
   }
   LaunchedEffect(dialogShowing) {
@@ -511,7 +528,12 @@ fun AnimatedColorPickerModal(
         )
 
       Box(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
+        modifier =
+          Modifier.fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .displayCutoutPadding()
+            .padding(horizontal = 24.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
       ) {
         Surface(
@@ -544,8 +566,12 @@ fun AnimatedColorPickerModal(
               backdrop = screenBackdrop,
               enabled = blurEnabled,
               shape = pickerShape,
+              scrollOffsetProvider = {
+                (swipeState.offsetPx + backProgress.value * 1000f).roundToInt()
+              },
             )
               .background(dialogTint)
+              .verticalScroll(rememberScrollState())
               .padding(horizontal = 20.dp, vertical = 16.dp),
           verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -641,20 +667,9 @@ fun AnimatedColorPickerModal(
             onHueChange = { hue = it },
           )
 
-          AnimatedVisibility(
-            visible = isModified,
-            enter =
-              fadeIn(tween(140)) +
-                expandVertically(
-                  expandFrom = Alignment.Top,
-                  animationSpec = ExpressiveExpandSizeSpring,
-                ),
-            exit =
-              expressiveCollapseFadeOut() +
-                shrinkVertically(
-                  shrinkTowards = Alignment.Top,
-                  animationSpec = ExpressiveCollapseSizeSpec,
-                ),
+          ExpressiveExpandableSection(
+            expanded = isModified,
+            slideUpFraction = 0.16f,
           ) {
             val resetInteraction = remember { MutableInteractionSource() }
             val resetTactile = rememberTactileMotion(resetInteraction, pressedScale = 0.94f)
@@ -713,11 +728,17 @@ fun AnimatedColorPickerModal(
                   .tactileScale(cancelTactile)
                   .testTag("color_picker_cancel_button"),
             ) {
+              Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(modifier = Modifier.width(6.dp))
               SingleLineAutoSizeText(
                 text = stringResource(R.string.action_cancel),
                 style = MaterialTheme.typography.labelLarge,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.weight(1f, fill = false),
               )
             }
             val applyInteraction = remember { MutableInteractionSource() }
@@ -736,12 +757,18 @@ fun AnimatedColorPickerModal(
                   .tactileScale(applyTactile)
                   .testTag("color_picker_apply_button"),
             ) {
+              Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(modifier = Modifier.width(6.dp))
               SingleLineAutoSizeText(
                 text = stringResource(R.string.action_apply_color),
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.weight(1f, fill = false),
               )
             }
           }

@@ -696,6 +696,10 @@ internal fun FreeCanvasSaveModal(
                     backdrop = canvasBackdrop,
                     enabled = blurEnabled,
                     shape = popupShape,
+                    scrollOffsetProvider = {
+                      (swipeState.offsetPx * 10f).toInt() +
+                        (mainBackProgress.value * 1000f).toInt()
+                    },
                   )
                   .background(popupTint)
                   .padding(horizontal = 18.dp, vertical = 14.dp),
@@ -1707,6 +1711,9 @@ private fun FreeCanvasOverwriteConfirmDialog(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = dialogShape,
+            scrollOffsetProvider = {
+              (swipeState.offsetPx * 10f).toInt() + (backProgress * 1000f).toInt()
+            },
           )
             .background(dialogTint)
             .swipeDownDismissHandle(swipeState)
@@ -1877,6 +1884,9 @@ internal fun FreeCanvasRenameSlotDialog(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = dialogShape,
+            scrollOffsetProvider = {
+              (swipeState.offsetPx * 10f).toInt() + (backProgress * 1000f).toInt()
+            },
           )
             .background(dialogTint)
             .swipeDownDismissHandle(swipeState)

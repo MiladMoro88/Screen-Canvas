@@ -86,6 +86,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -99,6 +100,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -178,6 +180,115 @@ internal val ExpressiveChevronSpring =
     dampingRatio = 0.56f,
     stiffness = 420f,
   )
+
+@Composable
+internal fun ExpressiveExpandableSection(
+  expanded: Boolean,
+  modifier: Modifier = Modifier,
+  slideUpFraction: Float = 0.14f,
+  content: @Composable () -> Unit,
+) {
+  val progress = remember { Animatable(if (expanded) 1f else 0f) }
+  val contentAlpha = remember { Animatable(if (expanded) 1f else 0f) }
+  var isTransitioning by remember { mutableStateOf(false) }
+  var hasInitialized by remember { mutableStateOf(false) }
+
+  LaunchedEffect(expanded) {
+    if (!hasInitialized) {
+      hasInitialized = true
+      progress.snapTo(if (expanded) 1f else 0f)
+      contentAlpha.snapTo(if (expanded) 1f else 0f)
+      isTransitioning = false
+      return@LaunchedEffect
+    }
+    isTransitioning = true
+    if (expanded) {
+      launch {
+        contentAlpha.animateTo(
+          targetValue = 1f,
+          animationSpec = tween(durationMillis = 130, easing = LinearOutSlowInEasing),
+        )
+      }
+      progress.animateTo(
+        targetValue = 1f,
+        animationSpec = spring(dampingRatio = 0.56f, stiffness = 380f),
+      )
+      isTransitioning = false
+    } else {
+      val startP = progress.value.coerceAtLeast(0.06f)
+      val peak1 = (0.14f + startP * 0.08f).coerceIn(0.14f, 0.22f)
+      val peak2 = (peak1 * 0.24f).coerceIn(0.03f, 0.055f)
+      val snapMs = (115 + 65 * startP).roundToInt().coerceIn(110, 180)
+      if (contentAlpha.value < 0.85f) {
+        contentAlpha.snapTo(0.85f)
+      }
+      launch {
+        contentAlpha.animateTo(
+          targetValue = 0.82f,
+          animationSpec = tween(durationMillis = snapMs, easing = LinearOutSlowInEasing),
+        )
+        contentAlpha.animateTo(
+          targetValue = 0f,
+          animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        )
+      }
+      progress.animateTo(
+        targetValue = 0f,
+        animationSpec = tween(durationMillis = snapMs, easing = SectionCollapseEasing),
+      )
+      progress.animateTo(
+        targetValue = peak1,
+        animationSpec =
+          tween(durationMillis = 92, easing = CubicBezierEasing(0.18f, 0.88f, 0.32f, 1f)),
+      )
+      progress.animateTo(
+        targetValue = 0f,
+        animationSpec =
+          tween(durationMillis = 82, easing = CubicBezierEasing(0.35f, 0f, 0.72f, 1f)),
+      )
+      progress.animateTo(
+        targetValue = peak2,
+        animationSpec =
+          tween(durationMillis = 48, easing = CubicBezierEasing(0.18f, 0.88f, 0.32f, 1f)),
+      )
+      progress.animateTo(
+        targetValue = 0f,
+        animationSpec =
+          tween(durationMillis = 46, easing = CubicBezierEasing(0.35f, 0f, 0.72f, 1f)),
+      )
+      contentAlpha.snapTo(0f)
+      progress.snapTo(0f)
+      isTransitioning = false
+    }
+  }
+
+  val shouldComposeContent = expanded || isTransitioning || progress.value > 0.001f
+  if (shouldComposeContent) {
+    Layout(
+      content = {
+        Box(
+          modifier =
+            Modifier.fillMaxWidth().graphicsLayer {
+              val p = progress.value.coerceAtLeast(0f)
+              val inv = (1f - p).coerceAtLeast(0f)
+              alpha = contentAlpha.value.coerceIn(0f, 1f)
+              translationY = -inv * size.height * slideUpFraction
+            }
+        ) {
+          content()
+        }
+      },
+      modifier = Modifier.fillMaxWidth().clipToBounds().then(modifier),
+    ) { measurables, constraints ->
+      val placeable = measurables.first().measure(constraints)
+      val p = progress.value.coerceAtLeast(0f)
+      val visibleHeight = (placeable.height * p).roundToInt().coerceAtLeast(0)
+      layout(placeable.width, visibleHeight) {
+        placeable.placeRelative(0, 0)
+      }
+    }
+  }
+}
 
 internal enum class SettingsGroupIconAnim {
   NONE,
@@ -464,28 +575,9 @@ internal fun SettingsGroupBox(
         )
       }
 
-      AnimatedVisibility(
-        visible = effectiveExpanded,
-        enter =
-          expandVertically(
-            animationSpec = ExpressiveExpandSizeSpring,
-            expandFrom = Alignment.Top,
-          ) +
-            slideInVertically(
-              initialOffsetY = { -it / 6 },
-              animationSpec = ExpressiveExpandOffsetSpring,
-            ) +
-            fadeIn(animationSpec = tween(durationMillis = 140, easing = LinearOutSlowInEasing)),
-        exit =
-          shrinkVertically(
-            animationSpec = ExpressiveCollapseSizeSpec,
-            shrinkTowards = Alignment.Top,
-          ) +
-            slideOutVertically(
-              targetOffsetY = { -it / 5 },
-              animationSpec = ExpressiveCollapseOffsetSpec,
-            ) +
-            expressiveCollapseFadeOut(),
+      ExpressiveExpandableSection(
+        expanded = effectiveExpanded,
+        slideUpFraction = 0.16f,
       ) {
         Column(
           modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
@@ -643,28 +735,9 @@ internal fun OverlayDirectionSection(
       )
     }
 
-    AnimatedVisibility(
-      visible = selectedDirection == OverlayDirection.HORIZONTAL,
-      enter =
-        fadeIn(tween(140, easing = LinearOutSlowInEasing)) +
-          slideInVertically(
-            initialOffsetY = { -it / 5 },
-            animationSpec = ExpressiveExpandOffsetSpring,
-          ) +
-          expandVertically(
-            expandFrom = Alignment.Top,
-            animationSpec = ExpressiveExpandSizeSpring,
-          ),
-      exit =
-        expressiveCollapseFadeOut() +
-          slideOutVertically(
-            targetOffsetY = { -it / 4 },
-            animationSpec = ExpressiveCollapseOffsetSpec,
-          ) +
-          shrinkVertically(
-            shrinkTowards = Alignment.Top,
-            animationSpec = ExpressiveCollapseSizeSpec,
-          ),
+    ExpressiveExpandableSection(
+      expanded = selectedDirection == OverlayDirection.HORIZONTAL,
+      slideUpFraction = 0.18f,
     ) {
       SettingsToggleCard(
         title = stringResource(R.string.horizontal_ltr_title),
@@ -1584,7 +1657,7 @@ internal fun ShapeAutoCorrectionSection(
         if (drawerExpanded) {
           spring(dampingRatio = 0.56f, stiffness = 380f, visibilityThreshold = Dp.VisibilityThreshold)
         } else {
-          ExpressiveCollapseDpSpec
+          spring(dampingRatio = 0.65f, stiffness = 420f, visibilityThreshold = Dp.VisibilityThreshold)
         },
       label = "shapeAutoCorrectionParentBottomCorner",
     )
@@ -1619,20 +1692,9 @@ internal fun ShapeAutoCorrectionSection(
       },
     )
     if (onToggleAlignToEightAxis != null) {
-      AnimatedVisibility(
-        visible = enabled,
-        enter =
-          fadeIn(tween(140, easing = LinearOutSlowInEasing)) +
-            expandVertically(
-              expandFrom = Alignment.Top,
-              animationSpec = ExpressiveExpandSizeSpring,
-            ),
-        exit =
-          expressiveCollapseFadeOut() +
-            shrinkVertically(
-              shrinkTowards = Alignment.Top,
-              animationSpec = ExpressiveCollapseSizeSpec,
-            ),
+      ExpressiveExpandableSection(
+        expanded = enabled,
+        slideUpFraction = 0.08f,
       ) {
         Surface(
           shape = drawerShape,

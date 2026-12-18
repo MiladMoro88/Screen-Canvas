@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.BlurOff
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.VerticalAlignTop
@@ -957,6 +958,29 @@ internal fun AutoHideTopBarSection(
 }
 
 @Composable
+internal fun RotateScreenIndependentlySection(
+  enabled: Boolean,
+  onToggle: (Boolean) -> Unit,
+) {
+  SettingsToggleCard(
+    title = stringResource(R.string.rotate_screen_independently_title),
+    subtitle = stringResource(R.string.rotate_screen_independently_subtitle),
+    checked = enabled,
+    cardTag = "rotate_screen_independently_card",
+    switchTag = "rotate_screen_independently_switch",
+    onToggle = onToggle,
+    iconContent = {
+      Icon(
+        imageVector = Icons.Rounded.ScreenRotation,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(20.dp),
+      )
+    },
+  )
+}
+
+@Composable
 internal fun DisableBlurSection(
   disabled: Boolean,
   onToggle: (Boolean) -> Unit,
@@ -1007,20 +1031,9 @@ internal fun OverlayPermissionCard(
   visible: Boolean,
   onRequestOverlayPermission: () -> Unit,
 ) {
-  AnimatedVisibility(
-    visible = visible,
-    enter =
-      fadeIn(tween(150, easing = LinearOutSlowInEasing)) +
-        expandVertically(
-          expandFrom = Alignment.Top,
-          animationSpec = com.sc.ui.components.ExpressiveExpandSizeSpring,
-        ),
-    exit =
-      com.sc.ui.components.expressiveCollapseFadeOut() +
-        shrinkVertically(
-          shrinkTowards = Alignment.Top,
-          animationSpec = com.sc.ui.components.ExpressiveCollapseSizeSpec,
-        ),
+  com.sc.ui.components.ExpressiveExpandableSection(
+    expanded = visible,
+    slideUpFraction = 0.12f,
     modifier = Modifier.fillMaxWidth(),
   ) {
     val permInteraction = remember { MutableInteractionSource() }

@@ -2403,6 +2403,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           activeTool = active.tool,
           activeColor = active.color,
           alignToEightAxis = current.alignToEightAxisEnabled,
+          snapScale = (1f / current.zoom).coerceIn(0.25f, 2.5f),
         ) ?: return@update current
       preRefineStrokesSnapshot = baseStrokes
       val refined = contextual.refined
@@ -2633,7 +2634,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     lightBg: Color = FreeCanvasBackgroundPresets.defaultLightColor,
     darkBg: Color = FreeCanvasBackgroundPresets.defaultDarkColor,
     overrideBg: Color? = null,
-    decoration: FreeCanvasPageDecoration = FreeCanvasPageDecoration.BLANK,
+    decoration: FreeCanvasPageDecoration = FreeCanvasPageDecoration.BIG_GRID,
     decorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
   ): FreeCanvasSaveSlot =
     FreeCanvasSaveSlot(
@@ -2644,7 +2645,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       lightBackgroundColor = if (preserveBg) lightBg else FreeCanvasBackgroundPresets.defaultLightColor,
       darkBackgroundColor = if (preserveBg) darkBg else FreeCanvasBackgroundPresets.defaultDarkColor,
       activeBackgroundOverride = if (preserveBg) overrideBg else null,
-      pageDecoration = if (preserveBg) decoration else FreeCanvasPageDecoration.BLANK,
+      pageDecoration = if (preserveBg) decoration else FreeCanvasPageDecoration.BIG_GRID,
       pageDecorationType = if (preserveBg) decorationType else FreeCanvasPageDecorationType.SOLID,
       hasSavedBackground = preserveBg,
       hasSavedViewport = false,
@@ -3252,7 +3253,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         if (preserveBg) current.darkBackgroundColor else FreeCanvasBackgroundPresets.defaultDarkColor
       val slotOverrideBg = if (preserveBg) current.activeBackgroundOverride else null
       val slotDecoration =
-        if (preserveBg) current.pageDecoration else FreeCanvasPageDecoration.BLANK
+        if (preserveBg) current.pageDecoration else FreeCanvasPageDecoration.BIG_GRID
       val slotDecorationType =
         if (preserveBg) current.pageDecorationType else FreeCanvasPageDecorationType.SOLID
       val nextSchemaMeta = current.activePdfDocument?.toSchemaMetadataJson()

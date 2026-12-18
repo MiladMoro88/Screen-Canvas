@@ -115,13 +115,17 @@ import com.sc.watercanvas.WaterCanvasAudio
 import com.sc.watercanvas.WaterCanvasHost
 import com.sc.watercanvas.WaterCanvasRepository
 import com.sc.watercanvas.WaterCanvasUiState
-import com.sc.watercanvas.renderWaterCanvasSnapshotBitmap
+import com.sc.watercanvas.prepareWaterCanvasSnapshot
+import com.sc.watercanvas.renderPreparedWaterCanvasSnapshot
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -148,6 +152,7 @@ fun ScreenCanvasScreen(
   onToggleAlignToEightAxis: (Boolean) -> Unit = {},
   onToggleScreenAlwaysOn: (Boolean) -> Unit = {},
   onToggleAutoHideTopBarInFreeCanvas: (Boolean) -> Unit = {},
+  onToggleRotateScreenIndependently: (Boolean) -> Unit = {},
   onToggleDisableBlur: (Boolean) -> Unit = {},
   onUnlockEasterEgg: () -> Unit = {},
   onToggleEasterEgg: (Boolean) -> Unit = {},
@@ -155,7 +160,10 @@ fun ScreenCanvasScreen(
   onResetAllSettings: () -> Unit = {},
   onStopActiveOverlay: () -> Unit = {},
   onCloseApp: () -> Unit = {},
+  onHidePortraitStatusBarChanged: (Boolean) -> Unit = {},
+  onWaterCanvasActiveChanged: (Boolean) -> Unit = {},
   openFreeCanvasShortcutTrigger: Int = 0,
+  openWaterCanvasShortcutTrigger: Int = 0,
   pendingExternalPdfChoice: PendingExternalPdfChoice? = null,
   onDismissExternalPdfChoice: () -> Unit = {},
   onChooseViewExternalPdf: () -> Unit = {},
@@ -190,15 +198,49 @@ fun ScreenCanvasScreen(
     waterCanvasRepository ?: remember { WaterCanvasRepository.createForTesting() }
   val systemDarkTheme = isSystemInDarkTheme()
   val easterEggActive = uiState.easterEggDiscovered && uiState.easterEggEnabled
-  LaunchedEffect(easterEggActive, effectiveWaterCanvasRepo) {
-    if (easterEggActive) {
+  val initialShortcutOpen = openFreeCanvasShortcutTrigger > 0
+  val initialWaterShortcutOpen = openWaterCanvasShortcutTrigger > 0 && !initialShortcutOpen
+  var freeCanvasVisible by rememberSaveable { mutableStateOf(initialShortcutOpen) }
+  var freeCanvasOpenDirectToken by rememberSaveable {
+    mutableIntStateOf(if (initialShortcutOpen) 1 else 0)
+  }
+  var handledShortcutTrigger by rememberSaveable {
+    mutableIntStateOf(openFreeCanvasShortcutTrigger)
+  }
+  var directWaterShortcutSession by rememberSaveable { mutableStateOf(initialWaterShortcutOpen) }
+  var handledWaterShortcutTrigger by rememberSaveable {
+    mutableIntStateOf(openWaterCanvasShortcutTrigger)
+  }
+  if (openFreeCanvasShortcutTrigger > handledShortcutTrigger) {
+    handledShortcutTrigger = openFreeCanvasShortcutTrigger
+    directWaterShortcutSession = false
+    freeCanvasOpenDirectToken++
+    freeCanvasVisible = true
+  }
+  if (openWaterCanvasShortcutTrigger > handledWaterShortcutTrigger) {
+    handledWaterShortcutTrigger = openWaterCanvasShortcutTrigger
+    freeCanvasVisible = false
+    showGestureConfigurator = false
+    editingPaletteTarget = null
+    showResetConfirm = false
+    showForgetEasterEggConfirm = false
+    directWaterShortcutSession = true
+  }
+  val waterFeatureActive = easterEggActive || directWaterShortcutSession
+  val allowWaterCanvasLoading =
+    waterFeatureActive &&
+      !freeCanvasVisible &&
+      pendingExternalPdfChoice == null &&
+      freeCanvasUiState?.isPdfViewMode != true
+  LaunchedEffect(allowWaterCanvasLoading, effectiveWaterCanvasRepo) {
+    if (allowWaterCanvasLoading) {
       effectiveWaterCanvasRepo.ensureLoaded()
     }
   }
-  val activeWaterCanvasState =
+  val activeWaterCanvasState: WaterCanvasUiState? =
     when {
       waterCanvasUiState != null -> waterCanvasUiState
-      !easterEggActive -> remember { WaterCanvasUiState() }
+      !allowWaterCanvasLoading -> null
       else -> {
         val chromeFilteredFlow =
           remember(effectiveWaterCanvasRepo) {
@@ -228,19 +270,6 @@ fun ScreenCanvasScreen(
         collectedWaterState
       }
     }
-  val initialShortcutOpen = openFreeCanvasShortcutTrigger > 0
-  var freeCanvasVisible by rememberSaveable { mutableStateOf(initialShortcutOpen) }
-  var freeCanvasOpenDirectToken by rememberSaveable {
-    mutableIntStateOf(if (initialShortcutOpen) 1 else 0)
-  }
-  var handledShortcutTrigger by rememberSaveable {
-    mutableIntStateOf(openFreeCanvasShortcutTrigger)
-  }
-  if (openFreeCanvasShortcutTrigger > handledShortcutTrigger) {
-    handledShortcutTrigger = openFreeCanvasShortcutTrigger
-    freeCanvasOpenDirectToken++
-    freeCanvasVisible = true
-  }
   var freeCanvasButtonBounds by remember { mutableStateOf<Rect?>(null) }
   var waterSubModalBlockingBack by remember { mutableStateOf(false) }
 
@@ -265,9 +294,23 @@ fun ScreenCanvasScreen(
         maxRawPullPx = maxRawPullPx,
         maxBayHeightPx = maxBayHeightPx,
         stiffnessPullPx = stiffnessPullPx,
-        initialOpen = persistedWaterOpen && easterEggActive,
+        initialOpen = (persistedWaterOpen || initialWaterShortcutOpen) && waterFeatureActive,
       )
     }
+  LaunchedEffect(openWaterCanvasShortcutTrigger, directWaterShortcutSession) {
+    if (openWaterCanvasShortcutTrigger > 0 && directWaterShortcutSession) {
+      onStopActiveOverlay()
+      overscrollMotion.isBackGestureActive = false
+      overscrollMotion.pullRawPx.floatValue = 0f
+      overscrollMotion.isUserDraggingPullFlag = false
+      overscrollMotion.releaseReturnAnim.snapTo(0f)
+      overscrollMotion.isEggReady = false
+      overscrollMotion.hasActiveWaterSession = true
+      overscrollMotion.target = WaterCanvasTarget.WATER
+      overscrollMotion.transitionAnim.snapTo(1f)
+      persistedWaterOpen = true
+    }
+  }
   var versionTapCount by remember(uiState.easterEggDiscovered) { mutableIntStateOf(0) }
   var lastVersionTapElapsedMs by remember(uiState.easterEggDiscovered) { mutableLongStateOf(0L) }
   var activeEasterEggToast by remember { mutableStateOf<Toast?>(null) }
@@ -287,13 +330,22 @@ fun ScreenCanvasScreen(
     }
   }
 
-  val showWaterCanvasLayer = easterEggActive && overscrollMotion.isWaterLayerVisible
+  val showWaterCanvasLayer = waterFeatureActive && overscrollMotion.isWaterLayerVisible
   val waterCanvasInteractive = overscrollMotion.isWaterSettledInteractive
   val mountLiveWaterHost = waterCanvasInteractive || overscrollMotion.hasActiveWaterSession
   val isWaterTransitionChrome = overscrollMotion.isTransitionChromeActive
+  val isWaterCanvasOnScreen =
+    waterFeatureActive &&
+      (overscrollMotion.target == WaterCanvasTarget.WATER || overscrollMotion.isWaterLayerVisible)
+  LaunchedEffect(isWaterCanvasOnScreen) {
+    onWaterCanvasActiveChanged(isWaterCanvasOnScreen)
+  }
+  androidx.compose.runtime.DisposableEffect(Unit) {
+    onDispose { onWaterCanvasActiveChanged(false) }
+  }
   var waterHostSettled by remember { mutableStateOf(false) }
-  LaunchedEffect(mountLiveWaterHost, easterEggActive) {
-    if (!mountLiveWaterHost || !easterEggActive) {
+  LaunchedEffect(mountLiveWaterHost, waterFeatureActive) {
+    if (!mountLiveWaterHost || !waterFeatureActive) {
       waterHostSettled = false
     }
   }
@@ -305,8 +357,8 @@ fun ScreenCanvasScreen(
       persistedWaterOpen = true
     }
   }
-  LaunchedEffect(systemDarkTheme, effectiveWaterCanvasRepo, easterEggActive) {
-    if (easterEggActive) {
+  LaunchedEffect(systemDarkTheme, effectiveWaterCanvasRepo, allowWaterCanvasLoading) {
+    if (allowWaterCanvasLoading) {
       effectiveWaterCanvasRepo.updateSystemDarkTheme(systemDarkTheme)
     }
   }
@@ -407,11 +459,25 @@ fun ScreenCanvasScreen(
   val errorColor = MaterialTheme.colorScheme.error
   val tertiaryColor = MaterialTheme.colorScheme.tertiary
   val outlineVariantColor = MaterialTheme.colorScheme.outlineVariant
-  val waterTitleText = stringResource(R.string.water_canvas_title)
-  val waterLevelText = stringResource(R.string.water_canvas_level_label, activeWaterCanvasState.levelNumber)
-  val waterScoreText = stringResource(R.string.water_canvas_score_label, activeWaterCanvasState.score)
-  val waterProceedText = stringResource(R.string.water_canvas_proceed)
-  val waterTextMeasurer = rememberTextMeasurer()
+  val waterSnapshotWanted =
+    allowWaterCanvasLoading || (waterFeatureActive && waterCanvasUiState != null)
+  val waterTitleText =
+    if (waterSnapshotWanted) stringResource(R.string.water_canvas_title) else ""
+  val waterLevelText =
+    if (waterSnapshotWanted && activeWaterCanvasState != null) {
+      stringResource(R.string.water_canvas_level_label, activeWaterCanvasState.levelNumber)
+    } else {
+      ""
+    }
+  val waterScoreText =
+    if (waterSnapshotWanted && activeWaterCanvasState != null) {
+      stringResource(R.string.water_canvas_score_label, activeWaterCanvasState.score)
+    } else {
+      ""
+    }
+  val waterProceedText =
+    if (waterSnapshotWanted) stringResource(R.string.water_canvas_proceed) else ""
+  val waterTextMeasurer = if (waterSnapshotWanted) rememberTextMeasurer() else null
   val waterTypography = MaterialTheme.typography
   val screenGradientBrush =
     remember(backgroundColor, surfaceContainerLowColor) {
@@ -435,6 +501,7 @@ fun ScreenCanvasScreen(
   var cachedWaterSnapshotKey by remember { mutableStateOf<Any?>(null) }
   val waterSnapshotKey =
     remember(
+      waterSnapshotWanted,
       rootWidthPx,
       rootHeightPx,
       density.density,
@@ -449,112 +516,132 @@ fun ScreenCanvasScreen(
       waterLevelText,
       waterScoreText,
       waterProceedText,
-      activeWaterCanvasState.levelNumber,
-      activeWaterCanvasState.score,
-      activeWaterCanvasState.difficulty,
-      activeWaterCanvasState.strokes.size,
-      activeWaterCanvasState.particles.size,
-      activeWaterCanvasState.targetBox.centerX,
-      activeWaterCanvasState.phase,
-      activeWaterCanvasState.canvasBackgroundColor,
-      activeWaterCanvasState.pageDecoration,
-      activeWaterCanvasState.pageDecorationType,
-      activeWaterCanvasState.glassRemovedFromPhysics,
-      activeWaterCanvasState.canUndo,
-      activeWaterCanvasState.canRedo,
-      activeWaterCanvasState.canReset,
-      activeWaterCanvasState.canProceed,
-      activeWaterCanvasState.remainingInk,
-      activeWaterCanvasState.activeBrushColor,
+      activeWaterCanvasState?.levelNumber,
+      activeWaterCanvasState?.score,
+      activeWaterCanvasState?.difficulty,
+      activeWaterCanvasState?.strokes?.size,
+      activeWaterCanvasState?.particles?.size,
+      activeWaterCanvasState?.targetBox?.centerX,
+      activeWaterCanvasState?.phase,
+      activeWaterCanvasState?.canvasBackgroundColor,
+      activeWaterCanvasState?.pageDecoration,
+      activeWaterCanvasState?.pageDecorationType,
+      activeWaterCanvasState?.glassRemovedFromPhysics,
+      activeWaterCanvasState?.canUndo,
+      activeWaterCanvasState?.canRedo,
+      activeWaterCanvasState?.canReset,
+      activeWaterCanvasState?.canProceed,
+      activeWaterCanvasState?.remainingInk,
+      activeWaterCanvasState?.activeBrushColor,
     ) {
-      listOf(
-        rootWidthPx,
-        rootHeightPx,
-        density.density,
-        density.fontScale,
-        statusBarTopPx,
-        navBarBottomPx,
-        measuredWaterTopReservePx,
-        measuredWaterBottomReservePx,
-        systemDarkTheme,
-        uiState.disableBlur,
-        waterTitleText,
-        waterLevelText,
-        waterScoreText,
-        waterProceedText,
-        activeWaterCanvasState.levelNumber,
-        activeWaterCanvasState.score,
-        activeWaterCanvasState.difficulty,
-        activeWaterCanvasState.strokes.size,
-        activeWaterCanvasState.particles.size,
-        activeWaterCanvasState.targetBox.centerX,
-        activeWaterCanvasState.phase,
-        activeWaterCanvasState.canvasBackgroundColor,
-        activeWaterCanvasState.pageDecoration,
-        activeWaterCanvasState.pageDecorationType,
-        activeWaterCanvasState.glassRemovedFromPhysics,
-        activeWaterCanvasState.canUndo,
-        activeWaterCanvasState.canRedo,
-        activeWaterCanvasState.canReset,
-        activeWaterCanvasState.canProceed,
-        activeWaterCanvasState.remainingInk,
-        activeWaterCanvasState.activeBrushColor,
-      )
-    }
-  val refreshWaterSnapshot: (Boolean) -> Unit = { force ->
-    if (easterEggActive && rootWidthPx > 0 && rootHeightPx > 0) {
-      if (force || cachedWaterSnapshot == null || cachedWaterSnapshotKey != waterSnapshotKey) {
-        val rendered =
-          renderWaterCanvasSnapshotBitmap(
-            widthPx = rootWidthPx,
-            heightPx = rootHeightPx,
-            density = density,
-            layoutDirection = layoutDirection,
-            uiState = activeWaterCanvasState,
-            primaryObstacleColor = primaryColor,
-            onSurfaceColor = onSurfaceColor,
-            surfaceContainerHighColor = surfaceContainerHighColor,
-            surfaceContainerHighestColor = surfaceContainerHighestColor,
-            errorColor = errorColor,
-            tertiaryColor = tertiaryColor,
-            outlineVariantColor = outlineVariantColor,
-            primaryContainerColor = primaryContainerColor,
-            onPrimaryContainerColor = onPrimaryContainerColor,
-            onPrimaryColor = onPrimaryColor,
-            secondaryColor = secondaryColor,
-            onSecondaryColor = onSecondaryColor,
-            secondaryContainerColor = secondaryContainerColor,
-            onSecondaryContainerColor = onSecondaryContainerColor,
-            onSurfaceVariantColor = onSurfaceVariantColor,
-            titleText = waterTitleText,
-            levelText = waterLevelText,
-            scoreText = waterScoreText,
-            proceedText = waterProceedText,
-            statusBarTopPx = statusBarTopPx,
-            navBarBottomPx = navBarBottomPx,
-            topReserveOverridePx = measuredWaterTopReservePx,
-            bottomReserveOverridePx = measuredWaterBottomReservePx,
-            disableBlur = uiState.disableBlur,
-            textMeasurer = waterTextMeasurer,
-            typography = waterTypography,
-          )
-        if (rendered != null) {
-          cachedWaterSnapshot = rendered
-          cachedWaterSnapshotKey = waterSnapshotKey
-        }
+      if (!waterSnapshotWanted || activeWaterCanvasState == null) {
+        null
+      } else {
+        listOf(
+          rootWidthPx,
+          rootHeightPx,
+          density.density,
+          density.fontScale,
+          statusBarTopPx,
+          navBarBottomPx,
+          measuredWaterTopReservePx,
+          measuredWaterBottomReservePx,
+          systemDarkTheme,
+          uiState.disableBlur,
+          waterTitleText,
+          waterLevelText,
+          waterScoreText,
+          waterProceedText,
+          activeWaterCanvasState.levelNumber,
+          activeWaterCanvasState.score,
+          activeWaterCanvasState.difficulty,
+          activeWaterCanvasState.strokes.size,
+          activeWaterCanvasState.particles.size,
+          activeWaterCanvasState.targetBox.centerX,
+          activeWaterCanvasState.phase,
+          activeWaterCanvasState.canvasBackgroundColor,
+          activeWaterCanvasState.pageDecoration,
+          activeWaterCanvasState.pageDecorationType,
+          activeWaterCanvasState.glassRemovedFromPhysics,
+          activeWaterCanvasState.canUndo,
+          activeWaterCanvasState.canRedo,
+          activeWaterCanvasState.canReset,
+          activeWaterCanvasState.canProceed,
+          activeWaterCanvasState.remainingInk,
+          activeWaterCanvasState.activeBrushColor,
+        )
       }
     }
-  }
 
-  LaunchedEffect(easterEggActive) {
-    if (!easterEggActive) {
-      cachedWaterSnapshot = null
-      cachedWaterSnapshotKey = null
+  val shouldWarmWaterSnapshot =
+    waterSnapshotWanted &&
+      activeWaterCanvasState != null &&
+      rootWidthPx > 0 &&
+      rootHeightPx > 0 &&
+      (!mountLiveWaterHost || !waterHostSettled)
+
+  LaunchedEffect(shouldWarmWaterSnapshot, waterSnapshotKey) {
+    val targetState = activeWaterCanvasState ?: return@LaunchedEffect
+    val targetKey = waterSnapshotKey ?: return@LaunchedEffect
+    if (!shouldWarmWaterSnapshot) return@LaunchedEffect
+    if (cachedWaterSnapshot != null && cachedWaterSnapshotKey == targetKey) return@LaunchedEffect
+    if (cachedWaterSnapshot == null) {
+      withFrameNanos {}
+      withFrameNanos {}
+    }
+    if (waterCanvasUiState == null) {
+      effectiveWaterCanvasRepo.awaitInitialLoad()
+    }
+    if (!isActive || waterSnapshotKey != targetKey) return@LaunchedEffect
+    val prepared =
+      prepareWaterCanvasSnapshot(
+        widthPx = rootWidthPx,
+        heightPx = rootHeightPx,
+        density = density,
+        layoutDirection = layoutDirection,
+        uiState = targetState,
+        primaryObstacleColor = primaryColor,
+        onSurfaceColor = onSurfaceColor,
+        surfaceContainerHighColor = surfaceContainerHighColor,
+        surfaceContainerHighestColor = surfaceContainerHighestColor,
+        errorColor = errorColor,
+        tertiaryColor = tertiaryColor,
+        outlineVariantColor = outlineVariantColor,
+        primaryContainerColor = primaryContainerColor,
+        onPrimaryContainerColor = onPrimaryContainerColor,
+        onPrimaryColor = onPrimaryColor,
+        secondaryColor = secondaryColor,
+        onSecondaryColor = onSecondaryColor,
+        secondaryContainerColor = secondaryContainerColor,
+        onSecondaryContainerColor = onSecondaryContainerColor,
+        onSurfaceVariantColor = onSurfaceVariantColor,
+        titleText = waterTitleText,
+        levelText = waterLevelText,
+        scoreText = waterScoreText,
+        proceedText = waterProceedText,
+        statusBarTopPx = statusBarTopPx,
+        navBarBottomPx = navBarBottomPx,
+        topReserveOverridePx = measuredWaterTopReservePx,
+        bottomReserveOverridePx = measuredWaterBottomReservePx,
+        disableBlur = uiState.disableBlur,
+        textMeasurer = waterTextMeasurer,
+        typography = waterTypography,
+        maxSide = 1280,
+      ) ?: return@LaunchedEffect
+    val rendered =
+      withContext(Dispatchers.Default) {
+        renderPreparedWaterCanvasSnapshot(prepared)
+      }
+    if (isActive && rendered != null) {
+      cachedWaterSnapshot = rendered
+      cachedWaterSnapshotKey = targetKey
     }
   }
 
-  LaunchedEffect(easterEggActive) {
-    if (!easterEggActive) {
+  LaunchedEffect(waterFeatureActive) {
+    if (!waterFeatureActive) {
+      cachedWaterSnapshot = null
+      cachedWaterSnapshotKey = null
       persistedWaterOpen = false
       overscrollMotion.pullRawPx.floatValue = 0f
       overscrollMotion.isUserDraggingPullFlag = false
@@ -710,13 +797,14 @@ fun ScreenCanvasScreen(
       overscrollMotion.isEggReady = false
       overscrollMotion.hasActiveWaterSession = false
       persistedWaterOpen = false
+      directWaterShortcutSession = false
       WaterCanvasAudio.setPredictiveBackProgress(0f)
     }
   }
 
   val outerPredictiveBackEnabled =
     hasBackDispatcher &&
-      easterEggActive &&
+      waterFeatureActive &&
       !waterSubModalBlockingBack &&
       (overscrollMotion.target == WaterCanvasTarget.WATER ||
         overscrollMotion.transitionAnim.value > 0.04f)
@@ -831,7 +919,7 @@ fun ScreenCanvasScreen(
                 externalTopBarActive = !isLandscape && (!waterCanvasInteractive || !waterHostSettled),
                 introAllowed = waterHostSettled,
                 musicActive = overscrollMotion.target == WaterCanvasTarget.WATER,
-                handleTopLevelBackExternally = hasBackDispatcher && easterEggActive,
+                handleTopLevelBackExternally = hasBackDispatcher && waterFeatureActive,
                 onOuterBackBlockChanged = { waterSubModalBlockingBack = it },
                 repository = effectiveWaterCanvasRepo,
                 onRequestClose = {
@@ -851,9 +939,6 @@ fun ScreenCanvasScreen(
           }
 
           if (!mountLiveWaterHost || !waterHostSettled) {
-            if (!mountLiveWaterHost && (cachedWaterSnapshot == null || cachedWaterSnapshotKey != waterSnapshotKey)) {
-              refreshWaterSnapshot(false)
-            }
             Box(
               modifier =
                 Modifier.fillMaxSize()
@@ -878,7 +963,9 @@ fun ScreenCanvasScreen(
                 Box(
                   modifier =
                     Modifier.fillMaxSize()
-                      .background(activeWaterCanvasState.canvasBackgroundColor),
+                      .background(
+                        activeWaterCanvasState?.canvasBackgroundColor ?: backgroundColor
+                      ),
                 )
               }
             }
@@ -1019,6 +1106,7 @@ fun ScreenCanvasScreen(
                   uiState = uiState,
                   onToggleScreenAlwaysOn = onToggleScreenAlwaysOn,
                   onToggleAutoHideTopBarInFreeCanvas = onToggleAutoHideTopBarInFreeCanvas,
+                  onToggleRotateScreenIndependently = onToggleRotateScreenIndependently,
                   onToggleDisableBlur = onToggleDisableBlur,
                   onToggleEasterEgg = onToggleEasterEgg,
                   onSelectDirection = onSelectDirection,
@@ -1116,8 +1204,8 @@ fun ScreenCanvasScreen(
               disableBlur = uiState.disableBlur,
               waterMorphActive = true,
               waterBlendProvider = { overscrollMotion.waterTopBarMorphBlend() },
-              waterLevelNumber = activeWaterCanvasState.levelNumber,
-              waterScore = activeWaterCanvasState.score,
+              waterLevelNumber = activeWaterCanvasState?.levelNumber ?: 1,
+              waterScore = activeWaterCanvasState?.score ?: 0,
               screenBackdrop = screenBackdrop,
               scrollOffsetProvider = stageScrollOffsetProvider,
               onToggleOverlay = onToggleOverlay,
@@ -1161,8 +1249,8 @@ fun ScreenCanvasScreen(
               disableBlur = uiState.disableBlur,
               isLandscape = isLandscape,
               waterMorphActive = false,
-              waterLevelNumber = activeWaterCanvasState.levelNumber,
-              waterScore = activeWaterCanvasState.score,
+              waterLevelNumber = activeWaterCanvasState?.levelNumber ?: 1,
+              waterScore = activeWaterCanvasState?.score ?: 0,
               screenBackdrop = screenBackdrop,
               scrollOffsetProvider = stageScrollOffsetProvider,
               onToggleOverlay = onToggleOverlay,
@@ -1307,6 +1395,9 @@ fun ScreenCanvasScreen(
         openDirectlyToken = freeCanvasOpenDirectToken,
         screenBackdrop = screenBackdrop,
         onUnsavedBackdropNeededChanged = { freeCanvasUnsavedBackdropActive = it },
+        onPortraitStatusBarHiddenChanged = { rawHidden ->
+          onHidePortraitStatusBarChanged(rawHidden && freeCanvasVisible && !isWaterCanvasOnScreen)
+        },
         repository = effectiveFreeCanvasRepo,
         onRequestClose = { freeCanvasVisible = false },
         onCloseApp = onCloseApp,

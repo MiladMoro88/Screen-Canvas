@@ -1,9 +1,15 @@
 package com.sc
 
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.View
@@ -54,6 +60,7 @@ class MainActivity : ComponentActivity() {
 
   private val viewModel: MainViewModel by viewModels()
   private var openFreeCanvasShortcutTrigger by mutableIntStateOf(0)
+  private var openWaterCanvasShortcutTrigger by mutableIntStateOf(0)
 
   private fun consumeIncomingIntent(incoming: Intent?) {
     if (incoming == null) return
@@ -64,6 +71,16 @@ class MainActivity : ComponentActivity() {
       viewModel.freeCanvasRepository.updateSystemDarkTheme(systemDark)
       viewModel.freeCanvasRepository.expediteInitialLoad()
       openFreeCanvasShortcutTrigger++
+      incoming.action = Intent.ACTION_MAIN
+      return
+    }
+    if (incoming.action == ACTION_OPEN_WATER_CANVAS_SHORTCUT) {
+      val systemDark =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+          Configuration.UI_MODE_NIGHT_YES
+      viewModel.waterCanvasRepository.updateSystemDarkTheme(systemDark)
+      viewModel.waterCanvasRepository.ensureLoaded()
+      openWaterCanvasShortcutTrigger++
       incoming.action = Intent.ACTION_MAIN
       return
     }
@@ -181,16 +198,19 @@ class MainActivity : ComponentActivity() {
         val rootView = LocalView.current
         val isLandscape =
           LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-        DisposableEffect(isLandscape, rootView) {
+        var hidePortraitStatusBar by remember { mutableStateOf(false) }
+        var isWaterCanvasActive by remember { mutableStateOf(false) }
+        val shouldHideStatusBar = isLandscape || hidePortraitStatusBar
+        DisposableEffect(shouldHideStatusBar, rootView) {
           val decorView = window.decorView
           var lastDecorStatusVisible =
             ViewCompat.getRootWindowInsets(decorView)?.isVisible(WindowInsetsCompat.Type.statusBars())
-              ?: !isLandscape
+              ?: !shouldHideStatusBar
           @Suppress("DEPRECATION")
           var lastDecorSysUiVis = decorView.systemUiVisibility
           ViewCompat.setOnApplyWindowInsetsListener(decorView) { v, insets ->
             val statusVisible = insets.isVisible(WindowInsetsCompat.Type.statusBars())
-            if (isLandscape && !lastDecorStatusVisible && statusVisible) {
+            if (shouldHideStatusBar && !lastDecorStatusVisible && statusVisible) {
               viewModel.freeCanvasRepository.onExternalSystemBarReveal()
             }
             lastDecorStatusVisible = statusVisible
@@ -201,7 +221,7 @@ class MainActivity : ComponentActivity() {
             val wasFullscreen = (lastDecorSysUiVis and View.SYSTEM_UI_FLAG_FULLSCREEN) != 0
             val isFullscreen = (visibility and View.SYSTEM_UI_FLAG_FULLSCREEN) != 0
             lastDecorSysUiVis = visibility
-            if (isLandscape && wasFullscreen && !isFullscreen) {
+            if (shouldHideStatusBar && wasFullscreen && !isFullscreen) {
               viewModel.freeCanvasRepository.onExternalSystemBarReveal()
             }
           }
@@ -211,7 +231,7 @@ class MainActivity : ComponentActivity() {
             runCatching {
               controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-              if (isLandscape) {
+              if (shouldHideStatusBar) {
                 controller.hide(WindowInsetsCompat.Type.statusBars())
               } else {
                 controller.show(WindowInsetsCompat.Type.statusBars())
@@ -222,7 +242,7 @@ class MainActivity : ComponentActivity() {
             ViewCompat.setOnApplyWindowInsetsListener(decorView, null)
             @Suppress("DEPRECATION")
             decorView.setOnSystemUiVisibilityChangeListener(null)
-            if (isLandscape && controller != null) {
+            if (shouldHideStatusBar && controller != null) {
               runCatching { controller.show(WindowInsetsCompat.Type.statusBars()) }
             }
           }
@@ -240,6 +260,70 @@ class MainActivity : ComponentActivity() {
           }
           onDispose {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+          }
+        }
+
+        val sensorRotationActive = uiState.rotateScreenIndependently && !isWaterCanvasActive
+        DisposableEffect(sensorRotationActive, context, lifecycleOwner) {
+          if (!sensorRotationActive) {
+            if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
+              requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+            onDispose {}
+          } else {
+            val sensorManager =
+              context.getSystemService(SENSOR_SERVICE) as? SensorManager
+            val rotationSensor =
+              sensorManager?.getDefaultSensor(Sensor.TYPE_GRAVITY)
+                ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            var currentTarget: Int? =
+              if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+              } else {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+              }
+            var pendingTarget: Int? = null
+            var pendingSinceMs = 0L
+            val listener =
+              object : SensorEventListener {
+                override fun onSensorChanged(event: SensorEvent?) {
+                  val values = event?.values ?: return
+                  if (values.size < 3) return
+                  val nextTarget =
+                    classifySensorOrientation(
+                      x = values[0],
+                      y = values[1],
+                      z = values[2],
+                      currentOrientation = currentTarget,
+                    ) ?: return
+                  val now = SystemClock.elapsedRealtime()
+                  if (nextTarget == currentTarget) {
+                    pendingTarget = null
+                    return
+                  }
+                  if (pendingTarget != nextTarget) {
+                    pendingTarget = nextTarget
+                    pendingSinceMs = now
+                  } else if (now - pendingSinceMs >= 160L) {
+                    currentTarget = nextTarget
+                    pendingTarget = null
+                    if (requestedOrientation != nextTarget) {
+                      requestedOrientation = nextTarget
+                    }
+                  }
+                }
+
+                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+              }
+            if (sensorManager != null && rotationSensor != null) {
+              sensorManager.registerListener(listener, rotationSensor, SensorManager.SENSOR_DELAY_UI)
+            }
+            onDispose {
+              if (sensorManager != null && rotationSensor != null) {
+                sensorManager.unregisterListener(listener)
+              }
+              requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
           }
         }
 
@@ -336,6 +420,7 @@ class MainActivity : ComponentActivity() {
           onToggleAlignToEightAxis = viewModel::setAlignToEightAxisEnabled,
           onToggleScreenAlwaysOn = viewModel::setScreenAlwaysOn,
           onToggleAutoHideTopBarInFreeCanvas = viewModel::setAutoHideTopBarInFreeCanvas,
+          onToggleRotateScreenIndependently = viewModel::setRotateScreenIndependently,
           onToggleDisableBlur = viewModel::setDisableBlur,
           onUnlockEasterEgg = viewModel::unlockEasterEgg,
           onToggleEasterEgg = viewModel::setEasterEggEnabled,
@@ -344,7 +429,10 @@ class MainActivity : ComponentActivity() {
           onResetAllSettings = viewModel::resetAllSettings,
           onStopActiveOverlay = stopActiveOverlayIfRunning,
           onCloseApp = { finish() },
+          onHidePortraitStatusBarChanged = { hidePortraitStatusBar = it },
+          onWaterCanvasActiveChanged = { isWaterCanvasActive = it },
           openFreeCanvasShortcutTrigger = openFreeCanvasShortcutTrigger,
+          openWaterCanvasShortcutTrigger = openWaterCanvasShortcutTrigger,
           pendingExternalPdfChoice = pendingExternalPdfChoice,
           onDismissExternalPdfChoice = { viewModel.dismissExternalPdfChoice(applicationContext) },
           onChooseViewExternalPdf = {
@@ -398,6 +486,48 @@ class MainActivity : ComponentActivity() {
 
   companion object {
     const val ACTION_OPEN_FREE_CANVAS_SHORTCUT = "com.sc.ACTION_OPEN_FREE_CANVAS_SHORTCUT"
+    const val ACTION_OPEN_WATER_CANVAS_SHORTCUT = "com.sc.ACTION_OPEN_WATER_CANVAS_SHORTCUT"
+
+    internal fun classifySensorOrientation(
+      x: Float,
+      y: Float,
+      z: Float,
+      currentOrientation: Int?,
+    ): Int? {
+      val g = kotlin.math.sqrt(x * x + y * y + z * z)
+      if (g < 2.0f) return currentOrientation
+      // Ignore sensor noise when phone is lying nearly flat
+      if (kotlin.math.abs(z) / g > 0.80f) return currentOrientation
+
+      val absX = kotlin.math.abs(x)
+      val absY = kotlin.math.abs(y)
+      val isPortraitNow =
+        currentOrientation == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT || currentOrientation == null
+      val isLandscapeNow =
+        currentOrientation == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE ||
+          currentOrientation == ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+
+      return when {
+        isPortraitNow -> {
+          if (absX > absY * 1.45f && absX > 3.5f) {
+            if (x > 0f) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            else ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+          } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+          }
+        }
+        isLandscapeNow -> {
+          when {
+            y > 3.0f && absY > absX * 1.45f -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            absX > 5.5f && absX > absY * 1.25f ->
+              if (x > 0f) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+              else ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+            else -> currentOrientation
+          }
+        }
+        else -> currentOrientation
+      }
+    }
 
     internal fun extractIncomingDcfUris(incoming: Intent?): List<Uri> {
       if (incoming == null) return emptyList()

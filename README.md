@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.1.3` |
-| **Version Code** | `67` |
+| **Version Name** | `2.1.4` |
+| **Version Code** | `68` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.1.3.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.1.4.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -105,6 +105,7 @@ Verified directly from `debug.keystore` and `apk/Screen-Canvas-v2.0.0-pre3.apk`:
    - Standard `MAIN` / `LAUNCHER` entry point.
    - `android.service.quicksettings.action.QS_TILE_PREFERENCES`: Long-pressing the Quick Settings tile opens Settings/Main UI.
    - Custom action `com.sc.ACTION_OPEN_FREE_CANVAS_SHORTCUT`: Launches directly into Free Canvas (`shortcuts.xml` id `open_free_canvas`).
+   - Custom action `com.sc.ACTION_OPEN_WATER_CANVAS_SHORTCUT`: Dynamic system launcher shortcut (`open_water_canvas`, droplet icon `ic_shortcut_water_canvas.xml`) published and enabled via `ShortcutManagerCompat` strictly when `easterEggDiscovered && easterEggEnabled`, and removed/disabled whenever locked or toggled off.
    - `.dcf` & `.pdf` File Open / View / Share handling:
      - `ACTION_VIEW` for `file` and `content` URIs (`application/vnd.screencanvas.dcf`, `application/pdf`, `application/zip`, `application/octet-stream`, etc., plus `*/*` with `pathPattern=".*\\.dcf"`, `".*\\..*\\.dcf"`, `".*\\.pdf"`, `".*\\..*\\.pdf"`).
      - `ACTION_SEND` and `ACTION_SEND_MULTIPLE` scoped specifically to `application/vnd.screencanvas.dcf`, `application/x-dcf`, `application/pdf`, archive/stream, and XML/JSON MIME types (explicitly excluding `*/*` and unrelated video/audio shares).
@@ -229,7 +230,7 @@ Standalone animated popover cards triggered by gesture actions (both in `Overlay
 
 #### `FreeCanvasModels.kt`
 - Constants: `FREE_CANVAS_WORLD_WIDTH = 8000f`, `FREE_CANVAS_WORLD_HEIGHT = 8000f`, `FREE_CANVAS_MIN_ZOOM = 0.25f`, `FREE_CANVAS_MAX_ZOOM = 20.0f`, `DEFAULT_EXPORT_LOCATION_DISPLAY = "Downloads/ScreenCanvas"`.
-- `FreeCanvasPageDecoration`: `BLANK`, `CLOSE_LINES`, `NORMAL_LINES`, `FAR_LINES`, `SMALL_GRID`, `BIG_GRID`.
+- `FreeCanvasPageDecoration`: `BLANK`, `CLOSE_LINES`, `NORMAL_LINES`, `FAR_LINES`, `SMALL_GRID`, `BIG_GRID` (new non-PDF Free Canvas default), `DOTTED` (`108f` spacing), `DENSELY_DOTTED` (`52f` spacing); `isDotGrid` hides the `Decoration Type` selector cleanly.
 - `FreeCanvasPageDecorationType`: `SOLID`, `DASHED`, `DOTTED` (persisted independently in `FreeCanvasRepository` & `WaterCanvasRepository`, plus `.dcf` / save slots).
 - `FreeCanvasHistorySnapshot(strokes, textItems)`: Unified undo/redo snapshot capturing both vector strokes and rich text boxes.
 - `FreeCanvasDeletingText(animId, item, targetWorldPos)`: Ephemeral scale-down + fade-out delete animation state when dropping a text box onto the trash circle.
@@ -441,7 +442,7 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - `brush_thickness_px` (`Float`), `highlight_thickness_px` (`Float`), `highlight_opacity_percent` (`Int`), `eraser_thickness_px` (`Float`)
 - `selected_color_argb` (`Int`), `selected_highlight_color_argb` (`Int`)
 - `overlay_direction` (`String`), `horizontal_ltr` (`Boolean`), `overlay_size` (`String`), `overlay_transparency` (`String`)
-- `stroke_eraser_enabled` (`Boolean`), `shape_auto_correction_enabled` (`Boolean`), `align_to_eight_axis_enabled` (`Boolean`), `screen_always_on` (`Boolean`, default `true`), `disable_blur` (`Boolean`), `easter_egg_discovered` (`Boolean`), `easter_egg_enabled` (`Boolean`), `pre1_easter_egg_reset_migrated` (`Boolean`)
+- `stroke_eraser_enabled` (`Boolean`), `shape_auto_correction_enabled` (`Boolean`), `align_to_eight_axis_enabled` (`Boolean`), `screen_always_on` (`Boolean`, default `true`), `auto_hide_topbar_in_free_canvas` (`Boolean`, default `true`), `rotate_screen_independently` (`Boolean`, default `false`), `disable_blur` (`Boolean`), `easter_egg_discovered` (`Boolean`), `easter_egg_enabled` (`Boolean`), `pre1_easter_egg_reset_migrated` (`Boolean`)
 - `gesture_bindings_v1` (`String`, `"TRIGGER=ACTION;..."`)
 - `palette_colors_argb` (`String`, comma-separated ARGB ints), `highlight_palette_colors_argb` (`String`)
 
@@ -476,7 +477,7 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 
 ---
 
-## 8. Version History Summary (Beta 5 → 2.1.3)
+## 8. Version History Summary (Beta 5 → 2.1.4)
 
 - **2.0.0-beta6**: Unified bordered switch card visuals (`SettingsToggleCard`) across all toggles; added 2-option Export dialog (`Export as image` `.png` vs `Export as file` `.dcf`) with Share popup (`Intent.ACTION_SEND`) and `name (1).ext` duplicate numbering; added floating `Import Canvas` batch `.dcf` picker + external Android Share/Open `.dcf` intent support; blocked rename on empty save slots; structured `.dcf` schema v1 with future multi-page & PDF layout preservation.
 - **2.0.0-beta7**: Implemented functional Free Canvas Text tool (`T` button → bordered editable box with `"Type Anything"`, auto-contrast default color, long-press quick settings popup, Settings `Text` group with size slider, 5-color strip, and 7 bundled fonts, tap to select, double-tap to edit, 2F pinch resize / move / rotate with 4-axis 90° snapping); preserved Free Canvas drawing across close/back without discarding active canvas; added 8-axis 45° straight line snapping.
@@ -608,4 +609,14 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
   - **Smooth First-Pixel Drawing & Launch Warmup**: Added one-time offscreen Skia stroke/clear shader pipeline prewarming + 2×2 empty `finishedContentLayer` warmup in `DrawingStrokesCanvas` and `FreeCanvasStrokesCanvas` alongside `ActiveStrokePathCache.prewarm()`, accelerated post-Frame-1 off-main-thread Free Canvas/eraser/gesture initialization (`450ms`), expedited DataStore/slot warmup immediately on clicking `Free Canvas`, cached `ViewConfiguration` in `FreeCanvasTouchView`, and skipped empty `textItems` hit-testing on `ACTION_DOWN` so initial launch strokes render smoothly from pixel 1.
   - **Silent Touch Mode Toggle While TopBar Is Auto-Hidden**: Removed `markUserActivity()` from `FreeCanvasHost.onToggleTouchMode` so tapping the Touch Mode button toggles Touch Mode without revealing an auto-hidden TopBar (while subsequent Touch Mode panning, flinging, and double-tap zooming continue to reveal it).
   - **Live Predictive-Back Unsaved Dialog Backdrop Blur**: Switched the predictive-back `FreeCanvasCloseUnsavedDialog` wrapper in `FreeCanvasHost` from `graphicsLayer { translationY }` to layout `Modifier.offset { IntOffset(...) }` and queried live `LayoutCoordinates.positionInWindow()` in `BackdropBlur.kt` (`captureBackdrop` + `liveBackdropBlur`) so blurred backdrop coordinates stay pixel-locked as the popup slides in from 70% to 100% predictive back progress.
+- **2.1.4** (`versionCode = 68`):
+  - **True Live Frame-Tracked Backdrop Blur Across All Popups**: Updated `captureBackdrop` and `liveBackdropBlur` (`BackdropBlur.kt`) to track live backdrop content revisions, `RenderNode` re-recordings, and animated popup transforms/scroll positions continuously while dialogs are open so moving background animations (including `WaterCanvasHost` fluids/ripples and scrolling sheets) update live behind blur without stale initial snapshots.
+  - **Main Menu Bottom Water Canvas Stall Fix & Strict Lazy Isolation**: Split `prepareWaterCanvasSnapshot` (lightweight density/typography prep) from staged off-thread `renderPreparedWaterCanvasSnapshot` rasterization + 20ms frame pacing and skipped redundant main-menu pre-loads so scrolling to the bottom of the Main Menu remains fluid when Water Canvas is enabled while never initializing Water Canvas resources on Main Menu or direct Free Canvas / Overlay launches.
+  - **Interrupt-Safe Bouncy Expressive Expandable Collapse**: Replaced `AnimatedVisibility` inside expandable settings groups and drawers with `ExpressiveExpandableSection` (`SettingsSections.kt`), eliminating fade-out clipping and missed rebound springs even when categories are rapidly toggled open and closed mid-animation.
+  - **Color Picker Visual & Layout Polish (`PaletteCustomizer`)**: Synchronized initial HSV state synchronously on frame 0 before `LaunchedEffect` to fix opening jump/excess top margin, added system bar/cutout padding + scrollable overflow protection, and added `Close` (`X`) & `Check` (`✓`) icons on Cancel/Apply buttons.
+  - **Portrait Auto-Hide Status Bar Sync in Free Canvas**: Automatically hides the system status bar in portrait Free Canvas when `FreeCanvasTopBar` auto-hides (`onPortraitStatusBarHiddenChanged`) and reveals it together on wakeup while stabilizing top-bar inset height so chrome slides smoothly without shrinking mid-exit.
+  - **`Rotate Screen Independently` Toggle**: Added the default-OFF **`Rotate Screen Independently`** setting in Main Menu → `App`, using debounced `TYPE_GRAVITY`/`TYPE_ACCELEROMETER` sensor classification (`MainActivity.classifySensorOrientation`) to rotate the app independently of system auto-rotate while suspending sensor overrides whenever Water Canvas is active.
+  - **Dynamic Water Canvas System Shortcut**: Added an `open_water_canvas` launcher shortcut with a circular droplet vector icon (`ic_shortcut_water_canvas.xml`) for direct launch & clean back-to-menu exit, dynamically published/enabled via `ShortcutManagerCompat` inside `DrawingRepository` strictly when Water Canvas is unlocked and enabled (removed and disabled whenever locked, toggled off, forgotten, or reset).
+  - **Sharper `ShapeCorrector` Curve & Context Snapping Rules**: Stopped incomplete brackets/scribbles from auto-correcting to `SMOOTH_CURVE`, prioritized sharp `V_CORNER`/`CHECKMARK` over U-curves, constrained `CONIC_CURVE` to symmetrical parabolic fits, and tightened zoom-scaled `snapShapeToExistingContext` thresholds (`14px`/`10px`).
+  - **Dot-Grid Free Canvas Decorations (`DOTTED` & `DENSELY_DOTTED`) & `BIG_GRID` Default**: Added batched `PointMode.Points` **Dotted** (`108f`) and **Densely Dotted** (`52f`) decorations (automatically hiding `Decoration Type` while keeping `PageDecorationSection` bouncy) and set **`BIG_GRID`** as the default non-PDF Free Canvas page decoration.
 

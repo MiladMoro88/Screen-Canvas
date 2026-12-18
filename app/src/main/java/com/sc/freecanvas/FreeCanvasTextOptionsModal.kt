@@ -590,7 +590,11 @@ internal fun FreeCanvasPlacedTextModal(
                   backdrop = canvasBackdrop,
                   enabled = blurEnabled,
                   shape = modalShape,
-                  scrollOffsetProvider = { scrollState.value },
+                  scrollOffsetProvider = {
+                    scrollState.value +
+                      (swipeState.offsetPx * 10f).toInt() +
+                      (backProgress.value * 1000f).toInt()
+                  },
                 )
                 .background(modalTint)
                 .padding(horizontal = 20.dp, vertical = 16.dp),
