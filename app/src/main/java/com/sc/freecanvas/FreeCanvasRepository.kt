@@ -203,7 +203,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               ?.mapNotNull { token -> token.toIntOrNull()?.let { Color(it) } }
               ?.takeIf { it.size == CanvasHighlightPalette.colors.size }
           val loadedSaveSlots =
-            FreeCanvasRepositoryPersistence.parseSaveSlotsJson(
+            FreeCanvasRepositoryPersistence.parseSaveSlotsJsonParallel(
               raw = prefs[FreeCanvasPrefKeys.SAVE_SLOTS_JSON],
               onSlotIdObserved = { slotId ->
                 if (slotId >= nextSaveSlotId) nextSaveSlotId = slotId + 1L
@@ -2518,16 +2518,21 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       if (preRefineStrokesSnapshot != null) return@update current
       val active = current.activeStroke ?: return@update current
       if (active.isEraser) return@update current
+      if (active.points.size > ShapeCorrector.MAX_RAW_POINTS_FOR_CORRECTION) {
+        return@update current
+      }
       val baseStrokes = current.strokes
       val contextual =
-        ShapeCorrector.refineWithContext(
-          rawPoints = active.points,
-          existingStrokes = baseStrokes,
-          activeTool = active.tool,
-          activeColor = active.color,
-          alignToEightAxis = current.alignToEightAxisEnabled,
-          snapScale = (1f / current.zoom).coerceIn(0.25f, 2.5f),
-        ) ?: return@update current
+        runCatching {
+          ShapeCorrector.refineWithContext(
+            rawPoints = active.points,
+            existingStrokes = baseStrokes,
+            activeTool = active.tool,
+            activeColor = active.color,
+            alignToEightAxis = current.alignToEightAxisEnabled,
+            snapScale = (1f / current.zoom).coerceIn(0.25f, 2.5f),
+          )
+        }.getOrNull() ?: return@update current
       preRefineStrokesSnapshot = baseStrokes
       val refined = contextual.refined
       val updatedExisting =
@@ -3094,6 +3099,69 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     val targetIndex = _state.value.saveSlots.indexOfFirst { it.id == targetSlotId }
     if (targetIndex < 0) return null
     return loadFromSlot(targetIndex)
+  }
+
+  fun openSavedPdfSlotInViewMode(targetSlotId: Long): FreeCanvasSaveSlot? {
+    commitOrClearTextFocus()
+    val slot = _state.value.saveSlots.firstOrNull { it.id == targetSlotId } ?: return null
+    if (!slot.isPdfDocument) return null
+    val pdfDoc = FreeCanvasPdfDocument.parseFromSchemaMetadataJson(slot.schemaMetadataJson) ?: return null
+    clearEraseTracking()
+    preEditTextSnapshot = null
+    preTransformTextSnapshot = null
+    prePlacedSliderSnapshot = null
+    draggingTextPointerView = null
+    activeStrokeStartedFromEdge = false
+    lastCommittedEdgeStrokeId = null
+    userResetWorkspaceExplicitly = false
+    val previousCachePdfId =
+      _state.value.activePdfDocument?.pdfFileId?.takeIf { FreeCanvasPdfStorage.isCacheViewPdfId(it) }
+    _state.update { current ->
+      val hasViewport = current.viewportSize.width > 0 && current.viewportSize.height > 0
+      val (initialPan, initialZoom) =
+        if (hasViewport) {
+          computePdfInitialPanAndZoom(pdfDoc, current.viewportSize)
+        } else {
+          Offset.Zero to 1f
+        }
+      current.copy(
+        strokes = emptyList(),
+        textItems = emptyList(),
+        selectedTextId = null,
+        editingTextId = null,
+        isDraggingText = false,
+        isTextOverTrash = false,
+        deletingText = null,
+        activeSaveSlotId = null,
+        isActiveSlotAutoSaveEligible = false,
+        hasUnsavedChanges = false,
+        activePdfDocument = pdfDoc,
+        isPdfViewMode = true,
+        pdfViewDisplayName = slot.name,
+        pdfViewStoragePath = null,
+        pdfViewBookmarks = slot.bookmarks,
+        isTouchMode = false,
+        undoHistory = emptyList(),
+        redoHistory = emptyList(),
+        activeStroke = null,
+        eraserCursorCanvasPosition = null,
+        shapeCorrectionSparkle = null,
+        panOffset = initialPan,
+        zoom = initialZoom,
+        viewportCentered = hasViewport,
+        pendingRestoreViewport = null,
+        panZoomRevision = current.panZoomRevision + 1,
+      )
+    }
+    if (previousCachePdfId != null && previousCachePdfId != pdfDoc.pdfFileId) {
+      FreeCanvasPdfBitmapCache.clearForPdf(previousCachePdfId)
+    }
+    return slot
+  }
+
+  fun saveCurrentCanvasAndOpenPdfSlotInViewMode(targetSlotId: Long): FreeCanvasSaveSlot? {
+    saveAndCloseCurrentCanvas()
+    return openSavedPdfSlotInViewMode(targetSlotId)
   }
 
   fun discardUnsavedChangesForClose() {

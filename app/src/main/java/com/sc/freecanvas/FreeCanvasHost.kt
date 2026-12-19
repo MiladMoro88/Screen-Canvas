@@ -1365,6 +1365,8 @@ private fun FreeCanvasWorkspace(
   var editingPlacedTextId by remember { mutableStateOf<Long?>(null) }
   var pendingShareResult by remember { mutableStateOf<FreeCanvasExportResult?>(null) }
   var lastShareResult by remember { mutableStateOf<FreeCanvasExportResult?>(null) }
+  var pendingOpenPdfViewOnlySlotId by remember { mutableStateOf<Long?>(null) }
+  var lastOpenPdfViewOnlySlotId by remember { mutableStateOf<Long?>(null) }
   var renderedTopBarLandscape by remember { mutableStateOf(isLandscape) }
   var topBarSize by remember { mutableStateOf(IntSize.Zero) }
   var measuredOrientation by remember { mutableStateOf<Boolean?>(null) }
@@ -1533,6 +1535,8 @@ private fun FreeCanvasWorkspace(
   deleteFontVisibleState.targetState = pendingDeleteFont != null && showSettingsModal
   val placedTextVisibleState = remember { MutableTransitionState(false) }
   placedTextVisibleState.targetState = editingPlacedTextId != null && activePlacedTextItem != null
+  val openPdfViewOnlyUnsavedVisibleState = remember { MutableTransitionState(false) }
+  openPdfViewOnlyUnsavedVisibleState.targetState = pendingOpenPdfViewOnlySlotId != null
 
   val settingsModalActive =
     settingsVisibleState.currentState || settingsVisibleState.targetState
@@ -1550,6 +1554,9 @@ private fun FreeCanvasWorkspace(
     deleteFontVisibleState.currentState || deleteFontVisibleState.targetState
   val placedTextModalActive =
     placedTextVisibleState.currentState || placedTextVisibleState.targetState
+  val openPdfViewOnlyUnsavedActive =
+    openPdfViewOnlyUnsavedVisibleState.currentState ||
+      openPdfViewOnlyUnsavedVisibleState.targetState
 
   val hasInnerOverlay =
     showSettingsModal ||
@@ -1560,6 +1567,7 @@ private fun FreeCanvasWorkspace(
       editingPaletteTarget != null ||
       pendingDeleteFont != null ||
       editingPlacedTextId != null ||
+      pendingOpenPdfViewOnlySlotId != null ||
       openPopover != OverlayPopover.NONE
   LaunchedEffect(hasInnerOverlay) { onInnerOverlayStateChanged(hasInnerOverlay) }
 
@@ -1920,7 +1928,8 @@ private fun FreeCanvasWorkspace(
                     placedTextModalActive ||
                     colorPickerActive ||
                     gestureModalActive ||
-                    deleteFontActive),
+                    deleteFontActive ||
+                    openPdfViewOnlyUnsavedActive),
               scrollOffsetProvider = { uiState.panZoomRevision.toInt() },
             )
       ) {
@@ -2709,7 +2718,103 @@ private fun FreeCanvasWorkspace(
             )
           },
           onRenameSlot = repository::renameSaveSlot,
+          onOpenPdfSlotAsViewOnly = { targetSlotId ->
+            showSaveModal = false
+            if (uiState.hasUnsavedChanges) {
+              lastOpenPdfViewOnlySlotId = targetSlotId
+              pendingOpenPdfViewOnlySlotId = targetSlotId
+            } else {
+              repository.openSavedPdfSlotInViewMode(targetSlotId)
+            }
+          },
         )
+      }
+
+      if (openPdfViewOnlyUnsavedActive) {
+        val activeSlotIdx =
+          uiState.activeSaveSlotId
+            ?.let { id -> uiState.saveSlots.indexOfFirst { it.id == id } }
+            ?.takeIf { it >= 0 }
+        val activeSlot = activeSlotIdx?.let { uiState.saveSlots[it] }
+        val activeSlotName =
+          activeSlot?.name
+            ?: stringResource(R.string.free_canvas_slot_default_name, (activeSlotIdx ?: 0) + 1)
+        val openPdfBackProgress = remember { Animatable(0f) }
+
+        BackHandler(enabled = pendingOpenPdfViewOnlySlotId != null) {
+          pendingOpenPdfViewOnlySlotId = null
+        }
+
+        AnimatedVisibility(
+          visibleState = openPdfViewOnlyUnsavedVisibleState,
+          enter = fadeIn(tween(180, easing = LinearOutSlowInEasing)),
+          exit = fadeOut(tween(150, easing = FastOutSlowInEasing)),
+        ) {
+          val backVal = openPdfBackProgress.value.coerceIn(0f, 1f)
+          Box(
+            modifier =
+              Modifier.fillMaxSize()
+                .background(
+                  Color.Black.copy(alpha = (0.42f * (1f - 0.72f * backVal)).coerceIn(0f, 0.42f))
+                )
+                .pointerInput(Unit) {
+                  detectTapGestures { pendingOpenPdfViewOnlySlotId = null }
+                }
+          )
+        }
+
+        AnimatedVisibility(
+          visibleState = openPdfViewOnlyUnsavedVisibleState,
+          enter =
+            fadeIn(tween(180, easing = LinearOutSlowInEasing)) +
+              slideInVertically(
+                initialOffsetY = { it / 2 },
+                animationSpec =
+                  spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = 380f,
+                    visibilityThreshold = IntOffset.VisibilityThreshold,
+                  ),
+              ),
+          exit =
+            fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+              slideOutVertically(
+                targetOffsetY = { it },
+                animationSpec = tween(200, easing = FastOutSlowInEasing),
+              ),
+          modifier = Modifier.fillMaxSize(),
+        ) {
+          FreeCanvasCloseUnsavedDialog(
+            hasActiveSaveSlot = uiState.activeSaveSlotId != null,
+            activeSlotName = activeSlotName,
+            disableBlur = disableBlur,
+            backdrop = settingsBackdrop,
+            backProgress = openPdfBackProgress.value.coerceIn(0f, 1f),
+            scrollOffsetProvider = {
+              (openPdfBackProgress.value * 1000f).roundToInt()
+            },
+            onDismiss = { pendingOpenPdfViewOnlySlotId = null },
+            onSaveAndClose = {
+              val targetId = pendingOpenPdfViewOnlySlotId ?: lastOpenPdfViewOnlySlotId
+              pendingOpenPdfViewOnlySlotId = null
+              if (targetId != null) {
+                val savedSlot = repository.saveCurrentCanvasAndOpenPdfSlotInViewMode(targetId)
+                if (savedSlot != null) {
+                  repository.showHudMessage(
+                    context.getString(R.string.free_canvas_saved_active_toast)
+                  )
+                }
+              }
+            },
+            onDiscardAndClose = {
+              val targetId = pendingOpenPdfViewOnlySlotId ?: lastOpenPdfViewOnlySlotId
+              pendingOpenPdfViewOnlySlotId = null
+              if (targetId != null) {
+                repository.openSavedPdfSlotInViewMode(targetId)
+              }
+            },
+          )
+        }
       }
 
       if (saveInfoModalActive) {

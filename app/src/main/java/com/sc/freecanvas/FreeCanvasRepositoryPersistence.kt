@@ -13,6 +13,11 @@ import com.sc.drawing.DrawingTool
 import com.sc.drawing.GestureAction
 import com.sc.drawing.GestureFingerGroup
 import com.sc.drawing.GestureTrigger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -178,6 +183,178 @@ internal object FreeCanvasRepositoryPersistence {
     return arr.toString()
   }
 
+  internal data class ParsedSaveSlotResult(
+    val slot: FreeCanvasSaveSlot,
+    val maxSlotId: Long,
+    val maxStrokeId: Long,
+    val maxTextId: Long,
+    val maxZOrder: Long,
+  )
+
+  private fun parseSingleSaveSlot(obj: JSONObject, index: Int): ParsedSaveSlotResult {
+    val slotId = obj.optLong("id", (index + 1).toLong())
+    var maxStrokeId = 0L
+    var maxTextId = 0L
+    val name = obj.optString("name", "Save ${index + 1}").ifBlank { "Save ${index + 1}" }
+    val lightBg =
+      if (obj.has("lightBg")) Color(obj.getInt("lightBg"))
+      else FreeCanvasBackgroundPresets.defaultLightColor
+    val darkBg =
+      if (obj.has("darkBg")) Color(obj.getInt("darkBg"))
+      else FreeCanvasBackgroundPresets.defaultDarkColor
+    val overrideBg =
+      if (obj.has("overrideBg") && !obj.isNull("overrideBg")) {
+        Color(obj.getInt("overrideBg"))
+      } else null
+    val decoration =
+      runCatching {
+        FreeCanvasPageDecoration.valueOf(obj.optString("decoration", "BLANK"))
+      }.getOrDefault(FreeCanvasPageDecoration.BLANK)
+    val decorationType =
+      runCatching {
+        FreeCanvasPageDecorationType.valueOf(obj.optString("decorationType", "SOLID"))
+      }.getOrDefault(FreeCanvasPageDecorationType.SOLID)
+    val updatedAtMs = obj.optLong("updatedAtMs", 0L)
+    val hasSavedBg = obj.optBoolean("hasSavedBg", true)
+    val rawHasSavedViewport = obj.optBoolean("hasSavedViewport", false)
+    val rawVpPanX = obj.optDouble("viewportPanX", 0.0).toFloat()
+    val rawVpPanY = obj.optDouble("viewportPanY", 0.0).toFloat()
+    val rawVpZoom = obj.optDouble("viewportZoom", 1.0).toFloat()
+    val validViewport =
+      rawHasSavedViewport &&
+        rawVpPanX.isFinite() &&
+        rawVpPanY.isFinite() &&
+        rawVpZoom.isFinite() &&
+        rawVpZoom > 0f
+    val parsedStrokes =
+      FreeCanvasDcfCodec.decodeStrokesArray(obj.optJSONArray("strokes")) { rawStrokeId ->
+        if (rawStrokeId > maxStrokeId) maxStrokeId = rawStrokeId
+        rawStrokeId
+      }
+    val parsedTextItems =
+      FreeCanvasDcfCodec.decodeTextItemsArray(obj.optJSONArray("textElements")) { rawTextId ->
+        if (rawTextId > maxTextId) maxTextId = rawTextId
+        rawTextId
+      }
+    val (normalizedSlotStrokes, normalizedSlotTexts) =
+      FreeCanvasDcfCodec.normalizeInterleavedZOrders(parsedStrokes, parsedTextItems)
+    val maxZOrder =
+      maxOf(
+        normalizedSlotStrokes.maxOfOrNull { it.zOrder } ?: 0L,
+        normalizedSlotTexts.maxOfOrNull { it.zOrder } ?: 0L,
+      )
+    val futureMeta = FreeCanvasDcfCodec.extractFutureSchemaMetadata(obj)
+    val parsedBookmarks =
+      obj.optJSONArray("bookmarks")?.let { bmArr ->
+        val bms = ArrayList<FreeCanvasBookmark>(bmArr.length())
+        for (b in 0 until bmArr.length()) {
+          val bObj = bmArr.optJSONObject(b) ?: continue
+          val bmPage = bObj.optInt("pageNumber", 0).coerceAtLeast(1)
+          val bmId = bObj.optLong("id", (b + 1).toLong())
+          val bmName =
+            bObj.optString("name", "Page $bmPage").ifBlank { "Page $bmPage" }
+          bms.add(FreeCanvasBookmark(id = bmId, pageNumber = bmPage, name = bmName))
+        }
+        bms
+      } ?: emptyList()
+    return ParsedSaveSlotResult(
+      slot =
+        FreeCanvasSaveSlot(
+          id = slotId,
+          name = name,
+          strokes = normalizedSlotStrokes,
+          textItems = normalizedSlotTexts,
+          lightBackgroundColor = lightBg,
+          darkBackgroundColor = darkBg,
+          activeBackgroundOverride = overrideBg,
+          pageDecoration = decoration,
+          pageDecorationType = decorationType,
+          hasSavedBackground = hasSavedBg,
+          hasSavedViewport = validViewport,
+          viewportPanX = if (validViewport) rawVpPanX else 0f,
+          viewportPanY = if (validViewport) rawVpPanY else 0f,
+          viewportZoom = if (validViewport) rawVpZoom else 1f,
+          updatedAtMs = updatedAtMs,
+          schemaMetadataJson = futureMeta,
+          bookmarks = parsedBookmarks,
+        ),
+      maxSlotId = slotId,
+      maxStrokeId = maxStrokeId,
+      maxTextId = maxTextId,
+      maxZOrder = maxZOrder,
+    )
+  }
+
+  private fun applyParsedSlotResults(
+    parsed: List<ParsedSaveSlotResult>,
+    onSlotIdObserved: (Long) -> Unit,
+    onStrokeIdObserved: (Long) -> Unit,
+    onTextIdObserved: (Long) -> Unit,
+    onZOrderSync: (List<DrawingStroke>, List<FreeCanvasTextItem>) -> Unit,
+  ): List<FreeCanvasSaveSlot> {
+    var maxSlotId = Long.MIN_VALUE
+    var maxStrokeId = Long.MIN_VALUE
+    var maxTextId = Long.MIN_VALUE
+    val slots = ArrayList<FreeCanvasSaveSlot>(parsed.size)
+    parsed.forEach { entry ->
+      if (entry.maxSlotId > maxSlotId) maxSlotId = entry.maxSlotId
+      if (entry.maxStrokeId > maxStrokeId) maxStrokeId = entry.maxStrokeId
+      if (entry.maxTextId > maxTextId) maxTextId = entry.maxTextId
+      slots.add(entry.slot)
+    }
+    if (maxSlotId != Long.MIN_VALUE) onSlotIdObserved(maxSlotId)
+    if (maxStrokeId > 0L) onStrokeIdObserved(maxStrokeId)
+    if (maxTextId > 0L) onTextIdObserved(maxTextId)
+    parsed.maxByOrNull { it.maxZOrder }?.let { top ->
+      if (top.maxZOrder > 0L) {
+        onZOrderSync(top.slot.strokes, top.slot.textItems)
+      }
+    }
+    return slots
+  }
+
+  suspend fun parseSaveSlotsJsonParallel(
+    raw: String?,
+    onSlotIdObserved: (Long) -> Unit,
+    onStrokeIdObserved: (Long) -> Unit,
+    onTextIdObserved: (Long) -> Unit,
+    onZOrderSync: (List<DrawingStroke>, List<FreeCanvasTextItem>) -> Unit,
+  ): List<FreeCanvasSaveSlot> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return runCatching {
+      val parsed =
+        withContext(Dispatchers.Default) {
+          val arr = JSONArray(raw)
+          val count = arr.length()
+          if (count == 0) return@withContext emptyList()
+          if (count == 1) {
+            val obj = arr.optJSONObject(0) ?: return@withContext emptyList()
+            return@withContext listOf(parseSingleSaveSlot(obj, 0))
+          }
+          val slotObjects =
+            ArrayList<Pair<Int, JSONObject>>(count).apply {
+              for (i in 0 until count) {
+                arr.optJSONObject(i)?.let { add(i to it) }
+              }
+            }
+          coroutineScope {
+            slotObjects
+              .map { (index, obj) ->
+                async(Dispatchers.Default) { parseSingleSaveSlot(obj, index) }
+              }
+              .awaitAll()
+          }
+        }
+      applyParsedSlotResults(
+        parsed = parsed,
+        onSlotIdObserved = onSlotIdObserved,
+        onStrokeIdObserved = onStrokeIdObserved,
+        onTextIdObserved = onTextIdObserved,
+        onZOrderSync = onZOrderSync,
+      )
+    }.getOrDefault(emptyList())
+  }
+
   fun parseSaveSlotsJson(
     raw: String?,
     onSlotIdObserved: (Long) -> Unit,
@@ -188,92 +365,18 @@ internal object FreeCanvasRepositoryPersistence {
     if (raw.isNullOrBlank()) return emptyList()
     return runCatching {
       val arr = JSONArray(raw)
-      val result = ArrayList<FreeCanvasSaveSlot>(arr.length())
+      val parsed = ArrayList<ParsedSaveSlotResult>(arr.length())
       for (i in 0 until arr.length()) {
         val obj = arr.optJSONObject(i) ?: continue
-        val slotId = obj.optLong("id", (i + 1).toLong())
-        onSlotIdObserved(slotId)
-        val name = obj.optString("name", "Save ${i + 1}").ifBlank { "Save ${i + 1}" }
-        val lightBg =
-          if (obj.has("lightBg")) Color(obj.getInt("lightBg"))
-          else FreeCanvasBackgroundPresets.defaultLightColor
-        val darkBg =
-          if (obj.has("darkBg")) Color(obj.getInt("darkBg"))
-          else FreeCanvasBackgroundPresets.defaultDarkColor
-        val overrideBg =
-          if (obj.has("overrideBg") && !obj.isNull("overrideBg")) {
-            Color(obj.getInt("overrideBg"))
-          } else null
-        val decoration =
-          runCatching {
-            FreeCanvasPageDecoration.valueOf(obj.optString("decoration", "BLANK"))
-          }.getOrDefault(FreeCanvasPageDecoration.BLANK)
-        val decorationType =
-          runCatching {
-            FreeCanvasPageDecorationType.valueOf(obj.optString("decorationType", "SOLID"))
-          }.getOrDefault(FreeCanvasPageDecorationType.SOLID)
-        val updatedAtMs = obj.optLong("updatedAtMs", 0L)
-        val hasSavedBg = obj.optBoolean("hasSavedBg", true)
-        val rawHasSavedViewport = obj.optBoolean("hasSavedViewport", false)
-        val rawVpPanX = obj.optDouble("viewportPanX", 0.0).toFloat()
-        val rawVpPanY = obj.optDouble("viewportPanY", 0.0).toFloat()
-        val rawVpZoom = obj.optDouble("viewportZoom", 1.0).toFloat()
-        val validViewport =
-          rawHasSavedViewport &&
-            rawVpPanX.isFinite() &&
-            rawVpPanY.isFinite() &&
-            rawVpZoom.isFinite() &&
-            rawVpZoom > 0f
-        val parsedStrokes =
-          FreeCanvasDcfCodec.decodeStrokesArray(obj.optJSONArray("strokes")) { rawStrokeId ->
-            onStrokeIdObserved(rawStrokeId)
-            rawStrokeId
-          }
-        val parsedTextItems =
-          FreeCanvasDcfCodec.decodeTextItemsArray(obj.optJSONArray("textElements")) { rawTextId ->
-            onTextIdObserved(rawTextId)
-            rawTextId
-          }
-        val (normalizedSlotStrokes, normalizedSlotTexts) =
-          FreeCanvasDcfCodec.normalizeInterleavedZOrders(parsedStrokes, parsedTextItems)
-        onZOrderSync(normalizedSlotStrokes, normalizedSlotTexts)
-        val futureMeta = FreeCanvasDcfCodec.extractFutureSchemaMetadata(obj)
-        val parsedBookmarks =
-          obj.optJSONArray("bookmarks")?.let { bmArr ->
-            val bms = ArrayList<FreeCanvasBookmark>(bmArr.length())
-            for (b in 0 until bmArr.length()) {
-              val bObj = bmArr.optJSONObject(b) ?: continue
-              val bmPage = bObj.optInt("pageNumber", 0).coerceAtLeast(1)
-              val bmId = bObj.optLong("id", (b + 1).toLong())
-              val bmName =
-                bObj.optString("name", "Page $bmPage").ifBlank { "Page $bmPage" }
-              bms.add(FreeCanvasBookmark(id = bmId, pageNumber = bmPage, name = bmName))
-            }
-            bms
-          } ?: emptyList()
-        result.add(
-          FreeCanvasSaveSlot(
-            id = slotId,
-            name = name,
-            strokes = normalizedSlotStrokes,
-            textItems = normalizedSlotTexts,
-            lightBackgroundColor = lightBg,
-            darkBackgroundColor = darkBg,
-            activeBackgroundOverride = overrideBg,
-            pageDecoration = decoration,
-            pageDecorationType = decorationType,
-            hasSavedBackground = hasSavedBg,
-            hasSavedViewport = validViewport,
-            viewportPanX = if (validViewport) rawVpPanX else 0f,
-            viewportPanY = if (validViewport) rawVpPanY else 0f,
-            viewportZoom = if (validViewport) rawVpZoom else 1f,
-            updatedAtMs = updatedAtMs,
-            schemaMetadataJson = futureMeta,
-            bookmarks = parsedBookmarks,
-          )
-        )
+        parsed.add(parseSingleSaveSlot(obj, i))
       }
-      result
+      applyParsedSlotResults(
+        parsed = parsed,
+        onSlotIdObserved = onSlotIdObserved,
+        onStrokeIdObserved = onStrokeIdObserved,
+        onTextIdObserved = onTextIdObserved,
+        onZOrderSync = onZOrderSync,
+      )
     }.getOrDefault(emptyList())
   }
 }

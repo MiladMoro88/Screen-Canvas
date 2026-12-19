@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.2.1` |
-| **Version Code** | `70` |
+| **Version Name** | `2.2.2` |
+| **Version Code** | `71` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.2.1.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.2.2.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -635,4 +635,9 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
   - **Static Backdrop Blur Snapshot Reliability (`BackdropBlur.kt`, `MainMenuSections.kt`)**: Observed `backdrop.blurTick` before early returns in `drawBehind`, tracked `recordedSeq` to refresh static blurred slices whenever a capture finishes or origin changes, refreshed snapshot once on popup open in static mode (zero continuous loop), guarded resting `fadeAlpha` at `1f`, and passed `isDockedScrollChrome = true` on `ScrolledTopAppBar`.
   - **Restored Bouncy Group List Expansion (`SettingsSections.kt`)**: Tuned `ExpressiveExpandableSection` and `ExpressiveExpand*` springs (`dampingRatio = 0.44f`, `stiffness = 340f`) and added subtle top-anchored overshoot spring motion (`translationY` + `scaleY`) on inner content so expanding cards rebound crisply while keeping collapses restrained.
   - **Split Documentation**: Separated the repository root docs into user-facing **`README.md`** and deep engineering reference **`README_Technical.md`**.
-
+- **2.2.2** (`versionCode = 71`):
+  - **Full-Resolution Tiled Long-Page PDF Export (`FreeCanvasExport.kt`)**: Removed the single `2048px` page downscale cap when exporting non-PDF canvases to PDF; introduced `MAX_PDF_PAGE_DIM_PX = 14400`, `MAX_PDF_STRIP_PIXELS = 2_000_000`, `computePdfPageExportDimensions(...)`, and `renderCanvasPdfExportStripToBitmap(...)` to render `1:1` horizontal strips directly onto full-size native `PdfDocument` pages (and matching stacked Image XObject strips `/Im0`, `/Im1`, ... in the fallback JPEG-PDF writer).
+  - **`"Open as View-Only"` for PDF Saves (`FreeCanvasSlotDialogs.kt`, `FreeCanvasSaveModal.kt`, `FreeCanvasRepository.kt`, `FreeCanvasHost.kt`)**: Added an **`Open as View-Only`** action (`free_canvas_slot_action_open_view_only`) to `FreeCanvasSlotActionsDialog` shown strictly when the held save is a PDF document (`slot.isPdfDocument`). Selecting it closes the slot dialog and Save/Load modal immediately, shows `FreeCanvasCloseUnsavedDialog` (Save / Discard / Cancel) when unsaved changes exist on the active canvas, and opens the saved PDF in read-only mode (`openSavedPdfSlotInViewMode` / `saveCurrentCanvasAndOpenPdfSlotInViewMode`) reusing the slot's `pdfFileId` without deleting it on exit.
+  - **Parallel Free Canvas Save-Slot Loading (`FreeCanvasRepositoryPersistence.kt`, `FreeCanvasRepository.kt`)**: Extracted thread-safe `parseSingleSaveSlot(...)` returning per-slot max IDs and added `suspend parseSaveSlotsJsonParallel(...)` using `Dispatchers.Default` + `coroutineScope { async { ... }.awaitAll() }`, merging max slot/stroke/text IDs and z-order once after decoding finishes with zero shared mutable state.
+  - **Resting-Point Static Backdrop Blur Snapshot (`BackdropBlur.kt`)**: In static mode (`!enhancedBlur && !isDockedScrollChrome`), popups now wait via `withFrameNanos` until their window `y` stabilizes for 2 consecutive frames (with a 650ms safety fallback) before locking `restingTargetOrigin` and capturing the single static blurred slice, fading in smoothly via `staticArrivalAlpha` (`110ms`) instead of snapshotting the beginning or middle of the slide-up animation. Also fixed the unnecessary safe-call warning on `scrollOffsetProvider`.
+  - **Huge Single-Stroke Shape Auto-Correction Guard (`ShapeCorrector.kt`, `DrawingRepository.kt`, `FreeCanvasRepository.kt`)**: Added `MAX_RAW_POINTS_FOR_CORRECTION = 1_600`, `MAX_DEDUP_POINTS_FOR_CORRECTION = 900`, and `MAX_PATH_TO_DIAG_RATIO = 24f` with short-circuiting `deduplicate(...)` and early returns in both `refine(...)` and `refineWithContext(...)`, plus `runCatching` guards in `refineActiveStroke()` in both Overlay and Free Canvas repositories.

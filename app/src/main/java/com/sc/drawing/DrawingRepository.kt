@@ -836,15 +836,20 @@ class DrawingRepository private constructor(private val appContext: Context?) {
       }
       val active = current.activeStroke ?: return@update current
       if (active.isEraser) return@update current
+      if (active.points.size > ShapeCorrector.MAX_RAW_POINTS_FOR_CORRECTION) {
+        return@update current
+      }
       val baseStrokes = current.strokes
       val contextual =
-        ShapeCorrector.refineWithContext(
-          rawPoints = active.points,
-          existingStrokes = baseStrokes,
-          activeTool = active.tool,
-          activeColor = active.color,
-          alignToEightAxis = current.alignToEightAxisEnabled,
-        ) ?: return@update current
+        runCatching {
+          ShapeCorrector.refineWithContext(
+            rawPoints = active.points,
+            existingStrokes = baseStrokes,
+            activeTool = active.tool,
+            activeColor = active.color,
+            alignToEightAxis = current.alignToEightAxisEnabled,
+          )
+        }.getOrNull() ?: return@update current
       preRefineStrokesSnapshot = baseStrokes
       val refined = contextual.refined
       val updatedExisting =

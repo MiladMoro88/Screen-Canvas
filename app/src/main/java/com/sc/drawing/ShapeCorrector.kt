@@ -56,18 +56,32 @@ data class ContextualRefinedShapeResult(
 object ShapeCorrector {
 
   private const val RESAMPLE_COUNT = 64
+  const val MAX_RAW_POINTS_FOR_CORRECTION = 1_600
+  const val MAX_DEDUP_POINTS_FOR_CORRECTION = 900
+  private const val MAX_PATH_TO_DIAG_RATIO = 24f
 
   fun refine(
     rawPoints: List<Offset>,
     alignToEightAxis: Boolean = true,
   ): RefinedShapeResult? {
-    val pts = deduplicate(rawPoints, minDist = 1.5f)
+    if (rawPoints.size > MAX_RAW_POINTS_FOR_CORRECTION) return null
+    val pts =
+      deduplicate(rawPoints, minDist = 1.5f, maxOutSize = MAX_DEDUP_POINTS_FOR_CORRECTION)
+        ?: return null
     if (pts.size < 3) return null
 
     val box = computeBoundingBox(pts)
     val diag = box.diag
     val pathLen = polylineLength(pts)
-    if (pathLen < 28f || diag < 20f) return null
+    if (
+      !diag.isFinite() ||
+        !pathLen.isFinite() ||
+        pathLen < 28f ||
+        diag < 20f ||
+        pathLen > diag * MAX_PATH_TO_DIAG_RATIO
+    ) {
+      return null
+    }
 
     val start = pts.first()
     val end = pts.last()
@@ -150,8 +164,23 @@ object ShapeCorrector {
     alignToEightAxis: Boolean = true,
     snapScale: Float = 1f,
   ): ContextualRefinedShapeResult? {
-    val pts = deduplicate(rawPoints, minDist = 1.5f)
+    if (rawPoints.size > MAX_RAW_POINTS_FOR_CORRECTION) return null
+    val pts =
+      deduplicate(rawPoints, minDist = 1.5f, maxOutSize = MAX_DEDUP_POINTS_FOR_CORRECTION)
+        ?: return null
     if (pts.size < 3) return null
+    val box = computeBoundingBox(pts)
+    val diag = box.diag
+    val pathLen = polylineLength(pts)
+    if (
+      !diag.isFinite() ||
+        !pathLen.isFinite() ||
+        pathLen < 28f ||
+        diag < 20f ||
+        pathLen > diag * MAX_PATH_TO_DIAG_RATIO
+    ) {
+      return null
+    }
 
     if (existingStrokes.isNotEmpty() && activeTool != DrawingTool.ERASER) {
       detectContextFillForHollowShape(pts, existingStrokes, activeTool, activeColor)?.let { fillMatch ->
@@ -725,7 +754,9 @@ object ShapeCorrector {
   )
 
   private fun analyzeScribbleMotion(pts: List<Offset>, diag: Float): ScribbleMotionStats {
-    val chordPts = deduplicate(pts, minDist = maxOf(7f, diag * 0.055f))
+    val chordPts =
+      deduplicate(pts, minDist = maxOf(7f, diag * 0.055f), maxOutSize = MAX_DEDUP_POINTS_FOR_CORRECTION)
+        ?: return ScribbleMotionStats(0, 0)
     if (chordPts.size < 4) return ScribbleMotionStats(0, 0)
     var reversals = 0
     var turnAlternations = 0
@@ -3134,17 +3165,23 @@ object ShapeCorrector {
     return u to v
   }
 
-  private fun deduplicate(pts: List<Offset>, minDist: Float): List<Offset> {
+  private fun deduplicate(
+    pts: List<Offset>,
+    minDist: Float,
+    maxOutSize: Int = Int.MAX_VALUE,
+  ): List<Offset>? {
     if (pts.isEmpty()) return emptyList()
-    val out = ArrayList<Offset>(pts.size)
+    val out = ArrayList<Offset>(min(pts.size, maxOutSize.coerceAtLeast(1)))
     val minSq = minDist * minDist
     out.add(pts.first())
     for (i in 1 until pts.size) {
       if ((pts[i] - out.last()).getDistanceSquared() >= minSq) {
+        if (out.size >= maxOutSize) return null
         out.add(pts[i])
       }
     }
     if (pts.size > 1 && out.last() != pts.last()) {
+      if (out.size >= maxOutSize) return null
       out.add(pts.last())
     }
     return out

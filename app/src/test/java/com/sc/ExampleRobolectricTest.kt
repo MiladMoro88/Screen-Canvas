@@ -110,7 +110,7 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertEquals("Screen Canvas", appName)
-    assertEquals("2.2.1", BuildConfig.VERSION_NAME)
+    assertEquals("2.2.2", BuildConfig.VERSION_NAME)
     assertEquals("com.miladmoro88.screencanvas", context.packageName)
   }
 
@@ -6366,5 +6366,213 @@ class ExampleRobolectricTest {
         alignToEightAxis = false,
       )!!
     assertEquals(522f, farSnapped.refined.points.first().x, 1.5f)
+  }
+
+  @Test
+  fun `v222 long-page pdf export preserves full dimensions`() {
+    val tallStroke =
+      com.sc.drawing.DrawingStroke(
+        id = 1L,
+        points = listOf(Offset(200f, 200f), Offset(800f, 4200f)),
+        color = Color.Black,
+        strokeWidthPx = 8f,
+        tool = DrawingTool.BRUSH,
+        useSharpSegments = true,
+      )
+    val slot =
+      com.sc.freecanvas.FreeCanvasSaveSlot(
+        id = 99L,
+        name = "Tall Note",
+        strokes = listOf(tallStroke),
+        textItems = emptyList(),
+        lightBackgroundColor = Color.White,
+        darkBackgroundColor = Color.Black,
+        pageDecoration = com.sc.freecanvas.FreeCanvasPageDecoration.BLANK,
+        pageDecorationType = com.sc.freecanvas.FreeCanvasPageDecorationType.SOLID,
+        hasSavedBackground = true,
+        updatedAtMs = 1000L,
+      )
+    val out = java.io.ByteArrayOutputStream()
+    com.sc.freecanvas.writeSlotAsPdfToStream(
+      outputStream = out,
+      slot = slot,
+      uiState = com.sc.freecanvas.FreeCanvasUiState(),
+      context = ApplicationProvider.getApplicationContext(),
+    )
+    val bytes = out.toByteArray()
+    assertTrue("Exported PDF must not be empty", bytes.size > 200)
+    val ascii = String(bytes, Charsets.ISO_8859_1)
+    assertTrue("PDF must start with %PDF-", ascii.startsWith("%PDF-"))
+    val mediaBoxMatch = Regex("""/MediaBox\s*\[\s*0\s+0\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s*]""").find(ascii)
+    assertNotNull("Expected MediaBox in exported PDF", mediaBoxMatch)
+    val pdfW = mediaBoxMatch!!.groupValues[1].toFloat()
+    val pdfH = mediaBoxMatch.groupValues[2].toFloat()
+    assertTrue("Expected tall page > 2048px, got ${pdfW}x${pdfH}", pdfH > 3500f)
+  }
+
+  @Test
+  fun `v222 open as view only appears only for pdf saves and keeps slot pdf intact`() {
+    val pdfMeta =
+      com.sc.freecanvas.FreeCanvasPdfDocument(
+        pdfFileId = "slot_pdf_keep_me",
+        sourceFileName = "handout.pdf",
+        pages =
+          listOf(
+            com.sc.freecanvas.FreeCanvasPdfPage(
+              pageIndex = 0,
+              width = 612f,
+              height = 792f,
+              left = 0f,
+              top = 0f,
+            )
+          ),
+        pageGap = 24f,
+        totalWidth = 612f,
+        totalHeight = 792f,
+      ).toSchemaMetadataJson()
+    val pdfSlot =
+      com.sc.freecanvas.FreeCanvasSaveSlot(
+        id = 10L,
+        name = "Handout",
+        strokes = emptyList(),
+        textItems = emptyList(),
+        lightBackgroundColor = Color.White,
+        darkBackgroundColor = Color.Black,
+        pageDecoration = com.sc.freecanvas.FreeCanvasPageDecoration.BLANK,
+        pageDecorationType = com.sc.freecanvas.FreeCanvasPageDecorationType.SOLID,
+        hasSavedBackground = true,
+        updatedAtMs = 1L,
+        schemaMetadataJson = pdfMeta,
+        bookmarks = listOf(com.sc.freecanvas.FreeCanvasBookmark(id = 1L, pageNumber = 1, name = "Cover")),
+      )
+    val canvasSlot =
+      pdfSlot.copy(id = 11L, name = "Regular Canvas", schemaMetadataJson = null)
+
+    var showPdf by mutableStateOf(true)
+    var openedClicked = 0
+    composeTestRule.setContent {
+      com.sc.ui.theme.ScreenCanvasTheme {
+        val activeSlot = if (showPdf) pdfSlot else canvasSlot
+        com.sc.freecanvas.FreeCanvasSlotActionsDialog(
+          slotIndex = 0,
+          slot = activeSlot,
+          slotName = activeSlot.name,
+          uiState = com.sc.freecanvas.FreeCanvasUiState(saveSlots = listOf(pdfSlot, canvasSlot)),
+          disableBlur = true,
+          backdrop = null,
+          backProgress = 0f,
+          onDismiss = {},
+          onOpenAsViewOnly = if (activeSlot.isPdfDocument) ({ openedClicked++ }) else null,
+          onRename = {},
+          onExport = {},
+          onRequestDelete = {},
+        )
+      }
+    }
+    composeTestRule.onNodeWithTag("free_canvas_slot_action_open_view_only").assertIsDisplayed().performClick()
+    assertEquals(1, openedClicked)
+
+    composeTestRule.runOnIdle { showPdf = false }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("free_canvas_slot_action_open_view_only").assertDoesNotExist()
+
+    val repo = com.sc.freecanvas.FreeCanvasRepository.createForTesting()
+    val stateField = repo.javaClass.getDeclaredField("_state").apply { isAccessible = true }
+    @Suppress("UNCHECKED_CAST")
+    val stateFlow =
+      stateField.get(repo) as kotlinx.coroutines.flow.MutableStateFlow<com.sc.freecanvas.FreeCanvasUiState>
+    stateFlow.value = stateFlow.value.copy(saveSlots = listOf(pdfSlot, canvasSlot), hasUnsavedChanges = false)
+
+    assertNotNull(repo.openSavedPdfSlotInViewMode(pdfSlot.id))
+    assertTrue(repo.state.value.isPdfViewMode)
+    assertEquals("slot_pdf_keep_me", repo.state.value.activePdfDocument?.pdfFileId)
+    assertEquals(1, repo.state.value.pdfViewBookmarks.size)
+    assertEquals("Handout", repo.state.value.pdfViewDisplayName)
+    assertNull(repo.state.value.activeSaveSlotId)
+    assertFalse(com.sc.freecanvas.FreeCanvasPdfStorage.isCacheViewPdfId("slot_pdf_keep_me"))
+    repo.exitPdfViewMode()
+    assertFalse(repo.state.value.isPdfViewMode)
+    assertEquals(2, repo.state.value.saveSlots.size)
+  }
+
+  @Test
+  fun `v222 parallel save slot parsing matches sequential parser`() {
+    val slots =
+      (1L..6L).map { idx ->
+        com.sc.freecanvas.FreeCanvasSaveSlot(
+          id = idx,
+          name = "Slot $idx",
+          strokes =
+            listOf(
+              com.sc.drawing.DrawingStroke(
+                id = idx * 10L,
+                points = listOf(Offset(10f * idx, 20f * idx), Offset(30f * idx, 40f * idx)),
+                color = Color.Red,
+                strokeWidthPx = 4f,
+                tool = DrawingTool.BRUSH,
+                zOrder = idx * 100L,
+              )
+            ),
+          textItems = emptyList(),
+          lightBackgroundColor = Color.White,
+          darkBackgroundColor = Color.Black,
+          pageDecoration = com.sc.freecanvas.FreeCanvasPageDecoration.BIG_GRID,
+          pageDecorationType = com.sc.freecanvas.FreeCanvasPageDecorationType.SOLID,
+          hasSavedBackground = true,
+          updatedAtMs = idx * 1000L,
+          bookmarks = listOf(com.sc.freecanvas.FreeCanvasBookmark(id = idx, pageNumber = 1, name = "BM $idx")),
+        )
+      }
+    val json = com.sc.freecanvas.FreeCanvasRepositoryPersistence.encodeSaveSlotsJson(slots)
+    var seqMaxSlot = 0L
+    var seqMaxStroke = 0L
+    val seqParsed =
+      com.sc.freecanvas.FreeCanvasRepositoryPersistence.parseSaveSlotsJson(
+        raw = json,
+        onSlotIdObserved = { if (it > seqMaxSlot) seqMaxSlot = it },
+        onStrokeIdObserved = { if (it > seqMaxStroke) seqMaxStroke = it },
+        onTextIdObserved = {},
+        onZOrderSync = { _, _ -> },
+      )
+    var parMaxSlot = 0L
+    var parMaxStroke = 0L
+    val parParsed =
+      kotlinx.coroutines.runBlocking {
+        com.sc.freecanvas.FreeCanvasRepositoryPersistence.parseSaveSlotsJsonParallel(
+          raw = json,
+          onSlotIdObserved = { if (it > parMaxSlot) parMaxSlot = it },
+          onStrokeIdObserved = { if (it > parMaxStroke) parMaxStroke = it },
+          onTextIdObserved = {},
+          onZOrderSync = { _, _ -> },
+        )
+      }
+    assertEquals(seqParsed.size, parParsed.size)
+    assertEquals(seqMaxSlot, parMaxSlot)
+    assertEquals(seqMaxStroke, parMaxStroke)
+    assertEquals(seqParsed.map { it.name }, parParsed.map { it.name })
+    assertEquals(seqParsed.map { it.bookmarks }, parParsed.map { it.bookmarks })
+  }
+
+  @Test
+  fun `v222 shape corrector discards excessively huge single strokes immediately`() {
+    val hugeStroke =
+      (0 until 3_000).map { i ->
+        val angle = i * 0.15f
+        val radius = 100f + (i % 50) * 6f
+        Offset(500f + kotlin.math.cos(angle) * radius, 500f + kotlin.math.sin(angle) * radius)
+      }
+    val startNs = System.nanoTime()
+    assertNull(ShapeCorrector.refine(hugeStroke, alignToEightAxis = true))
+    assertNull(
+      ShapeCorrector.refineWithContext(
+        rawPoints = hugeStroke,
+        existingStrokes = emptyList(),
+        activeTool = DrawingTool.BRUSH,
+        activeColor = Color.Black,
+        alignToEightAxis = true,
+      )
+    )
+    val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+    assertTrue("Expected instant bail-out (<200ms), took ${elapsedMs}ms", elapsedMs < 200L)
   }
 }

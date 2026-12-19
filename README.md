@@ -2,7 +2,7 @@
 
 Draw, annotate, highlight, and take notes anywhere on Android — right on top of any app with the floating **Overlay**, or inside **Free Canvas**, a spacious infinite workspace with PDF annotation, rich text, custom fonts, and portable `.dcf` packages.
 
-**Latest version:** `2.2.1`  
+**Latest version:** `2.2.2`  
 **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
 **Technical docs:** Looking for architecture details, data schemas, signing certificates, or full changelog? See **[`README_Technical.md`](./README_Technical.md)**.
 
@@ -24,7 +24,7 @@ Draw, annotate, highlight, and take notes anywhere on Android — right on top o
 
 ## Getting Started
 
-1. **Install the APK** — Download the latest release APK (`apk/Screen-Canvas-v2.2.1.apk`) and install it on Android 7.0 (API 24) or newer.
+1. **Install the APK** — Download the latest release APK (`apk/Screen-Canvas-v2.2.2.apk`) and install it on Android 7.0 (API 24) or newer.
 2. **Grant Overlay Permission (for Overlay mode)** — Tap **Show Overlay** on the Main Menu and allow *Display over other apps* when prompted. Free Canvas works right away without extra permissions.
 3. **Quick Launch Options**
    - **Quick Settings Tile:** Pull down the notification shade and add the *Screen Canvas* tile to toggle the overlay from anywhere.
@@ -52,7 +52,7 @@ When active, a compact floating tool pill sits along the edge of your screen:
 - **Paper & Decorations:** Pick from 8 curated paper presets or any custom color, and switch between *Blank*, *Close / Normal / Far Lines*, *Small / Big Grid*, *Dotted*, and *Densely Dotted* styles (with *Solid*, *Dashed*, or *Dotted* line styles).
 - **Navigation:** Use two fingers to pan and pinch-zoom smoothly. When viewing a PDF, an interactive left-edge scrollbar appears while scrolling and shows the current page number.
 - **Text Boxes:** Tap **Text (T)** to insert a text box, tap to select, double-tap to edit, drag with one finger (or pinch/twist with two fingers) to position and rotate, and drop onto the bottom trash icon to delete. **Hold** any text box to open its dedicated style menu (size, font, bold/italic/underline/strikethrough, color, and live preview).
-- **Bookmarks & Save Info:** Open the info menu in Free Canvas or PDF view to manage named page bookmarks (tap to jump straight to a page, or tap the trash icon to remove one), rename your file, or export.
+- **Bookmarks & Save Info:** Open the info menu in Free Canvas or PDF view to manage named page bookmarks (tap to jump straight to a page, or tap the trash icon to remove one), rename your file, or export. You can also long-press any saved PDF entry in Free Canvas's Saves list and choose **Open as View-Only** to read it without leaving edit marks.
 - **Auto Save:** When editing a saved slot, Screen Canvas automatically saves your progress every 30 seconds (configurable under **Saves**).
 - **Auto-Hide Top Bar:** Enable *Auto-Hide Top Bar* in **App** settings to tuck the toolbar (and status bar in portrait) out of the way after 3 seconds of inactivity.
 
@@ -75,7 +75,7 @@ Toggle **Sync Settings** in the Main Menu Settings card to merge shared **Overla
 
 ### 8. Exporting, Sharing & Custom Fonts
 - **`.dcf` (Screen Canvas Document):** Editable package format preserving vector strokes, text boxes, paper style, embedded PDFs, and custom fonts. Recipients without an installed font are prompted to install it or fall back to the default font.
-- **PNG & PDF Export:** Export the current view as a high-resolution PNG, or export single/multi-page non-PDF canvases and annotated PDFs directly to `Downloads/ScreenCanvas` (or any custom folder you choose).
+- **PNG & PDF Export:** Export the current view as a high-resolution PNG, or export single/multi-page non-PDF canvases and annotated PDFs (preserving full resolution even on long pages) directly to `Downloads/ScreenCanvas` (or any custom folder you choose).
 - **Custom Fonts:** Import `.ttf`, `.otf`, `.ttc`, or `.woff` fonts under **Text → Default Font → Import Font** to use them across Free Canvas text boxes and `.dcf` exports.
 
 ---

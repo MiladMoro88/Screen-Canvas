@@ -846,24 +846,50 @@ internal fun buildCanvasPdfExportPages(
   )
 }
 
-private fun renderCanvasPdfExportPageToBitmap(
+private const val MAX_PDF_PAGE_DIM_PX = 14400
+private const val MAX_PDF_STRIP_PIXELS = 2_000_000
+
+private data class PdfPageExportDimensions(
+  val pageW: Int,
+  val pageH: Int,
+  val scale: Float,
+  val stripHeightPx: Int,
+)
+
+private fun computePdfPageExportDimensions(page: CanvasPdfExportPage): PdfPageExportDimensions {
+  val cropW = (page.worldRight - page.worldLeft).coerceAtLeast(1f)
+  val cropH = (page.worldBottom - page.worldTop).coerceAtLeast(1f)
+  val maxDim = maxOf(cropW, cropH)
+  val scale = if (maxDim > MAX_PDF_PAGE_DIM_PX) MAX_PDF_PAGE_DIM_PX.toFloat() / maxDim else 1f
+  val pageW = (cropW * scale).roundToInt().coerceIn(1, MAX_PDF_PAGE_DIM_PX)
+  val pageH = (cropH * scale).roundToInt().coerceIn(1, MAX_PDF_PAGE_DIM_PX)
+  val maxStripH = (MAX_PDF_STRIP_PIXELS / pageW.coerceAtLeast(1)).coerceIn(128, pageH)
+  return PdfPageExportDimensions(
+    pageW = pageW,
+    pageH = pageH,
+    scale = scale,
+    stripHeightPx = maxStripH,
+  )
+}
+
+private fun renderCanvasPdfExportStripToBitmap(
   page: CanvasPdfExportPage,
+  dims: PdfPageExportDimensions,
+  stripTopPx: Int,
+  stripHeightPx: Int,
   isDarkTheme: Boolean,
   context: Context?,
   textPaletteColors: List<Color?>,
   importedFonts: List<ImportedFontFamily>,
   fallbackTextFont: FreeCanvasFontOption,
   fallbackCustomFontId: String?,
-  maxOutputPx: Int = 2048,
 ): Bitmap {
   val bgColor = page.resolvedBackgroundColor(isDarkTheme)
-  val cropW = (page.worldRight - page.worldLeft).coerceAtLeast(1f)
-  val cropH = (page.worldBottom - page.worldTop).coerceAtLeast(1f)
-  val safeMaxOut = maxOutputPx.coerceIn(256, 2048)
-  val safeMinOut = minOf(256, safeMaxOut)
-  val scale = minOf(1f, safeMaxOut.toFloat() / maxOf(cropW, cropH))
-  val outW = (cropW * scale).roundToInt().coerceIn(safeMinOut, safeMaxOut)
-  val outH = (cropH * scale).roundToInt().coerceIn(safeMinOut, safeMaxOut)
+  val scale = dims.scale
+  val outW = dims.pageW
+  val outH = stripHeightPx.coerceAtLeast(1)
+  val stripWorldTop = page.worldTop + (stripTopPx / scale)
+  val stripWorldBottom = page.worldTop + ((stripTopPx + outH) / scale)
 
   val outBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
   val drawScope = CanvasDrawScope()
@@ -889,15 +915,15 @@ private fun renderCanvasPdfExportPageToBitmap(
       val lineStroke = (2.2f / scale).coerceIn(1.5f, 4f)
       withTransform({
         scale(scaleX = scale, scaleY = scale, pivot = Offset.Zero)
-        translate(left = -page.worldLeft, top = -page.worldTop)
+        translate(left = -page.worldLeft, top = -stripWorldTop)
       }) {
         drawWorldRegionPageDecoration(
           decoration = page.pageDecoration,
           lineColor = patternColor,
           visLeft = page.worldLeft,
-          visTop = page.worldTop,
+          visTop = stripWorldTop,
           visRight = page.worldRight,
-          visBottom = page.worldBottom,
+          visBottom = stripWorldBottom,
           patternStrokeWidth = lineStroke,
           clampToFreeCanvasSheet = true,
           decorationType = page.pageDecorationType,
@@ -906,7 +932,12 @@ private fun renderCanvasPdfExportPageToBitmap(
     }
   }
 
-  if (page.strokes.isNotEmpty() || page.textItems.isNotEmpty()) {
+  val stripStrokes =
+    page.strokes.filter { stroke ->
+      strokeIntersectsWorldRect(stroke, page.worldLeft, stripWorldTop, page.worldRight, stripWorldBottom)
+    }
+  val hasContentInStrip = stripStrokes.isNotEmpty() || page.textItems.isNotEmpty()
+  if (hasContentInStrip) {
     val contentBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
     try {
       drawScope.draw(
@@ -917,11 +948,11 @@ private fun renderCanvasPdfExportPageToBitmap(
       ) {
         withTransform({
           scale(scaleX = scale, scaleY = scale, pivot = Offset.Zero)
-          translate(left = -page.worldLeft, top = -page.worldTop)
+          translate(left = -page.worldLeft, top = -stripWorldTop)
         }) {
           drawInterleavedFreeCanvasContent(
             drawScope = this,
-            strokes = page.strokes,
+            strokes = stripStrokes,
             activeStroke = null,
             textItems = page.textItems,
             canvasBackgroundColor = bgColor,
@@ -947,6 +978,18 @@ private fun renderCanvasPdfExportPageToBitmap(
 
   return outBitmap
 }
+
+private data class PdfJpegStrip(
+  val topPx: Int,
+  val heightPx: Int,
+  val jpegBytes: ByteArray,
+)
+
+private data class PdfFallbackPage(
+  val widthPx: Int,
+  val heightPx: Int,
+  val strips: List<PdfJpegStrip>,
+)
 
 internal fun writeSlotAsPdfToStream(
   outputStream: OutputStream,
@@ -974,47 +1017,51 @@ internal fun writeSlotAsPdfToStream(
   try {
     for (idx in pages.indices) {
       val page = pages[idx]
-      val pageBitmap =
-        renderCanvasPdfExportPageToBitmap(
-          page = page,
-          isDarkTheme = uiState.isDarkTheme,
-          context = context,
-          textPaletteColors = uiState.textPaletteColors,
-          importedFonts = uiState.importedFonts,
-          fallbackTextFont = uiState.defaultTextFont,
-          fallbackCustomFontId = uiState.defaultCustomFontId,
-        )
-      try {
-        val pageInfo =
-          PdfDocument.PageInfo.Builder(
-            pageBitmap.width.coerceAtLeast(1),
-            pageBitmap.height.coerceAtLeast(1),
-            idx + 1,
-          ).create()
-        val pdfPage =
-          try {
-            pdfDocument.startPage(pageInfo)
-          } catch (e: IllegalStateException) {
-            if (idx == 0) {
-              useFallbackWriter = true
-              null
-            } else {
-              throw e
-            }
-          } catch (e: UnsatisfiedLinkError) {
-            if (idx == 0) {
-              useFallbackWriter = true
-              null
-            } else {
-              throw e
-            }
+      val dims = computePdfPageExportDimensions(page)
+      val pageInfo = PdfDocument.PageInfo.Builder(dims.pageW, dims.pageH, idx + 1).create()
+      val pdfPage =
+        try {
+          pdfDocument.startPage(pageInfo)
+        } catch (e: IllegalStateException) {
+          if (idx == 0) {
+            useFallbackWriter = true
+            null
+          } else {
+            throw e
           }
-        if (pdfPage == null) break
-        pdfPage.canvas.drawBitmap(pageBitmap, 0f, 0f, null)
-        pdfDocument.finishPage(pdfPage)
-      } finally {
-        if (!pageBitmap.isRecycled) pageBitmap.recycle()
+        } catch (e: UnsatisfiedLinkError) {
+          if (idx == 0) {
+            useFallbackWriter = true
+            null
+          } else {
+            throw e
+          }
+        }
+      if (pdfPage == null) break
+      var y = 0
+      while (y < dims.pageH) {
+        val stripH = minOf(dims.stripHeightPx, dims.pageH - y)
+        val stripBitmap =
+          renderCanvasPdfExportStripToBitmap(
+            page = page,
+            dims = dims,
+            stripTopPx = y,
+            stripHeightPx = stripH,
+            isDarkTheme = uiState.isDarkTheme,
+            context = context,
+            textPaletteColors = uiState.textPaletteColors,
+            importedFonts = uiState.importedFonts,
+            fallbackTextFont = uiState.defaultTextFont,
+            fallbackCustomFontId = uiState.defaultCustomFontId,
+          )
+        try {
+          pdfPage.canvas.drawBitmap(stripBitmap, 0f, y.toFloat(), null)
+        } finally {
+          if (!stripBitmap.isRecycled) stripBitmap.recycle()
+        }
+        y += stripH
       }
+      pdfDocument.finishPage(pdfPage)
     }
     if (!useFallbackWriter) {
       pdfDocument.writeTo(outputStream)
@@ -1026,41 +1073,58 @@ internal fun writeSlotAsPdfToStream(
   if (useFallbackWriter) {
     val encodedPages =
       pages.map { page ->
-        val bmp =
-          renderCanvasPdfExportPageToBitmap(
-            page = page,
-            isDarkTheme = uiState.isDarkTheme,
-            context = context,
-            textPaletteColors = uiState.textPaletteColors,
-            importedFonts = uiState.importedFonts,
-            fallbackTextFont = uiState.defaultTextFont,
-            fallbackCustomFontId = uiState.defaultCustomFontId,
-          )
-        try {
-          val w = bmp.width.coerceAtLeast(1)
-          val h = bmp.height.coerceAtLeast(1)
-          val jpegOut = ByteArrayOutputStream()
-          bmp.compress(Bitmap.CompressFormat.JPEG, 92, jpegOut)
-          Triple(w, h, jpegOut.toByteArray())
-        } finally {
-          if (!bmp.isRecycled) bmp.recycle()
+        val dims = computePdfPageExportDimensions(page)
+        val strips = ArrayList<PdfJpegStrip>()
+        var y = 0
+        while (y < dims.pageH) {
+          val stripH = minOf(dims.stripHeightPx, dims.pageH - y)
+          val bmp =
+            renderCanvasPdfExportStripToBitmap(
+              page = page,
+              dims = dims,
+              stripTopPx = y,
+              stripHeightPx = stripH,
+              isDarkTheme = uiState.isDarkTheme,
+              context = context,
+              textPaletteColors = uiState.textPaletteColors,
+              importedFonts = uiState.importedFonts,
+              fallbackTextFont = uiState.defaultTextFont,
+              fallbackCustomFontId = uiState.defaultCustomFontId,
+            )
+          try {
+            val jpegOut = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.JPEG, 92, jpegOut)
+            strips.add(PdfJpegStrip(topPx = y, heightPx = stripH, jpegBytes = jpegOut.toByteArray()))
+          } finally {
+            if (!bmp.isRecycled) bmp.recycle()
+          }
+          y += stripH
         }
+        PdfFallbackPage(widthPx = dims.pageW, heightPx = dims.pageH, strips = strips)
       }
     writeJpegPagesToPdfStream(encodedPages, outputStream)
   }
 }
 
 private fun writeJpegPagesToPdfStream(
-  pages: List<Triple<Int, Int, ByteArray>>,
+  pages: List<PdfFallbackPage>,
   outputStream: OutputStream,
 ) {
   val docOut = ByteArrayOutputStream()
-  val offsets = ArrayList<Int>(2 + pages.size * 3 + 1)
+  val offsets = ArrayList<Int>()
   docOut.write("%PDF-1.4\n%\u00E2\u00E3\u00CF\u00D3\n".toByteArray(Charsets.ISO_8859_1))
 
   // Object 1: Catalog, Object 2: Pages
-  // Per page i (0..n-1): Page = 3 + i*3, Resources/XObject Img = 4 + i*3, Contents = 5 + i*3
-  val pageObjIds = pages.indices.map { i -> 3 + i * 3 }
+  var nextObjId = 3
+  val pageObjIds = ArrayList<Int>(pages.size)
+  val pageImgIds = ArrayList<List<Int>>(pages.size)
+  val pageContentIds = ArrayList<Int>(pages.size)
+  pages.forEach { page ->
+    pageObjIds.add(nextObjId++)
+    val imgIds = page.strips.map { nextObjId++ }
+    pageImgIds.add(imgIds)
+    pageContentIds.add(nextObjId++)
+  }
 
   offsets.add(docOut.size()) // obj 1
   docOut.write("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".toByteArray(Charsets.ISO_8859_1))
@@ -1069,33 +1133,46 @@ private fun writeJpegPagesToPdfStream(
   val kidsRef = pageObjIds.joinToString(" ") { "$it 0 R" }
   docOut.write("2 0 obj\n<< /Type /Pages /Kids [ $kidsRef ] /Count ${pages.size} >>\nendobj\n".toByteArray(Charsets.ISO_8859_1))
 
-  pages.forEachIndexed { i, (w, h, jpegBytes) ->
-    val pageId = 3 + i * 3
-    val imgId = 4 + i * 3
-    val contentId = 5 + i * 3
+  pages.forEachIndexed { i, page ->
+    val w = page.widthPx.coerceAtLeast(1)
+    val h = page.heightPx.coerceAtLeast(1)
+    val pageId = pageObjIds[i]
+    val imgIds = pageImgIds[i]
+    val contentId = pageContentIds[i]
+    val xObjectEntries =
+      imgIds.mapIndexed { sIdx, imgId -> "/Im$sIdx $imgId 0 R" }.joinToString(" ")
 
     offsets.add(docOut.size())
     docOut.write(
       (
         "$pageId 0 obj\n" +
           "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 $w $h] " +
-          "/Resources << /ProcSet [/PDF /ImageC] /XObject << /Im0 $imgId 0 R >> >> " +
+          "/Resources << /ProcSet [/PDF /ImageC] /XObject << $xObjectEntries >> >> " +
           "/Contents $contentId 0 R >>\nendobj\n"
       ).toByteArray(Charsets.ISO_8859_1)
     )
 
-    offsets.add(docOut.size())
-    docOut.write(
-      (
-        "$imgId 0 obj\n" +
-          "<< /Type /XObject /Subtype /Image /Width $w /Height $h " +
-          "/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpegBytes.size} >>\nstream\n"
-      ).toByteArray(Charsets.ISO_8859_1)
-    )
-    docOut.write(jpegBytes)
-    docOut.write("\nendstream\nendobj\n".toByteArray(Charsets.ISO_8859_1))
+    page.strips.forEachIndexed { sIdx, strip ->
+      val imgId = imgIds[sIdx]
+      val sh = strip.heightPx.coerceAtLeast(1)
+      offsets.add(docOut.size())
+      docOut.write(
+        (
+          "$imgId 0 obj\n" +
+            "<< /Type /XObject /Subtype /Image /Width $w /Height $sh " +
+            "/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${strip.jpegBytes.size} >>\nstream\n"
+        ).toByteArray(Charsets.ISO_8859_1)
+      )
+      docOut.write(strip.jpegBytes)
+      docOut.write("\nendstream\nendobj\n".toByteArray(Charsets.ISO_8859_1))
+    }
 
-    val contentStream = "q\n$w 0 0 $h 0 0 cm\n/Im0 Do\nQ\n".toByteArray(Charsets.ISO_8859_1)
+    val contentBuilder = StringBuilder()
+    page.strips.forEachIndexed { sIdx, strip ->
+      val yBottom = (h - strip.topPx - strip.heightPx).coerceAtLeast(0)
+      contentBuilder.append("q\n$w 0 0 ${strip.heightPx} 0 $yBottom cm\n/Im$sIdx Do\nQ\n")
+    }
+    val contentStream = contentBuilder.toString().toByteArray(Charsets.ISO_8859_1)
     offsets.add(docOut.size())
     docOut.write("$contentId 0 obj\n<< /Length ${contentStream.size} >>\nstream\n".toByteArray(Charsets.ISO_8859_1))
     docOut.write(contentStream)

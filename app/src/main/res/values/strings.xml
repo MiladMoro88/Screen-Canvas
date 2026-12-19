@@ -148,6 +148,7 @@
     <string name="free_canvas_overwrite_title">Overwrite %1$s?</string>
     <string name="free_canvas_overwrite_subtitle">Replace the saved drawing in this slot with your current canvas?</string>
     <string name="free_canvas_slot_actions_subtitle">Manage this saved slot</string>
+    <string name="free_canvas_action_open_view_only">Open as View-Only</string>
     <string name="free_canvas_action_rename">Rename</string>
     <string name="free_canvas_action_export">Export</string>
     <string name="free_canvas_action_delete">Delete</string>

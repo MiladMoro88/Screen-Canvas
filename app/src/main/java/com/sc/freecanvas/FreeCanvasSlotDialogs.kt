@@ -819,6 +819,7 @@ internal fun FreeCanvasSlotActionsDialog(
   backdrop: BackdropCaptureState?,
   backProgress: Float,
   onDismiss: () -> Unit,
+  onOpenAsViewOnly: (() -> Unit)? = null,
   onRename: () -> Unit,
   onExport: () -> Unit,
   onRequestDelete: () -> Unit,
@@ -917,6 +918,37 @@ internal fun FreeCanvasSlotActionsDialog(
               text = stringResource(R.string.free_canvas_slot_actions_subtitle),
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+
+        if (slot?.isPdfDocument == true && onOpenAsViewOnly != null) {
+          val viewOnlyInteraction = remember { MutableInteractionSource() }
+          val viewOnlyTactile = rememberTactileMotion(viewOnlyInteraction, pressedScale = 0.95f)
+          Button(
+            onClick = {
+              viewOnlyTactile.triggerClickBounce()
+              onOpenAsViewOnly()
+            },
+            interactionSource = viewOnlyInteraction,
+            shape = RoundedCornerShape(18.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+            modifier =
+              Modifier.fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .tactileScale(viewOnlyTactile)
+                .testTag("free_canvas_slot_action_open_view_only"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Visibility,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            SingleLineAutoSizeText(
+              text = stringResource(R.string.free_canvas_action_open_view_only),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
             )
           }
         }

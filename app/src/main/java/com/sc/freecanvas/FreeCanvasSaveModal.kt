@@ -141,6 +141,7 @@ internal fun FreeCanvasSaveModal(
   onImportDcfClick: () -> Unit,
   onDeleteSlot: (slotIndex: Int) -> Unit,
   onRenameSlot: (slotIndex: Int, newName: String) -> Unit,
+  onOpenPdfSlotAsViewOnly: (slotId: Long) -> Unit = {},
 ) {
   val isImporting = activeImportKind != FreeCanvasImportKind.NONE
   val haptics = LocalHapticFeedback.current
@@ -1309,6 +1310,16 @@ internal fun FreeCanvasSaveModal(
         backdrop = saveNestedBackdrop,
         backProgress = actionsBackProgress.value.coerceIn(0f, 1f),
         onDismiss = { actionMenuSlotIndex = null },
+        onOpenAsViewOnly =
+          if (activeActionSlot?.isPdfDocument == true) {
+            {
+              val targetId = activeActionSlot.id
+              actionMenuSlotIndex = null
+              onOpenPdfSlotAsViewOnly(targetId)
+            }
+          } else {
+            null
+          },
         onRename = {
           actionMenuSlotIndex = null
           lastRenamingSlotIndex = activeActionIdx
