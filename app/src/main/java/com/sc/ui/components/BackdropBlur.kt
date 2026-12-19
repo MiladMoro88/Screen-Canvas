@@ -72,6 +72,7 @@ class BackdropCaptureState(
   private var remainingSelfDraws = 0
   internal var isRecording: Boolean = false
   internal var sawDeferredConsumerDuringRecord: Boolean = false
+  internal var recordedSeq: Long = 0L
   @Volatile internal var isCaptureActive: Boolean = false
 
   /** Forces both backdrop capture and all blurred consumers to refresh on the next frame. */
@@ -92,7 +93,7 @@ class BackdropCaptureState(
   /** Triggers a one-shot backdrop capture if the layer has not been recorded yet. */
   fun requestInitialSnapshotIfEmpty() {
     val size = layer.size
-    if (size.width <= 0 || size.height <= 0) {
+    if (size.width <= 0 || size.height <= 0 || recordedSeq <= 0L) {
       invalidate()
     }
   }
@@ -198,13 +199,14 @@ fun Modifier.captureBackdrop(
         state.layer.record {
           this@drawWithContent.drawContent()
         }
+        state.recordedSeq++
       } finally {
         state.isRecording = false
       }
       drawLayer(state.layer)
-      // Only trigger a follow-up consumer pass when a consumer was actually deferred during record
-      // to avoid two-frame invalidation ping-pong and slide-up flicker.
-      if (state.sawDeferredConsumerDuringRecord) {
+      // Trigger a follow-up consumer pass when a consumer was deferred during record or when
+      // a fresh capture completes for active static/live consumers that may have skipped drawing.
+      if (state.sawDeferredConsumerDuringRecord || (state.activeConsumerCount > 0 && state.recordedSeq == 1L)) {
         state.requestConsumerRefresh()
       }
     }
@@ -343,6 +345,7 @@ private class BlurRecordHolder(
   var restingTargetOrigin: Offset? = null,
   var staticSnapshotDone: Boolean = false,
   var staticRecordedOrigin: Offset = Offset.Zero,
+  var lastRecordedSeq: Long = -1L,
   var lastKnownY: Float = Float.NaN,
 )
 
@@ -398,9 +401,16 @@ fun Modifier.liveBackdropBlur(
           }
         }
       } else {
-        // Static mode: capture a single fresh backdrop snapshot on open without looping.
+        // Static mode: capture a single fresh backdrop snapshot on open (no looping).
         withFrameNanos {
-          backdrop.requestInitialSnapshotIfEmpty()
+          backdrop.invalidate()
+        }
+        withFrameNanos {
+          if (backdrop.layer.size.width <= 0 || backdrop.layer.size.height <= 0) {
+            backdrop.invalidate()
+          } else {
+            backdrop.invalidateConsumers()
+          }
         }
       }
     }
@@ -424,6 +434,9 @@ fun Modifier.liveBackdropBlur(
       if (!enabled || blurEffect == null || backdrop == null) {
         return@drawBehind
       }
+      // Always observe blurTick before early returns so consumers re-draw as soon as an
+      // empty or mid-recording backdrop finishes capturing its first valid frame.
+      backdrop.blurTick
       val width = size.width
       val height = size.height
       if (width <= 0.5f || height <= 0.5f) return@drawBehind
@@ -454,7 +467,8 @@ fun Modifier.liveBackdropBlur(
 
       if (!enhancedBlur) {
         // Static pixel-perfect blur mode:
-        // Record the blurred backdrop slice once at the popup's resting position and modulate
+        // Record the blurred backdrop slice once at the popup's resting position (and whenever
+        // a fresh backdrop capture arrives or size/resting position changes), then modulate
         // alpha 0 -> 1 as it slides up and 1 -> 0 as it slides down (zero per-frame re-blur).
         val isScrollingLive = isDockedScrollChrome && scrollOffsetProvider != null
         val scrollVal = if (isScrollingLive) scrollOffsetProvider?.invoke() ?: 0 else 0
@@ -467,9 +481,13 @@ fun Modifier.liveBackdropBlur(
             else -> prevResting.y
           }
         val sizeChanged = blurRecordHolder.lastSize != targetSize
+        val captureUpdated = blurRecordHolder.lastRecordedSeq != backdrop.recordedSeq
+        val originChanged = blurRecordHolder.staticRecordedOrigin != backdropOrigin
         val restingMovedUp = prevResting == null || currentTargetOrigin.y < prevResting.y - 0.5f
         val needsRecord =
           !blurRecordHolder.staticSnapshotDone ||
+            captureUpdated ||
+            originChanged ||
             sizeChanged ||
             (restingMovedUp && !isScrollingLive) ||
             isScrollingLive
@@ -492,6 +510,7 @@ fun Modifier.liveBackdropBlur(
           blurRecordHolder.lastSize = targetSize
           blurRecordHolder.restingTargetOrigin = recordTargetOrigin
           blurRecordHolder.staticRecordedOrigin = backdropOrigin
+          blurRecordHolder.lastRecordedSeq = backdrop.recordedSeq
           blurRecordHolder.staticSnapshotDone = true
         }
         // Keep scrollVal read so static docked bars track scroll position when non-null.
@@ -503,7 +522,7 @@ fun Modifier.liveBackdropBlur(
         val slideDisplacement = (currentTargetOrigin.y - restingY).coerceAtLeast(0f)
         val fadeDistance = (winH - restingY).coerceAtLeast(height * 0.5f).coerceAtLeast(1f)
         val fadeAlpha =
-          if (isScrollingLive) {
+          if (isScrollingLive || winH <= 1f || slideDisplacement <= 0.5f) {
             1f
           } else {
             (1f - (slideDisplacement / fadeDistance)).coerceIn(0f, 1f)

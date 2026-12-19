@@ -140,17 +140,38 @@ class MainMenuRedesignRobolectricTest {
 
     val previewPortrait =
       composeTestRule.onNodeWithTag("overlay_screen_preview").getUnclippedBoundsInRoot()
+    val overlayBtnBounds =
+      composeTestRule.onNodeWithTag("launch_overlay_button").getUnclippedBoundsInRoot()
     assertTrue(
       "Portrait overlay preview should be taller than wide ($previewPortrait)",
       (previewPortrait.bottom - previewPortrait.top) >= (previewPortrait.right - previewPortrait.left),
     )
+    assertTrue(
+      "Show Overlay button should overlap faded lower section of preview (btn=$overlayBtnBounds, preview=$previewPortrait)",
+      overlayBtnBounds.top < previewPortrait.bottom,
+    )
 
-    // 3. Free Canvas Card + saves box + New button + slot card
+    // 3. Free Canvas Card + saves box + floating New pill inside box + slot card
     composeTestRule.onNodeWithTag("free_canvas_card").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("free_canvas_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("main_menu_free_canvas_saves_box").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("main_menu_free_canvas_new_button").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("main_menu_save_slot_0").assertIsDisplayed()
+
+    val savesBoxBounds =
+      composeTestRule.onNodeWithTag("main_menu_free_canvas_saves_box").getUnclippedBoundsInRoot()
+    val newBtnBounds =
+      composeTestRule.onNodeWithTag("main_menu_free_canvas_new_button").getUnclippedBoundsInRoot()
+    val savesBoxWidth = savesBoxBounds.right - savesBoxBounds.left
+    val newBtnWidth = newBtnBounds.right - newBtnBounds.left
+    assertTrue(
+      "New pill should be narrower than saves box (new=$newBtnWidth, box=$savesBoxWidth)",
+      newBtnWidth < savesBoxWidth,
+    )
+    assertTrue(
+      "New pill should float inside saves box (new=$newBtnBounds, box=$savesBoxBounds)",
+      newBtnBounds.top >= savesBoxBounds.top && newBtnBounds.bottom <= savesBoxBounds.bottom,
+    )
 
     // 4. Settings Card + search pill + top-level categories
     composeTestRule.onNodeWithTag("settings_box").performScrollTo().assertIsDisplayed()
@@ -242,9 +263,10 @@ class MainMenuRedesignRobolectricTest {
     composeTestRule.onNodeWithTag("settings_search_input").performScrollTo().performTextInput("Enhanced")
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("settings_search_results").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("search_result_card_app_enhanced_blur").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("search_result_breadcrumb_app_enhanced_blur").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("search_result_title_app_enhanced_blur").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("search_result_card_app_enable_blur").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("search_result_breadcrumb_app_enable_blur").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("search_result_title_app_enable_blur").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("search_result_card_app_enhanced_blur").assertDoesNotExist()
 
     // Clear button restores regular settings groups
     composeTestRule.onNodeWithTag("settings_search_clear_button").performScrollTo()

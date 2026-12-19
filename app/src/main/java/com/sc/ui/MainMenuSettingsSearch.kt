@@ -299,24 +299,8 @@ internal fun rememberFilteredMainMenuSettings(
           id = "app_enable_blur",
           breadcrumb = appBreadcrumb,
           title = appBlurTitle,
-          subtitle = appBlurSub,
-          keywords = "enable disable blur backdrop popup glass performance enhanced live static",
-        ) {
-          EnableBlurSection(
-            enabled = !uiState.disableBlur,
-            enhancedBlurEnabled = uiState.enhancedBlurEnabled,
-            onToggleEnableBlur = { enabled -> callbacks.onToggleDisableBlur(!enabled) },
-            onToggleEnhancedBlur = callbacks.onToggleEnhancedBlur,
-          )
-        }
-      )
-      add(
-        MainMenuSettingSearchItem(
-          id = "app_enhanced_blur",
-          breadcrumb = "$appBreadcrumb > $appBlurTitle",
-          title = appEnhancedBlurTitle,
-          subtitle = appEnhancedBlurSub,
-          keywords = "enhanced live static real-time blur backdrop popup performance",
+          subtitle = "$appBlurSub • $appEnhancedBlurTitle",
+          keywords = "enable disable blur backdrop popup glass performance enhanced live static real-time $appEnhancedBlurTitle $appEnhancedBlurSub",
         ) {
           EnableBlurSection(
             enabled = !uiState.disableBlur,
@@ -933,12 +917,14 @@ internal fun rememberFilteredMainMenuSettings(
     }
 
   return remember(trimmedQuery, allItems) {
-    allItems.filter { item ->
-      item.title.lowercase().contains(trimmedQuery) ||
-        item.subtitle.lowercase().contains(trimmedQuery) ||
-        item.breadcrumb.lowercase().contains(trimmedQuery) ||
-        item.keywords.lowercase().contains(trimmedQuery)
-    }
+    allItems
+      .filter { item ->
+        item.title.lowercase().contains(trimmedQuery) ||
+          item.subtitle.lowercase().contains(trimmedQuery) ||
+          item.breadcrumb.lowercase().contains(trimmedQuery) ||
+          item.keywords.lowercase().contains(trimmedQuery)
+      }
+      .distinctBy { it.id }
   }
 }
 

@@ -198,6 +198,7 @@ internal fun ScrolledTopAppBar(
               enabled = blurEnabled,
               shape = barShape,
               scrollOffsetProvider = scrollOffsetProvider,
+              isDockedScrollChrome = true,
             )
             .background(barTint)
             .endCurvedSideBarBorder(
@@ -288,6 +289,7 @@ internal fun ScrolledTopAppBar(
             enabled = blurEnabled,
             shape = barShape,
             scrollOffsetProvider = scrollOffsetProvider,
+            isDockedScrollChrome = true,
           )
           .background(barTint)
           .bottomCurvedTopBarBorder(

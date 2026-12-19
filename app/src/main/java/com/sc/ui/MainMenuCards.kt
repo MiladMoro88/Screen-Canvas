@@ -303,16 +303,16 @@ internal fun OverlayCard(
   val buttonColor by
     animateColorAsState(
       targetValue =
-        if (isOverlayActive) MaterialTheme.colorScheme.secondary
-        else MaterialTheme.colorScheme.primary,
+        if (isOverlayActive) MaterialTheme.colorScheme.tertiary
+        else MaterialTheme.colorScheme.secondary,
       animationSpec = tween(140, easing = FastOutSlowInEasing),
       label = "overlayBtnBg",
     )
   val buttonContentColor by
     animateColorAsState(
       targetValue =
-        if (isOverlayActive) MaterialTheme.colorScheme.onSecondary
-        else MaterialTheme.colorScheme.onPrimary,
+        if (isOverlayActive) MaterialTheme.colorScheme.onTertiary
+        else MaterialTheme.colorScheme.onSecondary,
       animationSpec = tween(140, easing = FastOutSlowInEasing),
       label = "overlayBtnContent",
     )
@@ -320,6 +320,8 @@ internal fun OverlayCard(
   val buttonTactile = rememberTactileMotion(buttonInteraction, pressedScale = 0.95f)
   val statusDrawerBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
   val statusOverlapDp = 27.dp
+  val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+  val previewOverlapDp = if (isLandscape) 34.dp else 44.dp
 
   Surface(
     shape = RoundedCornerShape(32.dp),
@@ -329,29 +331,29 @@ internal fun OverlayCard(
   ) {
     Column(
       modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
-      verticalArrangement = Arrangement.spacedBy(16.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       CardSectionHeader(
         icon = Icons.Rounded.Layers,
         title = stringResource(R.string.overlay_card_title),
       )
 
-      OverlayScreenPreview(
-        overlayDirection = overlayDirection,
-        horizontalLeftToRight = horizontalLeftToRight,
-        overlaySize = overlaySize,
-        overlayTransparency = overlayTransparency,
-        modifier = Modifier.align(Alignment.CenterHorizontally),
-      )
-
       Layout(
         modifier = Modifier.fillMaxWidth(),
         content = {
+          OverlayScreenPreview(
+            overlayDirection = overlayDirection,
+            horizontalLeftToRight = horizontalLeftToRight,
+            overlaySize = overlaySize,
+            overlayTransparency = overlayTransparency,
+            modifier = Modifier.zIndex(0f),
+          )
+
           Box(
             contentAlignment = Alignment.Center,
             modifier =
               Modifier.fillMaxWidth()
-                .zIndex(0f)
+                .zIndex(1f)
                 .openTopDrawerBorder(
                   color = statusDrawerBorderColor,
                   cornerRadius = 20.dp,
@@ -384,7 +386,7 @@ internal fun OverlayCard(
             modifier =
               Modifier.fillMaxWidth()
                 .height(54.dp)
-                .zIndex(1f)
+                .zIndex(2f)
                 .tactileScale(buttonTactile)
                 .testTag("launch_overlay_button"),
           ) {
@@ -402,13 +404,19 @@ internal fun OverlayCard(
           }
         },
       ) { measurables, constraints ->
-        val drawerPlaceable = measurables[0].measure(constraints.copy(minHeight = 0))
-        val buttonPlaceable = measurables[1].measure(constraints.copy(minHeight = 0))
-        val drawerTopPx = buttonPlaceable.height / 2
-        val totalHeight = maxOf(buttonPlaceable.height, drawerTopPx + drawerPlaceable.height)
+        val previewPlaceable = measurables[0].measure(constraints.copy(minWidth = 0, minHeight = 0))
+        val drawerPlaceable = measurables[1].measure(constraints.copy(minHeight = 0))
+        val buttonPlaceable = measurables[2].measure(constraints.copy(minHeight = 0))
+        val overlapPx = previewOverlapDp.roundToPx().coerceAtMost(previewPlaceable.height / 2)
+        val buttonTopPx = (previewPlaceable.height - overlapPx).coerceAtLeast(0)
+        val drawerTopPx = buttonTopPx + buttonPlaceable.height / 2
+        val totalHeight =
+          maxOf(previewPlaceable.height, buttonTopPx + buttonPlaceable.height, drawerTopPx + drawerPlaceable.height)
+        val previewX = ((constraints.maxWidth - previewPlaceable.width) / 2).coerceAtLeast(0)
         layout(constraints.maxWidth, totalHeight) {
+          previewPlaceable.placeRelative(previewX, 0)
           drawerPlaceable.placeRelative(0, drawerTopPx)
-          buttonPlaceable.placeRelative(0, 0)
+          buttonPlaceable.placeRelative(0, buttonTopPx)
         }
       }
     }
@@ -426,13 +434,13 @@ internal fun OverlayScreenPreview(
   val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
   val frameWidth by
     animateDpAsState(
-      targetValue = if (isLandscape) 172.dp else 112.dp,
+      targetValue = if (isLandscape) 166.dp else 108.dp,
       animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
       label = "overlayPreviewFrameW",
     )
   val frameHeight by
     animateDpAsState(
-      targetValue = if (isLandscape) 106.dp else 156.dp,
+      targetValue = if (isLandscape) 94.dp else 134.dp,
       animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
       label = "overlayPreviewFrameH",
     )
@@ -497,7 +505,8 @@ internal fun OverlayScreenPreview(
             brush =
               Brush.verticalGradient(
                 0.0f to Color.White,
-                0.56f to Color.White,
+                0.44f to Color.White,
+                0.96f to Color.Transparent,
                 1.0f to Color.Transparent,
               ),
             blendMode = BlendMode.DstIn,
@@ -647,8 +656,8 @@ internal fun FreeCanvasCard(
         shape = CircleShape,
         colors =
           ButtonDefaults.buttonColors(
-            containerColor = MaterialTheme.colorScheme.secondary,
-            contentColor = MaterialTheme.colorScheme.onSecondary,
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
           ),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
         modifier =
@@ -679,7 +688,7 @@ internal fun FreeCanvasCard(
         )
       }
 
-      // Part 2: Rounded container box listing Free Canvas saves without extra action buttons
+      // Part 2: Rounded container box listing Free Canvas saves with floating New pill at bottom
       Surface(
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -689,82 +698,87 @@ internal fun FreeCanvasCard(
             .heightIn(min = 168.dp, max = 276.dp)
             .testTag("main_menu_free_canvas_saves_box"),
       ) {
-        if (freeCanvasState.saveSlots.isEmpty()) {
-          Box(
-            contentAlignment = Alignment.Center,
-            modifier =
-              Modifier.fillMaxWidth()
-                .heightIn(min = 168.dp)
-                .padding(horizontal = 20.dp, vertical = 20.dp)
-                .testTag("main_menu_free_canvas_empty_saves"),
-          ) {
-            Text(
-              text = stringResource(R.string.free_canvas_no_saves_message),
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              textAlign = TextAlign.Center,
-            )
-          }
-        } else {
-          Box(
-            modifier = Modifier.fillMaxWidth().verticalScrollEdgeFade(slotsScrollState),
-          ) {
-            Column(
+        Box(modifier = Modifier.fillMaxWidth()) {
+          if (freeCanvasState.saveSlots.isEmpty()) {
+            Box(
+              contentAlignment = Alignment.Center,
               modifier =
                 Modifier.fillMaxWidth()
-                  .verticalScroll(slotsScrollState)
-                  .padding(10.dp),
-              verticalArrangement = Arrangement.spacedBy(8.dp),
+                  .heightIn(min = 168.dp)
+                  .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 72.dp)
+                  .testTag("main_menu_free_canvas_empty_saves"),
             ) {
-              freeCanvasState.saveSlots.forEachIndexed { index, slot ->
-                MainMenuFreeCanvasSaveRow(
-                  index = index,
-                  slot = slot,
-                  freeCanvasState = freeCanvasState,
-                  onClick = { bounds -> onOpenSaveSlot(index, bounds) },
-                )
+              Text(
+                text = stringResource(R.string.free_canvas_no_saves_message),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+              )
+            }
+          } else {
+            Box(
+              modifier = Modifier.fillMaxWidth().verticalScrollEdgeFade(slotsScrollState),
+            ) {
+              Column(
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .verticalScroll(slotsScrollState)
+                    .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 72.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                freeCanvasState.saveSlots.forEachIndexed { index, slot ->
+                  MainMenuFreeCanvasSaveRow(
+                    index = index,
+                    slot = slot,
+                    freeCanvasState = freeCanvasState,
+                    onClick = { bounds -> onOpenSaveSlot(index, bounds) },
+                  )
+                }
               }
             }
           }
-        }
-      }
 
-      // Part 3: Full-width New button matching Free Canvas Save/Load menu's New button
-      Button(
-        onClick = {
-          newTactile.triggerClickBounce()
-          onClickNew()
-        },
-        interactionSource = newInteraction,
-        shape = CircleShape,
-        colors =
-          ButtonDefaults.buttonColors(
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-          ),
-        elevation =
-          ButtonDefaults.buttonElevation(
-            defaultElevation = 3.dp,
-            pressedElevation = 1.dp,
-          ),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-        modifier =
-          Modifier.fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .tactileScale(newTactile)
-            .testTag("main_menu_free_canvas_new_button"),
-      ) {
-        Icon(
-          imageVector = Icons.Rounded.Add,
-          contentDescription = null,
-          modifier = Modifier.size(20.dp),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        SingleLineAutoSizeText(
-          text = stringResource(R.string.free_canvas_new_button),
-          style = MaterialTheme.typography.labelLarge,
-          fontWeight = FontWeight.Bold,
-        )
+          // Floating smaller toned-down accent New pill inside the saves box
+          Button(
+            onClick = {
+              newTactile.triggerClickBounce()
+              onClickNew()
+            },
+            interactionSource = newInteraction,
+            shape = CircleShape,
+            colors =
+              ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+              ),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f)),
+            elevation =
+              ButtonDefaults.buttonElevation(
+                defaultElevation = 3.dp,
+                pressedElevation = 1.dp,
+              ),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+            modifier =
+              Modifier.align(Alignment.BottomCenter)
+                .padding(bottom = 12.dp)
+                .heightIn(min = 48.dp)
+                .zIndex(1f)
+                .tactileScale(newTactile)
+                .testTag("main_menu_free_canvas_new_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Add,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            SingleLineAutoSizeText(
+              text = stringResource(R.string.free_canvas_new_button),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
       }
     }
   }

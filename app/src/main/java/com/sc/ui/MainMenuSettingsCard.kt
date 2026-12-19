@@ -13,6 +13,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -251,21 +253,47 @@ internal fun MainMenuSettingsCard(
             AnimatedContent(
               targetState = uiState.syncSettingsEnabled,
               transitionSpec = {
-                (fadeIn(tween(260, delayMillis = 60, easing = LinearOutSlowInEasing)) +
-                  scaleIn(
-                    initialScale = 0.96f,
-                    animationSpec = spring(dampingRatio = 0.74f, stiffness = 320f),
-                  ))
-                  .togetherWith(
-                    fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                      scaleOut(targetScale = 0.96f, animationSpec = tween(180, easing = FastOutSlowInEasing))
-                  )
-                  .using(
-                    SizeTransform(clip = false) { _, _ ->
-                      spring(dampingRatio = 0.76f, stiffness = 310f)
-                    }
-                  )
+                if (targetState) {
+                  // Merging: Overlay & Free Canvas pull together (via animateEnterExit), General Settings pops up
+                  (fadeIn(tween(180, delayMillis = 120, easing = LinearOutSlowInEasing)) +
+                    scaleIn(
+                      initialScale = 0.72f,
+                      animationSpec = spring(dampingRatio = 0.48f, stiffness = 340f),
+                    ))
+                    .togetherWith(
+                      fadeOut(tween(170, delayMillis = 40, easing = FastOutSlowInEasing)) +
+                        scaleOut(
+                          targetScale = 0.88f,
+                          animationSpec = tween(210, easing = FastOutSlowInEasing),
+                        )
+                    )
+                    .using(
+                      SizeTransform(clip = false) { _, _ ->
+                        spring(dampingRatio = 0.62f, stiffness = 290f)
+                      }
+                    )
+                } else {
+                  // Splitting: General Settings shrinks away, Overlay & Free Canvas spring outward
+                  (fadeIn(tween(190, delayMillis = 70, easing = LinearOutSlowInEasing)) +
+                    scaleIn(
+                      initialScale = 0.90f,
+                      animationSpec = spring(dampingRatio = 0.56f, stiffness = 340f),
+                    ))
+                    .togetherWith(
+                      fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                        scaleOut(
+                          targetScale = 0.78f,
+                          animationSpec = tween(160, easing = FastOutSlowInEasing),
+                        )
+                    )
+                    .using(
+                      SizeTransform(clip = false) { _, _ ->
+                        spring(dampingRatio = 0.68f, stiffness = 310f)
+                      }
+                    )
+                }
               },
+              contentAlignment = Alignment.Center,
               label = "syncSettingsCategoriesMorph",
             ) { synced ->
               if (synced) {
@@ -275,10 +303,38 @@ internal fun MainMenuSettingsCard(
                   callbacks = callbacks,
                 )
               } else {
+                val mergeTopModifier =
+                  Modifier.animateEnterExit(
+                    enter =
+                      slideInVertically(
+                        animationSpec = spring(dampingRatio = 0.52f, stiffness = 330f),
+                        initialOffsetY = { it / 2 },
+                      ),
+                    exit =
+                      slideOutVertically(
+                        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                        targetOffsetY = { it / 2 + 18 },
+                      ),
+                  )
+                val mergeBottomModifier =
+                  Modifier.animateEnterExit(
+                    enter =
+                      slideInVertically(
+                        animationSpec = spring(dampingRatio = 0.52f, stiffness = 330f),
+                        initialOffsetY = { -it / 2 },
+                      ),
+                    exit =
+                      slideOutVertically(
+                        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                        targetOffsetY = { -(it / 2 + 18) },
+                      ),
+                  )
                 UnsyncedCanvasCategories(
                   uiState = uiState,
                   freeCanvasState = freeCanvasState,
                   callbacks = callbacks,
+                  overlayGroupModifier = mergeTopModifier,
+                  freeCanvasGroupModifier = mergeBottomModifier,
                 )
               }
             }
@@ -386,6 +442,8 @@ private fun UnsyncedCanvasCategories(
   uiState: DrawingUiState,
   freeCanvasState: FreeCanvasUiState,
   callbacks: MenuSettingsCallbacks,
+  overlayGroupModifier: Modifier = Modifier,
+  freeCanvasGroupModifier: Modifier = Modifier,
 ) {
   val nestedBg = MaterialTheme.colorScheme.surfaceContainer
   Column(
@@ -397,6 +455,7 @@ private fun UnsyncedCanvasCategories(
       title = stringResource(R.string.settings_group_overlay),
       testTag = "settings_group_overlay",
       iconAnimKind = SettingsGroupIconAnim.OVERLAY,
+      modifier = overlayGroupModifier,
       iconContent = {
         Icon(
           imageVector = Icons.Rounded.Layers,
@@ -487,6 +546,7 @@ private fun UnsyncedCanvasCategories(
       title = stringResource(R.string.settings_group_free_canvas),
       testTag = "settings_group_free_canvas",
       iconAnimKind = SettingsGroupIconAnim.CANVAS,
+      modifier = freeCanvasGroupModifier,
       iconContent = {
         Icon(
           imageVector = Icons.Rounded.Brush,

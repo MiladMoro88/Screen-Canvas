@@ -163,22 +163,22 @@ internal fun expressiveCollapseFadeOut(): ExitTransition =
 
 internal val ExpressiveExpandSizeSpring =
   spring(
-    dampingRatio = 0.56f,
-    stiffness = 380f,
+    dampingRatio = 0.44f,
+    stiffness = 340f,
     visibilityThreshold = IntSize.VisibilityThreshold,
   )
 
 internal val ExpressiveExpandOffsetSpring =
   spring(
-    dampingRatio = 0.58f,
-    stiffness = 380f,
+    dampingRatio = 0.46f,
+    stiffness = 340f,
     visibilityThreshold = IntOffset.VisibilityThreshold,
   )
 
 internal val ExpressiveChevronSpring =
   spring<Float>(
-    dampingRatio = 0.56f,
-    stiffness = 420f,
+    dampingRatio = 0.45f,
+    stiffness = 380f,
   )
 
 @Composable
@@ -211,7 +211,7 @@ internal fun ExpressiveExpandableSection(
       }
       progress.animateTo(
         targetValue = 1f,
-        animationSpec = spring(dampingRatio = 0.56f, stiffness = 380f),
+        animationSpec = spring(dampingRatio = 0.44f, stiffness = 340f),
       )
       isTransitioning = false
     } else {
@@ -261,8 +261,11 @@ internal fun ExpressiveExpandableSection(
             Modifier.fillMaxWidth().graphicsLayer {
               val p = progress.value.coerceAtLeast(0f)
               val inv = (1f - p).coerceAtLeast(0f)
+              val overshoot = (p - 1f).coerceAtLeast(0f)
               alpha = contentAlpha.value.coerceIn(0f, 1f)
-              translationY = -inv * size.height * slideUpFraction
+              transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
+              scaleY = 1f + overshoot * 0.045f
+              translationY = (-inv * size.height * slideUpFraction) + (overshoot * size.height * 0.22f)
             }
         ) {
           content()
@@ -371,6 +374,7 @@ internal fun SettingsGroupBox(
   forceCollapsed: Boolean = false,
   containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
   iconAnimKind: SettingsGroupIconAnim = SettingsGroupIconAnim.NONE,
+  modifier: Modifier = Modifier,
   iconContent: @Composable () -> Unit,
   content: @Composable () -> Unit,
 ) {
@@ -493,7 +497,8 @@ internal fun SettingsGroupBox(
     color = containerColor,
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
     modifier =
-      Modifier.fillMaxWidth()
+      modifier
+        .fillMaxWidth()
         .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
         .testTag(testTag),
   ) {
