@@ -1838,17 +1838,27 @@ internal fun drawSingleStroke(
     return
   }
 
+  val isSingleStrokeArrow =
+    stroke.useSharpSegments &&
+      stroke.points.size == 5 &&
+      (stroke.points[1] - stroke.points[3]).getDistanceSquared() <= 0.25f
   val path =
     activePathCache?.pathForStandardStroke(stroke)
       ?: pathCache?.get(stroke)
-      ?: buildStandardStrokePath(stroke = stroke).also { built ->
-        pathCache?.put(stroke, built)
-      }
+      ?: buildStandardStrokePath(stroke = stroke, insetArrowShaftPx = if (isSingleStrokeArrow) strokeWidthPx * 0.45f else 0f)
+        .also { built -> pathCache?.put(stroke, built) }
   val strokeJoin = if (stroke.useSharpSegments) StrokeJoin.Miter else StrokeJoin.Round
+  val strokeMiter = if (isSingleStrokeArrow) 1.55f else 4f
   drawScope.drawPath(
     path = path,
     color = drawColor,
-    style = Stroke(width = strokeWidthPx, cap = StrokeCap.Round, join = strokeJoin),
+    style =
+      Stroke(
+        width = strokeWidthPx,
+        miter = strokeMiter,
+        cap = StrokeCap.Round,
+        join = strokeJoin,
+      ),
     blendMode = blendMode,
   )
 }
@@ -1877,8 +1887,38 @@ private fun buildFilledShapePath(stroke: DrawingStroke): Path {
   }
 }
 
-private fun buildStandardStrokePath(stroke: DrawingStroke): Path {
+private fun buildStandardStrokePath(
+  stroke: DrawingStroke,
+  insetArrowShaftPx: Float = 0f,
+): Path {
   val points = stroke.points
+  val isSingleStrokeArrow =
+    stroke.useSharpSegments &&
+      points.size == 5 &&
+      (points[1] - points[3]).getDistanceSquared() <= 0.25f
+  if (isSingleStrokeArrow) {
+    val start = points[0]
+    val tip = points[1]
+    val leftWing = points[2]
+    val rightWing = points[4]
+    val shaftVec = tip - start
+    val shaftLen = shaftVec.getDistance()
+    val inset = insetArrowShaftPx.coerceIn(0f, shaftLen * 0.45f)
+    val shaftEnd =
+      if (shaftLen > 1e-3f && inset > 0f) {
+        tip - (shaftVec / shaftLen) * inset
+      } else {
+        tip
+      }
+    return Path().apply {
+      moveTo(start.x, start.y)
+      lineTo(shaftEnd.x, shaftEnd.y)
+      moveTo(leftWing.x, leftWing.y)
+      lineTo(tip.x, tip.y)
+      lineTo(rightWing.x, rightWing.y)
+    }
+  }
+
   val isClosedLoop =
     stroke.useSharpSegments && points.size >= 4 && points.first() == points.last()
 
@@ -2067,6 +2107,9 @@ internal fun buildHighlighterStrokePath(
   var prevNy = 0f
   var hasPrevSeg = false
 
+  val isCurve = !stroke.useSharpSegments
+  var prevSegLen = 0f
+
   for (i in 0 until count - 1) {
     val p0 = sampledPts[i]
     val p1 = sampledPts[i + 1]
@@ -2080,11 +2123,22 @@ internal fun buildHighlighterStrokePath(
       val nx = -ty
       val ny = tx
 
-      // CounterClockwise quad in screen space so all contours share consistent NonZero winding
-      path.moveTo(p0.x + nx * radius, p0.y + ny * radius)
-      path.lineTo(p1.x + nx * radius, p1.y + ny * radius)
-      path.lineTo(p1.x - nx * radius, p1.y - ny * radius)
-      path.lineTo(p0.x - nx * radius, p0.y - ny * radius)
+      // For curved highlighter strokes, extend each segment quad slightly past interior vertices
+      // so Skia/HWUI AA rasterization never opens hairline slits along shared segment boundaries.
+      val isFirstSeg = !hasPrevSeg
+      val isLastSeg = i == count - 2
+      val startExt = if (isCurve && !isFirstSeg) minOf(0.85f, segLen * 0.25f) else 0f
+      val endExt = if (isCurve && !isLastSeg) minOf(0.85f, segLen * 0.25f) else 0f
+      val q0x = p0.x - tx * startExt
+      val q0y = p0.y - ty * startExt
+      val q1x = p1.x + tx * endExt
+      val q1y = p1.y + ty * endExt
+
+      // Consistent negative signed area winding in screen space so NonZero union never cancels out
+      path.moveTo(q0x + nx * radius, q0y + ny * radius)
+      path.lineTo(q1x + nx * radius, q1y + ny * radius)
+      path.lineTo(q1x - nx * radius, q1y - ny * radius)
+      path.lineTo(q0x - nx * radius, q0y - ny * radius)
       path.close()
 
       if (!hasPrevSeg) {
@@ -2095,6 +2149,33 @@ internal fun buildHighlighterStrokePath(
         firstNy = ny
       } else {
         addJoinFan(p0, prevTx, prevTy, prevNx, prevNy, tx, ty, nx, ny)
+        // Add an overlapping interior bridge wedge anchored slightly inside both adjacent segments
+        // so curved turns and micro-angles never exhibit anti-aliased radial hairline seams.
+        if (isCurve) {
+          val bridgeBack = minOf(1.1f, prevSegLen * 0.35f)
+          val bridgeFwd = minOf(1.1f, segLen * 0.35f)
+          val bx0 = p0.x - prevTx * bridgeBack
+          val by0 = p0.y - prevTy * bridgeBack
+          val bx1 = p0.x + tx * bridgeFwd
+          val by1 = p0.y + ty * bridgeFwd
+          val dot = (prevTx * tx + prevTy * ty).coerceIn(-1f, 1f)
+          if (dot > -0.2f) {
+            val cross = prevTx * ty - prevTy * tx
+            if (cross >= 0f) {
+              path.moveTo(bx0 - prevNx * radius, by0 - prevNy * radius)
+              path.lineTo(bx0 + prevNx * radius, by0 + prevNy * radius)
+              path.lineTo(bx1 + nx * radius, by1 + ny * radius)
+              path.lineTo(bx1 - nx * radius, by1 - ny * radius)
+              path.close()
+            } else {
+              path.moveTo(bx0 + prevNx * radius, by0 + prevNy * radius)
+              path.lineTo(bx1 + nx * radius, by1 + ny * radius)
+              path.lineTo(bx1 - nx * radius, by1 - ny * radius)
+              path.lineTo(bx0 - prevNx * radius, by0 - prevNy * radius)
+              path.close()
+            }
+          }
+        }
       }
 
       lastAnchor = p1
@@ -2102,6 +2183,7 @@ internal fun buildHighlighterStrokePath(
       prevTy = ty
       prevNx = nx
       prevNy = ny
+      prevSegLen = segLen
       hasPrevSeg = true
     }
   }
@@ -2121,7 +2203,7 @@ internal fun buildHighlighterStrokePath(
     // Seam join at the closing vertex (avoids round oval blobs on crisp corners)
     addJoinFan(startPt, prevTx, prevTy, prevNx, prevNy, firstTx, firstTy, firstNx, firstNy)
   } else {
-    // Crisp flat chisel end caps extending half-width along start/end tangents (matching CCW winding)
+    // Crisp flat chisel end caps extending half-width along start/end tangents (matching winding)
     val startCapPt = Offset(startPt.x - firstTx * radius, startPt.y - firstTy * radius)
     path.moveTo(startCapPt.x + firstNx * radius, startCapPt.y + firstNy * radius)
     path.lineTo(startPt.x + firstNx * radius, startPt.y + firstNy * radius)

@@ -79,6 +79,8 @@ import com.sc.drawing.GestureFeedbackKind
 import com.sc.drawing.OverlayDirection
 import com.sc.drawing.OverlaySize
 import com.sc.drawing.OverlayTransparency
+import com.sc.drawing.SettingsSyncCoordinator
+import com.sc.freecanvas.FreeCanvasRepository
 import com.sc.ui.components.AppHaptics
 import com.sc.ui.components.GestureConfiguratorModal
 import com.sc.ui.theme.ScreenCanvasTheme
@@ -175,6 +177,7 @@ class OverlayDrawingService : Service() {
     super.onCreate()
     windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
     repository = DrawingRepository.getInstance(applicationContext)
+    SettingsSyncCoordinator.bind(repository, FreeCanvasRepository.getInstance(applicationContext))
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

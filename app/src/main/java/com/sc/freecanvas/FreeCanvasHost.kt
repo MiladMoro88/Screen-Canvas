@@ -2807,6 +2807,9 @@ private fun FreeCanvasWorkspace(
             )
           },
           onRenameBookmark = repository::renameBookmark,
+          onDeleteBookmark = { bookmarkId ->
+            repository.deleteBookmark(bookmarkId)
+          },
           onDeleteSave = {
             val idx = activeSlotIdx
             showSaveInfoModal = false

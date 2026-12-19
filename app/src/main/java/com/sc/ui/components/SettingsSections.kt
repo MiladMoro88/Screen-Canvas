@@ -215,46 +215,36 @@ internal fun ExpressiveExpandableSection(
       )
       isTransitioning = false
     } else {
-      val startP = progress.value.coerceAtLeast(0.06f)
-      val peak1 = (0.14f + startP * 0.08f).coerceIn(0.14f, 0.22f)
-      val peak2 = (peak1 * 0.24f).coerceIn(0.03f, 0.055f)
-      val snapMs = (115 + 65 * startP).roundToInt().coerceIn(110, 180)
-      if (contentAlpha.value < 0.85f) {
-        contentAlpha.snapTo(0.85f)
+      val startP = progress.value.coerceIn(0f, 1f)
+      if (startP <= 0.01f) {
+        contentAlpha.snapTo(0f)
+        progress.snapTo(0f)
+        isTransitioning = false
+        return@LaunchedEffect
       }
+      val snapMs = (95 + 75 * startP).roundToInt().coerceIn(95, 170)
+      val peak = (0.055f * startP).coerceIn(0.018f, 0.055f)
+      val fadeMs = (snapMs + 50).coerceIn(130, 220)
       launch {
         contentAlpha.animateTo(
-          targetValue = 0.82f,
-          animationSpec = tween(durationMillis = snapMs, easing = LinearOutSlowInEasing),
-        )
-        contentAlpha.animateTo(
           targetValue = 0f,
-          animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+          animationSpec = tween(durationMillis = fadeMs, easing = FastOutSlowInEasing),
         )
       }
       progress.animateTo(
         targetValue = 0f,
-        animationSpec = tween(durationMillis = snapMs, easing = SectionCollapseEasing),
+        animationSpec =
+          tween(durationMillis = snapMs, easing = CubicBezierEasing(0.32f, 0f, 0.65f, 1f)),
       )
       progress.animateTo(
-        targetValue = peak1,
+        targetValue = peak,
         animationSpec =
-          tween(durationMillis = 92, easing = CubicBezierEasing(0.18f, 0.88f, 0.32f, 1f)),
-      )
-      progress.animateTo(
-        targetValue = 0f,
-        animationSpec =
-          tween(durationMillis = 82, easing = CubicBezierEasing(0.35f, 0f, 0.72f, 1f)),
-      )
-      progress.animateTo(
-        targetValue = peak2,
-        animationSpec =
-          tween(durationMillis = 48, easing = CubicBezierEasing(0.18f, 0.88f, 0.32f, 1f)),
+          tween(durationMillis = 52, easing = CubicBezierEasing(0.18f, 0.88f, 0.32f, 1f)),
       )
       progress.animateTo(
         targetValue = 0f,
         animationSpec =
-          tween(durationMillis = 46, easing = CubicBezierEasing(0.35f, 0f, 0.72f, 1f)),
+          tween(durationMillis = 64, easing = CubicBezierEasing(0.35f, 0f, 0.72f, 1f)),
       )
       contentAlpha.snapTo(0f)
       progress.snapTo(0f)

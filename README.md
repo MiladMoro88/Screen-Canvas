@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.1.4` |
-| **Version Code** | `68` |
+| **Version Name** | `2.2.0` |
+| **Version Code** | `69` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.1.4.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.2.0.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -477,7 +477,7 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 
 ---
 
-## 8. Version History Summary (Beta 5 → 2.1.4)
+## 8. Version History Summary (Beta 5 → 2.2.0)
 
 - **2.0.0-beta6**: Unified bordered switch card visuals (`SettingsToggleCard`) across all toggles; added 2-option Export dialog (`Export as image` `.png` vs `Export as file` `.dcf`) with Share popup (`Intent.ACTION_SEND`) and `name (1).ext` duplicate numbering; added floating `Import Canvas` batch `.dcf` picker + external Android Share/Open `.dcf` intent support; blocked rename on empty save slots; structured `.dcf` schema v1 with future multi-page & PDF layout preservation.
 - **2.0.0-beta7**: Implemented functional Free Canvas Text tool (`T` button → bordered editable box with `"Type Anything"`, auto-contrast default color, long-press quick settings popup, Settings `Text` group with size slider, 5-color strip, and 7 bundled fonts, tap to select, double-tap to edit, 2F pinch resize / move / rotate with 4-axis 90° snapping); preserved Free Canvas drawing across close/back without discarding active canvas; added 8-axis 45° straight line snapping.
@@ -619,4 +619,12 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
   - **Dynamic Water Canvas System Shortcut**: Added an `open_water_canvas` launcher shortcut with a circular droplet vector icon (`ic_shortcut_water_canvas.xml`) for direct launch & clean back-to-menu exit, dynamically published/enabled via `ShortcutManagerCompat` inside `DrawingRepository` strictly when Water Canvas is unlocked and enabled (removed and disabled whenever locked, toggled off, forgotten, or reset).
   - **Sharper `ShapeCorrector` Curve & Context Snapping Rules**: Stopped incomplete brackets/scribbles from auto-correcting to `SMOOTH_CURVE`, prioritized sharp `V_CORNER`/`CHECKMARK` over U-curves, constrained `CONIC_CURVE` to symmetrical parabolic fits, and tightened zoom-scaled `snapShapeToExistingContext` thresholds (`14px`/`10px`).
   - **Dot-Grid Free Canvas Decorations (`DOTTED` & `DENSELY_DOTTED`) & `BIG_GRID` Default**: Added batched `PointMode.Points` **Dotted** (`108f`) and **Densely Dotted** (`52f`) decorations (automatically hiding `Decoration Type` while keeping `PageDecorationSection` bouncy) and set **`BIG_GRID`** as the default non-PDF Free Canvas page decoration.
+- **2.2.0** (`versionCode = 69`):
+  - **Main Menu 4-Card Redesign**: Rebuilt the Main Menu into 4 cohesive cards — **Welcome Card** (slowly orbiting Material You accent linear gradient with app icon, title, and description), **Overlay Card** (adaptive portrait/landscape mobile screen preview with bottom alpha fade + buttonless pill indicator matching direction & transparency, `Show Overlay`/`Stop Overlay` button, and green/red status pill), **Free Canvas Card** (morph-launch button, scrollable inner saves box with previews/type badges, and `New` button), and **Settings Card** (`settings_box` with live search pill excluding Water Canvas, `App`, `Overlay`, `Free Canvas`, **`Sync Settings`**, and `Reset Settings`). Removed `OverlayGestureGuideCard`.
+  - **`Sync Settings` Bidirectional Coordinator (`SettingsSyncCoordinator.kt`)**: Added the `Sync Settings` toggle with confirmation modal (`SyncSettingsConfirmModal`), merging shared Overlay and Free Canvas settings into **`General Settings`** with live bidirectional sync while keeping **gestures strictly separate**. Turning it off splits settings back immediately without a confirmation dialog.
+  - **Blur Redesign (`Enable Blur` + `Enhanced Blur`) & Live Flicker Fix**: Renamed `Disable Blur` to **`Enable Blur`** (default `ON`, migrating legacy `KEY_DISABLE_BLUR`), added the connected **`Enhanced Blur`** sub-drawer (default `OFF`), fixed live blur invalidation ping-pong flicker when `Enhanced Blur` is ON, and implemented single resting-position static snapshot fading (`0%→100%` on open, `100%→0%` on close) when `Enhanced Blur` is OFF.
+  - **Save Info GUI Enhancements (`FreeCanvasSaveInfoModal.kt`)**: Reordered the **`Page`** section directly above **`Export`**, added a `48.dp` delete trash button + confirmation dialog for each bookmark (`deleteBookmark`), and auto-closed the Save Info popup when tapping a bookmark to jump to its page.
+  - **Highlighter Curve Hairline Gap Fix (`DrawingCanvasView.kt`)**: Extended curved highlighter segment quads slightly past interior vertices and added full-width interior overlap bridge quads with consistent winding so curved highlighter strokes render cleanly without empty hairline gaps or double-darkening.
+  - **Shape Auto-Correction & Arrow Tip Fixes (`ShapeCorrector.kt`, `DrawingCanvasView.kt`)**: Fixed elongated rectangles turning into ellipses (`rectCornerHits` + Sampson first-order Euclidean ellipse distance), kept nearly-straight lines straight, extended 8-axis alignment (`alignShapeToEightAxis`) to all applicable shapes (not just lines), tightened residual/smoothness rejection, improved arrow detection reliability, and inset arrow shafts with `miter = 1.55f` to eliminate chevron tip overshoot.
+  - **Tuned Expandable Collapse Bounce**: Softened `ExpressiveExpandableSection` collapse rebound for cleaner, more restrained motion.
 

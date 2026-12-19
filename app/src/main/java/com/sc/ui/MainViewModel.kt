@@ -13,6 +13,7 @@ import com.sc.drawing.GestureTrigger
 import com.sc.drawing.OverlayDirection
 import com.sc.drawing.OverlaySize
 import com.sc.drawing.OverlayTransparency
+import com.sc.drawing.SettingsSyncCoordinator
 import com.sc.freecanvas.FreeCanvasPdfStorage
 import com.sc.freecanvas.FreeCanvasRepository
 import com.sc.freecanvas.FreeCanvasUiState
@@ -50,6 +51,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   private val _pendingExternalPdfChoice = MutableStateFlow<PendingExternalPdfChoice?>(null)
   val pendingExternalPdfChoice: StateFlow<PendingExternalPdfChoice?> =
     _pendingExternalPdfChoice.asStateFlow()
+
+  init {
+    SettingsSyncCoordinator.bind(repository, freeCanvasRepository)
+  }
 
   fun setOverlayDirection(direction: OverlayDirection) =
     repository.setOverlayDirection(direction)
@@ -98,6 +103,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     repository.setRotateScreenIndependently(enabled)
 
   fun setDisableBlur(enabled: Boolean) = repository.setDisableBlur(enabled)
+
+  fun setEnhancedBlurEnabled(enabled: Boolean) = repository.setEnhancedBlurEnabled(enabled)
+
+  fun setSyncSettingsEnabled(enabled: Boolean) {
+    if (enabled) {
+      SettingsSyncCoordinator.enableSyncOverridingOverlay(repository, freeCanvasRepository)
+    } else {
+      SettingsSyncCoordinator.disableSync(repository)
+    }
+  }
 
   fun unlockEasterEgg() = repository.unlockEasterEgg()
 

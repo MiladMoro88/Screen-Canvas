@@ -422,6 +422,8 @@ class MainActivity : ComponentActivity() {
           onToggleAutoHideTopBarInFreeCanvas = viewModel::setAutoHideTopBarInFreeCanvas,
           onToggleRotateScreenIndependently = viewModel::setRotateScreenIndependently,
           onToggleDisableBlur = viewModel::setDisableBlur,
+          onToggleEnhancedBlur = viewModel::setEnhancedBlurEnabled,
+          onSetSyncSettingsEnabled = viewModel::setSyncSettingsEnabled,
           onUnlockEasterEgg = viewModel::unlockEasterEgg,
           onToggleEasterEgg = viewModel::setEasterEggEnabled,
           onForgetEasterEgg = viewModel::forgetEasterEgg,

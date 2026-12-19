@@ -277,6 +277,7 @@ data class DrawingUiState(
   val autoHideTopBarInFreeCanvas: Boolean = true,
   val rotateScreenIndependently: Boolean = false,
   val disableBlur: Boolean = false,
+  val enhancedBlurEnabled: Boolean = false,
   val overlayDirection: OverlayDirection = OverlayDirection.VERTICAL,
   val horizontalLeftToRight: Boolean = false,
   val overlaySize: OverlaySize = OverlaySize.MEDIUM,
@@ -284,6 +285,7 @@ data class DrawingUiState(
   val strokeEraserEnabled: Boolean = true,
   val shapeAutoCorrectionEnabled: Boolean = true,
   val alignToEightAxisEnabled: Boolean = true,
+  val syncSettingsEnabled: Boolean = false,
   val easterEggDiscovered: Boolean = false,
   val easterEggEnabled: Boolean = false,
   val gestureBindings: Map<GestureTrigger, GestureAction> = GestureDefaults.defaultBindings,
@@ -313,3 +315,22 @@ data class DrawingUiState(
   val hasAnyDrawing: Boolean
     get() = strokes.isNotEmpty() || activeStroke != null
 }
+
+data class SharedCanvasSettings(
+  val overlayDirection: OverlayDirection,
+  val horizontalLeftToRight: Boolean,
+  val overlaySize: OverlaySize,
+  val overlayTransparency: OverlayTransparency,
+  val savedBrushThicknessPx: Float,
+  val paletteColors: List<Color>,
+  val selectedColor: Color,
+  val savedHighlightThicknessPx: Float,
+  val highlightOpacityPercent: Int,
+  val highlightPaletteColors: List<Color>,
+  val selectedHighlightColor: Color,
+  val eraserThicknessPx: Float,
+  val strokeEraserEnabled: Boolean,
+  val shapeAutoCorrectionEnabled: Boolean,
+  val alignToEightAxisEnabled: Boolean,
+)
+

@@ -148,6 +148,7 @@ internal fun FreeCanvasSaveInfoModal(
   onJumpToPage: (Int) -> Unit,
   onToggleBookmark: (Int) -> Unit,
   onRenameBookmark: (bookmarkId: Long, newName: String) -> Unit,
+  onDeleteBookmark: (bookmarkId: Long) -> Unit = {},
   onDeleteSave: () -> Unit,
 ) {
   val haptics = LocalHapticFeedback.current
@@ -158,12 +159,15 @@ internal fun FreeCanvasSaveInfoModal(
   var showDeleteConfirmDialog by rememberSaveable { mutableStateOf(false) }
   var renamingBookmark by remember { mutableStateOf<FreeCanvasBookmark?>(null) }
   var lastRenamingBookmark by remember { mutableStateOf<FreeCanvasBookmark?>(null) }
+  var deletingBookmark by remember { mutableStateOf<FreeCanvasBookmark?>(null) }
+  var lastDeletingBookmark by remember { mutableStateOf<FreeCanvasBookmark?>(null) }
   var prevVisible by rememberSaveable { mutableStateOf(false) }
 
   if (visible && !prevVisible) {
     showRenameSaveDialog = false
     showDeleteConfirmDialog = false
     renamingBookmark = null
+    deletingBookmark = null
   }
   prevVisible = visible
 
@@ -172,11 +176,18 @@ internal fun FreeCanvasSaveInfoModal(
       lastRenamingBookmark = renamingBookmark
     }
   }
+  LaunchedEffect(deletingBookmark) {
+    if (deletingBookmark != null) {
+      lastDeletingBookmark = deletingBookmark
+    }
+  }
 
   val renameSaveVisibleState = remember { MutableTransitionState(false) }
   renameSaveVisibleState.targetState = visible && showRenameSaveDialog && !isPdfViewMode
   val renameBookmarkVisibleState = remember { MutableTransitionState(false) }
   renameBookmarkVisibleState.targetState = visible && renamingBookmark != null
+  val deleteBookmarkVisibleState = remember { MutableTransitionState(false) }
+  deleteBookmarkVisibleState.targetState = visible && deletingBookmark != null
   val deleteConfirmVisibleState = remember { MutableTransitionState(false) }
   deleteConfirmVisibleState.targetState = visible && showDeleteConfirmDialog && !isPdfViewMode
 
@@ -184,15 +195,19 @@ internal fun FreeCanvasSaveInfoModal(
     renameSaveVisibleState.currentState || renameSaveVisibleState.targetState
   val renameBookmarkShowing =
     renameBookmarkVisibleState.currentState || renameBookmarkVisibleState.targetState
+  val deleteBookmarkShowing =
+    deleteBookmarkVisibleState.currentState || deleteBookmarkVisibleState.targetState
   val deleteConfirmShowing =
     deleteConfirmVisibleState.currentState || deleteConfirmVisibleState.targetState
-  val nestedModalShowing = renameSaveShowing || renameBookmarkShowing || deleteConfirmShowing
+  val nestedModalShowing =
+    renameSaveShowing || renameBookmarkShowing || deleteBookmarkShowing || deleteConfirmShowing
 
   val modalShowing = visibleState.currentState || visibleState.targetState
   val modalTransitioning = visibleState.currentState != visibleState.targetState
   val nestedTransitioning =
     (renameSaveVisibleState.currentState != renameSaveVisibleState.targetState) ||
       (renameBookmarkVisibleState.currentState != renameBookmarkVisibleState.targetState) ||
+      (deleteBookmarkVisibleState.currentState != deleteBookmarkVisibleState.targetState) ||
       (deleteConfirmVisibleState.currentState != deleteConfirmVisibleState.targetState)
 
   val blurEnabled = !disableBlur && canvasBackdrop != null
@@ -201,6 +216,7 @@ internal fun FreeCanvasSaveInfoModal(
   val mainBackProgress = remember { Animatable(0f) }
   val renameSaveBackProgress = remember { Animatable(0f) }
   val renameBookmarkBackProgress = remember { Animatable(0f) }
+  val deleteBookmarkBackProgress = remember { Animatable(0f) }
   val deleteBackProgress = remember { Animatable(0f) }
 
   val listScrollState = rememberScrollState()
@@ -212,6 +228,7 @@ internal fun FreeCanvasSaveInfoModal(
       mainBackProgress.snapTo(0f)
       renameSaveBackProgress.snapTo(0f)
       renameBookmarkBackProgress.snapTo(0f)
+      deleteBookmarkBackProgress.snapTo(0f)
       deleteBackProgress.snapTo(0f)
     }
   }
@@ -224,6 +241,9 @@ internal fun FreeCanvasSaveInfoModal(
   LaunchedEffect(renameBookmarkShowing) {
     if (!renameBookmarkShowing) renameBookmarkBackProgress.snapTo(0f)
   }
+  LaunchedEffect(deleteBookmarkShowing) {
+    if (!deleteBookmarkShowing) deleteBookmarkBackProgress.snapTo(0f)
+  }
   LaunchedEffect(deleteConfirmShowing) {
     if (!deleteConfirmShowing) deleteBackProgress.snapTo(0f)
   }
@@ -232,6 +252,7 @@ internal fun FreeCanvasSaveInfoModal(
     mainBackProgress.isRunning ||
       renameSaveBackProgress.isRunning ||
       renameBookmarkBackProgress.isRunning ||
+      deleteBookmarkBackProgress.isRunning ||
       deleteBackProgress.isRunning
   val swipeAnimating = swipeState.isDragging || swipeState.offsetPx > 0.5f
 
@@ -269,7 +290,12 @@ internal fun FreeCanvasSaveInfoModal(
 
   if (LocalOnBackPressedDispatcherOwner.current != null) {
     PredictiveBackHandler(
-      enabled = visible && !showRenameSaveDialog && renamingBookmark == null && !showDeleteConfirmDialog
+      enabled =
+        visible &&
+          !showRenameSaveDialog &&
+          renamingBookmark == null &&
+          deletingBookmark == null &&
+          !showDeleteConfirmDialog
     ) { progress ->
       try {
         progress.collect { backEvent ->
@@ -342,6 +368,30 @@ internal fun FreeCanvasSaveInfoModal(
       }
     }
 
+    PredictiveBackHandler(enabled = visible && deletingBookmark != null) { progress ->
+      try {
+        progress.collect { backEvent ->
+          deleteBookmarkBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+          if (!disableBlur) nestedBackdrop?.invalidate()
+        }
+        coroutineScope.launch {
+          deleteBookmarkBackProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 110, easing = SaveInfoAccelerateEasing),
+          )
+        }
+        deletingBookmark = null
+      } catch (e: CancellationException) {
+        coroutineScope.launch {
+          deleteBookmarkBackProgress.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 150, easing = SaveInfoDecelerateEasing),
+          )
+        }
+        throw e
+      }
+    }
+
     PredictiveBackHandler(enabled = visible && showDeleteConfirmDialog && !isPdfViewMode) { progress ->
       try {
         progress.collect { backEvent ->
@@ -367,7 +417,12 @@ internal fun FreeCanvasSaveInfoModal(
     }
   } else {
     androidx.activity.compose.BackHandler(
-      enabled = visible && !showRenameSaveDialog && renamingBookmark == null && !showDeleteConfirmDialog
+      enabled =
+        visible &&
+          !showRenameSaveDialog &&
+          renamingBookmark == null &&
+          deletingBookmark == null &&
+          !showDeleteConfirmDialog
     ) {
       onDismiss()
     }
@@ -378,6 +433,9 @@ internal fun FreeCanvasSaveInfoModal(
     }
     androidx.activity.compose.BackHandler(enabled = visible && renamingBookmark != null) {
       renamingBookmark = null
+    }
+    androidx.activity.compose.BackHandler(enabled = visible && deletingBookmark != null) {
+      deletingBookmark = null
     }
     androidx.activity.compose.BackHandler(
       enabled = visible && showDeleteConfirmDialog && !isPdfViewMode
@@ -735,115 +793,7 @@ internal fun FreeCanvasSaveInfoModal(
                   }
                 }
 
-                // 2. Export group
-                SaveInfoGroupCard(
-                  title = stringResource(R.string.free_canvas_save_info_group_export),
-                  icon = Icons.Rounded.Download,
-                  blurEnabled = blurEnabled,
-                  testTag = "save_info_group_export",
-                ) {
-                  Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                  ) {
-                    val imgInteraction = remember { MutableInteractionSource() }
-                    val imgTactile = rememberTactileMotion(imgInteraction, pressedScale = 0.96f)
-                    FilledTonalButton(
-                      onClick = {
-                        imgTactile.triggerClickBounce()
-                        onExportAsImage()
-                      },
-                      interactionSource = imgInteraction,
-                      shape = RoundedCornerShape(16.dp),
-                      contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                      modifier =
-                        Modifier.fillMaxWidth()
-                          .heightIn(min = 48.dp)
-                          .tactileScale(imgTactile)
-                          .testTag("save_info_export_image_button"),
-                    ) {
-                      Icon(
-                        imageVector = Icons.Rounded.Image,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                      )
-                      Spacer(modifier = Modifier.width(8.dp))
-                      SingleLineAutoSizeText(
-                        text = stringResource(R.string.free_canvas_export_as_image),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f, fill = false),
-                      )
-                    }
-
-                    if (!isPdfDoc && !isPdfViewMode) {
-                      val pdfInteraction = remember { MutableInteractionSource() }
-                      val pdfTactile = rememberTactileMotion(pdfInteraction, pressedScale = 0.96f)
-                      FilledTonalButton(
-                        onClick = {
-                          pdfTactile.triggerClickBounce()
-                          onExportAsPdf()
-                        },
-                        interactionSource = pdfInteraction,
-                        shape = RoundedCornerShape(16.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                        modifier =
-                          Modifier.fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .tactileScale(pdfTactile)
-                            .testTag("save_info_export_pdf_button"),
-                      ) {
-                        Icon(
-                          imageVector = Icons.Rounded.PictureAsPdf,
-                          contentDescription = null,
-                          modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        SingleLineAutoSizeText(
-                          text = stringResource(R.string.free_canvas_export_as_pdf),
-                          style = MaterialTheme.typography.labelLarge,
-                          fontWeight = FontWeight.Bold,
-                          textAlign = TextAlign.Center,
-                          modifier = Modifier.weight(1f, fill = false),
-                        )
-                      }
-                    }
-
-                    val fileInteraction = remember { MutableInteractionSource() }
-                    val fileTactile = rememberTactileMotion(fileInteraction, pressedScale = 0.96f)
-                    FilledTonalButton(
-                      onClick = {
-                        fileTactile.triggerClickBounce()
-                        onExportAsFile()
-                      },
-                      interactionSource = fileInteraction,
-                      shape = RoundedCornerShape(16.dp),
-                      contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                      modifier =
-                        Modifier.fillMaxWidth()
-                          .heightIn(min = 48.dp)
-                          .tactileScale(fileTactile)
-                          .testTag("save_info_export_file_button"),
-                    ) {
-                      Icon(
-                        imageVector = Icons.Rounded.UploadFile,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                      )
-                      Spacer(modifier = Modifier.width(8.dp))
-                      SingleLineAutoSizeText(
-                        text = stringResource(R.string.free_canvas_export_as_file),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f, fill = false),
-                      )
-                    }
-                  }
-                }
-
-                // 3. Page & Bookmarks group
+                // 2. Page & Bookmarks group (placed above Export)
                 SaveInfoGroupCard(
                   title = stringResource(R.string.free_canvas_save_info_group_page),
                   icon = Icons.Rounded.Description,
@@ -1029,64 +979,205 @@ internal fun FreeCanvasSaveInfoModal(
                             modifier = Modifier.fillMaxWidth().tactileScale(rowTactile),
                           ) {
                             Row(
-                              modifier =
-                                Modifier.fillMaxWidth()
-                                  .heightIn(min = 48.dp)
-                                  .clip(rowShape)
-                                  .combinedClickable(
-                                    interactionSource = rowInteraction,
-                                    indication = LocalIndication.current,
-                                    role = Role.Button,
-                                    onClick = {
-                                      rowTactile.triggerClickBounce()
-                                      onJumpToPage(bookmark.pageNumber)
-                                    },
-                                    onLongClick = {
-                                      haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                      rowTactile.triggerClickBounce(performHaptic = false)
-                                      renamingBookmark = bookmark
-                                    },
-                                  )
-                                  .padding(horizontal = 12.dp, vertical = 10.dp)
-                                  .testTag("save_info_bookmark_item_${bookmark.id}"),
+                              modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp),
                               verticalAlignment = Alignment.CenterVertically,
-                              horizontalArrangement = Arrangement.spacedBy(10.dp),
+                              horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                              Icon(
-                                imageVector = Icons.Rounded.Bookmark,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                              )
-                              Text(
-                                text = bookmark.name,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                              )
-                              Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                              Row(
+                                modifier =
+                                  Modifier.weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(rowShape)
+                                    .combinedClickable(
+                                      interactionSource = rowInteraction,
+                                      indication = LocalIndication.current,
+                                      role = Role.Button,
+                                      onClick = {
+                                        rowTactile.triggerClickBounce()
+                                        onJumpToPage(bookmark.pageNumber)
+                                        onDismiss()
+                                      },
+                                      onLongClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        rowTactile.triggerClickBounce(performHaptic = false)
+                                        renamingBookmark = bookmark
+                                      },
+                                    )
+                                    .padding(vertical = 10.dp)
+                                    .testTag("save_info_bookmark_item_${bookmark.id}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                               ) {
+                                Icon(
+                                  imageVector = Icons.Rounded.Bookmark,
+                                  contentDescription = null,
+                                  tint = MaterialTheme.colorScheme.primary,
+                                  modifier = Modifier.size(18.dp),
+                                )
                                 Text(
-                                  text =
-                                    stringResource(
-                                      R.string.free_canvas_save_info_bookmark_default_name,
-                                      bookmark.pageNumber,
-                                    ),
-                                  style = MaterialTheme.typography.labelSmall,
-                                  fontWeight = FontWeight.Bold,
-                                  modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                  text = bookmark.name,
+                                  style = MaterialTheme.typography.bodyMedium,
+                                  fontWeight = FontWeight.SemiBold,
+                                  color = MaterialTheme.colorScheme.onSurface,
+                                  maxLines = 1,
+                                  overflow = TextOverflow.Ellipsis,
+                                  modifier = Modifier.weight(1f),
+                                )
+                                Surface(
+                                  shape = CircleShape,
+                                  color = MaterialTheme.colorScheme.secondaryContainer,
+                                  contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                ) {
+                                  Text(
+                                    text =
+                                      stringResource(
+                                        R.string.free_canvas_save_info_bookmark_default_name,
+                                        bookmark.pageNumber,
+                                      ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                  )
+                                }
+                              }
+
+                              val delBmInteraction =
+                                remember(bookmark.id) { MutableInteractionSource() }
+                              val delBmTactile =
+                                rememberTactileMotion(delBmInteraction, pressedScale = 0.88f)
+                              val delBmCd =
+                                stringResource(R.string.free_canvas_save_info_cd_delete_bookmark)
+                              IconButton(
+                                onClick = {
+                                  delBmTactile.triggerClickBounce()
+                                  deletingBookmark = bookmark
+                                },
+                                interactionSource = delBmInteraction,
+                                modifier =
+                                  Modifier.size(48.dp)
+                                    .tactileScale(delBmTactile)
+                                    .semantics { contentDescription = delBmCd }
+                                    .testTag("save_info_delete_bookmark_${bookmark.id}"),
+                              ) {
+                                Icon(
+                                  imageVector = Icons.Rounded.DeleteOutline,
+                                  contentDescription = null,
+                                  tint = MaterialTheme.colorScheme.error,
+                                  modifier = Modifier.size(20.dp),
                                 )
                               }
                             }
                           }
                         }
                       }
+                    }
+                  }
+                }
+
+                // 3. Export group
+                SaveInfoGroupCard(
+                  title = stringResource(R.string.free_canvas_save_info_group_export),
+                  icon = Icons.Rounded.Download,
+                  blurEnabled = blurEnabled,
+                  testTag = "save_info_group_export",
+                ) {
+                  Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    val imgInteraction = remember { MutableInteractionSource() }
+                    val imgTactile = rememberTactileMotion(imgInteraction, pressedScale = 0.96f)
+                    FilledTonalButton(
+                      onClick = {
+                        imgTactile.triggerClickBounce()
+                        onExportAsImage()
+                      },
+                      interactionSource = imgInteraction,
+                      shape = RoundedCornerShape(16.dp),
+                      contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                      modifier =
+                        Modifier.fillMaxWidth()
+                          .heightIn(min = 48.dp)
+                          .tactileScale(imgTactile)
+                          .testTag("save_info_export_image_button"),
+                    ) {
+                      Icon(
+                        imageVector = Icons.Rounded.Image,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                      )
+                      Spacer(modifier = Modifier.width(8.dp))
+                      SingleLineAutoSizeText(
+                        text = stringResource(R.string.free_canvas_export_as_image),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f, fill = false),
+                      )
+                    }
+
+                    if (!isPdfDoc && !isPdfViewMode) {
+                      val pdfInteraction = remember { MutableInteractionSource() }
+                      val pdfTactile = rememberTactileMotion(pdfInteraction, pressedScale = 0.96f)
+                      FilledTonalButton(
+                        onClick = {
+                          pdfTactile.triggerClickBounce()
+                          onExportAsPdf()
+                        },
+                        interactionSource = pdfInteraction,
+                        shape = RoundedCornerShape(16.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        modifier =
+                          Modifier.fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .tactileScale(pdfTactile)
+                            .testTag("save_info_export_pdf_button"),
+                      ) {
+                        Icon(
+                          imageVector = Icons.Rounded.PictureAsPdf,
+                          contentDescription = null,
+                          modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        SingleLineAutoSizeText(
+                          text = stringResource(R.string.free_canvas_export_as_pdf),
+                          style = MaterialTheme.typography.labelLarge,
+                          fontWeight = FontWeight.Bold,
+                          textAlign = TextAlign.Center,
+                          modifier = Modifier.weight(1f, fill = false),
+                        )
+                      }
+                    }
+
+                    val fileInteraction = remember { MutableInteractionSource() }
+                    val fileTactile = rememberTactileMotion(fileInteraction, pressedScale = 0.96f)
+                    FilledTonalButton(
+                      onClick = {
+                        fileTactile.triggerClickBounce()
+                        onExportAsFile()
+                      },
+                      interactionSource = fileInteraction,
+                      shape = RoundedCornerShape(16.dp),
+                      contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                      modifier =
+                        Modifier.fillMaxWidth()
+                          .heightIn(min = 48.dp)
+                          .tactileScale(fileTactile)
+                          .testTag("save_info_export_file_button"),
+                    ) {
+                      Icon(
+                        imageVector = Icons.Rounded.UploadFile,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                      )
+                      Spacer(modifier = Modifier.width(8.dp))
+                      SingleLineAutoSizeText(
+                        text = stringResource(R.string.free_canvas_export_as_file),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f, fill = false),
+                      )
                     }
                   }
                 }
@@ -1265,6 +1356,69 @@ internal fun FreeCanvasSaveInfoModal(
             },
             titleText = stringResource(R.string.free_canvas_save_info_rename_bookmark_title),
             fieldLabel = stringResource(R.string.free_canvas_save_info_rename_bookmark_label),
+          )
+        }
+      }
+    }
+
+    // Nested: Delete Bookmark Confirmation Dialog
+    if (deleteBookmarkShowing) {
+      val targetBm = deletingBookmark ?: lastDeletingBookmark
+      if (targetBm != null) {
+        AnimatedVisibility(
+          visibleState = deleteBookmarkVisibleState,
+          enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+          exit = fadeOut(tween(130, easing = SaveInfoAccelerateEasing)),
+        ) {
+          val backVal = deleteBookmarkBackProgress.value.coerceIn(0f, 1f)
+          Box(
+            modifier =
+              Modifier.fillMaxSize()
+                .background(
+                  Color.Black.copy(alpha = (0.35f * (1f - 0.72f * backVal)).coerceIn(0f, 0.35f))
+                )
+                .clickable(
+                  interactionSource = remember { MutableInteractionSource() },
+                  indication = null,
+                  onClick = { deletingBookmark = null },
+                )
+          )
+        }
+
+        AnimatedVisibility(
+          visibleState = deleteBookmarkVisibleState,
+          enter =
+            slideInVertically(
+              initialOffsetY = { it },
+              animationSpec =
+                spring(
+                  dampingRatio = Spring.DampingRatioNoBouncy,
+                  stiffness = 410f,
+                  visibilityThreshold = IntOffset.VisibilityThreshold,
+                ),
+            ),
+          exit =
+            slideOutVertically(
+              targetOffsetY = { it },
+              animationSpec = tween(180, easing = SaveInfoAccelerateEasing),
+            ),
+          modifier = Modifier.fillMaxSize(),
+        ) {
+          FreeCanvasDeleteConfirmDialog(
+            slotName = targetBm.name,
+            disableBlur = disableBlur,
+            backdrop = nestedBackdrop,
+            backProgress = deleteBookmarkBackProgress.value.coerceIn(0f, 1f),
+            onCancel = { deletingBookmark = null },
+            onConfirmDelete = {
+              onDeleteBookmark(targetBm.id)
+              deletingBookmark = null
+            },
+            titleOverride = stringResource(R.string.free_canvas_save_info_delete_bookmark_title),
+            subtitleOverride =
+              stringResource(R.string.free_canvas_save_info_delete_bookmark_message, targetBm.name),
+            dialogTag = "save_info_delete_bookmark_dialog",
+            noButtonTag = "save_info_delete_bookmark_no_button",
           )
         }
       }

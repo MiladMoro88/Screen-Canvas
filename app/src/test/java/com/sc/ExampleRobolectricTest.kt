@@ -110,7 +110,7 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertEquals("Screen Canvas", appName)
-    assertEquals("2.1.4", BuildConfig.VERSION_NAME)
+    assertEquals("2.2.0", BuildConfig.VERSION_NAME)
     assertEquals("com.miladmoro88.screencanvas", context.packageName)
   }
 
@@ -844,18 +844,19 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithTag("add_quick_panel_button").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("settings_box").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("settings_group_app").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithText("App").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("disable_blur_card").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("enable_blur_card").assertDoesNotExist()
     composeTestRule.onNodeWithTag("settings_group_app_header").performScrollTo().performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("disable_blur_card").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithText("Disable Blur").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("disable_blur_switch").performClick()
+    composeTestRule.onNodeWithTag("enable_blur_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("Enable Blur").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("enable_blur_switch").performClick()
     composeTestRule.waitForIdle()
     assertTrue(disableBlur)
     composeTestRule.onNodeWithTag("settings_group_overlay").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithText("Overlay").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_group_free_canvas").performScrollTo().assertIsDisplayed()
     val appSettingsBounds =
       composeTestRule.onNodeWithTag("settings_group_app").getUnclippedBoundsInRoot()
     val overlaySettingsBounds =
@@ -865,16 +866,18 @@ class ExampleRobolectricTest {
       appSettingsBounds.bottom <= overlaySettingsBounds.top,
     )
 
-    composeTestRule.onNodeWithTag("settings_group_brush").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("settings_group_highlighter").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("settings_group_eraser").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("settings_group_tools").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_group_overlay_header").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("overlay_settings_group_brush").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("overlay_settings_group_highlighter").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("overlay_settings_group_eraser").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("overlay_settings_group_tools").performScrollTo().assertIsDisplayed()
     val highlighterBounds =
-      composeTestRule.onNodeWithTag("settings_group_highlighter").getUnclippedBoundsInRoot()
+      composeTestRule.onNodeWithTag("overlay_settings_group_highlighter").getUnclippedBoundsInRoot()
     val eraserBounds =
-      composeTestRule.onNodeWithTag("settings_group_eraser").getUnclippedBoundsInRoot()
+      composeTestRule.onNodeWithTag("overlay_settings_group_eraser").getUnclippedBoundsInRoot()
     val toolsBounds =
-      composeTestRule.onNodeWithTag("settings_group_tools").getUnclippedBoundsInRoot()
+      composeTestRule.onNodeWithTag("overlay_settings_group_tools").getUnclippedBoundsInRoot()
     assertTrue(
       "Eraser group should appear below Highlighter",
       eraserBounds.top >= highlighterBounds.bottom,
@@ -884,8 +887,7 @@ class ExampleRobolectricTest {
       toolsBounds.top >= eraserBounds.bottom,
     )
 
-    composeTestRule.onNodeWithText("Eraser").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("settings_group_eraser_header").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("overlay_settings_group_eraser_header").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("app_eraser_size_card").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithText("Eraser Size").performScrollTo().assertIsDisplayed()
@@ -905,8 +907,7 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     assertFalse(strokeEraser)
 
-    composeTestRule.onNodeWithText("Tools").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("settings_group_tools_header").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("overlay_settings_group_tools_header").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("gestures_settings_card").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithText("Gestures").performScrollTo().assertIsDisplayed()
@@ -1246,8 +1247,8 @@ class ExampleRobolectricTest {
       }
     }
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("overlay_status_pill").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("overlay_status_dot").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("overlay_status_pill").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("overlay_status_dot").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithText("Overlay Not Active").assertIsDisplayed()
 
     // Status pill sits at the bottom middle of the top card (below launch_overlay_button and horizontally centered)
@@ -1998,7 +1999,9 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
 
     // Open Gesture Configurator with blur ON (default), switch tabs smoothly, select an action (saves immediately)
-    composeTestRule.onNodeWithTag("settings_group_tools_header").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("settings_group_overlay_header").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("overlay_settings_group_tools_header").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("configure_gestures_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
@@ -2021,7 +2024,7 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("settings_group_app_header").performScrollTo().performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("disable_blur_switch").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("enable_blur_switch").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     assertTrue(disableBlur)
     composeTestRule.onNodeWithTag("configure_gestures_button").performScrollTo().performClick()
@@ -2057,8 +2060,10 @@ class ExampleRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
-    // Open Configure Gestures popup from Tools group
-    composeTestRule.onNodeWithTag("settings_group_tools_header").performScrollTo().performClick()
+    // Open Configure Gestures popup from Overlay -> Tools group
+    composeTestRule.onNodeWithTag("settings_group_overlay_header").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("overlay_settings_group_tools_header").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("configure_gestures_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
@@ -2566,7 +2571,9 @@ class ExampleRobolectricTest {
     val dispatcher = backDispatcher!!
 
     // Open Gesture Configurator (no Save/Cancel footer) and open nested Action Picker
-    composeTestRule.onNodeWithTag("settings_group_tools_header").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("settings_group_overlay_header").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("overlay_settings_group_tools_header").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("configure_gestures_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
@@ -2696,7 +2703,9 @@ class ExampleRobolectricTest {
     val initialSlot0 = paletteColors[0]
 
     // Open color picker for brush slot 0 and modify hue without pressing Apply
-    composeTestRule.onNodeWithTag("settings_group_brush_header").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("settings_group_overlay_header").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("overlay_settings_group_brush_header").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("app_palette_circle_0").performScrollTo().performClick()
     composeTestRule.waitForIdle()
@@ -2920,13 +2929,15 @@ class ExampleRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
-    composeTestRule.onNodeWithTag("settings_group_brush_header").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("settings_group_overlay_header").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("overlay_settings_group_brush_header").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("app_brush_size_card").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("realistic_brush_thickness_card").assertDoesNotExist()
     composeTestRule.onNodeWithText("Realistic Brush Thickness").assertDoesNotExist()
 
-    composeTestRule.onNodeWithTag("settings_group_highlighter_header").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("overlay_settings_group_highlighter_header").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("app_highlight_size_card").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("realistic_highlight_thickness_card").assertDoesNotExist()
@@ -2958,7 +2969,9 @@ class ExampleRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
-    composeTestRule.onNodeWithTag("settings_group_tools_header").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("settings_group_overlay_header").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("overlay_settings_group_tools_header").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("configure_gestures_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
@@ -3100,21 +3113,8 @@ class ExampleRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
-    // Expand gesture guide card at the bottom
-    composeTestRule.onNodeWithTag("overlay_gesture_guide_header").performScrollTo().performClick()
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("gesture_guide_row_two_finger_pinch_in").performScrollTo().assertIsDisplayed()
-    // Disabled 3-finger tap no longer shows old default guide text
-    composeTestRule.onNodeWithTag("gesture_guide_row_three_finger_tap").assertDoesNotExist()
-    // Newly assigned swipes dynamically appear in bottom guide
-    composeTestRule.onNodeWithTag("gesture_guide_row_two_finger_swipe_left").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("gesture_guide_row_four_finger_swipe_up").performScrollTo().assertIsDisplayed()
-
-    // Disable all custom bindings -> empty custom guide state renders
-    bindings = GestureTrigger.entries.associateWith { GestureAction.NONE }
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("gesture_guide_row_two_finger_pinch_in").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("gesture_guide_empty_custom").performScrollTo().assertIsDisplayed()
+    // Overlay Gesture Guide card was removed in v2.2.0 Main Menu redesign
+    composeTestRule.onNodeWithTag("overlay_gesture_guide_header").assertDoesNotExist()
   }
 
   @Test
@@ -3532,30 +3532,21 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
 
     // Collapsed by default
-    composeTestRule.onNodeWithTag("disable_blur_card").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("enable_blur_card").assertDoesNotExist()
     composeTestRule.onNodeWithTag("app_eraser_size_card").assertDoesNotExist()
     composeTestRule.onNodeWithTag("gestures_settings_card").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("gesture_guide_row_two_finger_pinch_in").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("overlay_gesture_guide_header").assertDoesNotExist()
 
-    // Expand Overlay Settings, Highlighter, and Guides on tap
+    // Expand Overlay Settings -> Overlay & Highlighter sub-groups on tap
     composeTestRule.onNodeWithTag("settings_group_overlay_header").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("overlay_settings_group_overlay_header").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithText("Overlay Direction").performScrollTo().assertIsDisplayed()
 
-    composeTestRule.onNodeWithTag("settings_group_highlighter_header").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("overlay_settings_group_highlighter_header").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("highlight_palette_card").performScrollTo().assertIsDisplayed()
-
-    composeTestRule.onNodeWithTag("overlay_gesture_guide_header").performScrollTo().performClick()
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("gesture_guide_row_two_finger_pinch_in").performScrollTo().assertIsDisplayed()
-
-    // Scroll header clear of sticky top bar and tap Guides header again to collapse it back
-    composeTestRule.onNodeWithTag("settings_group_tools_header").performScrollTo()
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("overlay_gesture_guide_header").performScrollTo().performClick()
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("gesture_guide_row_two_finger_pinch_in").assertDoesNotExist()
   }
 
   @Test
@@ -3589,7 +3580,9 @@ class ExampleRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
-    composeTestRule.onNodeWithTag("settings_group_tools_header").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("settings_group_overlay_header").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("overlay_settings_group_tools_header").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("configure_gestures_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
@@ -3616,14 +3609,10 @@ class ExampleRobolectricTest {
     assertEquals(GestureAction.UNDO, savedBindings[GestureTrigger.TWO_FINGER_SWIPE_UP])
     assertEquals(GestureAction.NONE, savedBindings[GestureTrigger.TWO_FINGER_SWIPE_DOWN])
 
-    // Dismiss modal and inspect Gesture Guide sync
+    // Dismiss modal cleanly (Overlay Gesture Guide removed in v2.2.0)
     composeTestRule.onNodeWithTag("gesture_configurator_close_button").performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("overlay_gesture_guide_header").performScrollTo().performClick()
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("gesture_guide_row_two_finger_swipe_up").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("gesture_guide_row_two_finger_swipe_down").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("gesture_guide_row_two_finger_swipe_vertical").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("overlay_gesture_guide_header").assertDoesNotExist()
 
     // MultiTouchGestureTracker follows updated 2-finger Swipe Up/Down bindings dynamically
     val tracker = MultiTouchGestureTracker(pinchThresholdPx = 40f, onAsyncAction = {})
@@ -4483,7 +4472,9 @@ class ExampleRobolectricTest {
     )
 
     // 2. Expanding a settings group bar -> expand haptic (TOGGLE_ON on SDK 36)
-    composeTestRule.onNodeWithTag("settings_group_brush_header").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("settings_group_overlay_header").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("overlay_settings_group_brush_header").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     assertEquals(
       com.sc.ui.components.AppHaptics.expandCollapseConstant(expanded = true),
@@ -4511,7 +4502,7 @@ class ExampleRobolectricTest {
     )
 
     // 4. Collapsing the settings group bar -> collapse haptic (TOGGLE_OFF on SDK 36)
-    composeTestRule.onNodeWithTag("settings_group_brush_header").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("overlay_settings_group_brush_header").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     assertEquals(
       com.sc.ui.components.AppHaptics.expandCollapseConstant(expanded = false),
@@ -5214,9 +5205,9 @@ class ExampleRobolectricTest {
     val initialTopBarTop =
       composeTestRule.onNodeWithTag("scrolled_top_bar").getUnclippedBoundsInRoot().top
 
-    // Drag upward starting directly over settings_group_tools_header (without releasing yet)
+    // Drag upward starting directly over settings_group_overlay_header (without releasing yet)
     // and assert scrolled_top_bar remains completely unshifted while the overscroll bay opens.
-    composeTestRule.onNodeWithTag("settings_group_tools_header").performTouchInput {
+    composeTestRule.onNodeWithTag("settings_group_overlay_header").performTouchInput {
       down(center)
       moveBy(Offset(0f, -150.dp.toPx()))
     }
@@ -5232,7 +5223,7 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("easter_egg_overscroll_bay").assertIsDisplayed()
 
     // Release finger -> menu slides up revealing WaterCanvas and top bar settles into WaterCanvasTopBar
-    composeTestRule.onNodeWithTag("settings_group_tools_header").performTouchInput { up() }
+    composeTestRule.onNodeWithTag("settings_group_overlay_header").performTouchInput { up() }
     composeTestRule.mainClock.advanceTimeBy(800L)
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("water_canvas_root").assertIsDisplayed()
@@ -5286,7 +5277,7 @@ class ExampleRobolectricTest {
     // Scroll to bottom and pull up without releasing
     composeTestRule.onNodeWithTag("app_version_text").performScrollTo()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("settings_group_tools_header").performTouchInput {
+    composeTestRule.onNodeWithTag("settings_group_overlay_header").performTouchInput {
       down(center)
       moveBy(Offset(0f, -150.dp.toPx()))
     }
@@ -5301,7 +5292,7 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("water_canvas_intro_dialog").assertDoesNotExist()
 
     // Release -> slide-up settles, scrim disappears, intro dialog appears
-    composeTestRule.onNodeWithTag("settings_group_tools_header").performTouchInput { up() }
+    composeTestRule.onNodeWithTag("settings_group_overlay_header").performTouchInput { up() }
     composeTestRule.mainClock.advanceTimeBy(850L)
     composeTestRule.waitForIdle()
 
@@ -5368,7 +5359,7 @@ class ExampleRobolectricTest {
     // Overscroll into settled Water Canvas
     composeTestRule.onNodeWithTag("app_version_text").performScrollTo()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("settings_group_tools_header").performTouchInput {
+    composeTestRule.onNodeWithTag("settings_group_overlay_header").performTouchInput {
       down(center)
       moveBy(Offset(0f, -150.dp.toPx()))
       up()
@@ -5477,7 +5468,9 @@ class ExampleRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
-    composeTestRule.onNodeWithTag("settings_group_tools_header").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("settings_group_overlay_header").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("overlay_settings_group_tools_header").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("align_to_eight_axis_card").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("align_to_eight_axis_switch").performClick()
@@ -5539,7 +5532,7 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
 
     // Scroll down until left-docked ScrolledTopAppBar slides in on the left edge
-    composeTestRule.onNodeWithTag("settings_group_tools_header").performScrollTo()
+    composeTestRule.onNodeWithTag("settings_group_overlay_header").performScrollTo()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("scrolled_top_bar").assertIsDisplayed()
     val barBounds = composeTestRule.onNodeWithTag("scrolled_top_bar").getUnclippedBoundsInRoot()
@@ -5566,7 +5559,7 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("main_menu_hud_toast").assertDoesNotExist()
 
     // Once already settled at the bottom, attempting to overscroll upward triggers the warning toast cleanly
-    composeTestRule.onNodeWithTag("settings_group_tools_header").performTouchInput {
+    composeTestRule.onNodeWithTag("settings_group_overlay_header").performTouchInput {
       down(center)
       moveBy(Offset(0f, -180.dp.toPx()))
       up()
@@ -5630,7 +5623,7 @@ class ExampleRobolectricTest {
     // Open Water Canvas by overscrolling from settled bottom
     composeTestRule.onNodeWithTag("app_version_text").performScrollTo()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("settings_group_tools_header").performTouchInput {
+    composeTestRule.onNodeWithTag("settings_group_overlay_header").performTouchInput {
       down(center)
       moveBy(Offset(0f, -420.dp.toPx()))
       up()
@@ -6155,15 +6148,15 @@ class ExampleRobolectricTest {
       }
       composeTestRule.onNodeWithTag("settings_group_app_header").performScrollTo().performClick()
       composeTestRule.waitForIdle()
-      composeTestRule.onNodeWithTag("disable_blur_card").performScrollTo().assertIsDisplayed()
+      composeTestRule.onNodeWithTag("enable_blur_card").performScrollTo().assertIsDisplayed()
       composeTestRule.onNodeWithTag("screen_always_on_card").assertIsDisplayed()
       val alwaysOnBounds =
         composeTestRule.onNodeWithTag("screen_always_on_card").getUnclippedBoundsInRoot()
-      val disableBlurBounds =
-        composeTestRule.onNodeWithTag("disable_blur_card").getUnclippedBoundsInRoot()
+      val enableBlurBounds =
+        composeTestRule.onNodeWithTag("enable_blur_card").getUnclippedBoundsInRoot()
       assertTrue(
-        "Screen Always-On card must be placed directly above Disable Blur (always=$alwaysOnBounds, blur=$disableBlurBounds)",
-        alwaysOnBounds.bottom <= disableBlurBounds.top + 4.dp,
+        "Screen Always-On card must be placed directly above Enable Blur (always=$alwaysOnBounds, blur=$enableBlurBounds)",
+        alwaysOnBounds.bottom <= enableBlurBounds.top + 4.dp,
       )
       composeTestRule.onNodeWithTag("screen_always_on_switch").assertIsOn()
     } finally {

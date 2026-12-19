@@ -101,9 +101,9 @@ object ShapeCorrector {
       val (rms, maxDev) = segmentDeviationStats(openResampled, start, end)
       val ratio = pathLen / endDist
       if (
-        ratio < 1.13f &&
-          maxDev <= maxOf(15f, endDist * 0.085f) &&
-          rms <= maxOf(9f, endDist * 0.045f)
+        ratio < 1.15f &&
+          maxDev <= maxOf(17f, endDist * 0.095f) &&
+          rms <= maxOf(10f, endDist * 0.052f)
       ) {
         val (snappedStart, snappedEnd) =
           if (alignToEightAxis) snapEndpointsTo45DegAxes(start, end) else start to end
@@ -128,6 +128,7 @@ object ShapeCorrector {
           diag = loopBox.diag,
           boxW = loopBox.width,
           boxH = loopBox.height,
+          alignToEightAxis = alignToEightAxis,
         )
       if (bestClosed != null) return bestClosed
     }
@@ -840,7 +841,8 @@ object ShapeCorrector {
     diag: Float,
     boxW: Float,
     boxH: Float,
-    maxNormalizedRms: Float = 0.115f,
+    maxNormalizedRms: Float = 0.105f,
+    alignToEightAxis: Boolean = true,
   ): RefinedShapeResult? {
     val closedPts = resampled.dropLast(1) + listOf(resampled.first())
     val centroid = computeCentroid(resampled)
@@ -929,9 +931,31 @@ object ShapeCorrector {
         circleCandidate,
         ellipseCandidate,
       )
-    val winner = candidates.minByOrNull { it.normalizedRms } ?: return null
+    if (candidates.isEmpty()) return null
+    val hasStrongStraightPoly =
+      candidates.any {
+        it.result.useSharpSegments && it.normalizedRms <= 0.085f
+      }
+    val winner =
+      candidates.minByOrNull { cand ->
+        val kind = cand.result.kind
+        // Prefer straight/polygonal shapes over ellipses/circles when a clean polygon fits
+        // (e.g. elongated rectangles must never be swallowed by ellipse fits).
+        when {
+          kind == RefinedShapeKind.ELLIPSE && hasStrongStraightPoly -> cand.normalizedRms * 1.38f
+          kind == RefinedShapeKind.ELLIPSE && rectCandidate != null -> cand.normalizedRms * 1.25f
+          kind == RefinedShapeKind.CIRCLE && hasStrongStraightPoly -> cand.normalizedRms * 1.18f
+          kind == RefinedShapeKind.ROUNDED_RECTANGLE && rectCandidate != null && rectCandidate.normalizedRms <= 0.075f ->
+            cand.normalizedRms * 1.12f
+          else -> cand.normalizedRms
+        }
+      } ?: return null
     if (winner.normalizedRms > maxNormalizedRms) return null
-    return winner.result
+    return if (alignToEightAxis) {
+      alignShapeToEightAxis(winner.result)
+    } else {
+      winner.result
+    }
   }
 
   private data class ScoredShape(
@@ -1039,13 +1063,37 @@ object ShapeCorrector {
 
     if (min(rx, ry) / max(rx, ry) >= 0.76f) return null
 
+    // Reject elongated rectangles/bars whose points concentrate far out in the corners or along
+    // flat parallel sides before scoring an ellipse fit.
+    var rectCornerHits = 0
+    for (p in pts) {
+      val rel = p - center
+      val u = abs(rel.x * uAxis.x + rel.y * uAxis.y)
+      val v = abs(rel.x * vAxis.x + rel.y * vAxis.y)
+      val normSq = (u / rx) * (u / rx) + (v / ry) * (v / ry)
+      if (normSq > 1.22f && u > rx * 0.68f && v > ry * 0.68f) {
+        rectCornerHits++
+      }
+    }
+    if (rectCornerHits >= max(3, pts.size / 14)) return null
+
+    // Use first-order Euclidean (Sampson) distance to the ellipse rather than multiplying by
+    // min(rx, ry), which previously gave artificially tiny RMS scores to elongated rectangles.
     var sqSum = 0.0
     for (p in pts) {
       val rel = p - center
       val u = rel.x * uAxis.x + rel.y * uAxis.y
       val v = rel.x * vAxis.x + rel.y * vAxis.y
-      val normDist = hypot(u / rx, v / ry)
-      val err = abs(normDist - 1f) * min(rx, ry)
+      val fu = u / rx
+      val fv = v / ry
+      val f = fu * fu + fv * fv - 1f
+      val gradLen = hypot(2f * fu / rx, 2f * fv / ry)
+      val err =
+        if (gradLen > 1e-4f) {
+          abs(f) / gradLen
+        } else {
+          abs(hypot(fu, fv) - 1f) * min(rx, ry)
+        }
       sqSum += err * err
     }
     val rms = sqrt(sqSum / pts.size).toFloat() / diag
@@ -2354,11 +2402,11 @@ object ShapeCorrector {
     if (vCandidate != null) {
       val conicRms = conicCandidate?.normalizedRms ?: Float.POSITIVE_INFINITY
       if (conicRms >= minOf(0.024f, vCandidate.normalizedRms * 0.65f)) {
-        return vCandidate.result
+        return if (alignToEightAxis) alignShapeToEightAxis(vCandidate.result) else vCandidate.result
       }
     }
 
-    if (conicCandidate != null && conicCandidate.normalizedRms < 0.060f) {
+    if (conicCandidate != null && conicCandidate.normalizedRms < 0.056f) {
       return if (alignToEightAxis) {
         snapCurveChordTo45DegAxes(conicCandidate.result, chordLen)
       } else {
@@ -2403,7 +2451,7 @@ object ShapeCorrector {
     if (pathLen / chordLen > 4.2f) return false
 
     val smoothRms = pointSetDistanceRms(openResampled, smoothed) / diag
-    if (smoothRms > 0.026f) return false
+    if (smoothRms > 0.022f) return false
 
     var maxSmoothDistSq = 0f
     for (p in openResampled) {
@@ -2414,7 +2462,7 @@ object ShapeCorrector {
       }
       if (minD2 > maxSmoothDistSq) maxSmoothDistSq = minD2
     }
-    if (sqrt(maxSmoothDistSq) > diag * 0.060f) return false
+    if (sqrt(maxSmoothDistSq) > diag * 0.050f) return false
 
     val coarse = resampleByArcLength(openResampled, 24)
     for (i in 0 until coarse.lastIndex - 2) {
@@ -2535,12 +2583,12 @@ object ShapeCorrector {
 
     val shaftPts = pts.subList(0, tipIdx + 1)
     val (shaftRms, shaftMaxDev) = segmentDeviationStats(shaftPts, start, tip)
-    if (shaftRms > maxOf(12f, shaftLen * 0.075f) || shaftMaxDev > maxOf(22f, shaftLen * 0.145f)) {
+    if (shaftRms > maxOf(14f, shaftLen * 0.085f) || shaftMaxDev > maxOf(24f, shaftLen * 0.16f)) {
       return null
     }
 
     val headPts = pts.subList(tipIdx, pts.size)
-    if (headPts.size < 5) return null
+    if (headPts.size < 4) return null
 
     var maxPosPerp = 0f
     var posBackAtMaxPerp = 0f
@@ -2567,16 +2615,16 @@ object ShapeCorrector {
     }
 
     // Both left & right wings must spread outward AND pull backward from the tip
-    val minWingPerp = maxOf(7f, minOf(22f, shaftLen * 0.04f))
-    val minWingBack = maxOf(5f, minOf(18f, shaftLen * 0.035f))
+    val minWingPerp = maxOf(6.5f, minOf(22f, shaftLen * 0.038f))
+    val minWingBack = maxOf(5f, minOf(18f, shaftLen * 0.032f))
     if (maxForward > maxOf(18f, shaftLen * 0.18f)) return null
     if (maxBack > shaftLen * 0.72f || maxBack < minWingBack) return null
     if (maxPosPerp < minWingPerp || maxNegPerp < minWingPerp) return null
     if (posBackAtMaxPerp < minWingBack || negBackAtMaxPerp < minWingBack) return null
 
     val wingBalance = min(maxPosPerp, maxNegPerp) / max(maxPosPerp, maxNegPerp)
-    if (wingBalance < 0.30f) return null
-    if (maxBack > maxOf(posBackAtMaxPerp, negBackAtMaxPerp) * 1.45f + 14f) return null
+    if (wingBalance < 0.26f) return null
+    if (maxBack > maxOf(posBackAtMaxPerp, negBackAtMaxPerp) * 1.50f + 16f) return null
 
     val rawBack =
       ((posBackAtMaxPerp + negBackAtMaxPerp) * 0.5f).coerceIn(
@@ -2602,7 +2650,7 @@ object ShapeCorrector {
     val headErrorPx = sqrt(sqSum / headPts.size).toFloat()
     val headRms = headErrorPx / diag
     val barbSize = sqrt(rawBack * rawBack + rawSpread * rawSpread)
-    if (headRms > 0.11f || headErrorPx / maxOf(32f, barbSize) > 0.34f) return null
+    if (headRms > 0.115f || headErrorPx / maxOf(32f, barbSize) > 0.36f) return null
 
     val deltaRad = if (alignToEightAxis) compute45DegAxisSnapDeltaRad(tip - start) else null
     val mid = Offset((start.x + tip.x) * 0.5f, (start.y + tip.y) * 0.5f)
@@ -2658,6 +2706,85 @@ object ShapeCorrector {
     return result.copy(
       points = result.points.map { rotateOffsetAround(it, mid, deltaRad) },
       sparkleAnchors = result.sparkleAnchors.map { rotateOffsetAround(it, mid, deltaRad) },
+    )
+  }
+
+  /**
+   * Aligns closed and open polygonal/curved shapes (not just lines) to the nearest 45-degree axis
+   * when their dominant edge or symmetry axis falls within [thresholdDeg].
+   */
+  private fun alignShapeToEightAxis(
+    result: RefinedShapeResult,
+    thresholdDeg: Float = 12f,
+  ): RefinedShapeResult {
+    val pts = result.points
+    if (pts.size < 3 || result.kind == RefinedShapeKind.CIRCLE) return result
+    val pivot =
+      if (pts.size >= 4 && (pts.first() - pts.last()).getDistanceSquared() <= 0.25f) {
+        computeCentroid(pts.dropLast(1))
+      } else {
+        computeCentroid(pts)
+      }
+
+    val orientationVec: Offset? =
+      when (result.kind) {
+        RefinedShapeKind.ELLIPSE -> {
+          val (uAxis, _) = principalAxes(pts, pivot)
+          uAxis * 100f
+        }
+        RefinedShapeKind.DIAMOND -> {
+          val top = pts[0]
+          val opp = pts[2]
+          opp - top
+        }
+        RefinedShapeKind.RECTANGLE,
+        RefinedShapeKind.SQUARE,
+        RefinedShapeKind.PARALLELOGRAM,
+        RefinedShapeKind.TRAPEZOID,
+        RefinedShapeKind.TRIANGLE,
+        RefinedShapeKind.PENTAGON,
+        RefinedShapeKind.HEXAGON,
+        RefinedShapeKind.OCTAGON,
+        RefinedShapeKind.SEMICIRCLE -> {
+          var bestEdge: Offset? = null
+          var bestLenSq = 0f
+          for (i in 0 until pts.lastIndex) {
+            val e = pts[i + 1] - pts[i]
+            val l2 = e.getDistanceSquared()
+            if (l2 > bestLenSq) {
+              bestLenSq = l2
+              bestEdge = e
+            }
+          }
+          bestEdge
+        }
+        RefinedShapeKind.ROUNDED_RECTANGLE,
+        RefinedShapeKind.HEART,
+        RefinedShapeKind.STAR -> {
+          val (uAxis, _) = principalAxes(pts, pivot)
+          uAxis * 100f
+        }
+        RefinedShapeKind.V_CORNER,
+        RefinedShapeKind.CHECKMARK -> {
+          if (pts.size >= 3) {
+            val leg1 = pts[1] - pts[0]
+            val leg2 = pts[2] - pts[1]
+            if (leg1.getDistanceSquared() >= leg2.getDistanceSquared()) leg1 else leg2
+          } else null
+        }
+        RefinedShapeKind.LINE,
+        RefinedShapeKind.ARROW,
+        RefinedShapeKind.CONIC_CURVE,
+        RefinedShapeKind.SMOOTH_CURVE,
+        RefinedShapeKind.CIRCLE -> null
+      }
+
+    val deltaRad =
+      orientationVec?.let { compute45DegAxisSnapDeltaRad(it, thresholdDeg = thresholdDeg) }
+        ?: return result
+    return result.copy(
+      points = pts.map { rotateOffsetAround(it, pivot, deltaRad) },
+      sparkleAnchors = result.sparkleAnchors.map { rotateOffsetAround(it, pivot, deltaRad) },
     )
   }
 
@@ -2804,7 +2931,9 @@ object ShapeCorrector {
 
     val minorSide = min(abs(maxPos), abs(maxNeg))
     val majorSide = max(abs(maxPos), abs(maxNeg))
-    val isSingleConcavity = majorSide > 8f && (minorSide / majorSide) < 0.16f
+    // Avoid turning nearly-straight lines into slightly bowed conic curves.
+    val isSingleConcavity =
+      majorSide >= maxOf(14f, chordLen * 0.09f) && (minorSide / majorSide) < 0.16f
     if (!isSingleConcavity) return null
 
     val chordMid = Offset((start.x + end.x) * 0.5f, (start.y + end.y) * 0.5f)

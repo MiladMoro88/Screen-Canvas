@@ -1032,6 +1032,10 @@ internal fun FreeCanvasDeleteConfirmDialog(
   backProgress: Float,
   onCancel: () -> Unit,
   onConfirmDelete: () -> Unit,
+  titleOverride: String? = null,
+  subtitleOverride: String? = null,
+  dialogTag: String = "free_canvas_delete_confirm_dialog",
+  noButtonTag: String = "free_canvas_delete_no_button",
 ) {
   val blurEnabled = !disableBlur && backdrop != null
   val dialogShape = RoundedCornerShape(28.dp)
@@ -1076,7 +1080,7 @@ internal fun FreeCanvasDeleteConfirmDialog(
             }
           }
           .pointerInput(Unit) { detectTapGestures {} }
-          .testTag("free_canvas_delete_confirm_dialog"),
+          .testTag(dialogTag),
     ) {
       Column(
         modifier =
@@ -1113,7 +1117,7 @@ internal fun FreeCanvasDeleteConfirmDialog(
             }
           }
           Text(
-            text = stringResource(R.string.free_canvas_delete_title, slotName),
+            text = titleOverride ?: stringResource(R.string.free_canvas_delete_title, slotName),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
@@ -1121,7 +1125,7 @@ internal fun FreeCanvasDeleteConfirmDialog(
         }
 
         Text(
-          text = stringResource(R.string.free_canvas_delete_subtitle),
+          text = subtitleOverride ?: stringResource(R.string.free_canvas_delete_subtitle),
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -1150,7 +1154,7 @@ internal fun FreeCanvasDeleteConfirmDialog(
               Modifier.weight(1f)
                 .heightIn(min = 48.dp)
                 .tactileScale(noTactile)
-                .testTag("free_canvas_delete_no_button"),
+                .testTag(noButtonTag),
           ) {
             SingleLineAutoSizeText(
               text = stringResource(R.string.action_no),

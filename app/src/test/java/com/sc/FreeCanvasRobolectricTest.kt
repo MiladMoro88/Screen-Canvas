@@ -163,9 +163,9 @@ class FreeCanvasRobolectricTest {
     val freeCanvasNode = composeTestRule.onNodeWithTag("free_canvas_button")
     val statusPillNode = composeTestRule.onNodeWithTag("overlay_status_pill")
 
-    showOverlayNode.assertIsDisplayed()
-    freeCanvasNode.assertIsDisplayed()
-    statusPillNode.assertIsDisplayed()
+    showOverlayNode.performScrollTo().assertIsDisplayed()
+    statusPillNode.performScrollTo().assertIsDisplayed()
+    freeCanvasNode.performScrollTo().assertIsDisplayed()
 
     val showBounds = showOverlayNode.getUnclippedBoundsInRoot()
     val freeBounds = freeCanvasNode.getUnclippedBoundsInRoot()
@@ -211,6 +211,8 @@ class FreeCanvasRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
+    composeTestRule.onNodeWithTag("free_canvas_button").performScrollTo()
+    composeTestRule.waitForIdle()
     composeTestRule.mainClock.autoAdvance = false
     composeTestRule.onNodeWithTag("free_canvas_button").performClick()
 
@@ -321,7 +323,7 @@ class FreeCanvasRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
-    composeTestRule.onNodeWithTag("free_canvas_button").performClick()
+    composeTestRule.onNodeWithTag("free_canvas_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithTag("free_canvas_settings_button").performClick()
@@ -333,7 +335,7 @@ class FreeCanvasRobolectricTest {
       hasTestTag("settings_group_app") and hasAnyAncestor(hasTestTag("free_canvas_settings_popup"))
     ).assertDoesNotExist()
     composeTestRule.onNode(
-      hasTestTag("disable_blur_card") and hasAnyAncestor(hasTestTag("free_canvas_settings_popup"))
+      hasTestTag("enable_blur_card") and hasAnyAncestor(hasTestTag("free_canvas_settings_popup"))
     ).assertDoesNotExist()
 
     composeTestRule.onNodeWithTag("free_canvas_settings_group_canvas_header")
@@ -565,7 +567,7 @@ class FreeCanvasRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
-    composeTestRule.onNodeWithTag("free_canvas_button").performClick()
+    composeTestRule.onNodeWithTag("free_canvas_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_settings_button").performClick()
     composeTestRule.waitForIdle()
@@ -800,7 +802,7 @@ class FreeCanvasRobolectricTest {
     composeTestRule.waitForIdle()
     val dispatcher = backDispatcher!!
 
-    composeTestRule.onNodeWithTag("free_canvas_button").performClick()
+    composeTestRule.onNodeWithTag("free_canvas_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_workspace").assertIsDisplayed()
 
@@ -842,7 +844,7 @@ class FreeCanvasRobolectricTest {
     composeTestRule.mainClock.autoAdvance = true
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_workspace").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("free_canvas_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("free_canvas_button").performScrollTo().assertIsDisplayed()
   }
 
   @Test
@@ -892,9 +894,9 @@ class FreeCanvasRobolectricTest {
     composeTestRule.onNodeWithTag("free_canvas_close_button").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_workspace").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("free_canvas_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("free_canvas_button").performScrollTo().assertIsDisplayed()
 
-    composeTestRule.onNodeWithTag("free_canvas_button").performClick()
+    composeTestRule.onNodeWithTag("free_canvas_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     assertEquals(2, stopOverlayCalls)
     composeTestRule.onNodeWithTag("free_canvas_workspace").assertIsDisplayed()
@@ -1098,7 +1100,7 @@ class FreeCanvasRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
-    composeTestRule.onNodeWithTag("free_canvas_button").performClick()
+    composeTestRule.onNodeWithTag("free_canvas_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 
     // Open Save modal -> empty state message shown, no slots yet
@@ -1212,7 +1214,7 @@ class FreeCanvasRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
-    composeTestRule.onNodeWithTag("free_canvas_button").performClick()
+    composeTestRule.onNodeWithTag("free_canvas_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 
     // Open Save/Load modal: right button shows Save, clicking slot card loads Slot 0 cleanly
@@ -1281,7 +1283,7 @@ class FreeCanvasRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
-    composeTestRule.onNodeWithTag("free_canvas_button").performClick()
+    composeTestRule.onNodeWithTag("free_canvas_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_settings_button").performClick()
     composeTestRule.waitForIdle()
@@ -1439,7 +1441,7 @@ class FreeCanvasRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
-    composeTestRule.onNodeWithTag("free_canvas_button").performClick()
+    composeTestRule.onNodeWithTag("free_canvas_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_save_button").performClick()
     composeTestRule.waitForIdle()
@@ -1939,7 +1941,7 @@ class FreeCanvasRobolectricTest {
     composeTestRule.waitForIdle()
 
     // Open -> Close -> Reopen preserves strokes and textItems
-    composeTestRule.onNodeWithTag("free_canvas_button").performClick()
+    composeTestRule.onNodeWithTag("free_canvas_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_workspace").assertIsDisplayed()
 
@@ -1952,7 +1954,7 @@ class FreeCanvasRobolectricTest {
     assertEquals(1, freeRepo.state.value.strokes.size)
     assertEquals(1, freeRepo.state.value.textItems.size)
 
-    composeTestRule.onNodeWithTag("free_canvas_button").performClick()
+    composeTestRule.onNodeWithTag("free_canvas_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_workspace").assertIsDisplayed()
     assertEquals(1, freeRepo.state.value.strokes.size)
@@ -2131,7 +2133,7 @@ class FreeCanvasRobolectricTest {
     composeTestRule.waitForIdle()
 
     // Open Free Canvas, open Save modal, long-press Slot 0 -> Delete -> Confirm
-    composeTestRule.onNodeWithTag("free_canvas_button").performClick()
+    composeTestRule.onNodeWithTag("free_canvas_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_save_button").performClick()
     composeTestRule.waitForIdle()
@@ -2156,7 +2158,7 @@ class FreeCanvasRobolectricTest {
     composeTestRule.waitForIdle()
     assertNull(freeRepo.state.value.gestureHudMessage)
 
-    composeTestRule.onNodeWithTag("free_canvas_button").performClick()
+    composeTestRule.onNodeWithTag("free_canvas_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_workspace").assertIsDisplayed()
     composeTestRule.onNodeWithTag("free_canvas_hud_toast").assertDoesNotExist()
@@ -3711,7 +3713,7 @@ class FreeCanvasRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
-    composeTestRule.onNodeWithTag("free_canvas_button").performClick()
+    composeTestRule.onNodeWithTag("free_canvas_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_save_button").performClick()
     composeTestRule.waitForIdle()
@@ -6587,6 +6589,9 @@ class FreeCanvasRobolectricTest {
 
     // Test FreeCanvasHost 5-second TopBar inactivity hide & touch restore
     composeTestRule.mainClock.autoAdvance = true
+    // Scroll back to top first so sticky top bar cannot intercept free_canvas_button click
+    composeTestRule.onNodeWithTag("welcome_card").performScrollTo()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.mainClock.advanceTimeBy(450L)
@@ -6752,12 +6757,19 @@ class FreeCanvasRobolectricTest {
         repo.state.value.saveSlots.first { it.id == imported!!.id }.bookmarks.first { it.id == bmPage3.id }
       assertEquals("Exam Topics", renamedBm.name)
 
-      // Clicking bookmark 1 jumps page input back to 1
+      // Clicking bookmark 1 jumps page input back to 1 and auto-closes Save Info modal (v2.2.0)
       val bmPage1 = bookmarksAfter.first { it.pageNumber == 1 }
       composeTestRule.onNodeWithTag("save_info_bookmark_item_${bmPage1.id}").performScrollTo().performClick()
       composeTestRule.waitForIdle()
+      composeTestRule.mainClock.advanceTimeBy(300L)
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("free_canvas_save_info_popup").assertDoesNotExist()
 
-      // Rename the active save via Save group pencil button
+      // Reopen Save Info modal to rename and delete active save
+      composeTestRule.onNodeWithTag("free_canvas_topbar_save_info_button").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.mainClock.advanceTimeBy(300L)
+      composeTestRule.waitForIdle()
       composeTestRule.onNodeWithTag("save_info_rename_button").performScrollTo().performClick()
       composeTestRule.waitForIdle()
       composeTestRule.onNodeWithTag("free_canvas_rename_dialog").assertIsDisplayed()
@@ -7234,10 +7246,14 @@ class FreeCanvasRobolectricTest {
       composeTestRule.waitForIdle()
       composeTestRule.mainClock.advanceTimeBy(600L)
       composeTestRule.waitForIdle()
-      composeTestRule.onNodeWithTag("disable_blur_card").performScrollTo().assertIsDisplayed()
+      composeTestRule.onNodeWithTag("enable_blur_card").performScrollTo().assertIsDisplayed()
 
-      // Expand Tools group + Shape Auto-Correction sub-drawer
-      composeTestRule.onNodeWithTag("settings_group_tools_header").performScrollTo().performClick()
+      // Expand Overlay group -> Tools group + Shape Auto-Correction sub-drawer
+      composeTestRule.onNodeWithTag("settings_group_overlay_header").performScrollTo().performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.mainClock.advanceTimeBy(600L)
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("overlay_settings_group_tools_header").performScrollTo().performClick()
       composeTestRule.waitForIdle()
       composeTestRule.mainClock.advanceTimeBy(600L)
       composeTestRule.waitForIdle()

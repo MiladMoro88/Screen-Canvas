@@ -1,16 +1,22 @@
 package com.sc.ui
 
+import android.content.Intent
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.widget.Toast
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -27,8 +33,10 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -91,6 +99,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -103,11 +112,19 @@ import com.sc.drawing.OverlayDirection
 import com.sc.drawing.OverlaySize
 import com.sc.drawing.OverlayTransparency
 import com.sc.freecanvas.ExternalPdfChoiceModal
+import com.sc.freecanvas.FreeCanvasBackgroundPresets
+import com.sc.freecanvas.FreeCanvasDeleteFontConfirmDialog
 import com.sc.freecanvas.FreeCanvasHost
+import com.sc.freecanvas.FreeCanvasImportKind
+import com.sc.freecanvas.FreeCanvasNewDialog
 import com.sc.freecanvas.FreeCanvasRepository
 import com.sc.freecanvas.FreeCanvasUiState
+import com.sc.freecanvas.ImportedFontFamily
+import com.sc.freecanvas.deriveDisplayPathFromTreeUri
+import com.sc.freecanvas.readAndDecodeDcfPackageUri
 import com.sc.ui.components.AnimatedColorPickerModal
 import com.sc.ui.components.GestureConfiguratorModal
+import com.sc.ui.components.LocalEnhancedBlurEnabled
 import com.sc.ui.components.PaletteEditTarget
 import com.sc.ui.components.captureBackdrop
 import com.sc.ui.components.rememberBackdropCaptureState
@@ -154,6 +171,8 @@ fun ScreenCanvasScreen(
   onToggleAutoHideTopBarInFreeCanvas: (Boolean) -> Unit = {},
   onToggleRotateScreenIndependently: (Boolean) -> Unit = {},
   onToggleDisableBlur: (Boolean) -> Unit = {},
+  onToggleEnhancedBlur: (Boolean) -> Unit = {},
+  onSetSyncSettingsEnabled: (Boolean) -> Unit = {},
   onUnlockEasterEgg: () -> Unit = {},
   onToggleEasterEgg: (Boolean) -> Unit = {},
   onForgetEasterEgg: () -> Unit = {},
@@ -173,23 +192,41 @@ fun ScreenCanvasScreen(
   waterCanvasUiState: WaterCanvasUiState? = null,
   waterCanvasRepository: WaterCanvasRepository? = null,
 ) {
-  var editingPaletteTarget by remember { mutableStateOf<PaletteEditTarget?>(null) }
-  var showGestureConfigurator by remember { mutableStateOf(false) }
+  var editingPaletteRequest by remember { mutableStateOf<MenuPaletteEditRequest?>(null) }
+  var gestureConfiguratorScope by remember { mutableStateOf<MenuSettingsScope?>(null) }
+  var lastGestureScope by remember { mutableStateOf(MenuSettingsScope.OVERLAY) }
+  if (gestureConfiguratorScope != null) {
+    lastGestureScope = gestureConfiguratorScope!!
+  }
   var showResetConfirm by remember { mutableStateOf(false) }
+  var showSyncConfirm by remember { mutableStateOf(false) }
   var showForgetEasterEggConfirm by remember { mutableStateOf(false) }
+  var showFreeCanvasNewDialog by remember { mutableStateOf(false) }
+  var menuImportKind by remember { mutableStateOf(FreeCanvasImportKind.NONE) }
+  var pendingDeleteFont by remember { mutableStateOf<ImportedFontFamily?>(null) }
+  var lastPendingDeleteFont by remember { mutableStateOf<ImportedFontFamily?>(null) }
+  if (pendingDeleteFont != null) {
+    lastPendingDeleteFont = pendingDeleteFont
+  }
   val gestureModalVisibleState = remember { MutableTransitionState(false) }
   val colorPickerVisibleState = remember { MutableTransitionState(false) }
   val resetConfirmVisibleState = remember { MutableTransitionState(false) }
+  val syncConfirmVisibleState = remember { MutableTransitionState(false) }
   val forgetConfirmVisibleState = remember { MutableTransitionState(false) }
+  val freeCanvasNewVisibleState = remember { MutableTransitionState(false) }
+  val deleteFontVisibleState = remember { MutableTransitionState(false) }
   val externalPdfChoiceVisibleState = remember { MutableTransitionState(false) }
   var lastPendingExternalPdfSummary by remember { mutableStateOf("") }
   if (pendingExternalPdfChoice != null) {
     lastPendingExternalPdfSummary = pendingExternalPdfChoice.summaryName
   }
-  gestureModalVisibleState.targetState = showGestureConfigurator
-  colorPickerVisibleState.targetState = editingPaletteTarget != null
+  gestureModalVisibleState.targetState = gestureConfiguratorScope != null
+  colorPickerVisibleState.targetState = editingPaletteRequest != null
   resetConfirmVisibleState.targetState = showResetConfirm
+  syncConfirmVisibleState.targetState = showSyncConfirm
   forgetConfirmVisibleState.targetState = showForgetEasterEggConfirm
+  freeCanvasNewVisibleState.targetState = showFreeCanvasNewDialog
+  deleteFontVisibleState.targetState = pendingDeleteFont != null
   externalPdfChoiceVisibleState.targetState = pendingExternalPdfChoice != null
 
   val effectiveFreeCanvasRepo =
@@ -201,6 +238,64 @@ fun ScreenCanvasScreen(
   val initialShortcutOpen = openFreeCanvasShortcutTrigger > 0
   val initialWaterShortcutOpen = openWaterCanvasShortcutTrigger > 0 && !initialShortcutOpen
   var freeCanvasVisible by rememberSaveable { mutableStateOf(initialShortcutOpen) }
+  LaunchedEffect(effectiveFreeCanvasRepo) {
+    effectiveFreeCanvasRepo.expediteInitialLoad()
+  }
+  LaunchedEffect(systemDarkTheme, freeCanvasVisible, effectiveFreeCanvasRepo) {
+    if (!freeCanvasVisible) {
+      effectiveFreeCanvasRepo.updateSystemDarkTheme(systemDarkTheme)
+    }
+  }
+  val mainMenuFreeCanvasState: FreeCanvasUiState =
+    if (freeCanvasUiState != null) {
+      freeCanvasUiState
+    } else {
+      val menuFreeCanvasFlow =
+        remember(effectiveFreeCanvasRepo) {
+          effectiveFreeCanvasRepo.state.distinctUntilChanged { old, new ->
+            old.saveSlots == new.saveSlots &&
+              old.activeSaveSlotId == new.activeSaveSlotId &&
+              old.isDarkTheme == new.isDarkTheme &&
+              old.lightBackgroundColor == new.lightBackgroundColor &&
+              old.darkBackgroundColor == new.darkBackgroundColor &&
+              old.activeBackgroundOverride == new.activeBackgroundOverride &&
+              old.pageDecoration == new.pageDecoration &&
+              old.pageDecorationType == new.pageDecorationType &&
+              old.overlayDirection == new.overlayDirection &&
+              old.horizontalLeftToRight == new.horizontalLeftToRight &&
+              old.overlaySize == new.overlaySize &&
+              old.overlayTransparency == new.overlayTransparency &&
+              old.savedBrushThicknessPx == new.savedBrushThicknessPx &&
+              old.paletteColors == new.paletteColors &&
+              old.savedHighlightThicknessPx == new.savedHighlightThicknessPx &&
+              old.highlightOpacityPercent == new.highlightOpacityPercent &&
+              old.highlightPaletteColors == new.highlightPaletteColors &&
+              old.textFontSizeWorld == new.textFontSizeWorld &&
+              old.textPaletteColors == new.textPaletteColors &&
+              old.defaultTextFont == new.defaultTextFont &&
+              old.defaultCustomFontId == new.defaultCustomFontId &&
+              old.importedFonts == new.importedFonts &&
+              old.eraserThicknessPx == new.eraserThicknessPx &&
+              old.strokeEraserEnabled == new.strokeEraserEnabled &&
+              old.autoSaveEnabled == new.autoSaveEnabled &&
+              old.autoSaveManualSavesOnly == new.autoSaveManualSavesOnly &&
+              old.saveViewpointLocationEnabled == new.saveViewpointLocationEnabled &&
+              old.preserveCanvasBackground == new.preserveCanvasBackground &&
+              old.exportTreeUri == new.exportTreeUri &&
+              old.exportLocationDisplay == new.exportLocationDisplay &&
+              old.gestureBindings == new.gestureBindings &&
+              old.shapeAutoCorrectionEnabled == new.shapeAutoCorrectionEnabled &&
+              old.alignToEightAxisEnabled == new.alignToEightAxisEnabled &&
+              old.relativeSizeScaling == new.relativeSizeScaling &&
+              old.isPdfViewMode == new.isPdfViewMode
+          }
+        }
+      val collectedFc by
+        menuFreeCanvasFlow.collectAsStateWithLifecycle(
+          initialValue = effectiveFreeCanvasRepo.state.value
+        )
+      collectedFc
+    }
   var freeCanvasOpenDirectToken by rememberSaveable {
     mutableIntStateOf(if (initialShortcutOpen) 1 else 0)
   }
@@ -220,10 +315,13 @@ fun ScreenCanvasScreen(
   if (openWaterCanvasShortcutTrigger > handledWaterShortcutTrigger) {
     handledWaterShortcutTrigger = openWaterCanvasShortcutTrigger
     freeCanvasVisible = false
-    showGestureConfigurator = false
-    editingPaletteTarget = null
+    gestureConfiguratorScope = null
+    editingPaletteRequest = null
     showResetConfirm = false
+    showSyncConfirm = false
     showForgetEasterEggConfirm = false
+    showFreeCanvasNewDialog = false
+    pendingDeleteFont = null
     directWaterShortcutSession = true
   }
   val waterFeatureActive = easterEggActive || directWaterShortcutSession
@@ -397,18 +495,28 @@ fun ScreenCanvasScreen(
     colorPickerVisibleState.currentState || colorPickerVisibleState.targetState
   val resetConfirmActive =
     resetConfirmVisibleState.currentState || resetConfirmVisibleState.targetState
+  val syncConfirmActive =
+    syncConfirmVisibleState.currentState || syncConfirmVisibleState.targetState
   val forgetConfirmActive =
     forgetConfirmVisibleState.currentState || forgetConfirmVisibleState.targetState
+  val freeCanvasNewActive =
+    freeCanvasNewVisibleState.currentState || freeCanvasNewVisibleState.targetState
+  val deleteFontActive =
+    deleteFontVisibleState.currentState || deleteFontVisibleState.targetState
   val externalPdfChoiceActive =
     externalPdfChoiceVisibleState.currentState || externalPdfChoiceVisibleState.targetState
   val stickyTopBarActive =
     stickyTopBarVisibleState.currentState || stickyTopBarVisibleState.targetState
   val modalConsumerRefreshRunning =
     !uiState.disableBlur &&
+      uiState.enhancedBlurEnabled &&
       ((gestureModalVisibleState.currentState != gestureModalVisibleState.targetState) ||
         (colorPickerVisibleState.currentState != colorPickerVisibleState.targetState) ||
         (resetConfirmVisibleState.currentState != resetConfirmVisibleState.targetState) ||
+        (syncConfirmVisibleState.currentState != syncConfirmVisibleState.targetState) ||
         (forgetConfirmVisibleState.currentState != forgetConfirmVisibleState.targetState) ||
+        (freeCanvasNewVisibleState.currentState != freeCanvasNewVisibleState.targetState) ||
+        (deleteFontVisibleState.currentState != deleteFontVisibleState.targetState) ||
         (externalPdfChoiceVisibleState.currentState != externalPdfChoiceVisibleState.targetState) ||
         (stickyTopBarVisibleState.currentState != stickyTopBarVisibleState.targetState))
 
@@ -418,7 +526,10 @@ fun ScreenCanvasScreen(
       (gestureModalActive ||
         colorPickerActive ||
         resetConfirmActive ||
+        syncConfirmActive ||
         forgetConfirmActive ||
+        freeCanvasNewActive ||
+        deleteFontActive ||
         externalPdfChoiceActive ||
         freeCanvasUnsavedBackdropActive ||
         stickyTopBarActive ||
@@ -483,13 +594,216 @@ fun ScreenCanvasScreen(
     remember(backgroundColor, surfaceContainerLowColor) {
       Brush.verticalGradient(colors = listOf(backgroundColor, surfaceContainerLowColor))
     }
-  val onClickBrushPaletteSlot = remember {
-    { slotIndex: Int -> editingPaletteTarget = PaletteEditTarget.Brush(slotIndex) }
-  }
-  val onClickHighlightPaletteSlot = remember {
-    { slotIndex: Int -> editingPaletteTarget = PaletteEditTarget.Highlight(slotIndex) }
-  }
-  val onOpenGestureConfigurator = remember { { showGestureConfigurator = true } }
+  val menuScope = rememberCoroutineScope()
+  val menuExportFolderLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri: Uri? ->
+      if (treeUri != null) {
+        val flags =
+          Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching { context.contentResolver.takePersistableUriPermission(treeUri, flags) }
+        val displayPath = deriveDisplayPathFromTreeUri(treeUri)
+        effectiveFreeCanvasRepo.setExportLocation(treeUri.toString(), displayPath)
+      }
+    }
+  val menuImportFontsLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> ->
+      if (uris.isNotEmpty()) {
+        menuScope.launch {
+          val result = withContext(Dispatchers.IO) { effectiveFreeCanvasRepo.importFonts(uris) }
+          val msg =
+            when {
+              result.newlyVisibleFamilies.size == 1 && result.variantOnlyFamilies.isEmpty() ->
+                context.getString(
+                  R.string.text_imported_font_single_toast,
+                  result.newlyVisibleFamilies.first().displayName,
+                )
+              result.newlyVisibleFamilies.size > 1 ->
+                context.getString(
+                  R.string.text_imported_font_multi_toast,
+                  result.newlyVisibleFamilies.size,
+                )
+              result.importedFileCount > 0 && result.variantOnlyFamilies.isNotEmpty() ->
+                context.getString(
+                  R.string.text_imported_font_variants_toast,
+                  result.variantOnlyFamilies.first(),
+                )
+              result.importedFileCount == 1 -> {
+                val updatedFam = result.families.lastOrNull()?.displayName ?: "Font"
+                context.getString(R.string.text_imported_font_single_toast, updatedFam)
+              }
+              result.importedFileCount > 1 ->
+                context.getString(R.string.text_imported_font_multi_toast, result.importedFileCount)
+              else -> context.getString(R.string.text_import_font_failed_toast)
+            }
+          Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+      }
+    }
+  val menuImportPdfLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+      if (uri != null) {
+        menuScope.launch {
+          menuImportKind = FreeCanvasImportKind.PDF
+          try {
+            val imported = effectiveFreeCanvasRepo.importPdfFromUri(context, uri)
+            if (imported != null) {
+              showFreeCanvasNewDialog = false
+              onStopActiveOverlay()
+              freeCanvasOpenDirectToken++
+              freeCanvasVisible = true
+            } else {
+              Toast.makeText(
+                  context,
+                  context.getString(R.string.free_canvas_import_pdf_failed_toast),
+                  Toast.LENGTH_SHORT,
+                )
+                .show()
+            }
+          } finally {
+            menuImportKind = FreeCanvasImportKind.NONE
+          }
+        }
+      }
+    }
+  val menuImportDcfLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+      if (uri != null) {
+        menuScope.launch {
+          menuImportKind = FreeCanvasImportKind.DCF
+          val pkg =
+            try {
+              withContext(Dispatchers.IO) { readAndDecodeDcfPackageUri(context, uri) }
+            } finally {
+              menuImportKind = FreeCanvasImportKind.NONE
+            }
+          if (pkg != null) {
+            showFreeCanvasNewDialog = false
+            effectiveFreeCanvasRepo.beginDcfPackageImport(context, listOf(pkg), openFirst = true)
+            onStopActiveOverlay()
+            freeCanvasOpenDirectToken++
+            freeCanvasVisible = true
+          } else {
+            Toast.makeText(
+                context,
+                context.getString(R.string.free_canvas_import_failed_toast),
+                Toast.LENGTH_SHORT,
+              )
+              .show()
+          }
+        }
+      }
+    }
+
+  val menuSettingsCallbacks =
+    remember(
+      effectiveFreeCanvasRepo,
+      onToggleScreenAlwaysOn,
+      onToggleAutoHideTopBarInFreeCanvas,
+      onToggleRotateScreenIndependently,
+      onToggleDisableBlur,
+      onToggleEnhancedBlur,
+      onToggleEasterEgg,
+      onSelectDirection,
+      onToggleHorizontalLtr,
+      onSelectSize,
+      onSelectTransparency,
+      onBrushSizeChange,
+      onHighlightSizeChange,
+      onHighlightOpacityChange,
+      onEraserSizeChange,
+      onToggleStrokeEraser,
+      onToggleShapeAutoCorrection,
+      onToggleAlignToEightAxis,
+      onSetSyncSettingsEnabled,
+    ) {
+      MenuSettingsCallbacks(
+        onToggleScreenAlwaysOn = onToggleScreenAlwaysOn,
+        onToggleAutoHideTopBarInFreeCanvas = onToggleAutoHideTopBarInFreeCanvas,
+        onToggleRotateScreenIndependently = onToggleRotateScreenIndependently,
+        onToggleDisableBlur = onToggleDisableBlur,
+        onToggleEnhancedBlur = onToggleEnhancedBlur,
+        onToggleEasterEgg = onToggleEasterEgg,
+        onSelectOverlayDirection = onSelectDirection,
+        onToggleOverlayHorizontalLtr = onToggleHorizontalLtr,
+        onSelectOverlaySize = onSelectSize,
+        onSelectOverlayTransparency = onSelectTransparency,
+        onOverlayBrushSizeChange = onBrushSizeChange,
+        onOverlayHighlightSizeChange = onHighlightSizeChange,
+        onOverlayHighlightOpacityChange = onHighlightOpacityChange,
+        onOverlayEraserSizeChange = onEraserSizeChange,
+        onToggleOverlayStrokeEraser = onToggleStrokeEraser,
+        onToggleOverlayShapeAutoCorrection = onToggleShapeAutoCorrection,
+        onToggleOverlayAlignToEightAxis = onToggleAlignToEightAxis,
+        onOpenOverlayGestures = { gestureConfiguratorScope = MenuSettingsScope.OVERLAY },
+        onSelectFreeCanvasBg = { color ->
+          effectiveFreeCanvasRepo.selectPresetBackgroundColor(color)
+        },
+        onOpenFreeCanvasBgPicker = {
+          val defaultBg =
+            if (systemDarkTheme) FreeCanvasBackgroundPresets.defaultDarkColor
+            else FreeCanvasBackgroundPresets.defaultLightColor
+          editingPaletteRequest =
+            MenuPaletteEditRequest(
+              target =
+                PaletteEditTarget.CanvasBackground(
+                  initialColor = mainMenuFreeCanvasState.canvasBackgroundColor,
+                  defaultColor = defaultBg,
+                ),
+              scope = MenuSettingsScope.FREE_CANVAS,
+            )
+        },
+        onSelectFreeCanvasPageDecoration = effectiveFreeCanvasRepo::setPageDecoration,
+        onSelectFreeCanvasPageDecorationType = effectiveFreeCanvasRepo::setPageDecorationType,
+        onSelectFreeCanvasDirection = effectiveFreeCanvasRepo::setOverlayDirection,
+        onToggleFreeCanvasHorizontalLtr = effectiveFreeCanvasRepo::setHorizontalLeftToRight,
+        onSelectFreeCanvasSize = effectiveFreeCanvasRepo::setOverlaySize,
+        onSelectFreeCanvasTransparency = effectiveFreeCanvasRepo::setOverlayTransparency,
+        onFreeCanvasBrushSizeChange = effectiveFreeCanvasRepo::setAppBrushThickness,
+        onFreeCanvasHighlightSizeChange = effectiveFreeCanvasRepo::setAppHighlightThickness,
+        onFreeCanvasHighlightOpacityChange = effectiveFreeCanvasRepo::setAppHighlightOpacity,
+        onFreeCanvasTextSizeChange = effectiveFreeCanvasRepo::setTextFontSize,
+        onSelectFreeCanvasFont = { opt, customId ->
+          effectiveFreeCanvasRepo.setDefaultFontSelection(opt, customId)
+        },
+        onImportFontClick = {
+          runCatching {
+            menuImportFontsLauncher.launch(arrayOf("font/*", "application/octet-stream", "*/*"))
+          }
+        },
+        onRequestDeleteFont = { fam -> pendingDeleteFont = fam },
+        onFreeCanvasEraserSizeChange = effectiveFreeCanvasRepo::setAppEraserThickness,
+        onToggleFreeCanvasStrokeEraser = effectiveFreeCanvasRepo::setStrokeEraserEnabled,
+        onToggleAutoSave = effectiveFreeCanvasRepo::setAutoSaveEnabled,
+        onToggleAutoSaveManualOnly = effectiveFreeCanvasRepo::setAutoSaveManualSavesOnly,
+        onToggleSaveViewpointLocation = effectiveFreeCanvasRepo::setSaveViewpointLocationEnabled,
+        onTogglePreserveCanvasBg = effectiveFreeCanvasRepo::setPreserveCanvasBackground,
+        onBrowseExportLocation = {
+          runCatching { menuExportFolderLauncher.launch(null) }
+        },
+        onResetExportLocation = { effectiveFreeCanvasRepo.setExportLocation(null, null) },
+        onOpenFreeCanvasGestures = { gestureConfiguratorScope = MenuSettingsScope.FREE_CANVAS },
+        onToggleFreeCanvasShapeAutoCorrection =
+          effectiveFreeCanvasRepo::setShapeAutoCorrectionEnabled,
+        onToggleFreeCanvasAlignToEightAxis = effectiveFreeCanvasRepo::setAlignToEightAxisEnabled,
+        onToggleRelativeSizeScaling = effectiveFreeCanvasRepo::setRelativeSizeScaling,
+        onOpenPalettePicker = { req -> editingPaletteRequest = req },
+        onToggleSyncSettings = { wantEnabled ->
+          if (wantEnabled) {
+            showSyncConfirm = true
+          } else {
+            onSetSyncSettingsEnabled(false)
+          }
+        },
+      )
+    }
   var rootWidthPx by remember { mutableIntStateOf(0) }
   var rootHeightPx by remember { mutableIntStateOf(0) }
   val statusBarTopPx = WindowInsets.statusBars.getTop(density).toFloat()
@@ -862,17 +1176,20 @@ fun ScreenCanvasScreen(
       }
     }
 
-  Surface(
-    color = backgroundColor,
-    modifier = Modifier.fillMaxSize(),
+  CompositionLocalProvider(
+    LocalEnhancedBlurEnabled provides uiState.enhancedBlurEnabled
   ) {
-    Box(
-      modifier =
-        Modifier.fillMaxSize()
-          .onSizeChanged {
-            rootWidthPx = it.width
-            rootHeightPx = it.height
-          },
+    Surface(
+      color = backgroundColor,
+      modifier = Modifier.fillMaxSize(),
+    ) {
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .onSizeChanged {
+              rootWidthPx = it.width
+              rootHeightPx = it.height
+            },
     ) {
       val defaultBringIntoViewSpec = LocalBringIntoViewSpec.current
       val stickyTopBringIntoViewSpec =
@@ -1081,52 +1398,60 @@ fun ScreenCanvasScreen(
                 modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
               ) {
-                StudioHeaderCard(
-                  isOverlayActive = uiState.isOverlayActive,
-                  hasOverlayPermission = hasOverlayPermission,
-                  morphToWaterCanvas = overscrollMotion.target == WaterCanvasTarget.WATER,
-                  onToggleOverlay = onToggleOverlay,
-                  onRequestOverlayPermission = onRequestOverlayPermission,
-                  onOpenFreeCanvas = {
-                    effectiveFreeCanvasRepo.expediteInitialLoad()
-                    effectiveFreeCanvasRepo.ensureInitialSlotOnOpen()
-                    onStopActiveOverlay()
-                    freeCanvasVisible = true
-                  },
-                  onFreeCanvasBoundsChanged = { freeCanvasButtonBounds = it },
-                  modifier = Modifier.onSizeChanged { headerHeightPx = it.height },
-                )
+                // Card 1 + Card 2 combined height drives the sticky top bar trigger.
+                Column(
+                  modifier =
+                    Modifier.fillMaxWidth().onSizeChanged { headerHeightPx = it.height },
+                  verticalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                  WelcomeCard(
+                    morphToWaterCanvas = overscrollMotion.target == WaterCanvasTarget.WATER,
+                  )
+
+                  OverlayCard(
+                    isOverlayActive = uiState.isOverlayActive,
+                    hasOverlayPermission = hasOverlayPermission,
+                    overlayDirection = uiState.overlayDirection,
+                    horizontalLeftToRight = uiState.horizontalLeftToRight,
+                    overlaySize = uiState.overlaySize,
+                    overlayTransparency = uiState.overlayTransparency,
+                    onToggleOverlay = onToggleOverlay,
+                    onRequestOverlayPermission = onRequestOverlayPermission,
+                  )
+                }
 
                 OverlayPermissionCard(
                   visible = !hasOverlayPermission,
                   onRequestOverlayPermission = onRequestOverlayPermission,
                 )
 
-                SettingsContainerCard(
-                  uiState = uiState,
-                  onToggleScreenAlwaysOn = onToggleScreenAlwaysOn,
-                  onToggleAutoHideTopBarInFreeCanvas = onToggleAutoHideTopBarInFreeCanvas,
-                  onToggleRotateScreenIndependently = onToggleRotateScreenIndependently,
-                  onToggleDisableBlur = onToggleDisableBlur,
-                  onToggleEasterEgg = onToggleEasterEgg,
-                  onSelectDirection = onSelectDirection,
-                  onToggleHorizontalLtr = onToggleHorizontalLtr,
-                  onSelectSize = onSelectSize,
-                  onSelectTransparency = onSelectTransparency,
-                  onBrushSizeChange = onBrushSizeChange,
-                  onHighlightSizeChange = onHighlightSizeChange,
-                  onHighlightOpacityChange = onHighlightOpacityChange,
-                  onClickBrushPaletteSlot = onClickBrushPaletteSlot,
-                  onClickHighlightPaletteSlot = onClickHighlightPaletteSlot,
-                  onEraserSizeChange = onEraserSizeChange,
-                  onToggleStrokeEraser = onToggleStrokeEraser,
-                  onOpenGestureConfigurator = onOpenGestureConfigurator,
-                  onToggleShapeAutoCorrection = onToggleShapeAutoCorrection,
-                  onToggleAlignToEightAxis = onToggleAlignToEightAxis,
-                  onClickResetSettings = { showResetConfirm = true },
+                FreeCanvasCard(
+                  freeCanvasState = mainMenuFreeCanvasState,
+                  morphToWaterCanvas = overscrollMotion.target == WaterCanvasTarget.WATER,
+                  onOpenFreeCanvas = {
+                    effectiveFreeCanvasRepo.expediteInitialLoad()
+                    effectiveFreeCanvasRepo.ensureInitialSlotOnOpen()
+                    onStopActiveOverlay()
+                    freeCanvasVisible = true
+                  },
+                  onOpenSaveSlot = { slotIndex, originBounds ->
+                    effectiveFreeCanvasRepo.expediteInitialLoad()
+                    freeCanvasButtonBounds = originBounds ?: freeCanvasButtonBounds
+                    onStopActiveOverlay()
+                    effectiveFreeCanvasRepo.loadFromSlot(slotIndex)
+                    freeCanvasOpenDirectToken++
+                    freeCanvasVisible = true
+                  },
+                  onClickNew = { showFreeCanvasNewDialog = true },
+                  onFreeCanvasBoundsChanged = { freeCanvasButtonBounds = it },
                 )
 
-                OverlayGestureGuideCard(gestureBindings = uiState.gestureBindings)
+                MainMenuSettingsCard(
+                  uiState = uiState,
+                  freeCanvasState = mainMenuFreeCanvasState,
+                  callbacks = menuSettingsCallbacks,
+                  onClickResetSettings = { showResetConfirm = true },
+                )
 
                 VersionLabelPillButton(
                   versionName = BuildConfig.VERSION_NAME,
@@ -1312,31 +1637,77 @@ fun ScreenCanvasScreen(
       }
 
       if (colorPickerActive) {
+        val activeRequest = editingPaletteRequest
+        val pickerScope = activeRequest?.scope ?: MenuSettingsScope.OVERLAY
+        val activeBrushColors =
+          if (pickerScope == MenuSettingsScope.FREE_CANVAS) {
+            mainMenuFreeCanvasState.paletteColors
+          } else {
+            uiState.paletteColors
+          }
+        val activeHighlightColors =
+          if (pickerScope == MenuSettingsScope.FREE_CANVAS) {
+            mainMenuFreeCanvasState.highlightPaletteColors
+          } else {
+            uiState.highlightPaletteColors
+          }
         AnimatedColorPickerModal(
-          editingTarget = editingPaletteTarget,
+          editingTarget = activeRequest?.target,
           visibleState = colorPickerVisibleState,
-          brushPaletteColors = uiState.paletteColors,
-          highlightPaletteColors = uiState.highlightPaletteColors,
+          brushPaletteColors = activeBrushColors,
+          highlightPaletteColors = activeHighlightColors,
+          textPaletteColors = mainMenuFreeCanvasState.textPaletteColors,
           disableBlur = uiState.disableBlur,
           screenBackdrop = screenBackdrop,
-          onDismiss = { editingPaletteTarget = null },
+          onDismiss = { editingPaletteRequest = null },
           onApplyColor = { target, color ->
             when (target) {
-              is PaletteEditTarget.Brush -> onUpdatePaletteColor(target.slotIndex, color)
-              is PaletteEditTarget.Highlight ->
-                onUpdateHighlightPaletteColor(target.slotIndex, color)
-              is PaletteEditTarget.CanvasBackground,
-              is PaletteEditTarget.TextPalette,
+              is PaletteEditTarget.Brush -> {
+                if (pickerScope == MenuSettingsScope.FREE_CANVAS) {
+                  effectiveFreeCanvasRepo.setPaletteColor(target.slotIndex, color)
+                } else {
+                  onUpdatePaletteColor(target.slotIndex, color)
+                }
+              }
+              is PaletteEditTarget.Highlight -> {
+                if (pickerScope == MenuSettingsScope.FREE_CANVAS) {
+                  effectiveFreeCanvasRepo.setHighlightPaletteColor(target.slotIndex, color)
+                } else {
+                  onUpdateHighlightPaletteColor(target.slotIndex, color)
+                }
+              }
+              is PaletteEditTarget.TextPalette -> {
+                effectiveFreeCanvasRepo.setTextPaletteColor(target.slotIndex, color)
+              }
+              is PaletteEditTarget.CanvasBackground -> {
+                effectiveFreeCanvasRepo.setCustomBackgroundColor(color)
+              }
               is PaletteEditTarget.PlacedTextCustom,
               is PaletteEditTarget.WaterBrushCustom -> Unit
             }
           },
           onResetColor = { target ->
             when (target) {
-              is PaletteEditTarget.Brush -> onResetPaletteColor(target.slotIndex)
-              is PaletteEditTarget.Highlight -> onResetHighlightPaletteColor(target.slotIndex)
-              is PaletteEditTarget.CanvasBackground,
-              is PaletteEditTarget.TextPalette,
+              is PaletteEditTarget.Brush -> {
+                if (pickerScope == MenuSettingsScope.FREE_CANVAS) {
+                  effectiveFreeCanvasRepo.resetPaletteColor(target.slotIndex)
+                } else {
+                  onResetPaletteColor(target.slotIndex)
+                }
+              }
+              is PaletteEditTarget.Highlight -> {
+                if (pickerScope == MenuSettingsScope.FREE_CANVAS) {
+                  effectiveFreeCanvasRepo.resetHighlightPaletteColor(target.slotIndex)
+                } else {
+                  onResetHighlightPaletteColor(target.slotIndex)
+                }
+              }
+              is PaletteEditTarget.TextPalette -> {
+                effectiveFreeCanvasRepo.resetTextPaletteColor(target.slotIndex)
+              }
+              is PaletteEditTarget.CanvasBackground -> {
+                effectiveFreeCanvasRepo.resetCanvasBackgroundColor()
+              }
               is PaletteEditTarget.PlacedTextCustom,
               is PaletteEditTarget.WaterBrushCustom -> Unit
             }
@@ -1345,15 +1716,156 @@ fun ScreenCanvasScreen(
       }
 
       if (gestureModalActive) {
+        val gScope = gestureConfiguratorScope ?: lastGestureScope
         GestureConfiguratorModal(
-          visible = showGestureConfigurator,
+          visible = gestureConfiguratorScope != null,
           visibleState = gestureModalVisibleState,
-          savedBindings = uiState.gestureBindings,
+          savedBindings =
+            if (gScope == MenuSettingsScope.FREE_CANVAS) {
+              mainMenuFreeCanvasState.gestureBindings
+            } else {
+              uiState.gestureBindings
+            },
           disableBlur = uiState.disableBlur,
           screenBackdrop = screenBackdrop,
-          onDismiss = { showGestureConfigurator = false },
-          onSave = onSaveGestureBindings,
+          onDismiss = { gestureConfiguratorScope = null },
+          onSave = { bindings ->
+            if (gScope == MenuSettingsScope.FREE_CANVAS) {
+              effectiveFreeCanvasRepo.setGestureBindings(bindings)
+            } else {
+              onSaveGestureBindings(bindings)
+            }
+          },
         )
+      }
+
+      if (syncConfirmActive) {
+        SyncSettingsConfirmModal(
+          visible = showSyncConfirm,
+          visibleState = syncConfirmVisibleState,
+          disableBlur = uiState.disableBlur,
+          screenBackdrop = screenBackdrop,
+          onDismiss = { showSyncConfirm = false },
+          onConfirmSync = {
+            onSetSyncSettingsEnabled(true)
+            showSyncConfirm = false
+          },
+        )
+      }
+
+      if (freeCanvasNewActive) {
+        val newDialogBackProgress = remember { Animatable(0f) }
+        AnimatedVisibility(
+          visibleState = freeCanvasNewVisibleState,
+          enter = fadeIn(tween(160, easing = LinearOutSlowInEasing)),
+          exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
+        ) {
+          Box(
+            modifier =
+              Modifier.fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.38f))
+                .clickable(
+                  interactionSource = remember { MutableInteractionSource() },
+                  indication = null,
+                  onClick = { showFreeCanvasNewDialog = false },
+                )
+          )
+        }
+        AnimatedVisibility(
+          visibleState = freeCanvasNewVisibleState,
+          enter =
+            slideInVertically(
+              initialOffsetY = { it },
+              animationSpec =
+                spring(
+                  dampingRatio = Spring.DampingRatioNoBouncy,
+                  stiffness = 410f,
+                  visibilityThreshold = IntOffset.VisibilityThreshold,
+                ),
+            ),
+          exit =
+            slideOutVertically(
+              targetOffsetY = { it },
+              animationSpec = tween(180, easing = FastOutSlowInEasing),
+            ),
+          modifier = Modifier.fillMaxSize(),
+        ) {
+          FreeCanvasNewDialog(
+            resetKey = showFreeCanvasNewDialog,
+            activeImportKind = menuImportKind,
+            disableBlur = uiState.disableBlur,
+            backdrop = screenBackdrop,
+            backProgress = newDialogBackProgress.value,
+            onDismiss = { showFreeCanvasNewDialog = false },
+            onCreateNewEmptyCanvas = {
+              effectiveFreeCanvasRepo.expediteInitialLoad()
+              effectiveFreeCanvasRepo.createNewEmptyCanvasSlot()
+              showFreeCanvasNewDialog = false
+              onStopActiveOverlay()
+              freeCanvasOpenDirectToken++
+              freeCanvasVisible = true
+            },
+            onImportPdf = {
+              runCatching { menuImportPdfLauncher.launch(arrayOf("application/pdf")) }
+            },
+            onImportDcf = {
+              runCatching { menuImportDcfLauncher.launch(arrayOf("*/*")) }
+            },
+          )
+        }
+      }
+
+      if (deleteFontActive) {
+        val targetFont = pendingDeleteFont ?: lastPendingDeleteFont
+        if (targetFont != null) {
+          AnimatedVisibility(
+            visibleState = deleteFontVisibleState,
+            enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+            exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
+          ) {
+            Box(
+              modifier =
+                Modifier.fillMaxSize()
+                  .background(Color.Black.copy(alpha = 0.38f))
+                  .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { pendingDeleteFont = null },
+                  )
+            )
+          }
+          AnimatedVisibility(
+            visibleState = deleteFontVisibleState,
+            enter =
+              slideInVertically(
+                initialOffsetY = { it },
+                animationSpec =
+                  spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = 410f,
+                    visibilityThreshold = IntOffset.VisibilityThreshold,
+                  ),
+              ),
+            exit =
+              slideOutVertically(
+                targetOffsetY = { it },
+                animationSpec = tween(180, easing = FastOutSlowInEasing),
+              ),
+            modifier = Modifier.fillMaxSize(),
+          ) {
+            FreeCanvasDeleteFontConfirmDialog(
+              font = targetFont,
+              disableBlur = uiState.disableBlur,
+              backdrop = screenBackdrop,
+              backProgress = 0f,
+              onDismiss = { pendingDeleteFont = null },
+              onConfirmDelete = {
+                effectiveFreeCanvasRepo.deleteImportedFont(targetFont.id)
+                pendingDeleteFont = null
+              },
+            )
+          }
+        }
       }
 
       if (resetConfirmActive) {
@@ -1416,6 +1928,7 @@ fun ScreenCanvasScreen(
             onChooseEdit = onChooseEditExternalPdf,
           )
         }
+      }
       }
     }
   }

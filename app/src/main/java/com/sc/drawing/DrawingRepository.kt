@@ -26,7 +26,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-private val Context.drawingDataStore by preferencesDataStore(name = "screen_canvas_prefs")
+internal val Context.drawingDataStore by preferencesDataStore(name = "screen_canvas_prefs")
 
 class DrawingRepository private constructor(private val appContext: Context?) {
 
@@ -46,6 +46,8 @@ class DrawingRepository private constructor(private val appContext: Context?) {
   private var preAreaEraseSnapshot: List<DrawingStroke>? = null
   private var preRefineStrokesSnapshot: List<DrawingStroke>? = null
   private var pendingInsertBeforeStrokeId: Long? = null
+  @Volatile internal var onSharedSettingsChanged: ((SharedCanvasSettings) -> Unit)? = null
+  @Volatile private var isApplyingSyncedSettings = false
 
   init {
     val ctx = appContext
@@ -93,7 +95,16 @@ class DrawingRepository private constructor(private val appContext: Context?) {
           val savedScreenAlwaysOn = prefs[KEY_SCREEN_ALWAYS_ON]
           val savedAutoHideTopBar = prefs[KEY_AUTO_HIDE_TOPBAR_IN_FREE_CANVAS]
           val savedRotateScreenIndependently = prefs[KEY_ROTATE_SCREEN_INDEPENDENTLY]
+          val savedEnableBlur = prefs[KEY_ENABLE_BLUR]
           val savedDisableBlur = prefs[KEY_DISABLE_BLUR]
+          val resolvedDisableBlur =
+            when {
+              savedEnableBlur != null -> !savedEnableBlur
+              savedDisableBlur != null -> savedDisableBlur
+              else -> null
+            }
+          val savedEnhancedBlur = prefs[KEY_ENHANCED_BLUR]
+          val savedSyncSettings = prefs[KEY_SYNC_SETTINGS_ENABLED]
           val pre1EasterEggMigrated = prefs[KEY_PRE1_EASTER_EGG_RESET_MIGRATED] == true
           val savedEasterEggDiscovered =
             if (pre1EasterEggMigrated) (prefs[KEY_EASTER_EGG_DISCOVERED] ?: false) else false
@@ -159,7 +170,9 @@ class DrawingRepository private constructor(private val appContext: Context?) {
                 savedAutoHideTopBar ?: current.autoHideTopBarInFreeCanvas,
               rotateScreenIndependently =
                 savedRotateScreenIndependently ?: current.rotateScreenIndependently,
-              disableBlur = savedDisableBlur ?: current.disableBlur,
+              disableBlur = resolvedDisableBlur ?: current.disableBlur,
+              enhancedBlurEnabled = savedEnhancedBlur ?: current.enhancedBlurEnabled,
+              syncSettingsEnabled = savedSyncSettings ?: current.syncSettingsEnabled,
               easterEggDiscovered = savedEasterEggDiscovered,
               easterEggEnabled = savedEasterEggEnabled,
               gestureBindings = resolvedGestureBindings ?: current.gestureBindings,
@@ -216,6 +229,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
       )
     }
     persistColor(color)
+    notifySharedSettingsChangedIfSynced()
   }
 
   fun selectHighlightColor(color: Color) {
@@ -228,6 +242,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
       )
     }
     persistHighlightColor(color)
+    notifySharedSettingsChangedIfSynced()
   }
 
   fun setCurrentThickness(thicknessPx: Float) {
@@ -242,6 +257,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     val clamped = thicknessPx.coerceIn(MIN_ERASER_THICKNESS_PX, MAX_ERASER_THICKNESS_PX)
     _state.update { it.copy(eraserThicknessPx = clamped) }
     persistThickness(DrawingTool.ERASER, clamped)
+    notifySharedSettingsChangedIfSynced()
   }
 
   fun setAppBrushThickness(thicknessPx: Float) {
@@ -253,6 +269,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
       )
     }
     persistThickness(DrawingTool.BRUSH, clamped)
+    notifySharedSettingsChangedIfSynced()
   }
 
   fun setOverlayBrushThickness(thicknessPx: Float) {
@@ -269,6 +286,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
       )
     }
     persistThickness(DrawingTool.HIGHLIGHTER, clamped)
+    notifySharedSettingsChangedIfSynced()
   }
 
   fun setOverlayHighlightThickness(thicknessPx: Float) {
@@ -285,6 +303,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
         ctx.drawingDataStore.edit { prefs -> prefs[KEY_HIGHLIGHT_OPACITY_PERCENT] = clamped }
       }
     }
+    notifySharedSettingsChangedIfSynced()
   }
 
   fun setOverlayDirection(direction: OverlayDirection) {
@@ -294,6 +313,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
         ctx.drawingDataStore.edit { prefs -> prefs[KEY_OVERLAY_DIRECTION] = direction.name }
       }
     }
+    notifySharedSettingsChangedIfSynced()
   }
 
   fun setHorizontalLeftToRight(ltr: Boolean) {
@@ -303,6 +323,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
         ctx.drawingDataStore.edit { prefs -> prefs[KEY_HORIZONTAL_LTR] = ltr }
       }
     }
+    notifySharedSettingsChangedIfSynced()
   }
 
   fun setOverlaySize(size: OverlaySize) {
@@ -312,6 +333,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
         ctx.drawingDataStore.edit { prefs -> prefs[KEY_OVERLAY_SIZE] = size.name }
       }
     }
+    notifySharedSettingsChangedIfSynced()
   }
 
   fun setOverlayTransparency(transparency: OverlayTransparency) {
@@ -321,6 +343,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
         ctx.drawingDataStore.edit { prefs -> prefs[KEY_OVERLAY_TRANSPARENCY] = transparency.name }
       }
     }
+    notifySharedSettingsChangedIfSynced()
   }
 
   fun setStrokeEraserEnabled(enabled: Boolean) {
@@ -330,6 +353,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
         ctx.drawingDataStore.edit { prefs -> prefs[KEY_STROKE_ERASER] = enabled }
       }
     }
+    notifySharedSettingsChangedIfSynced()
   }
 
   fun setShapeAutoCorrectionEnabled(enabled: Boolean) {
@@ -339,6 +363,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
         ctx.drawingDataStore.edit { prefs -> prefs[KEY_SHAPE_AUTO_CORRECTION] = enabled }
       }
     }
+    notifySharedSettingsChangedIfSynced()
   }
 
   fun setAlignToEightAxisEnabled(enabled: Boolean) {
@@ -348,6 +373,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
         ctx.drawingDataStore.edit { prefs -> prefs[KEY_ALIGN_TO_EIGHT_AXIS] = enabled }
       }
     }
+    notifySharedSettingsChangedIfSynced()
   }
 
   fun setScreenAlwaysOn(enabled: Boolean) {
@@ -385,9 +411,128 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     _state.update { it.copy(disableBlur = enabled) }
     appContext?.let { ctx ->
       scope.launch {
-        ctx.drawingDataStore.edit { prefs -> prefs[KEY_DISABLE_BLUR] = enabled }
+        ctx.drawingDataStore.edit { prefs ->
+          prefs[KEY_DISABLE_BLUR] = enabled
+          prefs[KEY_ENABLE_BLUR] = !enabled
+        }
       }
     }
+  }
+
+  fun setEnhancedBlurEnabled(enabled: Boolean) {
+    _state.update { it.copy(enhancedBlurEnabled = enabled) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.drawingDataStore.edit { prefs -> prefs[KEY_ENHANCED_BLUR] = enabled }
+      }
+    }
+  }
+
+  fun setSyncSettingsEnabled(enabled: Boolean) {
+    _state.update { it.copy(syncSettingsEnabled = enabled) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.drawingDataStore.edit { prefs -> prefs[KEY_SYNC_SETTINGS_ENABLED] = enabled }
+      }
+    }
+  }
+
+  fun sharedSettingsSnapshot(): SharedCanvasSettings {
+    val s = _state.value
+    return SharedCanvasSettings(
+      overlayDirection = s.overlayDirection,
+      horizontalLeftToRight = s.horizontalLeftToRight,
+      overlaySize = s.overlaySize,
+      overlayTransparency = s.overlayTransparency,
+      savedBrushThicknessPx = s.savedBrushThicknessPx,
+      paletteColors = s.paletteColors,
+      selectedColor = s.selectedColor,
+      savedHighlightThicknessPx = s.savedHighlightThicknessPx,
+      highlightOpacityPercent = s.highlightOpacityPercent,
+      highlightPaletteColors = s.highlightPaletteColors,
+      selectedHighlightColor = s.selectedHighlightColor,
+      eraserThicknessPx = s.eraserThicknessPx,
+      strokeEraserEnabled = s.strokeEraserEnabled,
+      shapeAutoCorrectionEnabled = s.shapeAutoCorrectionEnabled,
+      alignToEightAxisEnabled = s.alignToEightAxisEnabled,
+    )
+  }
+
+  fun applySharedSettings(snapshot: SharedCanvasSettings) {
+    isApplyingSyncedSettings = true
+    try {
+      val clampedBrush = snapshot.savedBrushThicknessPx.coerceIn(MIN_THICKNESS_PX, MAX_THICKNESS_PX)
+      val clampedHighlight =
+        snapshot.savedHighlightThicknessPx.coerceIn(
+          MIN_HIGHLIGHT_THICKNESS_PX,
+          MAX_HIGHLIGHT_THICKNESS_PX,
+        )
+      val clampedOpacity =
+        snapshot.highlightOpacityPercent.coerceIn(
+          MIN_HIGHLIGHT_OPACITY_PERCENT,
+          MAX_HIGHLIGHT_OPACITY_PERCENT,
+        )
+      val clampedEraser =
+        snapshot.eraserThicknessPx.coerceIn(MIN_ERASER_THICKNESS_PX, MAX_ERASER_THICKNESS_PX)
+      val resolvedPalette =
+        snapshot.paletteColors.takeIf { it.size == CanvasPalette.colors.size }
+          ?: _state.value.paletteColors
+      val resolvedHighlightPalette =
+        snapshot.highlightPaletteColors.takeIf { it.size == CanvasHighlightPalette.colors.size }
+          ?: _state.value.highlightPaletteColors
+      _state.update { current ->
+        current.copy(
+          overlayDirection = snapshot.overlayDirection,
+          horizontalLeftToRight = snapshot.horizontalLeftToRight,
+          overlaySize = snapshot.overlaySize,
+          overlayTransparency = snapshot.overlayTransparency,
+          brushThicknessPx = clampedBrush,
+          savedBrushThicknessPx = clampedBrush,
+          paletteColors = resolvedPalette,
+          selectedColor = snapshot.selectedColor,
+          highlightThicknessPx = clampedHighlight,
+          savedHighlightThicknessPx = clampedHighlight,
+          highlightOpacityPercent = clampedOpacity,
+          highlightPaletteColors = resolvedHighlightPalette,
+          selectedHighlightColor = snapshot.selectedHighlightColor,
+          eraserThicknessPx = clampedEraser,
+          strokeEraserEnabled = snapshot.strokeEraserEnabled,
+          shapeAutoCorrectionEnabled = snapshot.shapeAutoCorrectionEnabled,
+          alignToEightAxisEnabled = snapshot.alignToEightAxisEnabled,
+        )
+      }
+      val serializedPalette = resolvedPalette.joinToString(",") { it.toArgb().toString() }
+      val serializedHighlightPalette =
+        resolvedHighlightPalette.joinToString(",") { it.toArgb().toString() }
+      appContext?.let { ctx ->
+        scope.launch {
+          ctx.drawingDataStore.edit { prefs ->
+            prefs[KEY_OVERLAY_DIRECTION] = snapshot.overlayDirection.name
+            prefs[KEY_HORIZONTAL_LTR] = snapshot.horizontalLeftToRight
+            prefs[KEY_OVERLAY_SIZE] = snapshot.overlaySize.name
+            prefs[KEY_OVERLAY_TRANSPARENCY] = snapshot.overlayTransparency.name
+            prefs[KEY_BRUSH_THICKNESS] = clampedBrush
+            prefs[KEY_PALETTE_COLORS] = serializedPalette
+            prefs[KEY_SELECTED_COLOR] = snapshot.selectedColor.toArgb()
+            prefs[KEY_HIGHLIGHT_THICKNESS] = clampedHighlight
+            prefs[KEY_HIGHLIGHT_OPACITY_PERCENT] = clampedOpacity
+            prefs[KEY_HIGHLIGHT_PALETTE_COLORS] = serializedHighlightPalette
+            prefs[KEY_SELECTED_HIGHLIGHT_COLOR] = snapshot.selectedHighlightColor.toArgb()
+            prefs[KEY_ERASER_THICKNESS] = clampedEraser
+            prefs[KEY_STROKE_ERASER] = snapshot.strokeEraserEnabled
+            prefs[KEY_SHAPE_AUTO_CORRECTION] = snapshot.shapeAutoCorrectionEnabled
+            prefs[KEY_ALIGN_TO_EIGHT_AXIS] = snapshot.alignToEightAxisEnabled
+          }
+        }
+      }
+    } finally {
+      isApplyingSyncedSettings = false
+    }
+  }
+
+  private fun notifySharedSettingsChangedIfSynced() {
+    if (isApplyingSyncedSettings || !_state.value.syncSettingsEnabled) return
+    onSharedSettingsChanged?.invoke(sharedSettingsSnapshot())
   }
 
   fun unlockEasterEgg() {
@@ -492,6 +637,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
         persistColor(nextSelected)
       }
     }
+    notifySharedSettingsChangedIfSynced()
   }
 
   fun resetPaletteColor(index: Int) {
@@ -521,6 +667,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
         persistHighlightColor(nextSelected)
       }
     }
+    notifySharedSettingsChangedIfSynced()
   }
 
   fun resetHighlightPaletteColor(index: Int) {
@@ -1139,6 +1286,9 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     private val KEY_ROTATE_SCREEN_INDEPENDENTLY =
       booleanPreferencesKey("rotate_screen_independently")
     private val KEY_DISABLE_BLUR = booleanPreferencesKey("disable_blur")
+    private val KEY_ENABLE_BLUR = booleanPreferencesKey("enable_blur")
+    private val KEY_ENHANCED_BLUR = booleanPreferencesKey("enhanced_blur_enabled")
+    private val KEY_SYNC_SETTINGS_ENABLED = booleanPreferencesKey("sync_settings_enabled")
     private val KEY_EASTER_EGG_DISCOVERED = booleanPreferencesKey("easter_egg_discovered")
     private val KEY_EASTER_EGG_ENABLED = booleanPreferencesKey("easter_egg_enabled")
     private val KEY_PRE1_EASTER_EGG_RESET_MIGRATED =

@@ -7,7 +7,10 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -47,7 +50,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.BlurOff
+import androidx.compose.material.icons.rounded.BlurLinear
+import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -99,6 +103,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sc.R
 import com.sc.ui.components.BackdropCaptureState
+import com.sc.ui.components.ExpressiveExpandableSection
 import com.sc.ui.components.SettingsToggleCard
 import com.sc.ui.components.SingleLineAutoSizeText
 import com.sc.ui.components.bottomCurvedTopBarBorder
@@ -981,26 +986,96 @@ internal fun RotateScreenIndependentlySection(
 }
 
 @Composable
-internal fun DisableBlurSection(
-  disabled: Boolean,
-  onToggle: (Boolean) -> Unit,
+internal fun EnableBlurSection(
+  enabled: Boolean,
+  enhancedBlurEnabled: Boolean,
+  onToggleEnableBlur: (Boolean) -> Unit,
+  onToggleEnhancedBlur: (Boolean) -> Unit,
 ) {
-  SettingsToggleCard(
-    title = stringResource(R.string.disable_blur_title),
-    subtitle = stringResource(R.string.disable_blur_subtitle),
-    checked = disabled,
-    cardTag = "disable_blur_card",
-    switchTag = "disable_blur_switch",
-    onToggle = onToggle,
-    iconContent = {
-      Icon(
-        imageVector = Icons.Rounded.BlurOff,
-        contentDescription = null,
-        tint = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.size(20.dp),
-      )
-    },
-  )
+  val borderColor = MaterialTheme.colorScheme.outlineVariant
+  val parentBottomCornerDp by
+    animateDpAsState(
+      targetValue = if (enabled) 0.dp else 20.dp,
+      animationSpec =
+        if (enabled) {
+          spring(dampingRatio = 0.56f, stiffness = 380f, visibilityThreshold = Dp.VisibilityThreshold)
+        } else {
+          spring(dampingRatio = 0.65f, stiffness = 420f, visibilityThreshold = Dp.VisibilityThreshold)
+        },
+      label = "enableBlurParentBottomCorner",
+    )
+  val safeParentBottomCornerDp = parentBottomCornerDp.coerceAtLeast(0.dp)
+  val parentShape =
+    RoundedCornerShape(
+      topStart = 20.dp,
+      topEnd = 20.dp,
+      bottomStart = safeParentBottomCornerDp,
+      bottomEnd = safeParentBottomCornerDp,
+    )
+  val drawerShape =
+    RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
+
+  Column(verticalArrangement = Arrangement.spacedBy(0.dp), modifier = Modifier.fillMaxWidth()) {
+    SettingsToggleCard(
+      title = stringResource(R.string.disable_blur_title),
+      subtitle = stringResource(R.string.disable_blur_subtitle),
+      checked = enabled,
+      cardTag = "enable_blur_card",
+      switchTag = "enable_blur_switch",
+      onToggle = onToggleEnableBlur,
+      shape = parentShape,
+      border = BorderStroke(1.dp, borderColor),
+      iconContent = {
+        Icon(
+          imageVector = Icons.Rounded.BlurOn,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(20.dp),
+        )
+      },
+    )
+    ExpressiveExpandableSection(
+      expanded = enabled,
+      slideUpFraction = 0.08f,
+    ) {
+      Surface(
+        shape = drawerShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = null,
+        modifier =
+          Modifier.fillMaxWidth()
+            .openTopDrawerBorder(
+              color = borderColor,
+              cornerRadius = 20.dp,
+              strokeWidth = 1.dp,
+            )
+            .testTag("enhanced_blur_container"),
+      ) {
+        Box(
+          contentAlignment = Alignment.Center,
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
+        ) {
+          SettingsToggleCard(
+            title = stringResource(R.string.enhanced_blur_title),
+            subtitle = stringResource(R.string.enhanced_blur_subtitle),
+            checked = enhancedBlurEnabled,
+            cardTag = "enhanced_blur_card",
+            switchTag = "enhanced_blur_switch",
+            onToggle = onToggleEnhancedBlur,
+            modifier = Modifier.fillMaxWidth(),
+            iconContent = {
+              Icon(
+                imageVector = Icons.Rounded.BlurLinear,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+              )
+            },
+          )
+        }
+      }
+    }
+  }
 }
 
 @Composable

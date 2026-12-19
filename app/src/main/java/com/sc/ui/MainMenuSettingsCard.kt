@@ -1,0 +1,1128 @@
+package com.sc.ui
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Brush
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DisplaySettings
+import androidx.compose.material.icons.rounded.FormatColorFill
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Title
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.sc.R
+import com.sc.drawing.DrawingUiState
+import com.sc.drawing.GestureAction
+import com.sc.freecanvas.AutoSaveSection
+import com.sc.freecanvas.CanvasBackgroundSection
+import com.sc.freecanvas.FreeCanvasTextPalette
+import com.sc.freecanvas.FreeCanvasUiState
+import com.sc.freecanvas.PageDecorationSection
+import com.sc.freecanvas.PreserveCanvasBackgroundSection
+import com.sc.freecanvas.RelativeSizeScalingSection
+import com.sc.freecanvas.SaveExportLocationSection
+import com.sc.freecanvas.TextDefaultFontSection
+import com.sc.freecanvas.TextPaletteSection
+import com.sc.freecanvas.TextSizeSettingsSection
+import com.sc.ui.components.BrushPaletteSection
+import com.sc.ui.components.BrushSizeSection
+import com.sc.ui.components.EraserSizeSection
+import com.sc.ui.components.ExpressiveExpandableSection
+import com.sc.ui.components.GesturesSection
+import com.sc.ui.components.HighlightOpacitySection
+import com.sc.ui.components.HighlightPaletteSection
+import com.sc.ui.components.HighlightSizeSection
+import com.sc.ui.components.OverlayDirectionSection
+import com.sc.ui.components.OverlaySizeSection
+import com.sc.ui.components.OverlayTransparencySection
+import com.sc.ui.components.PaletteEditTarget
+import com.sc.ui.components.SettingsDivider
+import com.sc.ui.components.SettingsGroupBox
+import com.sc.ui.components.SettingsGroupIconAnim
+import com.sc.ui.components.SettingsToggleCard
+import com.sc.ui.components.ShapeAutoCorrectionSection
+import com.sc.ui.components.SingleLineAutoSizeText
+import com.sc.ui.components.StrokeEraserSection
+import com.sc.ui.components.rememberTactileMotion
+import com.sc.ui.components.tactileScale
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun MainMenuSettingsCard(
+  uiState: DrawingUiState,
+  freeCanvasState: FreeCanvasUiState,
+  callbacks: MenuSettingsCallbacks,
+  onClickResetSettings: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  var searchQuery by rememberSaveable("main_menu_settings_search_query") { mutableStateOf("") }
+  val isSearching = searchQuery.isNotBlank()
+  val searchResults =
+    rememberFilteredMainMenuSettings(
+      query = searchQuery,
+      uiState = uiState,
+      freeCanvasState = freeCanvasState,
+      callbacks = callbacks,
+    )
+
+  Surface(
+    shape = RoundedCornerShape(32.dp),
+    color = MaterialTheme.colorScheme.surfaceContainer,
+    tonalElevation = 4.dp,
+    modifier = modifier.fillMaxWidth().testTag("settings_box"),
+  ) {
+    Column(
+      modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp),
+      verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+      CardSectionHeader(
+        icon = Icons.Rounded.Settings,
+        title = stringResource(R.string.settings_title),
+      )
+
+      SettingsSearchPill(
+        query = searchQuery,
+        onQueryChange = { searchQuery = it },
+        onClear = { searchQuery = "" },
+      )
+
+      AnimatedContent(
+        targetState = isSearching,
+        transitionSpec = {
+          (fadeIn(tween(210, easing = LinearOutSlowInEasing)) +
+            scaleIn(initialScale = 0.975f, animationSpec = tween(220, easing = FastOutSlowInEasing)))
+            .togetherWith(
+              fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                scaleOut(targetScale = 0.985f, animationSpec = tween(150, easing = FastOutSlowInEasing))
+            )
+            .using(
+              SizeTransform(clip = false) { _, _ ->
+                spring(dampingRatio = 0.84f, stiffness = 360f)
+              }
+            )
+        },
+        label = "mainMenuSettingsSearchTransition",
+      ) { searchingNow ->
+        if (searchingNow) {
+          Column(
+            modifier = Modifier.fillMaxWidth().testTag("settings_search_results"),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            if (searchResults.isEmpty()) {
+              Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth().testTag("settings_search_empty"),
+              ) {
+                Text(
+                  text = stringResource(R.string.settings_search_no_results),
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  textAlign = TextAlign.Center,
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 22.dp),
+                )
+              }
+            } else {
+              searchResults.forEach { item ->
+                MainMenuSearchResultCard(item = item, query = searchQuery)
+              }
+            }
+          }
+        } else {
+          Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+          ) {
+            // 1. App Settings
+            SettingsGroupBox(
+              title = stringResource(R.string.settings_group_app),
+              testTag = "settings_group_app",
+              iconAnimKind = SettingsGroupIconAnim.APP,
+              iconContent = {
+                Icon(
+                  imageVector = Icons.Rounded.DisplaySettings,
+                  contentDescription = null,
+                  modifier = Modifier.size(20.dp),
+                )
+              },
+            ) {
+              ScreenAlwaysOnSection(
+                enabled = uiState.screenAlwaysOn,
+                onToggle = callbacks.onToggleScreenAlwaysOn,
+              )
+              SettingsDivider()
+              AutoHideTopBarSection(
+                enabled = uiState.autoHideTopBarInFreeCanvas,
+                onToggle = callbacks.onToggleAutoHideTopBarInFreeCanvas,
+              )
+              SettingsDivider()
+              RotateScreenIndependentlySection(
+                enabled = uiState.rotateScreenIndependently,
+                onToggle = callbacks.onToggleRotateScreenIndependently,
+              )
+              SettingsDivider()
+              EnableBlurSection(
+                enabled = !uiState.disableBlur,
+                enhancedBlurEnabled = uiState.enhancedBlurEnabled,
+                onToggleEnableBlur = { enabled -> callbacks.onToggleDisableBlur(!enabled) },
+                onToggleEnhancedBlur = callbacks.onToggleEnhancedBlur,
+              )
+              ExpressiveExpandableSection(
+                expanded = uiState.easterEggDiscovered,
+                slideUpFraction = 0.14f,
+              ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                  SettingsDivider()
+                  ToggleEasterEggSection(
+                    enabled = uiState.easterEggEnabled,
+                    onToggle = callbacks.onToggleEasterEgg,
+                  )
+                }
+              }
+            }
+
+            // 2. Overlay + Free Canvas Settings OR merged General Settings
+            AnimatedContent(
+              targetState = uiState.syncSettingsEnabled,
+              transitionSpec = {
+                (fadeIn(tween(260, delayMillis = 60, easing = LinearOutSlowInEasing)) +
+                  scaleIn(
+                    initialScale = 0.96f,
+                    animationSpec = spring(dampingRatio = 0.74f, stiffness = 320f),
+                  ))
+                  .togetherWith(
+                    fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                      scaleOut(targetScale = 0.96f, animationSpec = tween(180, easing = FastOutSlowInEasing))
+                  )
+                  .using(
+                    SizeTransform(clip = false) { _, _ ->
+                      spring(dampingRatio = 0.76f, stiffness = 310f)
+                    }
+                  )
+              },
+              label = "syncSettingsCategoriesMorph",
+            ) { synced ->
+              if (synced) {
+                SyncedGeneralSettingsCategory(
+                  uiState = uiState,
+                  freeCanvasState = freeCanvasState,
+                  callbacks = callbacks,
+                )
+              } else {
+                UnsyncedCanvasCategories(
+                  uiState = uiState,
+                  freeCanvasState = freeCanvasState,
+                  callbacks = callbacks,
+                )
+              }
+            }
+
+            // 3. Sync Settings Toggle
+            SettingsToggleCard(
+              title = stringResource(R.string.sync_settings_title),
+              subtitle = stringResource(R.string.sync_settings_subtitle),
+              checked = uiState.syncSettingsEnabled,
+              cardTag = "sync_settings_card",
+              switchTag = "sync_settings_switch",
+              onToggle = callbacks.onToggleSyncSettings,
+              iconContent = {
+                Icon(
+                  imageVector = Icons.Rounded.Sync,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(20.dp),
+                )
+              },
+            )
+
+            // 4. Reset Settings
+            ResetSettingsButton(onClickResetSettings = onClickResetSettings)
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun SettingsSearchPill(
+  query: String,
+  onQueryChange: (String) -> Unit,
+  onClear: () -> Unit,
+) {
+  val focusManager = LocalFocusManager.current
+  Surface(
+    shape = CircleShape,
+    color = MaterialTheme.colorScheme.surfaceContainerLow,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("settings_search_pill"),
+  ) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.Search,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(20.dp),
+      )
+      Box(
+        contentAlignment = Alignment.CenterStart,
+        modifier = Modifier.weight(1f).padding(vertical = 12.dp),
+      ) {
+        if (query.isEmpty()) {
+          Text(
+            text = stringResource(R.string.settings_search_placeholder),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        BasicTextField(
+          value = query,
+          onValueChange = onQueryChange,
+          singleLine = true,
+          textStyle =
+            MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+          cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+          keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+          modifier = Modifier.fillMaxWidth().testTag("settings_search_input"),
+        )
+      }
+      AnimatedVisibility(
+        visible = query.isNotEmpty(),
+        enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.8f, animationSpec = tween(140)),
+        exit = fadeOut(tween(110)) + scaleOut(targetScale = 0.8f, animationSpec = tween(110)),
+      ) {
+        IconButton(
+          onClick = {
+            onClear()
+            focusManager.clearFocus()
+          },
+          modifier = Modifier.size(48.dp).testTag("settings_search_clear_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Close,
+            contentDescription = stringResource(R.string.cd_clear_search),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun UnsyncedCanvasCategories(
+  uiState: DrawingUiState,
+  freeCanvasState: FreeCanvasUiState,
+  callbacks: MenuSettingsCallbacks,
+) {
+  val nestedBg = MaterialTheme.colorScheme.surfaceContainer
+  Column(
+    modifier = Modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(14.dp),
+  ) {
+    // Overlay Settings Category -> nested Overlay, Brush, Highlighter, Eraser, Tools
+    SettingsGroupBox(
+      title = stringResource(R.string.settings_group_overlay),
+      testTag = "settings_group_overlay",
+      iconAnimKind = SettingsGroupIconAnim.OVERLAY,
+      iconContent = {
+        Icon(
+          imageVector = Icons.Rounded.Layers,
+          contentDescription = null,
+          modifier = Modifier.size(20.dp),
+        )
+      },
+    ) {
+      SharedOverlaySubgroup(
+        testTag = "overlay_settings_group_overlay",
+        containerColor = nestedBg,
+        direction = uiState.overlayDirection,
+        horizontalLeftToRight = uiState.horizontalLeftToRight,
+        size = uiState.overlaySize,
+        transparency = uiState.overlayTransparency,
+        onSelectDirection = callbacks.onSelectOverlayDirection,
+        onToggleHorizontalLtr = callbacks.onToggleOverlayHorizontalLtr,
+        onSelectSize = callbacks.onSelectOverlaySize,
+        onSelectTransparency = callbacks.onSelectOverlayTransparency,
+      )
+      SharedBrushSubgroup(
+        testTag = "overlay_settings_group_brush",
+        containerColor = nestedBg,
+        thicknessPx = uiState.savedBrushThicknessPx,
+        selectedColor = uiState.selectedColor,
+        paletteColors = uiState.paletteColors,
+        onThicknessChange = callbacks.onOverlayBrushSizeChange,
+        onClickSlot = { slot ->
+          callbacks.onOpenPalettePicker(
+            MenuPaletteEditRequest(PaletteEditTarget.Brush(slot), MenuSettingsScope.OVERLAY)
+          )
+        },
+      )
+      SharedHighlighterSubgroup(
+        testTag = "overlay_settings_group_highlighter",
+        containerColor = nestedBg,
+        thicknessPx = uiState.savedHighlightThicknessPx,
+        opacityPercent = uiState.highlightOpacityPercent,
+        opacityAlpha = uiState.highlightOpacityAlpha,
+        selectedColor = uiState.selectedHighlightColor,
+        paletteColors = uiState.highlightPaletteColors,
+        onThicknessChange = callbacks.onOverlayHighlightSizeChange,
+        onOpacityChange = callbacks.onOverlayHighlightOpacityChange,
+        onClickSlot = { slot ->
+          callbacks.onOpenPalettePicker(
+            MenuPaletteEditRequest(PaletteEditTarget.Highlight(slot), MenuSettingsScope.OVERLAY)
+          )
+        },
+      )
+      SharedEraserSubgroup(
+        testTag = "overlay_settings_group_eraser",
+        containerColor = nestedBg,
+        thicknessPx = uiState.eraserThicknessPx,
+        strokeEraserEnabled = uiState.strokeEraserEnabled,
+        onThicknessChange = callbacks.onOverlayEraserSizeChange,
+        onToggleStrokeEraser = callbacks.onToggleOverlayStrokeEraser,
+      )
+      SettingsGroupBox(
+        title = stringResource(R.string.settings_group_tools),
+        testTag = "overlay_settings_group_tools",
+        containerColor = nestedBg,
+        iconAnimKind = SettingsGroupIconAnim.TOOLS,
+        iconContent = {
+          Icon(
+            imageVector = Icons.Rounded.AutoFixHigh,
+            contentDescription = null,
+            modifier = Modifier.size(20.dp),
+          )
+        },
+      ) {
+        GesturesSection(
+          activeGestureCount = uiState.gestureBindings.values.count { it != GestureAction.NONE },
+          subtitle = stringResource(R.string.gestures_subtitle),
+          onOpenConfigurator = callbacks.onOpenOverlayGestures,
+        )
+        SettingsDivider()
+        ShapeAutoCorrectionSection(
+          enabled = uiState.shapeAutoCorrectionEnabled,
+          onToggle = callbacks.onToggleOverlayShapeAutoCorrection,
+          alignToEightAxisEnabled = uiState.alignToEightAxisEnabled,
+          onToggleAlignToEightAxis = callbacks.onToggleOverlayAlignToEightAxis,
+        )
+      }
+    }
+
+    // Free Canvas Settings Category -> nested Canvas, Overlay, Brush, Highlighter, Text, Eraser, Saves, Tools
+    SettingsGroupBox(
+      title = stringResource(R.string.settings_group_free_canvas),
+      testTag = "settings_group_free_canvas",
+      iconAnimKind = SettingsGroupIconAnim.CANVAS,
+      iconContent = {
+        Icon(
+          imageVector = Icons.Rounded.Brush,
+          contentDescription = null,
+          modifier = Modifier.size(20.dp),
+        )
+      },
+    ) {
+      FreeCanvasCanvasSubgroup(
+        testTag = "free_canvas_menu_group_canvas",
+        containerColor = nestedBg,
+        freeCanvasState = freeCanvasState,
+        callbacks = callbacks,
+      )
+      SharedOverlaySubgroup(
+        testTag = "free_canvas_menu_group_overlay",
+        containerColor = nestedBg,
+        direction = freeCanvasState.overlayDirection,
+        horizontalLeftToRight = freeCanvasState.horizontalLeftToRight,
+        size = freeCanvasState.overlaySize,
+        transparency = freeCanvasState.overlayTransparency,
+        onSelectDirection = callbacks.onSelectFreeCanvasDirection,
+        onToggleHorizontalLtr = callbacks.onToggleFreeCanvasHorizontalLtr,
+        onSelectSize = callbacks.onSelectFreeCanvasSize,
+        onSelectTransparency = callbacks.onSelectFreeCanvasTransparency,
+      )
+      SharedBrushSubgroup(
+        testTag = "free_canvas_menu_group_brush",
+        containerColor = nestedBg,
+        thicknessPx = freeCanvasState.savedBrushThicknessPx,
+        selectedColor = freeCanvasState.selectedColor,
+        paletteColors = freeCanvasState.paletteColors,
+        onThicknessChange = callbacks.onFreeCanvasBrushSizeChange,
+        onClickSlot = { slot ->
+          callbacks.onOpenPalettePicker(
+            MenuPaletteEditRequest(PaletteEditTarget.Brush(slot), MenuSettingsScope.FREE_CANVAS)
+          )
+        },
+      )
+      SharedHighlighterSubgroup(
+        testTag = "free_canvas_menu_group_highlighter",
+        containerColor = nestedBg,
+        thicknessPx = freeCanvasState.savedHighlightThicknessPx,
+        opacityPercent = freeCanvasState.highlightOpacityPercent,
+        opacityAlpha = freeCanvasState.highlightOpacityAlpha,
+        selectedColor = freeCanvasState.selectedHighlightColor,
+        paletteColors = freeCanvasState.highlightPaletteColors,
+        onThicknessChange = callbacks.onFreeCanvasHighlightSizeChange,
+        onOpacityChange = callbacks.onFreeCanvasHighlightOpacityChange,
+        onClickSlot = { slot ->
+          callbacks.onOpenPalettePicker(
+            MenuPaletteEditRequest(PaletteEditTarget.Highlight(slot), MenuSettingsScope.FREE_CANVAS)
+          )
+        },
+      )
+      FreeCanvasTextSubgroup(
+        testTag = "free_canvas_menu_group_text",
+        containerColor = nestedBg,
+        freeCanvasState = freeCanvasState,
+        callbacks = callbacks,
+      )
+      SharedEraserSubgroup(
+        testTag = "free_canvas_menu_group_eraser",
+        containerColor = nestedBg,
+        thicknessPx = freeCanvasState.eraserThicknessPx,
+        strokeEraserEnabled = freeCanvasState.strokeEraserEnabled,
+        onThicknessChange = callbacks.onFreeCanvasEraserSizeChange,
+        onToggleStrokeEraser = callbacks.onToggleFreeCanvasStrokeEraser,
+      )
+      FreeCanvasSavesSubgroup(
+        testTag = "free_canvas_menu_group_saves",
+        containerColor = nestedBg,
+        freeCanvasState = freeCanvasState,
+        callbacks = callbacks,
+      )
+      SettingsGroupBox(
+        title = stringResource(R.string.settings_group_tools),
+        testTag = "free_canvas_menu_group_tools",
+        containerColor = nestedBg,
+        iconAnimKind = SettingsGroupIconAnim.TOOLS,
+        iconContent = {
+          Icon(
+            imageVector = Icons.Rounded.AutoFixHigh,
+            contentDescription = null,
+            modifier = Modifier.size(20.dp),
+          )
+        },
+      ) {
+        GesturesSection(
+          activeGestureCount =
+            freeCanvasState.gestureBindings.values.count { it != GestureAction.NONE },
+          subtitle = stringResource(R.string.free_canvas_gestures_subtitle),
+          onOpenConfigurator = callbacks.onOpenFreeCanvasGestures,
+        )
+        SettingsDivider()
+        ShapeAutoCorrectionSection(
+          enabled = freeCanvasState.shapeAutoCorrectionEnabled,
+          onToggle = callbacks.onToggleFreeCanvasShapeAutoCorrection,
+          alignToEightAxisEnabled = freeCanvasState.alignToEightAxisEnabled,
+          onToggleAlignToEightAxis = callbacks.onToggleFreeCanvasAlignToEightAxis,
+        )
+        SettingsDivider()
+        RelativeSizeScalingSection(
+          enabled = freeCanvasState.relativeSizeScaling,
+          cardTag = "relative_size_scaling_card",
+          switchTag = "relative_size_scaling_switch",
+          onToggle = callbacks.onToggleRelativeSizeScaling,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun SyncedGeneralSettingsCategory(
+  uiState: DrawingUiState,
+  freeCanvasState: FreeCanvasUiState,
+  callbacks: MenuSettingsCallbacks,
+) {
+  val nestedBg = MaterialTheme.colorScheme.surfaceContainer
+  SettingsGroupBox(
+    title = stringResource(R.string.settings_group_general),
+    testTag = "settings_group_general",
+    iconAnimKind = SettingsGroupIconAnim.APP,
+    iconContent = {
+      Icon(
+        imageVector = Icons.Rounded.Tune,
+        contentDescription = null,
+        modifier = Modifier.size(20.dp),
+      )
+    },
+  ) {
+    // Subsection 1: General (Overlay, Brush, Highlighter, Eraser, Tools without Gestures/Scaling)
+    SubsectionHeader(
+      icon = Icons.Rounded.Tune,
+      title = stringResource(R.string.settings_subsection_general),
+      testTag = "settings_subsection_general",
+    )
+    SharedOverlaySubgroup(
+      testTag = "general_settings_group_overlay",
+      containerColor = nestedBg,
+      direction = uiState.overlayDirection,
+      horizontalLeftToRight = uiState.horizontalLeftToRight,
+      size = uiState.overlaySize,
+      transparency = uiState.overlayTransparency,
+      onSelectDirection = callbacks.onSelectOverlayDirection,
+      onToggleHorizontalLtr = callbacks.onToggleOverlayHorizontalLtr,
+      onSelectSize = callbacks.onSelectOverlaySize,
+      onSelectTransparency = callbacks.onSelectOverlayTransparency,
+    )
+    SharedBrushSubgroup(
+      testTag = "general_settings_group_brush",
+      containerColor = nestedBg,
+      thicknessPx = uiState.savedBrushThicknessPx,
+      selectedColor = uiState.selectedColor,
+      paletteColors = uiState.paletteColors,
+      onThicknessChange = callbacks.onOverlayBrushSizeChange,
+      onClickSlot = { slot ->
+        callbacks.onOpenPalettePicker(
+          MenuPaletteEditRequest(PaletteEditTarget.Brush(slot), MenuSettingsScope.OVERLAY)
+        )
+      },
+    )
+    SharedHighlighterSubgroup(
+      testTag = "general_settings_group_highlighter",
+      containerColor = nestedBg,
+      thicknessPx = uiState.savedHighlightThicknessPx,
+      opacityPercent = uiState.highlightOpacityPercent,
+      opacityAlpha = uiState.highlightOpacityAlpha,
+      selectedColor = uiState.selectedHighlightColor,
+      paletteColors = uiState.highlightPaletteColors,
+      onThicknessChange = callbacks.onOverlayHighlightSizeChange,
+      onOpacityChange = callbacks.onOverlayHighlightOpacityChange,
+      onClickSlot = { slot ->
+        callbacks.onOpenPalettePicker(
+          MenuPaletteEditRequest(PaletteEditTarget.Highlight(slot), MenuSettingsScope.OVERLAY)
+        )
+      },
+    )
+    SharedEraserSubgroup(
+      testTag = "general_settings_group_eraser",
+      containerColor = nestedBg,
+      thicknessPx = uiState.eraserThicknessPx,
+      strokeEraserEnabled = uiState.strokeEraserEnabled,
+      onThicknessChange = callbacks.onOverlayEraserSizeChange,
+      onToggleStrokeEraser = callbacks.onToggleOverlayStrokeEraser,
+    )
+    SettingsGroupBox(
+      title = stringResource(R.string.settings_group_tools),
+      testTag = "general_settings_group_tools",
+      containerColor = nestedBg,
+      iconAnimKind = SettingsGroupIconAnim.TOOLS,
+      iconContent = {
+        Icon(
+          imageVector = Icons.Rounded.AutoFixHigh,
+          contentDescription = null,
+          modifier = Modifier.size(20.dp),
+        )
+      },
+    ) {
+      ShapeAutoCorrectionSection(
+        enabled = uiState.shapeAutoCorrectionEnabled,
+        onToggle = callbacks.onToggleOverlayShapeAutoCorrection,
+        alignToEightAxisEnabled = uiState.alignToEightAxisEnabled,
+        onToggleAlignToEightAxis = callbacks.onToggleOverlayAlignToEightAxis,
+      )
+    }
+
+    // Subsection 2: Overlay (Gestures only)
+    SubsectionHeader(
+      icon = Icons.Rounded.Layers,
+      title = stringResource(R.string.settings_subsection_overlay),
+      testTag = "settings_subsection_overlay",
+    )
+    GesturesSection(
+      activeGestureCount = uiState.gestureBindings.values.count { it != GestureAction.NONE },
+      subtitle = stringResource(R.string.gestures_subtitle),
+      onOpenConfigurator = callbacks.onOpenOverlayGestures,
+    )
+
+    // Subsection 3: Free Canvas (Canvas, Text, Saves, Tools with FC Gestures & Relative Size Scaling)
+    SubsectionHeader(
+      icon = Icons.Rounded.Brush,
+      title = stringResource(R.string.settings_subsection_free_canvas),
+      testTag = "settings_subsection_free_canvas",
+    )
+    FreeCanvasCanvasSubgroup(
+      testTag = "general_free_canvas_group_canvas",
+      containerColor = nestedBg,
+      freeCanvasState = freeCanvasState,
+      callbacks = callbacks,
+    )
+    FreeCanvasTextSubgroup(
+      testTag = "general_free_canvas_group_text",
+      containerColor = nestedBg,
+      freeCanvasState = freeCanvasState,
+      callbacks = callbacks,
+    )
+    FreeCanvasSavesSubgroup(
+      testTag = "general_free_canvas_group_saves",
+      containerColor = nestedBg,
+      freeCanvasState = freeCanvasState,
+      callbacks = callbacks,
+    )
+    SettingsGroupBox(
+      title = stringResource(R.string.settings_group_tools),
+      testTag = "general_free_canvas_group_tools",
+      containerColor = nestedBg,
+      iconAnimKind = SettingsGroupIconAnim.TOOLS,
+      iconContent = {
+        Icon(
+          imageVector = Icons.Rounded.AutoFixHigh,
+          contentDescription = null,
+          modifier = Modifier.size(20.dp),
+        )
+      },
+    ) {
+      GesturesSection(
+        activeGestureCount =
+          freeCanvasState.gestureBindings.values.count { it != GestureAction.NONE },
+        subtitle = stringResource(R.string.free_canvas_gestures_subtitle),
+        onOpenConfigurator = callbacks.onOpenFreeCanvasGestures,
+      )
+      SettingsDivider()
+      RelativeSizeScalingSection(
+        enabled = freeCanvasState.relativeSizeScaling,
+        cardTag = "relative_size_scaling_card",
+        switchTag = "relative_size_scaling_switch",
+        onToggle = callbacks.onToggleRelativeSizeScaling,
+      )
+    }
+  }
+}
+
+@Composable
+private fun SubsectionHeader(
+  icon: ImageVector,
+  title: String,
+  testTag: String,
+) {
+  Column(
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+    modifier = Modifier.fillMaxWidth().padding(top = 4.dp).testTag(testTag),
+  ) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      modifier = Modifier.padding(horizontal = 4.dp),
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(18.dp),
+      )
+      Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.primary,
+      )
+    }
+    HorizontalDivider(
+      thickness = 1.dp,
+      color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+    )
+  }
+}
+
+@Composable
+private fun SharedOverlaySubgroup(
+  testTag: String,
+  containerColor: Color,
+  direction: com.sc.drawing.OverlayDirection,
+  horizontalLeftToRight: Boolean,
+  size: com.sc.drawing.OverlaySize,
+  transparency: com.sc.drawing.OverlayTransparency,
+  onSelectDirection: (com.sc.drawing.OverlayDirection) -> Unit,
+  onToggleHorizontalLtr: (Boolean) -> Unit,
+  onSelectSize: (com.sc.drawing.OverlaySize) -> Unit,
+  onSelectTransparency: (com.sc.drawing.OverlayTransparency) -> Unit,
+) {
+  SettingsGroupBox(
+    title = stringResource(R.string.settings_group_overlay),
+    testTag = testTag,
+    containerColor = containerColor,
+    iconAnimKind = SettingsGroupIconAnim.OVERLAY,
+    iconContent = {
+      Icon(imageVector = Icons.Rounded.Layers, contentDescription = null, modifier = Modifier.size(20.dp))
+    },
+  ) {
+    OverlayDirectionSection(
+      selectedDirection = direction,
+      horizontalLeftToRight = horizontalLeftToRight,
+      onSelectDirection = onSelectDirection,
+      onToggleHorizontalLtr = onToggleHorizontalLtr,
+    )
+    SettingsDivider()
+    OverlaySizeSection(selectedSize = size, onSelectSize = onSelectSize)
+    SettingsDivider()
+    OverlayTransparencySection(selectedTransparency = transparency, onSelectTransparency = onSelectTransparency)
+  }
+}
+
+@Composable
+private fun SharedBrushSubgroup(
+  testTag: String,
+  containerColor: Color,
+  thicknessPx: Float,
+  selectedColor: Color,
+  paletteColors: List<Color>,
+  onThicknessChange: (Float) -> Unit,
+  onClickSlot: (Int) -> Unit,
+) {
+  SettingsGroupBox(
+    title = stringResource(R.string.settings_group_brush),
+    testTag = testTag,
+    containerColor = containerColor,
+    iconAnimKind = SettingsGroupIconAnim.BRUSH,
+    iconContent = {
+      Icon(imageVector = Icons.Rounded.Brush, contentDescription = null, modifier = Modifier.size(20.dp))
+    },
+  ) {
+    BrushSizeSection(
+      thicknessPx = thicknessPx,
+      selectedColor = selectedColor,
+      onThicknessChange = onThicknessChange,
+    )
+    SettingsDivider()
+    BrushPaletteSection(paletteColors = paletteColors, onClickSlot = onClickSlot)
+  }
+}
+
+@Composable
+private fun SharedHighlighterSubgroup(
+  testTag: String,
+  containerColor: Color,
+  thicknessPx: Float,
+  opacityPercent: Int,
+  opacityAlpha: Float,
+  selectedColor: Color,
+  paletteColors: List<Color>,
+  onThicknessChange: (Float) -> Unit,
+  onOpacityChange: (Int) -> Unit,
+  onClickSlot: (Int) -> Unit,
+) {
+  SettingsGroupBox(
+    title = stringResource(R.string.settings_group_highlighter),
+    testTag = testTag,
+    containerColor = containerColor,
+    iconAnimKind = SettingsGroupIconAnim.HIGHLIGHTER,
+    iconContent = {
+      Icon(
+        painter = painterResource(id = R.drawable.ic_highlighter_tool),
+        contentDescription = null,
+        modifier = Modifier.size(20.dp),
+      )
+    },
+  ) {
+    HighlightSizeSection(
+      thicknessPx = thicknessPx,
+      selectedColor = selectedColor,
+      opacityAlpha = opacityAlpha,
+      onThicknessChange = onThicknessChange,
+    )
+    SettingsDivider()
+    HighlightOpacitySection(
+      opacityPercent = opacityPercent,
+      selectedColor = selectedColor,
+      onOpacityChange = onOpacityChange,
+    )
+    SettingsDivider()
+    HighlightPaletteSection(paletteColors = paletteColors, onClickSlot = onClickSlot)
+  }
+}
+
+@Composable
+private fun SharedEraserSubgroup(
+  testTag: String,
+  containerColor: Color,
+  thicknessPx: Float,
+  strokeEraserEnabled: Boolean,
+  onThicknessChange: (Float) -> Unit,
+  onToggleStrokeEraser: (Boolean) -> Unit,
+) {
+  SettingsGroupBox(
+    title = stringResource(R.string.settings_group_eraser),
+    testTag = testTag,
+    containerColor = containerColor,
+    iconAnimKind = SettingsGroupIconAnim.ERASER,
+    iconContent = {
+      Icon(
+        painter = painterResource(id = R.drawable.ic_eraser_tool),
+        contentDescription = null,
+        modifier = Modifier.size(20.dp),
+      )
+    },
+  ) {
+    EraserSizeSection(thicknessPx = thicknessPx, onThicknessChange = onThicknessChange)
+    SettingsDivider()
+    StrokeEraserSection(enabled = strokeEraserEnabled, onToggle = onToggleStrokeEraser)
+  }
+}
+
+@Composable
+private fun FreeCanvasCanvasSubgroup(
+  testTag: String,
+  containerColor: Color,
+  freeCanvasState: FreeCanvasUiState,
+  callbacks: MenuSettingsCallbacks,
+) {
+  SettingsGroupBox(
+    title = stringResource(R.string.settings_group_canvas),
+    testTag = testTag,
+    containerColor = containerColor,
+    iconAnimKind = SettingsGroupIconAnim.CANVAS,
+    iconContent = {
+      Icon(
+        imageVector = Icons.Rounded.FormatColorFill,
+        contentDescription = null,
+        modifier = Modifier.size(20.dp),
+      )
+    },
+  ) {
+    CanvasBackgroundSection(
+      selectedColor = freeCanvasState.canvasBackgroundColor,
+      onSelectPreset = callbacks.onSelectFreeCanvasBg,
+      onOpenCustomPicker = callbacks.onOpenFreeCanvasBgPicker,
+    )
+    SettingsDivider()
+    PageDecorationSection(
+      selectedDecoration = freeCanvasState.pageDecoration,
+      selectedDecorationType = freeCanvasState.pageDecorationType,
+      canvasBackgroundColor = freeCanvasState.canvasBackgroundColor,
+      onSelectDecoration = callbacks.onSelectFreeCanvasPageDecoration,
+      onSelectDecorationType = callbacks.onSelectFreeCanvasPageDecorationType,
+    )
+  }
+}
+
+@Composable
+private fun FreeCanvasTextSubgroup(
+  testTag: String,
+  containerColor: Color,
+  freeCanvasState: FreeCanvasUiState,
+  callbacks: MenuSettingsCallbacks,
+) {
+  SettingsGroupBox(
+    title = stringResource(R.string.settings_group_text),
+    testTag = testTag,
+    containerColor = containerColor,
+    iconAnimKind = SettingsGroupIconAnim.TEXT,
+    iconContent = {
+      Icon(imageVector = Icons.Rounded.Title, contentDescription = null, modifier = Modifier.size(20.dp))
+    },
+  ) {
+    TextSizeSettingsSection(
+      fontSizeWorld = freeCanvasState.textFontSizeWorld,
+      onFontSizeChange = callbacks.onFreeCanvasTextSizeChange,
+    )
+    SettingsDivider()
+    TextPaletteSection(
+      paletteColors = freeCanvasState.textPaletteColors,
+      onClickSlot = { slot ->
+        callbacks.onOpenPalettePicker(
+          MenuPaletteEditRequest(
+            PaletteEditTarget.TextPalette(
+              slotIndex = slot,
+              autoContrastColor =
+                FreeCanvasTextPalette.resolveContrastAutoColor(
+                  freeCanvasState.canvasBackgroundColor
+                ),
+            ),
+            MenuSettingsScope.FREE_CANVAS,
+          )
+        )
+      },
+    )
+    SettingsDivider()
+    TextDefaultFontSection(
+      selectedFont = freeCanvasState.defaultTextFont,
+      selectedCustomFontId = freeCanvasState.defaultCustomFontId,
+      importedFonts = freeCanvasState.importedFonts,
+      onSelectFont = callbacks.onSelectFreeCanvasFont,
+      onImportFontClick = callbacks.onImportFontClick,
+      onRequestDeleteFont = callbacks.onRequestDeleteFont,
+    )
+  }
+}
+
+@Composable
+private fun FreeCanvasSavesSubgroup(
+  testTag: String,
+  containerColor: Color,
+  freeCanvasState: FreeCanvasUiState,
+  callbacks: MenuSettingsCallbacks,
+) {
+  SettingsGroupBox(
+    title = stringResource(R.string.settings_group_saves),
+    testTag = testTag,
+    containerColor = containerColor,
+    iconAnimKind = SettingsGroupIconAnim.SAVES,
+    iconContent = {
+      Icon(
+        painter = painterResource(id = R.drawable.ic_save_load_page),
+        contentDescription = null,
+        modifier = Modifier.size(20.dp),
+      )
+    },
+  ) {
+    AutoSaveSection(
+      autoSaveEnabled = freeCanvasState.autoSaveEnabled,
+      onToggleAutoSave = callbacks.onToggleAutoSave,
+      manualSavesOnlyEnabled = freeCanvasState.autoSaveManualSavesOnly,
+      onToggleManualSavesOnly = callbacks.onToggleAutoSaveManualOnly,
+    )
+    SettingsDivider()
+    SettingsToggleCard(
+      title = stringResource(R.string.save_viewpoint_location_title),
+      subtitle = stringResource(R.string.save_viewpoint_location_subtitle),
+      checked = freeCanvasState.saveViewpointLocationEnabled,
+      cardTag = "save_viewpoint_location_card",
+      switchTag = "save_viewpoint_location_switch",
+      onToggle = callbacks.onToggleSaveViewpointLocation,
+      iconContent = {
+        Icon(
+          imageVector = Icons.Rounded.MyLocation,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(20.dp),
+        )
+      },
+    )
+    SettingsDivider()
+    PreserveCanvasBackgroundSection(
+      enabled = freeCanvasState.preserveCanvasBackground,
+      interactive = true,
+      onToggle = callbacks.onTogglePreserveCanvasBg,
+    )
+    SettingsDivider()
+    SaveExportLocationSection(
+      exportLocationDisplay = freeCanvasState.exportLocationDisplay,
+      hasCustomLocation = freeCanvasState.exportTreeUri != null,
+      onBrowse = callbacks.onBrowseExportLocation,
+      onResetToDefault = callbacks.onResetExportLocation,
+    )
+  }
+}
+
+@Composable
+private fun ResetSettingsButton(onClickResetSettings: () -> Unit) {
+  val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+  val mutedRedBg = if (isDarkSurface) Color(0xFF472729) else Color(0xFFF3D9DA)
+  val mutedRedContent = if (isDarkSurface) Color(0xFFF1B2B4) else Color(0xFF93272B)
+  val resetInteraction = remember { MutableInteractionSource() }
+  val resetTactile = rememberTactileMotion(resetInteraction, pressedScale = 0.965f)
+  val resetAnimScope = rememberCoroutineScope()
+  val resetSpinRot = remember { Animatable(0f) }
+
+  Button(
+    onClick = {
+      resetTactile.triggerClickBounce()
+      resetAnimScope.launch {
+        resetSpinRot.snapTo(0f)
+        resetSpinRot.animateTo(-360f, tween(200, easing = FastOutSlowInEasing))
+      }
+      onClickResetSettings()
+    },
+    interactionSource = resetInteraction,
+    shape = RoundedCornerShape(22.dp),
+    colors =
+      ButtonDefaults.buttonColors(
+        containerColor = mutedRedBg,
+        contentColor = mutedRedContent,
+      ),
+    border = BorderStroke(1.dp, mutedRedContent.copy(alpha = 0.28f)),
+    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+    modifier =
+      Modifier.fillMaxWidth()
+        .heightIn(min = 50.dp)
+        .tactileScale(resetTactile)
+        .testTag("reset_settings_button"),
+  ) {
+    Icon(
+      imageVector = Icons.Rounded.RestartAlt,
+      contentDescription = null,
+      modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = resetSpinRot.value },
+    )
+    Spacer(modifier = Modifier.width(8.dp))
+    SingleLineAutoSizeText(
+      text = stringResource(R.string.reset_settings_button),
+      style = MaterialTheme.typography.titleSmall,
+      fontWeight = FontWeight.Bold,
+      textAlign = TextAlign.Center,
+      modifier = Modifier.weight(1f, fill = false),
+    )
+  }
+}

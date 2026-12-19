@@ -82,8 +82,10 @@
     <string name="settings_group_app">App</string>
     <string name="screen_always_on_title">Screen Always-On</string>
     <string name="screen_always_on_subtitle">Keep the screen awake while Screen Canvas is open</string>
-    <string name="disable_blur_title">Disable Blur</string>
-    <string name="disable_blur_subtitle">Turn off live backdrop blur behind popup menus and floating bars</string>
+    <string name="disable_blur_title">Enable Blur</string>
+    <string name="disable_blur_subtitle">Show backdrop blur behind popup menus and floating bars</string>
+    <string name="enhanced_blur_title">Enhanced Blur</string>
+    <string name="enhanced_blur_subtitle">Use continuous live blur behind popups; when off, a static pixel-perfect blur fades smoothly during animations</string>
     <string name="settings_group_overlay">Overlay</string>
     <string name="settings_group_brush">Brush</string>
     <string name="settings_group_highlighter">Highlighter</string>
@@ -335,6 +337,9 @@
     <string name="free_canvas_save_info_cd_rename">Rename save</string>
     <string name="free_canvas_save_info_cd_bookmark_add">Bookmark current page</string>
     <string name="free_canvas_save_info_cd_bookmark_remove">Remove page bookmark</string>
+    <string name="free_canvas_save_info_cd_delete_bookmark">Delete bookmark</string>
+    <string name="free_canvas_save_info_delete_bookmark_title">Delete Bookmark?</string>
+    <string name="free_canvas_save_info_delete_bookmark_message">Are you sure you want to delete the bookmark "%1$s"?</string>
     <string name="free_canvas_save_info_bookmark_added_toast">Bookmarked Page %1$d</string>
     <string name="free_canvas_save_info_bookmark_removed_toast">Removed bookmark for Page %1$d</string>
     <string name="free_canvas_save_info_jumped_page_toast">Jumped to Page %1$d</string>
@@ -345,4 +350,18 @@
     <string name="free_canvas_pdf_view_imported_toast">Imported %1$s for editing</string>
     <string name="free_canvas_pdf_view_path_fallback">External PDF Document</string>
     <string name="water_canvas_shortcut_disabled_message">Enable Water Canvas in Screen Canvas settings to use this shortcut.</string>
+    <string name="overlay_card_title">Overlay</string>
+    <string name="free_canvas_card_title">Free Canvas</string>
+    <string name="settings_group_free_canvas">Free Canvas</string>
+    <string name="settings_group_general">General</string>
+    <string name="settings_subsection_general">General</string>
+    <string name="settings_subsection_overlay">Overlay</string>
+    <string name="settings_subsection_free_canvas">Free Canvas</string>
+    <string name="sync_settings_title">Sync Settings</string>
+    <string name="sync_settings_subtitle">Share Overlay, Brush, Highlighter, Eraser, and shape tool settings between Overlay and Free Canvas</string>
+    <string name="sync_settings_confirm_title">Sync Overlay and Free Canvas Settings?</string>
+    <string name="sync_settings_confirm_body">Shared settings will merge across Overlay and Free Canvas, and Free Canvas\'s current settings will override Overlay\'s.</string>
+    <string name="settings_search_placeholder">Search settings</string>
+    <string name="cd_clear_search">Clear search</string>
+    <string name="settings_search_no_results">No matching settings found</string>
 </resources>

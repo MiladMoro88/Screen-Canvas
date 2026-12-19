@@ -730,7 +730,7 @@ internal fun FreeCanvasSettingsModal(
 }
 
 @Composable
-private fun TextSizeSettingsSection(
+internal fun TextSizeSettingsSection(
   fontSizeWorld: Float,
   onFontSizeChange: (Float) -> Unit,
 ) {
@@ -801,7 +801,7 @@ private fun TextSizeSettingsSection(
 }
 
 @Composable
-private fun TextPaletteSection(
+internal fun TextPaletteSection(
   paletteColors: List<Color?>,
   onClickSlot: (Int) -> Unit,
 ) {
@@ -917,7 +917,7 @@ private fun TextPaletteSection(
 }
 
 @Composable
-private fun TextDefaultFontSection(
+internal fun TextDefaultFontSection(
   selectedFont: FreeCanvasFontOption,
   selectedCustomFontId: String?,
   importedFonts: List<ImportedFontFamily>,
@@ -1016,7 +1016,7 @@ private fun TextDefaultFontSection(
 }
 
 @Composable
-private fun RelativeSizeScalingSection(
+internal fun RelativeSizeScalingSection(
   enabled: Boolean,
   cardTag: String,
   switchTag: String,
@@ -1041,7 +1041,7 @@ private fun RelativeSizeScalingSection(
 }
 
 @Composable
-private fun SaveExportLocationSection(
+internal fun SaveExportLocationSection(
   exportLocationDisplay: String,
   hasCustomLocation: Boolean,
   onBrowse: () -> Unit,
@@ -1148,7 +1148,7 @@ private fun SaveExportLocationSection(
 }
 
 @Composable
-private fun AutoSaveSection(
+internal fun AutoSaveSection(
   autoSaveEnabled: Boolean,
   onToggleAutoSave: (Boolean) -> Unit,
   manualSavesOnlyEnabled: Boolean,
@@ -1241,7 +1241,7 @@ private fun AutoSaveSection(
 }
 
 @Composable
-private fun PreserveCanvasBackgroundSection(
+internal fun PreserveCanvasBackgroundSection(
   enabled: Boolean,
   interactive: Boolean = true,
   onToggle: (Boolean) -> Unit,

@@ -22,6 +22,7 @@ import com.sc.drawing.OverlaySize
 import com.sc.drawing.OverlayTransparency
 import com.sc.drawing.ShapeCorrectionSparkle
 import com.sc.drawing.ShapeCorrector
+import com.sc.drawing.SharedCanvasSettings
 import com.sc.drawing.StrokeEraseHelper
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
@@ -85,6 +86,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   private var lastCommittedEdgeStrokeId: Long? = null
   private var lastCommittedEdgePreEraseStrokes: List<DrawingStroke>? = null
   private var lastCommittedEdgeTimeMs = 0L
+  @Volatile internal var onSharedSettingsChanged: ((SharedCanvasSettings) -> Unit)? = null
+  @Volatile private var isApplyingSyncedSettings = false
 
   init {
     val ctx = appContext
@@ -844,6 +847,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       )
     }
     persistColor(color)
+    notifySharedSettingsChanged()
   }
 
   fun selectHighlightColor(color: Color) {
@@ -857,6 +861,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       )
     }
     persistHighlightColor(color)
+    notifySharedSettingsChanged()
   }
 
   fun setAppEraserThickness(thicknessPx: Float) {
@@ -867,6 +872,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       )
     _state.update { it.copy(eraserThicknessPx = clamped) }
     persistThickness(DrawingTool.ERASER, clamped)
+    notifySharedSettingsChanged()
   }
 
   fun setAppBrushThickness(thicknessPx: Float) {
@@ -879,6 +885,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       )
     }
     persistThickness(DrawingTool.BRUSH, clamped)
+    notifySharedSettingsChanged()
   }
 
   fun setOverlayBrushThickness(thicknessPx: Float) {
@@ -900,6 +907,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       )
     }
     persistThickness(DrawingTool.HIGHLIGHTER, clamped)
+    notifySharedSettingsChanged()
   }
 
   fun setOverlayHighlightThickness(thicknessPx: Float) {
@@ -925,6 +933,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         }
       }
     }
+    notifySharedSettingsChanged()
   }
 
   fun setOverlayDirection(direction: OverlayDirection) {
@@ -936,6 +945,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         }
       }
     }
+    notifySharedSettingsChanged()
   }
 
   fun setHorizontalLeftToRight(ltr: Boolean) {
@@ -945,6 +955,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         ctx.freeCanvasDataStore.edit { prefs -> prefs[FreeCanvasPrefKeys.HORIZONTAL_LTR] = ltr }
       }
     }
+    notifySharedSettingsChanged()
   }
 
   fun setOverlaySize(size: OverlaySize) {
@@ -954,6 +965,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         ctx.freeCanvasDataStore.edit { prefs -> prefs[FreeCanvasPrefKeys.OVERLAY_SIZE] = size.name }
       }
     }
+    notifySharedSettingsChanged()
   }
 
   fun setOverlayTransparency(transparency: OverlayTransparency) {
@@ -965,6 +977,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         }
       }
     }
+    notifySharedSettingsChanged()
   }
 
   fun setRelativeSizeScaling(enabled: Boolean) {
@@ -985,6 +998,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         ctx.freeCanvasDataStore.edit { prefs -> prefs[FreeCanvasPrefKeys.STROKE_ERASER] = enabled }
       }
     }
+    notifySharedSettingsChanged()
   }
 
   fun setShapeAutoCorrectionEnabled(enabled: Boolean) {
@@ -996,6 +1010,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         }
       }
     }
+    notifySharedSettingsChanged()
   }
 
   fun setAlignToEightAxisEnabled(enabled: Boolean) {
@@ -1007,6 +1022,112 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         }
       }
     }
+    notifySharedSettingsChanged()
+  }
+
+  fun sharedSettingsSnapshot(): SharedCanvasSettings {
+    val s = _state.value
+    return SharedCanvasSettings(
+      overlayDirection = s.overlayDirection,
+      horizontalLeftToRight = s.horizontalLeftToRight,
+      overlaySize = s.overlaySize,
+      overlayTransparency = s.overlayTransparency,
+      savedBrushThicknessPx = s.savedBrushThicknessPx,
+      paletteColors = s.paletteColors,
+      selectedColor = s.selectedColor,
+      savedHighlightThicknessPx = s.savedHighlightThicknessPx,
+      highlightOpacityPercent = s.highlightOpacityPercent,
+      highlightPaletteColors = s.highlightPaletteColors,
+      selectedHighlightColor = s.selectedHighlightColor,
+      eraserThicknessPx = s.eraserThicknessPx,
+      strokeEraserEnabled = s.strokeEraserEnabled,
+      shapeAutoCorrectionEnabled = s.shapeAutoCorrectionEnabled,
+      alignToEightAxisEnabled = s.alignToEightAxisEnabled,
+    )
+  }
+
+  fun applySharedSettings(snapshot: SharedCanvasSettings) {
+    isApplyingSyncedSettings = true
+    try {
+      val clampedBrush =
+        snapshot.savedBrushThicknessPx.coerceIn(
+          DrawingRepository.MIN_THICKNESS_PX,
+          DrawingRepository.MAX_THICKNESS_PX,
+        )
+      val clampedHighlight =
+        snapshot.savedHighlightThicknessPx.coerceIn(
+          DrawingRepository.MIN_HIGHLIGHT_THICKNESS_PX,
+          DrawingRepository.MAX_HIGHLIGHT_THICKNESS_PX,
+        )
+      val clampedOpacity =
+        snapshot.highlightOpacityPercent.coerceIn(
+          DrawingRepository.MIN_HIGHLIGHT_OPACITY_PERCENT,
+          DrawingRepository.MAX_HIGHLIGHT_OPACITY_PERCENT,
+        )
+      val clampedEraser =
+        snapshot.eraserThicknessPx.coerceIn(
+          DrawingRepository.MIN_ERASER_THICKNESS_PX,
+          DrawingRepository.MAX_ERASER_THICKNESS_PX,
+        )
+      val resolvedPalette =
+        snapshot.paletteColors.takeIf { it.size == CanvasPalette.colors.size }
+          ?: _state.value.paletteColors
+      val resolvedHighlightPalette =
+        snapshot.highlightPaletteColors.takeIf { it.size == CanvasHighlightPalette.colors.size }
+          ?: _state.value.highlightPaletteColors
+      _state.update { current ->
+        current.copy(
+          overlayDirection = snapshot.overlayDirection,
+          horizontalLeftToRight = snapshot.horizontalLeftToRight,
+          overlaySize = snapshot.overlaySize,
+          overlayTransparency = snapshot.overlayTransparency,
+          brushThicknessPx = clampedBrush,
+          savedBrushThicknessPx = clampedBrush,
+          paletteColors = resolvedPalette,
+          selectedColor = snapshot.selectedColor,
+          highlightThicknessPx = clampedHighlight,
+          savedHighlightThicknessPx = clampedHighlight,
+          highlightOpacityPercent = clampedOpacity,
+          highlightPaletteColors = resolvedHighlightPalette,
+          selectedHighlightColor = snapshot.selectedHighlightColor,
+          eraserThicknessPx = clampedEraser,
+          strokeEraserEnabled = snapshot.strokeEraserEnabled,
+          shapeAutoCorrectionEnabled = snapshot.shapeAutoCorrectionEnabled,
+          alignToEightAxisEnabled = snapshot.alignToEightAxisEnabled,
+        )
+      }
+      val serializedPalette = resolvedPalette.joinToString(",") { it.toArgb().toString() }
+      val serializedHighlightPalette =
+        resolvedHighlightPalette.joinToString(",") { it.toArgb().toString() }
+      appContext?.let { ctx ->
+        scope.launch {
+          ctx.freeCanvasDataStore.edit { prefs ->
+            prefs[FreeCanvasPrefKeys.OVERLAY_DIRECTION] = snapshot.overlayDirection.name
+            prefs[FreeCanvasPrefKeys.HORIZONTAL_LTR] = snapshot.horizontalLeftToRight
+            prefs[FreeCanvasPrefKeys.OVERLAY_SIZE] = snapshot.overlaySize.name
+            prefs[FreeCanvasPrefKeys.OVERLAY_TRANSPARENCY] = snapshot.overlayTransparency.name
+            prefs[FreeCanvasPrefKeys.BRUSH_THICKNESS] = clampedBrush
+            prefs[FreeCanvasPrefKeys.PALETTE_COLORS] = serializedPalette
+            prefs[FreeCanvasPrefKeys.SELECTED_COLOR] = snapshot.selectedColor.toArgb()
+            prefs[FreeCanvasPrefKeys.HIGHLIGHT_THICKNESS] = clampedHighlight
+            prefs[FreeCanvasPrefKeys.HIGHLIGHT_OPACITY_PERCENT] = clampedOpacity
+            prefs[FreeCanvasPrefKeys.HIGHLIGHT_PALETTE_COLORS] = serializedHighlightPalette
+            prefs[FreeCanvasPrefKeys.SELECTED_HIGHLIGHT_COLOR] = snapshot.selectedHighlightColor.toArgb()
+            prefs[FreeCanvasPrefKeys.ERASER_THICKNESS] = clampedEraser
+            prefs[FreeCanvasPrefKeys.STROKE_ERASER] = snapshot.strokeEraserEnabled
+            prefs[FreeCanvasPrefKeys.SHAPE_AUTO_CORRECTION] = snapshot.shapeAutoCorrectionEnabled
+            prefs[FreeCanvasPrefKeys.ALIGN_TO_EIGHT_AXIS] = snapshot.alignToEightAxisEnabled
+          }
+        }
+      }
+    } finally {
+      isApplyingSyncedSettings = false
+    }
+  }
+
+  private fun notifySharedSettingsChanged() {
+    if (isApplyingSyncedSettings) return
+    onSharedSettingsChanged?.invoke(sharedSettingsSnapshot())
   }
 
   fun setGestureBindings(bindings: Map<GestureTrigger, GestureAction>) {
@@ -1045,6 +1166,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         persistColor(nextSelected)
       }
     }
+    notifySharedSettingsChanged()
   }
 
   fun resetPaletteColor(index: Int) {
@@ -1074,6 +1196,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         persistHighlightColor(nextSelected)
       }
     }
+    notifySharedSettingsChanged()
   }
 
   fun resetHighlightPaletteColor(index: Int) {
@@ -3777,6 +3900,35 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       current.copy(saveSlots = nextSlots)
     }
     updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
+  }
+
+  fun deleteBookmark(bookmarkId: Long): Boolean {
+    var removed = false
+    var updatedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
+    var currentDarkTheme = false
+    _state.update { current ->
+      if (current.isPdfViewMode) {
+        val next = current.pdfViewBookmarks.filterNot { it.id == bookmarkId }
+        if (next.size == current.pdfViewBookmarks.size) return@update current
+        removed = true
+        return@update current.copy(pdfViewBookmarks = next)
+      }
+      val activeId = current.activeSaveSlotId ?: return@update current
+      val slotIdx = current.saveSlots.indexOfFirst { it.id == activeId }
+      if (slotIdx < 0) return@update current
+      val slot = current.saveSlots[slotIdx]
+      val nextBookmarks = slot.bookmarks.filterNot { it.id == bookmarkId }
+      if (nextBookmarks.size == slot.bookmarks.size) return@update current
+      removed = true
+      val mutableSlots = current.saveSlots.toMutableList()
+      mutableSlots[slotIdx] = slot.copy(bookmarks = nextBookmarks)
+      val nextSlots = mutableSlots.toList()
+      updatedSlotsSnapshot = nextSlots
+      currentDarkTheme = current.isDarkTheme
+      current.copy(saveSlots = nextSlots)
+    }
+    updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
+    return removed
   }
 
   suspend fun openStagedPdfInViewMode(
