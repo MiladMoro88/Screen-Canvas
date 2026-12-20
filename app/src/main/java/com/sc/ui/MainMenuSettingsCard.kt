@@ -238,6 +238,13 @@ internal fun MainMenuSettingsCard(
                 )
               },
             ) {
+              EnableBlurSection(
+                enabled = !uiState.disableBlur,
+                enhancedBlurEnabled = uiState.enhancedBlurEnabled,
+                onToggleEnableBlur = { enabled -> callbacks.onToggleDisableBlur(!enabled) },
+                onToggleEnhancedBlur = callbacks.onToggleEnhancedBlur,
+              )
+              SettingsDivider()
               ScreenAlwaysOnSection(
                 enabled = uiState.screenAlwaysOn,
                 onToggle = callbacks.onToggleScreenAlwaysOn,
@@ -251,13 +258,6 @@ internal fun MainMenuSettingsCard(
               RotateScreenIndependentlySection(
                 enabled = uiState.rotateScreenIndependently,
                 onToggle = callbacks.onToggleRotateScreenIndependently,
-              )
-              SettingsDivider()
-              EnableBlurSection(
-                enabled = !uiState.disableBlur,
-                enhancedBlurEnabled = uiState.enhancedBlurEnabled,
-                onToggleEnableBlur = { enabled -> callbacks.onToggleDisableBlur(!enabled) },
-                onToggleEnhancedBlur = callbacks.onToggleEnhancedBlur,
               )
               ExpressiveExpandableSection(
                 expanded = uiState.easterEggDiscovered,

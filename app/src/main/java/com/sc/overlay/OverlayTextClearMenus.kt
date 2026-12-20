@@ -116,6 +116,7 @@ internal fun FloatingTextSettingsMenu(
           backdrop = backdrop,
           enabled = effectiveBlur,
           shape = menuShape,
+          alwaysLive = true,
         )
           .background(containerColor)
           .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -353,6 +354,7 @@ internal fun FloatingClearConfirmMenu(
           backdrop = backdrop,
           enabled = effectiveBlur,
           shape = menuShape,
+          alwaysLive = true,
         )
           .background(containerColor)
           .swipeDownDismissHandle(swipeState)

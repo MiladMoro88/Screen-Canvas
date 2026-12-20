@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.2.3` |
-| **Version Code** | `72` |
+| **Version Name** | `2.2.4` |
+| **Version Code** | `73` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.2.3.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.2.4.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -647,3 +647,9 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
   - **Main Menu Z-Order, Save-Slot Morph, Welcome Icon & Search Optimization (`ScreenCanvasScreen.kt`, `MainMenuCards.kt`, `MainMenuSettingsCard.kt`, `MainMenuSettingsSearch.kt`, `SettingsSections.kt`)**: Placed `FreeCanvasHost` at `zIndex(10f)` above the Main Menu top bar, added `openOriginBoundsInRoot` so save slots morph open from their bounds while closing shrinks to the Free Canvas button, rendered the full-color adaptive icon in `WelcomeCard`, widened the `New` pill to `60%`, removed the 2-finger gesture tab for Free Canvas in Main Menu, renamed `Overlay > Overlay` to `Overlay > Appearance`, matched `SettingsGroupBox` opacity (`0.86f` blurred / `1f` solid) to `SaveInfoGroupCard`, cached pre-lowercased search blobs with `key(item.id)`, and auto-scrolled the search pill directly beneath the top bar.
   - **Free Canvas Scrolling Screenshots, Silent Viewport Save, Save Now & Highlighter Speed (`FreeCanvasTouchView.kt`, `FreeCanvasRepository.kt`, `FreeCanvasSaveInfoModal.kt`, `DrawingCanvasView.kt`)**: Added API 31+ `ScrollCaptureCallback` for vertical Free Canvas and PDF captures, added debounced/on-close `persistActiveSlotViewportIfChanged()` without triggering `"Auto-saved!"` toasts, added a full-width **`Save Now`** button inside `save_info_group_save`, cached active highlighter paths in `ActiveStrokePathCache`, coarsened `buildHighlighterStrokePath(...)` sampling/micro-joins, and skipped offscreen `saveLayer` when only one highlighter stroke is visible.
   - **Independent Rotation Lifecycle & System Auto-Rotate Yield (`MainActivity.kt`)**: Added a `ContentObserver` on `Settings.System.ACCELEROMETER_ROTATION` to yield to Android whenever system auto-rotate is enabled, plus a `LifecycleEventObserver` (`ON_PAUSE` / `ON_RESUME`) cleanly re-registering the rotation sensor and resetting debounce state after repeated refocuses.
+- **2.2.4** (`versionCode = 73`):
+  - **Static Popup Blur Pixel Alignment (`BackdropBlur.kt`)**: Made frame-0 `estimatedRestingY` inset-aware via `ViewCompat.getRootWindowInsets` (`systemBars() or displayCutout()`) so popups with status/navigation padding no longer render a downward-shifted static blur snapshot. Hardened the static rest-settlement monitor to require 5 consecutive stable frames (`< 0.25px` delta) after `240ms` (preventing premature locking at spring overshoot apexes), lowered the re-record threshold from `2px` to `0.25px`, and checked `targetOriginMoved` in `drawBehind`.
+  - **Always-Live Free Canvas Overlay & Chrome Blur (`FreeCanvasToolOverlay.kt`, `OverlayBrushHighlightMenus.kt`, `OverlayTextClearMenus.kt`, `FreeCanvasHost.kt`)**: Enabled `alwaysLive = true` on `FreeCanvasPillCard`, `FreeCollapseWrap`, all Free Canvas overlay tool popovers (`FloatingBrushSettingsMenu`, `FloatingHighlightSettingsMenu`, `FloatingTextSettingsMenu`, `FloatingClearConfirmMenu`), and `free_canvas_text_trash_target` so the top bar and overlay always match Enhanced Blur ON behavior even when Enhanced Blur is disabled.
+  - **Save-Slot Morph Transition & Fading Canvas Backdrop (`MainMenuCards.kt`, `ScreenCanvasScreen.kt`, `FreeCanvasHost.kt`)**: Extracted `MainMenuFreeCanvasSaveSlotContent` and passed the tapped save slot (`openOriginSaveSlot` / `openOriginSaveSlotIndex`) into `FreeCanvasHost` so opening a save from the Main Menu morphs the actual rounded-rectangle save entry (`surfaceContainer`, `18.dp → 0.dp` corners, fading border, thumbnail/title/badge) into Free Canvas instead of showing the Free Canvas pill button. Added a subtle fading Free Canvas background veil (`free_canvas_morph_background_overlay`, `0% → 42%`) behind all open morph transitions.
+  - **App Settings Blur Placement (`MainMenuSettingsCard.kt`)**: Moved `EnableBlurSection` to the first item inside the **App** settings group.
+  - **File Saved Popup Blur Layering (`FreeCanvasHost.kt`)**: Moved `shareModalActive` (`FreeCanvasExportShareDialog`) outside the `topModalBackdrop` capture box, added it to `topModalBackdrop`'s active condition, and switched its backdrop from Tier 1 `settingsBackdrop` to Tier 2 `topModalBackdrop` so exported-file confirmation popups blur the underlying Save Info / Save-Load / Settings menus instead of only the raw canvas.

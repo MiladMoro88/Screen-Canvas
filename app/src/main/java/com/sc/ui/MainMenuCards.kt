@@ -816,14 +816,118 @@ internal fun FreeCanvasCard(
 }
 
 @Composable
+internal fun MainMenuFreeCanvasSaveSlotContent(
+  index: Int,
+  slot: FreeCanvasSaveSlot,
+  freeCanvasState: FreeCanvasUiState,
+  previewTestTag: String? = null,
+  badgeTestTag: String? = null,
+  modifier: Modifier = Modifier,
+) {
+  val slotTitle =
+    slot.name.ifBlank { stringResource(R.string.free_canvas_slot_default_name, index + 1) }
+
+  Row(
+    modifier = modifier.fillMaxWidth().heightIn(min = 64.dp).padding(10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    FreeCanvasSlotPreview(
+      slot = slot,
+      fallbackBackgroundColor = freeCanvasState.canvasBackgroundColor,
+      fallbackDecoration = freeCanvasState.pageDecoration,
+      fallbackDecorationType = freeCanvasState.pageDecorationType,
+      isDarkTheme = freeCanvasState.isDarkTheme,
+      preserveBackground = freeCanvasState.preserveCanvasBackground,
+      isEmptySlot = false,
+      textPaletteColors = freeCanvasState.textPaletteColors,
+      importedFonts = freeCanvasState.importedFonts,
+      fallbackTextFont = freeCanvasState.defaultTextFont,
+      fallbackCustomFontId = freeCanvasState.defaultCustomFontId,
+      previewSize = 54.dp,
+      modifier = if (previewTestTag != null) Modifier.testTag(previewTestTag) else Modifier,
+    )
+
+    Column(
+      modifier = Modifier.weight(1f),
+      verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+      Text(
+        text = slotTitle,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+      val isPdf = slot.isPdfDocument
+      val badgeContainerColor =
+        if (isPdf) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.58f)
+        else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.58f)
+      val badgeContentColor =
+        if (isPdf) MaterialTheme.colorScheme.onTertiaryContainer
+        else MaterialTheme.colorScheme.onPrimaryContainer
+      val badgeBorderColor =
+        if (isPdf) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.28f)
+        else MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+      val badgeLabel =
+        if (isPdf) stringResource(R.string.free_canvas_save_type_pdf)
+        else stringResource(R.string.free_canvas_save_type_canvas)
+      Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = badgeContainerColor,
+        contentColor = badgeContentColor,
+        border = BorderStroke(0.8.dp, badgeBorderColor),
+        modifier = if (badgeTestTag != null) Modifier.testTag(badgeTestTag) else Modifier,
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(5.dp),
+          modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+        ) {
+          if (isPdf) {
+            Icon(
+              painter = painterResource(id = R.drawable.ic_save_load_page),
+              contentDescription = null,
+              modifier = Modifier.size(14.dp),
+            )
+          } else {
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier =
+                Modifier.size(14.dp)
+                  .border(
+                    width = 1.3.dp,
+                    color = badgeContentColor,
+                    shape = RoundedCornerShape(3.5.dp),
+                  ),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Brush,
+                contentDescription = null,
+                modifier = Modifier.size(9.dp),
+              )
+            }
+          }
+          Text(
+            text = badgeLabel,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
 private fun MainMenuFreeCanvasSaveRow(
   index: Int,
   slot: FreeCanvasSaveSlot,
   freeCanvasState: FreeCanvasUiState,
   onClick: (Rect?) -> Unit,
 ) {
-  val slotTitle =
-    slot.name.ifBlank { stringResource(R.string.free_canvas_slot_default_name, index + 1) }
   val slotInteraction = remember(slot.id) { MutableInteractionSource() }
   val slotTactile = rememberTactileMotion(slotInteraction, pressedScale = 0.97f)
   var cardBounds by remember(slot.id) { mutableStateOf<Rect?>(null) }
@@ -837,11 +941,14 @@ private fun MainMenuFreeCanvasSaveRow(
         .onGloballyPositioned { coords -> cardBounds = coords.boundsInRoot() }
         .tactileScale(slotTactile),
   ) {
-    Row(
+    MainMenuFreeCanvasSaveSlotContent(
+      index = index,
+      slot = slot,
+      freeCanvasState = freeCanvasState,
+      previewTestTag = "main_menu_save_slot_preview_$index",
+      badgeTestTag = "main_menu_save_slot_type_badge_$index",
       modifier =
-        Modifier.fillMaxWidth()
-          .heightIn(min = 64.dp)
-          .clip(RoundedCornerShape(18.dp))
+        Modifier.clip(RoundedCornerShape(18.dp))
           .clickable(
             interactionSource = slotInteraction,
             indication = LocalIndication.current,
@@ -851,97 +958,7 @@ private fun MainMenuFreeCanvasSaveRow(
               onClick(cardBounds)
             },
           )
-          .padding(10.dp)
           .testTag("main_menu_save_slot_$index"),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      FreeCanvasSlotPreview(
-        slot = slot,
-        fallbackBackgroundColor = freeCanvasState.canvasBackgroundColor,
-        fallbackDecoration = freeCanvasState.pageDecoration,
-        fallbackDecorationType = freeCanvasState.pageDecorationType,
-        isDarkTheme = freeCanvasState.isDarkTheme,
-        preserveBackground = freeCanvasState.preserveCanvasBackground,
-        isEmptySlot = false,
-        textPaletteColors = freeCanvasState.textPaletteColors,
-        importedFonts = freeCanvasState.importedFonts,
-        fallbackTextFont = freeCanvasState.defaultTextFont,
-        fallbackCustomFontId = freeCanvasState.defaultCustomFontId,
-        previewSize = 54.dp,
-        modifier = Modifier.testTag("main_menu_save_slot_preview_$index"),
-      )
-
-      Column(
-        modifier = Modifier.weight(1f),
-        verticalArrangement = Arrangement.spacedBy(5.dp),
-      ) {
-        Text(
-          text = slotTitle,
-          style = MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.Bold,
-          color = MaterialTheme.colorScheme.onSurface,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        val isPdf = slot.isPdfDocument
-        val badgeContainerColor =
-          if (isPdf) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.58f)
-          else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.58f)
-        val badgeContentColor =
-          if (isPdf) MaterialTheme.colorScheme.onTertiaryContainer
-          else MaterialTheme.colorScheme.onPrimaryContainer
-        val badgeBorderColor =
-          if (isPdf) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.28f)
-          else MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
-        val badgeLabel =
-          if (isPdf) stringResource(R.string.free_canvas_save_type_pdf)
-          else stringResource(R.string.free_canvas_save_type_canvas)
-        Surface(
-          shape = RoundedCornerShape(8.dp),
-          color = badgeContainerColor,
-          contentColor = badgeContentColor,
-          border = BorderStroke(0.8.dp, badgeBorderColor),
-          modifier = Modifier.testTag("main_menu_save_slot_type_badge_$index"),
-        ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-          ) {
-            if (isPdf) {
-              Icon(
-                painter = painterResource(id = R.drawable.ic_save_load_page),
-                contentDescription = null,
-                modifier = Modifier.size(14.dp),
-              )
-            } else {
-              Box(
-                contentAlignment = Alignment.Center,
-                modifier =
-                  Modifier.size(14.dp)
-                    .border(
-                      width = 1.3.dp,
-                      color = badgeContentColor,
-                      shape = RoundedCornerShape(3.5.dp),
-                    ),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.Brush,
-                  contentDescription = null,
-                  modifier = Modifier.size(9.dp),
-                )
-              }
-            }
-            Text(
-              text = badgeLabel,
-              style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.SemiBold,
-              maxLines = 1,
-            )
-          }
-        }
-      }
-    }
+    )
   }
 }

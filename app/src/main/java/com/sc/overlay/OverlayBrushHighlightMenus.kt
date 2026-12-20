@@ -179,6 +179,7 @@ internal fun FloatingBrushSettingsMenu(
           backdrop = backdrop,
           enabled = effectiveBlur,
           shape = menuShape,
+          alwaysLive = true,
         )
           .background(containerColor)
           .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -414,6 +415,7 @@ internal fun FloatingHighlightSettingsMenu(
           backdrop = backdrop,
           enabled = effectiveBlur,
           shape = menuShape,
+          alwaysLive = true,
         )
           .background(containerColor)
           .padding(horizontal = 14.dp, vertical = 10.dp),

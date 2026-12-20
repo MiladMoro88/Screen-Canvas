@@ -110,7 +110,7 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertEquals("Screen Canvas", appName)
-    assertEquals("2.2.3", BuildConfig.VERSION_NAME)
+    assertEquals("2.2.4", BuildConfig.VERSION_NAME)
     assertEquals("com.miladmoro88.screencanvas", context.packageName)
   }
 
@@ -6148,15 +6148,15 @@ class ExampleRobolectricTest {
       }
       composeTestRule.onNodeWithTag("settings_group_app_header").performScrollTo().performClick()
       composeTestRule.waitForIdle()
-      composeTestRule.onNodeWithTag("enable_blur_card").performScrollTo().assertIsDisplayed()
-      composeTestRule.onNodeWithTag("screen_always_on_card").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("screen_always_on_card").performScrollTo().assertIsDisplayed()
+      composeTestRule.onNodeWithTag("enable_blur_card").assertIsDisplayed()
       val alwaysOnBounds =
         composeTestRule.onNodeWithTag("screen_always_on_card").getUnclippedBoundsInRoot()
       val enableBlurBounds =
         composeTestRule.onNodeWithTag("enable_blur_card").getUnclippedBoundsInRoot()
       assertTrue(
-        "Screen Always-On card must be placed directly above Enable Blur (always=$alwaysOnBounds, blur=$enableBlurBounds)",
-        alwaysOnBounds.bottom <= enableBlurBounds.top + 4.dp,
+        "Enable Blur card must be placed directly above Screen Always-On (always=$alwaysOnBounds, blur=$enableBlurBounds)",
+        enableBlurBounds.bottom <= alwaysOnBounds.top + 4.dp,
       )
       composeTestRule.onNodeWithTag("screen_always_on_switch").assertIsOn()
     } finally {

@@ -42,6 +42,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -436,39 +438,64 @@ fun Modifier.liveBackdropBlur(
         }
         var startNanos = -1L
         var lastY = Float.NaN
+        var lastX = Float.NaN
         var stableFrames = 0
-        var settledPos: Offset? = null
-        while (settledPos == null) {
+        var hasLockedOnce = false
+        while (true) {
+          var shouldStop = false
           withFrameNanos { frameNanos ->
             if (startNanos < 0L) startNanos = frameNanos
             val coords = targetCoordsHolder.coords
             if (coords != null && coords.isAttached && coords.size.width > 0 && coords.size.height > 0) {
               val pos = coords.positionInWindow()
-              if (!lastY.isNaN() && abs(pos.y - lastY) < 0.5f) {
+              val moved =
+                lastY.isNaN() ||
+                  lastX.isNaN() ||
+                  abs(pos.y - lastY) >= 0.25f ||
+                  abs(pos.x - lastX) >= 0.25f
+              if (!moved) {
                 stableFrames++
               } else {
                 stableFrames = 0
               }
               lastY = pos.y
+              lastX = pos.x
               val elapsedNanos = frameNanos - startNanos
-              if (stableFrames >= 2 || elapsedNanos >= 650_000_000L) {
-                settledPos = pos
+              if (stableFrames >= 5 && elapsedNanos >= 240_000_000L) {
+                val prevResting = blurRecordHolder.restingTargetOrigin
+                val differs =
+                  prevResting == null ||
+                    abs(pos.y - prevResting.y) > 0.25f ||
+                    abs(pos.x - prevResting.x) > 0.25f
+                if (differs || !hasLockedOnce) {
+                  blurRecordHolder.restingTargetOrigin = pos
+                  blurRecordHolder.lockedAtRest = true
+                  hasLockedOnce = true
+                  if (differs) {
+                    blurRecordHolder.staticSnapshotDone = false
+                    if (backdrop.recordedSeq <= 0L) {
+                      backdrop.invalidate()
+                    } else {
+                      backdrop.invalidateConsumers()
+                    }
+                  }
+                }
+                if (stableFrames >= 8 && elapsedNanos >= 900_000_000L) {
+                  shouldStop = true
+                }
+              } else if (elapsedNanos >= 1_200_000_000L && !hasLockedOnce) {
+                blurRecordHolder.restingTargetOrigin = pos
+                blurRecordHolder.lockedAtRest = true
+                blurRecordHolder.staticSnapshotDone = false
+                hasLockedOnce = true
+                backdrop.invalidateConsumers()
+                shouldStop = true
               }
+            } else if (frameNanos - startNanos >= 1_200_000_000L) {
+              shouldStop = true
             }
           }
-        }
-        val finalPos = settledPos
-        if (finalPos != null) {
-          val prevResting = blurRecordHolder.restingTargetOrigin
-          blurRecordHolder.restingTargetOrigin = finalPos
-          blurRecordHolder.lockedAtRest = true
-          if (prevResting == null || abs(finalPos.y - prevResting.y) > 2f || abs(finalPos.x - prevResting.x) > 2f) {
-            blurRecordHolder.staticSnapshotDone = false
-            backdrop.invalidate()
-            withFrameNanos {
-              backdrop.invalidateConsumers()
-            }
-          }
+          if (shouldStop) break
         }
       }
     }
@@ -530,32 +557,44 @@ fun Modifier.liveBackdropBlur(
         val isScrollingLive = isDockedScrollChrome && scrollOffsetProvider != null
         val scrollVal = if (isScrollingLive) scrollOffsetProvider.invoke() else 0
         val winH = hostView.height.toFloat().coerceAtLeast(height)
+        val safeInsets =
+          ViewCompat.getRootWindowInsets(hostView)?.getInsets(
+            WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+          )
+        val safeTopPx = (safeInsets?.top ?: 0).toFloat()
+        val safeBottomPx = (safeInsets?.bottom ?: 0).toFloat()
+        val usableH = (winH - safeTopPx - safeBottomPx).coerceAtLeast(height)
         val estimatedRestingY =
           if (isScrollingLive) {
             currentTargetOrigin.y
           } else {
-            val centeredY = ((winH - height) * 0.5f).coerceAtLeast(0f)
+            val centeredY = safeTopPx + ((usableH - height) * 0.5f).coerceAtLeast(0f)
             minOf(currentTargetOrigin.y, centeredY).coerceAtLeast(0f)
           }
         val lockedResting = blurRecordHolder.restingTargetOrigin
         val sizeChanged = blurRecordHolder.lastSize != targetSize
         val captureUpdated = blurRecordHolder.lastRecordedSeq != backdrop.recordedSeq
         val originChanged = blurRecordHolder.staticRecordedOrigin != backdropOrigin
+        val recordTargetOrigin =
+          when {
+            isScrollingLive -> currentTargetOrigin
+            blurRecordHolder.lockedAtRest && lockedResting != null -> lockedResting
+            lockedResting != null && !sizeChanged -> lockedResting
+            else -> Offset(currentTargetOrigin.x, estimatedRestingY)
+          }
+        val targetOriginMoved =
+          blurRecordHolder.lockedAtRest &&
+            (abs(recordTargetOrigin.y - blurRecordHolder.lastRecordedTargetOrigin.y) > 0.25f ||
+              abs(recordTargetOrigin.x - blurRecordHolder.lastRecordedTargetOrigin.x) > 0.25f)
         val needsRecord =
           !blurRecordHolder.staticSnapshotDone ||
             captureUpdated ||
             originChanged ||
             sizeChanged ||
+            targetOriginMoved ||
             isScrollingLive
 
         if (needsRecord) {
-          val recordTargetOrigin =
-            when {
-              isScrollingLive -> currentTargetOrigin
-              blurRecordHolder.lockedAtRest && lockedResting != null -> lockedResting
-              lockedResting != null && !sizeChanged -> lockedResting
-              else -> Offset(currentTargetOrigin.x, estimatedRestingY)
-            }
           val dx = backdropOrigin.x - recordTargetOrigin.x
           val dy = backdropOrigin.y - recordTargetOrigin.y
           blurredLayer.record(size = targetSize) {

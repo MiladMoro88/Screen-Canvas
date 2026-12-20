@@ -818,6 +818,7 @@ private fun FreeCanvasPillSurface(
           enabled = blurEnabled && transparency == OverlayTransparency.SEMI_TRANSPARENT,
           shape = containerShape,
           scrollOffsetProvider = { uiState.panZoomRevision.toInt() },
+          alwaysLive = true,
         )
           .background(containerColor)
     ) {
@@ -1095,6 +1096,7 @@ private fun FreeCollapseWrap(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = capsuleShape,
+            alwaysLive = true,
           )
             .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = capsuleAlpha))
             .padding(3.dp)

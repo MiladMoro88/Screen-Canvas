@@ -165,6 +165,7 @@ import com.sc.overlay.OverlayPopover
 import com.sc.overlay.drawFingerGestureFeedback
 import com.sc.overlay.hudToastContainerAlpha
 import com.sc.overlay.hudToastShadowElevation
+import com.sc.ui.MainMenuFreeCanvasSaveSlotContent
 import com.sc.ui.components.AnimatedColorPickerModal
 import com.sc.ui.components.AnimatedSaveLoadIcon
 import com.sc.ui.components.AppHaptics
@@ -248,18 +249,20 @@ internal fun computeFreeCanvasMorphVisualState(
   startRect: Rect,
   fullWidthPx: Float,
   fullHeightPx: Float,
+  startCornerDp: Float = 27f,
 ): FreeCanvasMorphVisualState {
   val rawT = rawProgress.coerceIn(0f, 1f)
   val boundsT = FreeCanvasBoundsEasing.transform(rawT)
   val colorT = FreeCanvasColorEasing.transform(rawT)
+  val midCornerDp = minOf(startCornerDp, 20f)
   // Keep corners visibly rounded through most of growth, then ease smoothly to 0.dp at the end
   val cornerDpValue =
     if (rawT <= 0.72f) {
       val phase1 = (rawT / 0.72f).coerceIn(0f, 1f)
-      27f - 7f * phase1
+      startCornerDp + (midCornerDp - startCornerDp) * phase1
     } else {
       val phase2 = FreeCanvasCornerFinalEasing.transform(((rawT - 0.72f) / 0.28f).coerceIn(0f, 1f))
-      (20f * (1f - phase2)).coerceAtLeast(0f)
+      (midCornerDp * (1f - phase2)).coerceAtLeast(0f)
     }
   val labelAlpha = (1f - rawT / 0.26f).coerceIn(0f, 1f)
   return FreeCanvasMorphVisualState(
@@ -285,6 +288,8 @@ internal fun FreeCanvasHost(
   visible: Boolean,
   originBoundsInRoot: Rect?,
   openOriginBoundsInRoot: Rect? = null,
+  openOriginSaveSlot: FreeCanvasSaveSlot? = null,
+  openOriginSaveSlotIndex: Int = 0,
   uiState: FreeCanvasUiState? = null,
   disableBlur: Boolean = false,
   autoHideTopBarEnabled: Boolean = true,
@@ -927,25 +932,54 @@ internal fun FreeCanvasHost(
       }
     }
 
+    val isSaveSlotOpenMorph =
+      phase == FreeCanvasLaunchPhase.MORPHING_OPEN && openOriginSaveSlot != null
     val morphVisual =
       computeFreeCanvasMorphVisualState(
         rawProgress = rawVisualProgress,
         startRect = startRect,
         fullWidthPx = fullW,
         fullHeightPx = fullH,
+        startCornerDp = if (isSaveSlotOpenMorph) 18f else 27f,
       )
+    val morphStartColor =
+      if (isSaveSlotOpenMorph) MaterialTheme.colorScheme.surfaceContainer
+      else MaterialTheme.colorScheme.secondary
     val morphColor =
       lerp(
-        MaterialTheme.colorScheme.secondary,
+        morphStartColor,
         resolvedUiState.canvasBackgroundColor,
         morphVisual.colorProgress,
       )
 
     if (phase == FreeCanvasLaunchPhase.MORPHING_OPEN) {
+      val backdropOverlayAlpha =
+        (0.42f * FreeCanvasColorEasing.transform(rawVisualProgress.coerceIn(0f, 1f)))
+          .coerceIn(0f, 0.42f)
+      val saveSlotBorderAlpha =
+        if (isSaveSlotOpenMorph) (0.48f * (1f - morphVisual.colorProgress)).coerceIn(0f, 0.48f)
+        else 0f
       Box(modifier = Modifier.fillMaxSize()) {
+        // Subtle fading Free Canvas background veil behind the expanding card/button
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .graphicsLayer { alpha = backdropOverlayAlpha }
+              .background(resolvedUiState.canvasBackgroundColor)
+              .testTag("free_canvas_morph_background_overlay")
+        )
         Surface(
           shape = RoundedCornerShape(morphVisual.cornerDpValue.dp),
           color = morphColor,
+          border =
+            if (saveSlotBorderAlpha > 0.01f) {
+              BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = saveSlotBorderAlpha),
+              )
+            } else {
+              null
+            },
           shadowElevation = 0.dp,
           modifier =
             Modifier.offset {
@@ -957,25 +991,40 @@ internal fun FreeCanvasHost(
               )
               .testTag("free_canvas_morph_surface"),
         ) {
-          Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-            if (morphVisual.labelAlpha > 0.01f) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.graphicsLayer { alpha = morphVisual.labelAlpha },
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.Brush,
-                  contentDescription = null,
-                  tint = MaterialTheme.colorScheme.onSecondary,
-                  modifier = Modifier.size(22.dp),
+          if (isSaveSlotOpenMorph) {
+            Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.fillMaxSize()) {
+              if (morphVisual.labelAlpha > 0.01f) {
+                MainMenuFreeCanvasSaveSlotContent(
+                  index = openOriginSaveSlotIndex,
+                  slot = openOriginSaveSlot,
+                  freeCanvasState = resolvedUiState,
+                  modifier =
+                    Modifier.graphicsLayer { alpha = morphVisual.labelAlpha }
+                      .testTag("free_canvas_morph_save_slot_content"),
                 )
-                Text(
-                  text = stringResource(R.string.free_canvas_button),
-                  style = MaterialTheme.typography.titleMedium,
-                  fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.colorScheme.onSecondary,
-                )
+              }
+            }
+          } else {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+              if (morphVisual.labelAlpha > 0.01f) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  modifier = Modifier.graphicsLayer { alpha = morphVisual.labelAlpha },
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Brush,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondary,
+                    modifier = Modifier.size(22.dp),
+                  )
+                  Text(
+                    text = stringResource(R.string.free_canvas_button),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSecondary,
+                  )
+                }
               }
             }
           }
@@ -1712,7 +1761,7 @@ private fun FreeCanvasWorkspace(
       try {
         progress.collect { backEvent ->
           shareBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
-          settingsBackdrop?.invalidateConsumers()
+          topModalBackdrop?.invalidateConsumers()
         }
         coroutineScope.launch {
           shareBackProgress.animateTo(
@@ -1934,7 +1983,8 @@ private fun FreeCanvasWorkspace(
               blurActive &&
                 (colorPickerActive ||
                   gestureModalActive ||
-                  deleteFontActive),
+                  deleteFontActive ||
+                  shareModalActive),
             scrollOffsetProvider = { uiState.panZoomRevision.toInt() },
           )
     ) {
@@ -2513,6 +2563,7 @@ private fun FreeCanvasWorkspace(
                       enabled = !disableBlur && canvasBackdrop != null,
                       shape = CircleShape,
                       scrollOffsetProvider = { uiState.panZoomRevision.toInt() },
+                      alwaysLive = true,
                     )
                     .background(trashBg),
               ) {
@@ -2969,86 +3020,6 @@ private fun FreeCanvasWorkspace(
         )
       }
 
-      if (shareModalActive) {
-        val activeShare = pendingShareResult ?: lastShareResult
-        if (activeShare != null) {
-          AnimatedVisibility(
-            visibleState = shareVisibleState,
-            enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
-            exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
-          ) {
-            val backVal = shareBackProgress.value.coerceIn(0f, 1f)
-            Box(
-              modifier =
-                Modifier.fillMaxSize()
-                  .background(
-                    Color.Black.copy(alpha = (0.40f * (1f - 0.72f * backVal)).coerceIn(0f, 0.40f))
-                  )
-                  .pointerInput(Unit) {
-                    detectTapGestures { pendingShareResult = null }
-                  }
-            )
-          }
-
-          AnimatedVisibility(
-            visibleState = shareVisibleState,
-            enter =
-              slideInVertically(
-                initialOffsetY = { it },
-                animationSpec =
-                  spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = 400f,
-                    visibilityThreshold = IntOffset.VisibilityThreshold,
-                  ),
-              ),
-            exit =
-              slideOutVertically(
-                targetOffsetY = { it },
-                animationSpec = tween(180, easing = FastOutSlowInEasing),
-              ),
-            modifier = Modifier.fillMaxSize(),
-          ) {
-            FreeCanvasExportShareDialog(
-              fileName = activeShare.displayName ?: "Canvas.$DCF_FILE_EXTENSION",
-              destinationDisplay =
-                activeShare.destinationDisplay ?: DEFAULT_EXPORT_LOCATION_DISPLAY,
-              isImage = activeShare.isImage,
-              isPdf = activeShare.mimeType == "application/pdf",
-              disableBlur = disableBlur,
-              backdrop = settingsBackdrop,
-              backProgress = shareBackProgress.value.coerceIn(0f, 1f),
-              onDismiss = { pendingShareResult = null },
-              onShare = {
-                val uri = activeShare.fileUri
-                if (uri != null) {
-                  val sendIntent =
-                    Intent(Intent.ACTION_SEND).apply {
-                      type = activeShare.mimeType
-                      putExtra(Intent.EXTRA_STREAM, uri)
-                      putExtra(Intent.EXTRA_SUBJECT, activeShare.displayName)
-                      clipData = ClipData.newRawUri(activeShare.displayName, uri)
-                      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                  val chooserTitle =
-                    when {
-                      activeShare.isImage ->
-                        context.getString(R.string.free_canvas_share_image_chooser_title)
-                      activeShare.mimeType == "application/pdf" ->
-                        context.getString(R.string.free_canvas_share_pdf_chooser_title)
-                      else ->
-                        context.getString(R.string.free_canvas_share_chooser_title)
-                    }
-                  val chooser = Intent.createChooser(sendIntent, chooserTitle)
-                  runCatching { context.startActivity(chooser) }
-                }
-                pendingShareResult = null
-              },
-            )
-          }
-        }
-      }
-
       AnimatedVisibility(
         visible = uiState.isExternalImportLoading || (activeImportKind != FreeCanvasImportKind.NONE && !saveModalActive),
         enter =
@@ -3369,6 +3340,87 @@ private fun FreeCanvasWorkspace(
             onConfirmDelete = {
               repository.deleteImportedFont(targetFont.id)
               pendingDeleteFont = null
+            },
+          )
+        }
+      }
+    }
+
+    // File Saved / Export Share modal blurs all stacked menus underneath (Save Info, Save/Load, Settings)
+    if (shareModalActive) {
+      val activeShare = pendingShareResult ?: lastShareResult
+      if (activeShare != null) {
+        AnimatedVisibility(
+          visibleState = shareVisibleState,
+          enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+          exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
+        ) {
+          val backVal = shareBackProgress.value.coerceIn(0f, 1f)
+          Box(
+            modifier =
+              Modifier.fillMaxSize()
+                .background(
+                  Color.Black.copy(alpha = (0.40f * (1f - 0.72f * backVal)).coerceIn(0f, 0.40f))
+                )
+                .pointerInput(Unit) {
+                  detectTapGestures { pendingShareResult = null }
+                }
+          )
+        }
+
+        AnimatedVisibility(
+          visibleState = shareVisibleState,
+          enter =
+            slideInVertically(
+              initialOffsetY = { it },
+              animationSpec =
+                spring(
+                  dampingRatio = Spring.DampingRatioNoBouncy,
+                  stiffness = 400f,
+                  visibilityThreshold = IntOffset.VisibilityThreshold,
+                ),
+            ),
+          exit =
+            slideOutVertically(
+              targetOffsetY = { it },
+              animationSpec = tween(180, easing = FastOutSlowInEasing),
+            ),
+          modifier = Modifier.fillMaxSize(),
+        ) {
+          FreeCanvasExportShareDialog(
+            fileName = activeShare.displayName ?: "Canvas.$DCF_FILE_EXTENSION",
+            destinationDisplay =
+              activeShare.destinationDisplay ?: DEFAULT_EXPORT_LOCATION_DISPLAY,
+            isImage = activeShare.isImage,
+            isPdf = activeShare.mimeType == "application/pdf",
+            disableBlur = disableBlur,
+            backdrop = topModalBackdrop,
+            backProgress = shareBackProgress.value.coerceIn(0f, 1f),
+            onDismiss = { pendingShareResult = null },
+            onShare = {
+              val uri = activeShare.fileUri
+              if (uri != null) {
+                val sendIntent =
+                  Intent(Intent.ACTION_SEND).apply {
+                    type = activeShare.mimeType
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, activeShare.displayName)
+                    clipData = ClipData.newRawUri(activeShare.displayName, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                  }
+                val chooserTitle =
+                  when {
+                    activeShare.isImage ->
+                      context.getString(R.string.free_canvas_share_image_chooser_title)
+                    activeShare.mimeType == "application/pdf" ->
+                      context.getString(R.string.free_canvas_share_pdf_chooser_title)
+                    else ->
+                      context.getString(R.string.free_canvas_share_chooser_title)
+                  }
+                val chooser = Intent.createChooser(sendIntent, chooserTitle)
+                runCatching { context.startActivity(chooser) }
+              }
+              pendingShareResult = null
             },
           )
         }

@@ -373,6 +373,8 @@ fun ScreenCanvasScreen(
     }
   var freeCanvasButtonBounds by remember { mutableStateOf<Rect?>(null) }
   var freeCanvasOpenOriginBounds by remember { mutableStateOf<Rect?>(null) }
+  var freeCanvasOpenOriginSlot by remember { mutableStateOf<com.sc.freecanvas.FreeCanvasSaveSlot?>(null) }
+  var freeCanvasOpenOriginSlotIndex by remember { mutableIntStateOf(0) }
   var waterSubModalBlockingBack by remember { mutableStateOf(false) }
 
   val context = LocalContext.current
@@ -1436,12 +1438,15 @@ fun ScreenCanvasScreen(
                   onOpenFreeCanvas = {
                     effectiveFreeCanvasRepo.expediteInitialLoad()
                     effectiveFreeCanvasRepo.ensureInitialSlotOnOpen()
+                    freeCanvasOpenOriginSlot = null
                     freeCanvasOpenOriginBounds = freeCanvasButtonBounds
                     onStopActiveOverlay()
                     freeCanvasVisible = true
                   },
                   onOpenSaveSlot = { slotIndex, originBounds ->
                     effectiveFreeCanvasRepo.expediteInitialLoad()
+                    freeCanvasOpenOriginSlot = mainMenuFreeCanvasState.saveSlots.getOrNull(slotIndex)
+                    freeCanvasOpenOriginSlotIndex = slotIndex
                     freeCanvasOpenOriginBounds = originBounds ?: freeCanvasButtonBounds
                     onStopActiveOverlay()
                     effectiveFreeCanvasRepo.loadFromSlot(slotIndex)
@@ -1938,6 +1943,8 @@ fun ScreenCanvasScreen(
           visible = freeCanvasVisible,
           originBoundsInRoot = freeCanvasButtonBounds,
           openOriginBoundsInRoot = freeCanvasOpenOriginBounds,
+          openOriginSaveSlot = freeCanvasOpenOriginSlot,
+          openOriginSaveSlotIndex = freeCanvasOpenOriginSlotIndex,
           uiState = freeCanvasUiState,
           disableBlur = uiState.disableBlur,
           autoHideTopBarEnabled = uiState.autoHideTopBarInFreeCanvas,
