@@ -84,6 +84,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -442,6 +443,7 @@ fun AnimatedColorPickerModal(
   val pickerTransitioning =
     effectiveVisibleState.currentState != effectiveVisibleState.targetState
   val swipeState = rememberSwipeDownDismissState(resetKey = editingTarget != null, onDismiss = onDismiss)
+  val swipeNestedScroll = rememberSwipeDownNestedScrollConnection(swipeState)
   val predictiveBackRunning =
     backProgress.isRunning || swipeState.isDragging || swipeState.offsetPx > 0.5f
 
@@ -571,6 +573,7 @@ fun AnimatedColorPickerModal(
               },
             )
               .background(dialogTint)
+              .nestedScroll(swipeNestedScroll)
               .verticalScroll(rememberScrollState())
               .padding(horizontal = 20.dp, vertical = 16.dp),
           verticalArrangement = Arrangement.spacedBy(12.dp),

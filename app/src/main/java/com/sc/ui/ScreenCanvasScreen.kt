@@ -205,6 +205,11 @@ fun ScreenCanvasScreen(
   var showSyncConfirm by remember { mutableStateOf(false) }
   var showForgetEasterEggConfirm by remember { mutableStateOf(false) }
   var showFreeCanvasNewDialog by remember { mutableStateOf(false) }
+  var showSearchPopup by remember { mutableStateOf(false) }
+  var searchPopupActive by remember { mutableStateOf(false) }
+  var searchPopupTransitioning by remember { mutableStateOf(false) }
+  var searchPopupQuery by rememberSaveable("main_menu_settings_search_query") { mutableStateOf("") }
+  var searchPillOriginBounds by remember { mutableStateOf<Rect?>(null) }
   var menuImportKind by remember { mutableStateOf(FreeCanvasImportKind.NONE) }
   var pendingDeleteFont by remember { mutableStateOf<ImportedFontFamily?>(null) }
   var lastPendingDeleteFont by remember { mutableStateOf<ImportedFontFamily?>(null) }
@@ -524,7 +529,8 @@ fun ScreenCanvasScreen(
         (freeCanvasNewVisibleState.currentState != freeCanvasNewVisibleState.targetState) ||
         (deleteFontVisibleState.currentState != deleteFontVisibleState.targetState) ||
         (externalPdfChoiceVisibleState.currentState != externalPdfChoiceVisibleState.targetState) ||
-        (stickyTopBarVisibleState.currentState != stickyTopBarVisibleState.targetState))
+        (stickyTopBarVisibleState.currentState != stickyTopBarVisibleState.targetState) ||
+        searchPopupTransitioning)
 
   var freeCanvasUnsavedBackdropActive by remember { mutableStateOf(false) }
   val captureScreenForOverlayChrome =
@@ -538,6 +544,7 @@ fun ScreenCanvasScreen(
         deleteFontActive ||
         externalPdfChoiceActive ||
         freeCanvasUnsavedBackdropActive ||
+        searchPopupActive ||
         stickyTopBarActive ||
         isWaterTransitionChrome ||
         (waterCanvasInteractive && !waterHostSettled))
@@ -1461,17 +1468,15 @@ fun ScreenCanvasScreen(
                   freeCanvasState = mainMenuFreeCanvasState,
                   callbacks = menuSettingsCallbacks,
                   onClickResetSettings = { showResetConfirm = true },
-                  onSearchActivated = { searchPillYInRoot ->
-                    val desiredTopPx =
-                      if (isLandscape) with(density) { 16.dp.toPx() }
-                      else topBarReservePx + with(density) { 12.dp.toPx() }
-                    val delta = (searchPillYInRoot - desiredTopPx).roundToInt()
-                    if (delta > 2) {
-                      menuScope.launch {
-                        val target = (mainScrollState.value + delta).coerceIn(0, mainScrollState.maxValue)
-                        mainScrollState.animateScrollTo(target)
-                      }
-                    }
+                  searchQueryPreview = searchPopupQuery,
+                  searchPillHidden = searchPopupActive,
+                  onOpenSearch = { bounds ->
+                    searchPillOriginBounds = bounds
+                    searchPopupActive = true
+                    showSearchPopup = true
+                  },
+                  onSearchPillBoundsChanged = { bounds ->
+                    searchPillOriginBounds = bounds
                   },
                 )
 
@@ -1655,6 +1660,29 @@ fun ScreenCanvasScreen(
               fontWeight = FontWeight.SemiBold,
             )
           }
+        }
+      }
+
+      if (searchPopupActive) {
+        Box(modifier = Modifier.fillMaxSize().zIndex(5f)) {
+          MainMenuSearchPopupOverlay(
+            visible = showSearchPopup,
+            originBoundsInRoot = searchPillOriginBounds,
+            query = searchPopupQuery,
+            onQueryChange = { searchPopupQuery = it },
+            onClearQuery = { searchPopupQuery = "" },
+            uiState = uiState,
+            freeCanvasState = mainMenuFreeCanvasState,
+            callbacks = menuSettingsCallbacks,
+            disableBlur = uiState.disableBlur,
+            screenBackdrop = screenBackdrop,
+            onTransitioningChanged = { searchPopupTransitioning = it },
+            onDismiss = { showSearchPopup = false },
+            onFullyClosed = {
+              searchPopupTransitioning = false
+              searchPopupActive = false
+            },
+          )
         }
       }
 

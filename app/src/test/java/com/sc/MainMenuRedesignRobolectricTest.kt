@@ -260,41 +260,39 @@ class MainMenuRedesignRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
-    composeTestRule.onNodeWithTag("settings_search_input").performScrollTo().performTextInput("Enhanced")
+    composeTestRule.onNodeWithTag("settings_search_pill").performScrollTo().performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("settings_search_results").performScrollTo().assertIsDisplayed()
+    composeTestRule.mainClock.advanceTimeBy(400L)
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_search_popup_overlay").assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("settings_search_input").performTextInput("Enhanced")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_search_results").assertIsDisplayed()
     composeTestRule.onNodeWithTag("search_result_card_app_enable_blur").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("search_result_breadcrumb_app_enable_blur").assertIsDisplayed()
     composeTestRule.onNodeWithTag("search_result_title_app_enable_blur").assertIsDisplayed()
     composeTestRule.onNodeWithTag("search_result_card_app_enhanced_blur").assertDoesNotExist()
 
-    // Clear button restores regular settings groups
-    composeTestRule.onNodeWithTag("settings_search_clear_button").performScrollTo()
+    // Clear button resets query while keeping the popup open
     composeTestRule.onNodeWithTag("settings_search_clear_button").performSemanticsAction(
       androidx.compose.ui.semantics.SemanticsActions.OnClick
     )
     composeTestRule.waitForIdle()
-    composeTestRule.mainClock.advanceTimeBy(450L)
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("settings_group_app").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_search_hint").assertIsDisplayed()
 
     // Water Canvas settings must never appear in search results
-    composeTestRule.onNodeWithTag("settings_search_input").performScrollTo().performTextInput("Difficulty")
+    composeTestRule.onNodeWithTag("settings_search_input").performTextInput("Difficulty")
     composeTestRule.waitForIdle()
-    composeTestRule.mainClock.advanceTimeBy(350L)
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("settings_search_empty").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_search_empty").assertIsDisplayed()
 
-    composeTestRule.onNodeWithTag("settings_search_clear_button").performScrollTo()
     composeTestRule.onNodeWithTag("settings_search_clear_button").performSemanticsAction(
       androidx.compose.ui.semantics.SemanticsActions.OnClick
     )
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("settings_search_input").performScrollTo().performTextInput("Background Music")
+    composeTestRule.onNodeWithTag("settings_search_input").performTextInput("Background Music")
     composeTestRule.waitForIdle()
-    composeTestRule.mainClock.advanceTimeBy(350L)
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("settings_search_empty").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_search_empty").assertIsDisplayed()
   }
 
   @Test

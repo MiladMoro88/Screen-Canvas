@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.2.4` |
-| **Version Code** | `73` |
+| **Version Name** | `2.2.5` |
+| **Version Code** | `74` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.2.4.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.2.5.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -653,3 +653,8 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
   - **Save-Slot Morph Transition & Fading Canvas Backdrop (`MainMenuCards.kt`, `ScreenCanvasScreen.kt`, `FreeCanvasHost.kt`)**: Extracted `MainMenuFreeCanvasSaveSlotContent` and passed the tapped save slot (`openOriginSaveSlot` / `openOriginSaveSlotIndex`) into `FreeCanvasHost` so opening a save from the Main Menu morphs the actual rounded-rectangle save entry (`surfaceContainer`, `18.dp → 0.dp` corners, fading border, thumbnail/title/badge) into Free Canvas instead of showing the Free Canvas pill button. Added a subtle fading Free Canvas background veil (`free_canvas_morph_background_overlay`, `0% → 42%`) behind all open morph transitions.
   - **App Settings Blur Placement (`MainMenuSettingsCard.kt`)**: Moved `EnableBlurSection` to the first item inside the **App** settings group.
   - **File Saved Popup Blur Layering (`FreeCanvasHost.kt`)**: Moved `shareModalActive` (`FreeCanvasExportShareDialog`) outside the `topModalBackdrop` capture box, added it to `topModalBackdrop`'s active condition, and switched its backdrop from Tier 1 `settingsBackdrop` to Tier 2 `topModalBackdrop` so exported-file confirmation popups blur the underlying Save Info / Save-Load / Settings menus instead of only the raw canvas.
+- **2.2.5** (`versionCode = 74`):
+  - **PDF Closing Morph Surround Background (`DrawingCanvasView.kt`, `FreeCanvasHost.kt`)**: Extracted shared `freeCanvasSurroundColor(canvasBackgroundColor)` (`#E6E8EC` light / `#0A0C10` dark) and filled the clipped shrink-morph container with it whenever closing a PDF document or PDF view-only session so the area outside the scaling PDF viewport matches the canvas surround instead of turning transparent.
+  - **Water Canvas Difficulty Change Reset (`WaterCanvasRepository.kt`)**: Updated `setDifficulty(...)` to clear all strokes, active stroke, undo/redo stacks, simulation state, and flowing-water audio whenever difficulty changes (early-returning if unchanged), resetting phase to `DRAWING` and restoring full ink budget.
+  - **Main Menu Search Pill → Expanding Popup Morph (`MainMenuSearchPopup.kt`, `MainMenuSettingsCard.kt`, `ScreenCanvasScreen.kt`)**: Replaced inline scrolling search with a non-scrolling clickable resting pill (`settings_search_pill`) that morphs up below the status bar/cutout insets while expanding a glassmorphic popup (`settings_search_popup`, matching `GestureConfiguratorModal` blur/tint styling via `liveBackdropBlur` + `gesturePopupBackgroundAlpha`) outward from behind the pill, auto-focusing `settings_search_input` and opening the keyboard. Dismissing via predictive back, standard back, scrim tap, or swiping down from the top drag handle (`settings_search_popup_drag_handle`), pill, or popup results reverses the sequence (results fade out first, popup collapses behind the pill, pill returns to its resting slot).
+  - **Popup Swipe-Down Dismissal Fix (`FreeCanvasSlotDialogs.kt`, `PaletteCustomizer.kt`, `WaterCanvasHost.kt`, `MainMenuSearchPopup.kt`)**: Fixed scrollable popups (`FreeCanvasNewDialog` in both Main Menu and Free Canvas, `AnimatedColorPickerModal`, and `WaterIntroDialog`) where `verticalScroll` intercepted vertical drag gestures before `swipeDownDismissHandle` by attaching `rememberSwipeDownNestedScrollConnection(swipeState)` and pinning `FreeCanvasNewDialog`'s `PopupDragHandleBar` outside the scrollable body. Added a dedicated `26.dp` top drag-handle band (`settings_search_popup_drag_handle`) and `VelocityTracker` flick-down dismissal to `MainMenuSearchPopupOverlay`.

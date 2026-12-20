@@ -89,6 +89,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -114,6 +115,7 @@ import com.sc.ui.components.decorationStrokeStyle
 import com.sc.ui.components.drawInterleavedFreeCanvasContent
 import com.sc.ui.components.liveBackdropBlur
 import com.sc.ui.components.rememberSwipeDownDismissState
+import com.sc.ui.components.rememberSwipeDownNestedScrollConnection
 import com.sc.ui.components.rememberTactileMotion
 import com.sc.ui.components.swipeDownDismissHandle
 import com.sc.ui.components.tactileScale
@@ -485,6 +487,8 @@ internal fun FreeCanvasNewDialog(
       resetKey = resetKey,
       onDismiss = { if (!isImporting) onDismiss() },
     )
+  val swipeNestedScroll =
+    rememberSwipeDownNestedScrollConnection(swipeState, enabled = !isImporting)
 
   LaunchedEffect(blurEnabled, swipeState.isDragging, swipeState.offsetPx) {
     if (blurEnabled && (swipeState.isDragging || swipeState.offsetPx > 0.5f)) {
@@ -535,11 +539,17 @@ internal fun FreeCanvasNewDialog(
               if (!isImporting) Modifier.swipeDownDismissHandle(swipeState)
               else Modifier
             )
-            .verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp),
       ) {
-        PopupDragHandleBar(verticalPadding = 0.dp)
+        PopupDragHandleBar(verticalPadding = 2.dp)
+        Column(
+          modifier =
+            Modifier.fillMaxWidth()
+              .nestedScroll(swipeNestedScroll)
+              .verticalScroll(rememberScrollState()),
+          verticalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
         Row(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -803,6 +813,7 @@ internal fun FreeCanvasNewDialog(
                 .clip(CircleShape)
                 .testTag("free_canvas_pdf_import_loading_bar"),
           )
+        }
         }
       }
     }

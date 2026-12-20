@@ -474,7 +474,7 @@ private fun FreeCanvasBackgroundAndPdfLayer(
   val worldW = activePdfDocument?.totalWidth ?: FREE_CANVAS_WORLD_WIDTH
   val worldH = activePdfDocument?.totalHeight ?: FREE_CANVAS_WORLD_HEIGHT
   val isLightBg = FreeCanvasBackgroundPresets.isLightColor(canvasBackgroundColor)
-  val surroundColor = if (isLightBg) Color(0xFFE6E8EC) else Color(0xFF0A0C10)
+  val surroundColor = freeCanvasSurroundColor(canvasBackgroundColor)
   val placeholderPageColor = if (isLightBg) Color(0xFFF3F4F6) else Color(0xFF23262D)
   val sheetBorderColor =
     if (activePdfDocument != null) {
@@ -768,6 +768,11 @@ private fun FreeCanvasBackgroundAndPdfLayer(
       }
     }
   }
+}
+
+internal fun freeCanvasSurroundColor(canvasBackgroundColor: Color): Color {
+  val isLightBg = FreeCanvasBackgroundPresets.isLightColor(canvasBackgroundColor)
+  return if (isLightBg) Color(0xFFE6E8EC) else Color(0xFF0A0C10)
 }
 
 internal fun freeCanvasPageDecorationColor(canvasBackgroundColor: Color): Color {

@@ -133,6 +133,7 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.vector.VectorGroup
 import androidx.compose.ui.graphics.vector.VectorNode
 import androidx.compose.ui.graphics.vector.VectorPath
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -180,6 +181,7 @@ import com.sc.ui.components.freeCanvasPageDecorationColor
 import com.sc.ui.components.liveBackdropBlur
 import com.sc.ui.components.rememberBackdropCaptureState
 import com.sc.ui.components.rememberSwipeDownDismissState
+import com.sc.ui.components.rememberSwipeDownNestedScrollConnection
 import com.sc.ui.components.rememberTactileMotion
 import com.sc.ui.components.swipeDownDismissHandle
 import com.sc.ui.components.tactileScale
@@ -2927,6 +2929,7 @@ private fun WaterCanvasIntroDialog(
     )
   val border = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
   val swipeState = rememberSwipeDownDismissState(resetKey = Unit, onDismiss = onDismiss)
+  val swipeNestedScroll = rememberSwipeDownNestedScrollConnection(swipeState)
   val coroutineScope = rememberCoroutineScope()
   val backProgress = remember { Animatable(0f) }
 
@@ -3040,6 +3043,7 @@ private fun WaterCanvasIntroDialog(
             modifier =
               Modifier.weight(1f, fill = false)
                 .fillMaxWidth()
+                .nestedScroll(swipeNestedScroll)
                 .verticalScroll(introScrollState),
             verticalArrangement = Arrangement.spacedBy(10.dp),
           ) {

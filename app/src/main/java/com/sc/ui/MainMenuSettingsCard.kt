@@ -1,12 +1,10 @@
 package com.sc.ui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -31,13 +29,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Brush
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DisplaySettings
 import androidx.compose.material.icons.rounded.FormatColorFill
 import androidx.compose.material.icons.rounded.Layers
@@ -52,36 +46,30 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sc.R
 import com.sc.drawing.DrawingUiState
@@ -126,19 +114,13 @@ internal fun MainMenuSettingsCard(
   freeCanvasState: FreeCanvasUiState,
   callbacks: MenuSettingsCallbacks,
   onClickResetSettings: () -> Unit,
-  onSearchActivated: (searchPillYInRoot: Float) -> Unit = {},
+  searchQueryPreview: String = "",
+  searchPillHidden: Boolean = false,
+  onOpenSearch: (pillBoundsInRoot: Rect?) -> Unit = {},
+  onSearchPillBoundsChanged: (Rect) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
-  var searchQuery by rememberSaveable("main_menu_settings_search_query") { mutableStateOf("") }
-  var searchPillYInRoot by remember { mutableFloatStateOf(Float.NaN) }
-  val isSearching = searchQuery.isNotBlank()
-  val searchResults =
-    rememberFilteredMainMenuSettings(
-      query = searchQuery,
-      uiState = uiState,
-      freeCanvasState = freeCanvasState,
-      callbacks = callbacks,
-    )
+  var pillBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
 
   Surface(
     shape = RoundedCornerShape(32.dp),
@@ -156,75 +138,21 @@ internal fun MainMenuSettingsCard(
       )
 
       SettingsSearchPill(
-        query = searchQuery,
-        onQueryChange = { next ->
-          val wasEmpty = searchQuery.isBlank()
-          searchQuery = next
-          if (wasEmpty && next.isNotBlank() && !searchPillYInRoot.isNaN()) {
-            onSearchActivated(searchPillYInRoot)
-          }
-        },
-        onClear = { searchQuery = "" },
-        onFocused = {
-          if (!searchPillYInRoot.isNaN()) {
-            onSearchActivated(searchPillYInRoot)
-          }
-        },
+        queryPreview = searchQueryPreview,
+        hidden = searchPillHidden,
+        onClick = { onOpenSearch(pillBoundsInRoot) },
         modifier =
           Modifier.onGloballyPositioned { coords ->
-            searchPillYInRoot = coords.positionInRoot().y
+            val bounds = coords.boundsInRoot()
+            pillBoundsInRoot = bounds
+            onSearchPillBoundsChanged(bounds)
           },
       )
 
-      AnimatedContent(
-        targetState = isSearching,
-        transitionSpec = {
-          (fadeIn(tween(210, easing = LinearOutSlowInEasing)) +
-            scaleIn(initialScale = 0.975f, animationSpec = tween(220, easing = FastOutSlowInEasing)))
-            .togetherWith(
-              fadeOut(tween(150, easing = FastOutSlowInEasing)) +
-                scaleOut(targetScale = 0.985f, animationSpec = tween(150, easing = FastOutSlowInEasing))
-            )
-            .using(
-              SizeTransform(clip = false) { _, _ ->
-                spring(dampingRatio = 0.84f, stiffness = 360f)
-              }
-            )
-        },
-        label = "mainMenuSettingsSearchTransition",
-      ) { searchingNow ->
-        if (searchingNow) {
-          Column(
-            modifier = Modifier.fillMaxWidth().testTag("settings_search_results"),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-          ) {
-            if (searchResults.isEmpty()) {
-              Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth().testTag("settings_search_empty"),
-              ) {
-                Text(
-                  text = stringResource(R.string.settings_search_no_results),
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  textAlign = TextAlign.Center,
-                  modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 22.dp),
-                )
-              }
-            } else {
-              searchResults.forEach { item ->
-                key(item.id) {
-                  MainMenuSearchResultCard(item = item, query = searchQuery)
-                }
-              }
-            }
-          }
-        } else {
-          Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-          ) {
+      Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+      ) {
             // 1. App Settings
             SettingsGroupBox(
               title = stringResource(R.string.settings_group_app),
@@ -381,10 +309,8 @@ internal fun MainMenuSettingsCard(
               },
             )
 
-            // 4. Reset Settings
-            ResetSettingsButton(onClickResetSettings = onClickResetSettings)
-          }
-        }
+        // 4. Reset Settings
+        ResetSettingsButton(onClickResetSettings = onClickResetSettings)
       }
     }
   }
@@ -392,78 +318,43 @@ internal fun MainMenuSettingsCard(
 
 @Composable
 private fun SettingsSearchPill(
-  query: String,
-  onQueryChange: (String) -> Unit,
-  onClear: () -> Unit,
-  onFocused: () -> Unit = {},
+  queryPreview: String,
+  hidden: Boolean,
+  onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val focusManager = LocalFocusManager.current
   Surface(
+    onClick = onClick,
     shape = CircleShape,
     color = MaterialTheme.colorScheme.surfaceContainerLow,
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-    modifier = modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("settings_search_pill"),
+    modifier =
+      modifier.fillMaxWidth()
+        .heightIn(min = 50.dp)
+        .graphicsLayer { alpha = if (hidden) 0f else 1f }
+        .testTag("settings_search_pill"),
   ) {
     Row(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(8.dp),
-      modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
       Icon(
         imageVector = Icons.Rounded.Search,
-        contentDescription = null,
+        contentDescription = stringResource(R.string.settings_search_placeholder),
         tint = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.size(20.dp),
       )
-      Box(
-        contentAlignment = Alignment.CenterStart,
-        modifier = Modifier.weight(1f).padding(vertical = 12.dp),
-      ) {
-        if (query.isEmpty()) {
-          Text(
-            text = stringResource(R.string.settings_search_placeholder),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-        BasicTextField(
-          value = query,
-          onValueChange = onQueryChange,
-          singleLine = true,
-          textStyle =
-            MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-          cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-          keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-          modifier =
-            Modifier.fillMaxWidth()
-              .onFocusChanged { state ->
-                if (state.isFocused) onFocused()
-              }
-              .testTag("settings_search_input"),
-        )
-      }
-      AnimatedVisibility(
-        visible = query.isNotEmpty(),
-        enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.8f, animationSpec = tween(140)),
-        exit = fadeOut(tween(110)) + scaleOut(targetScale = 0.8f, animationSpec = tween(110)),
-      ) {
-        IconButton(
-          onClick = {
-            onClear()
-            focusManager.clearFocus()
-          },
-          modifier = Modifier.size(48.dp).testTag("settings_search_clear_button"),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Close,
-            contentDescription = stringResource(R.string.cd_clear_search),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp),
-          )
-        }
-      }
+      Text(
+        text = queryPreview.ifBlank { stringResource(R.string.settings_search_placeholder) },
+        style = MaterialTheme.typography.bodyLarge,
+        color =
+          if (queryPreview.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant
+          else MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f),
+      )
     }
   }
 }

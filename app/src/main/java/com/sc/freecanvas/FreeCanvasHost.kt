@@ -179,6 +179,7 @@ import com.sc.ui.components.SingleLineAutoSizeText
 import com.sc.ui.components.bottomCurvedTopBarBorder
 import com.sc.ui.components.captureBackdrop
 import com.sc.ui.components.endCurvedSideBarBorder
+import com.sc.ui.components.freeCanvasSurroundColor
 import com.sc.ui.components.liveBackdropBlur
 import com.sc.ui.components.rememberBackdropCaptureState
 import com.sc.ui.components.rememberTactileMotion
@@ -1054,6 +1055,13 @@ internal fun FreeCanvasHost(
       val shrinkTranslateX = if (isShrinkActive) targetCenterX - fullW / 2f else 0f
       val shrinkTranslateY = if (isShrinkActive) targetCenterY - fullH / 2f else 0f
 
+      val shrinkClipBgColor =
+        if (resolvedUiState.activePdfDocument != null || resolvedUiState.isPdfViewMode) {
+          freeCanvasSurroundColor(resolvedUiState.canvasBackgroundColor)
+        } else {
+          resolvedUiState.canvasBackgroundColor
+        }
+
       Box(
         modifier =
           Modifier.fillMaxSize()
@@ -1076,7 +1084,7 @@ internal fun FreeCanvasHost(
                   Modifier.graphicsLayer {
                     shape = clipShape
                     clip = true
-                  }
+                  }.background(shrinkClipBgColor)
                 } else {
                   Modifier
                 }

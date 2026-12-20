@@ -275,21 +275,31 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
   }
 
   fun setDifficulty(difficulty: WaterCanvasDifficulty) {
+    if (_state.value.difficulty == difficulty) return
+    isDraggingStrokeGesture = false
+    preDragStrokesSnapshot = null
+    activeStrokeStartedFromEdge = false
+    lastCommittedEdgeStrokesBefore = null
+    WaterCanvasAudio.setFlowingWaterIntensity(0f)
     _state.update { current ->
       if (current.difficulty == difficulty) return@update current
       val updatedLevel = WaterCanvasLevelGenerator.rescaleLevelForDifficulty(current.level, difficulty)
-      if (current.phase == WaterGamePhase.DRAWING) {
-        current.copy(
-          difficulty = difficulty,
-          level = updatedLevel,
-          glass = updatedLevel.glass,
-          targetBox = updatedLevel.targetBox,
-          particles = updatedLevel.initialParticles,
-          glassRemovedFromPhysics = false,
-        )
-      } else {
-        current.copy(difficulty = difficulty, level = updatedLevel)
-      }
+      current.copy(
+        difficulty = difficulty,
+        level = updatedLevel,
+        phase = WaterGamePhase.DRAWING,
+        strokes = emptyList(),
+        activeStroke = null,
+        undoHistory = emptyList(),
+        redoHistory = emptyList(),
+        glass = updatedLevel.glass,
+        targetBox = updatedLevel.targetBox,
+        particles = updatedLevel.initialParticles,
+        simulationElapsedSec = 0f,
+        settledSimFrames = 0,
+        impossibleLossFrames = 0,
+        glassRemovedFromPhysics = false,
+      )
     }
     appContext?.let { ctx ->
       scope.launch {
