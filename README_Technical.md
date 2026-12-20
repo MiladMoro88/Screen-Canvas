@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.2.2` |
-| **Version Code** | `71` |
+| **Version Name** | `2.2.3` |
+| **Version Code** | `72` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.2.2.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.2.3.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -641,3 +641,9 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
   - **Parallel Free Canvas Save-Slot Loading (`FreeCanvasRepositoryPersistence.kt`, `FreeCanvasRepository.kt`)**: Extracted thread-safe `parseSingleSaveSlot(...)` returning per-slot max IDs and added `suspend parseSaveSlotsJsonParallel(...)` using `Dispatchers.Default` + `coroutineScope { async { ... }.awaitAll() }`, merging max slot/stroke/text IDs and z-order once after decoding finishes with zero shared mutable state.
   - **Resting-Point Static Backdrop Blur Snapshot (`BackdropBlur.kt`)**: In static mode (`!enhancedBlur && !isDockedScrollChrome`), popups now wait via `withFrameNanos` until their window `y` stabilizes for 2 consecutive frames (with a 650ms safety fallback) before locking `restingTargetOrigin` and capturing the single static blurred slice, fading in smoothly via `staticArrivalAlpha` (`110ms`) instead of snapshotting the beginning or middle of the slide-up animation. Also fixed the unnecessary safe-call warning on `scrollOffsetProvider`.
   - **Huge Single-Stroke Shape Auto-Correction Guard (`ShapeCorrector.kt`, `DrawingRepository.kt`, `FreeCanvasRepository.kt`)**: Added `MAX_RAW_POINTS_FOR_CORRECTION = 1_600`, `MAX_DEDUP_POINTS_FOR_CORRECTION = 900`, and `MAX_PATH_TO_DIAG_RATIO = 24f` with short-circuiting `deduplicate(...)` and early returns in both `refine(...)` and `refineWithContext(...)`, plus `runCatching` guards in `refineActiveStroke()` in both Overlay and Free Canvas repositories.
+- **2.2.3** (`versionCode = 72`):
+  - **Full-Resolution Tiled Long-Page PDF PNG Export & Timestamped Filenames (`FreeCanvasExport.kt`)**: Added `computeFullResPdfPngDimensions(...)` and `renderSlotToFullResPngBitmap(...)` rendering long PDF pages in vertical tiles up to `2048px` wide with uncapped aspect-preserving height (up to `MAX_TALL_FULL_HEIGHT_PX` / `48 MP` memory guard) and strip-by-strip stroke/text compositing. Updated PNG export filenames via `formatExportImageBaseName(slot.name, timestampMs)` to `[save-name]_MM-DD-YYYY_HH-mm-ss.png`.
+  - **Live Top Bar Blur, Enhanced Blur Default ON & Static Popup Slide-Up Fade (`BackdropBlur.kt`, `DrawingModels.kt`, `MainMenuSections.kt`, `FreeCanvasHost.kt`, `WaterCanvasHost.kt`)**: Enabled `enhancedBlurEnabled` by default (`true`), fixed consumer refreshes past `recordedSeq == 1L`, added `alwaysLive = true` on all docked top bars (`ScrolledTopAppBar`, `FreeCanvasTopBar`, `WaterCanvasTopBar`), prevented redundant live popup layer re-records during slide-up, and showed resting-position static blur from frame 0 fading `0% → 100%` during slide-up.
+  - **Main Menu Z-Order, Save-Slot Morph, Welcome Icon & Search Optimization (`ScreenCanvasScreen.kt`, `MainMenuCards.kt`, `MainMenuSettingsCard.kt`, `MainMenuSettingsSearch.kt`, `SettingsSections.kt`)**: Placed `FreeCanvasHost` at `zIndex(10f)` above the Main Menu top bar, added `openOriginBoundsInRoot` so save slots morph open from their bounds while closing shrinks to the Free Canvas button, rendered the full-color adaptive icon in `WelcomeCard`, widened the `New` pill to `60%`, removed the 2-finger gesture tab for Free Canvas in Main Menu, renamed `Overlay > Overlay` to `Overlay > Appearance`, matched `SettingsGroupBox` opacity (`0.86f` blurred / `1f` solid) to `SaveInfoGroupCard`, cached pre-lowercased search blobs with `key(item.id)`, and auto-scrolled the search pill directly beneath the top bar.
+  - **Free Canvas Scrolling Screenshots, Silent Viewport Save, Save Now & Highlighter Speed (`FreeCanvasTouchView.kt`, `FreeCanvasRepository.kt`, `FreeCanvasSaveInfoModal.kt`, `DrawingCanvasView.kt`)**: Added API 31+ `ScrollCaptureCallback` for vertical Free Canvas and PDF captures, added debounced/on-close `persistActiveSlotViewportIfChanged()` without triggering `"Auto-saved!"` toasts, added a full-width **`Save Now`** button inside `save_info_group_save`, cached active highlighter paths in `ActiveStrokePathCache`, coarsened `buildHighlighterStrokePath(...)` sampling/micro-joins, and skipped offscreen `saveLayer` when only one highlighter stroke is visible.
+  - **Independent Rotation Lifecycle & System Auto-Rotate Yield (`MainActivity.kt`)**: Added a `ContentObserver` on `Settings.System.ACCELEROMETER_ROTATION` to yield to Android whenever system auto-rotate is enabled, plus a `LifecycleEventObserver` (`ON_PAUSE` / `ON_RESUME`) cleanly re-registering the rotation sensor and resetting debounce state after repeated refocuses.

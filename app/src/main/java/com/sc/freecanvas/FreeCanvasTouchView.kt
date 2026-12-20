@@ -3,16 +3,23 @@ package com.sc.freecanvas
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Rect as AndroidRect
+import android.os.Build
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.ScrollCaptureCallback
+import android.view.ScrollCaptureSession
 import android.view.VelocityTracker
 import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.OverScroller
+import androidx.annotation.RequiresApi
+import java.util.function.Consumer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
@@ -91,6 +98,111 @@ internal class FreeCanvasTouchContainer(
       handleStatusBarVisibilityChanged(statusVisible)
       insets
     }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      setupScrollCaptureCallback()
+    }
+  }
+
+  @RequiresApi(Build.VERSION_CODES.S)
+  private fun setupScrollCaptureCallback() {
+    var initialPan = Offset.Zero
+    var minPanY = 0f
+    var maxPanY = 0f
+    val viewLoc = IntArray(2)
+    setScrollCaptureCallback(
+      object : ScrollCaptureCallback {
+        override fun onScrollCaptureSearch(
+          signal: CancellationSignal,
+          onReady: Consumer<AndroidRect>,
+        ) {
+          if (signal.isCanceled || width <= 0 || height <= 0) {
+            onReady.accept(AndroidRect())
+            return
+          }
+          val (lo, hi) = repository.computeVerticalPanRange()
+          if (hi - lo > 1f) {
+            onReady.accept(AndroidRect(0, 0, width, height))
+          } else {
+            onReady.accept(AndroidRect())
+          }
+        }
+
+        override fun onScrollCaptureStart(
+          session: ScrollCaptureSession,
+          signal: CancellationSignal,
+          onReady: Runnable,
+        ) {
+          stopTouchNavFling()
+          initialPan = repository.state.value.panOffset
+          val (lo, hi) = repository.computeVerticalPanRange()
+          minPanY = lo
+          maxPanY = hi
+          onReady.run()
+        }
+
+        override fun onScrollCaptureImageRequest(
+          session: ScrollCaptureSession,
+          signal: CancellationSignal,
+          captureArea: AndroidRect,
+          onComplete: Consumer<AndroidRect>,
+        ) {
+          if (signal.isCanceled || width <= 0 || height <= 0) {
+            onComplete.accept(AndroidRect())
+            return
+          }
+          val reqTop = captureArea.top
+          val reqHeight = captureArea.height().coerceIn(1, height)
+          val targetPanY = (initialPan.y - reqTop).coerceIn(minPanY, maxPanY)
+          val actualScrollTop = (initialPan.y - targetPanY).roundToInt()
+          repository.setPanOffsetExact(Offset(initialPan.x, targetPanY))
+          postDelayed(
+            {
+              if (signal.isCanceled) {
+                onComplete.accept(AndroidRect())
+                return@postDelayed
+              }
+              val drawn =
+                runCatching {
+                  val surface = session.surface
+                  if (!surface.isValid) {
+                    false
+                  } else {
+                    getLocationInWindow(viewLoc)
+                    val canvas = surface.lockCanvas(null)
+                    try {
+                      canvas.save()
+                      canvas.translate(-viewLoc[0].toFloat(), -viewLoc[1].toFloat())
+                      rootView.draw(canvas)
+                      canvas.restore()
+                    } finally {
+                      surface.unlockCanvasAndPost(canvas)
+                    }
+                    true
+                  }
+                }.getOrDefault(false)
+              if (drawn) {
+                onComplete.accept(
+                  AndroidRect(
+                    captureArea.left.coerceIn(0, width),
+                    actualScrollTop,
+                    captureArea.right.coerceIn(0, width),
+                    actualScrollTop + reqHeight,
+                  )
+                )
+              } else {
+                onComplete.accept(AndroidRect())
+              }
+            },
+            72L,
+          )
+        }
+
+        override fun onScrollCaptureEnd(onReady: Runnable) {
+          repository.setPanOffsetExact(initialPan)
+          onReady.run()
+        }
+      }
+    )
   }
 
   private val multiTouchTracker =

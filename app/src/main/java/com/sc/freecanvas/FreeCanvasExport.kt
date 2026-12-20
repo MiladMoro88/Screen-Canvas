@@ -51,6 +51,15 @@ internal fun formatExportDateBaseName(timestampMs: Long = System.currentTimeMill
   return formatter.format(Date(timestampMs))
 }
 
+internal fun formatExportImageBaseName(
+  slotName: String?,
+  timestampMs: Long = System.currentTimeMillis(),
+): String {
+  val cleanName = sanitizeExportFileBaseName(slotName ?: "", fallback = "FreeCanvas")
+  val formatter = SimpleDateFormat("MM-dd-yyyy_HH-mm-ss", Locale.US)
+  return "${cleanName}_${formatter.format(Date(timestampMs))}"
+}
+
 internal fun resolveUniqueExportFileName(
   baseName: String,
   existingNames: Set<String>,
@@ -493,6 +502,291 @@ private fun renderSlotToBitmapInternal(
   return outBitmap
 }
 
+private const val MAX_PNG_EXPORT_WIDTH_PX = 2048
+private const val MAX_PNG_EXPORT_PIXELS = 48_000_000L
+private const val PNG_EXPORT_TILE_HEIGHT_PX = 2048
+
+internal fun computeFullResPdfPngDimensions(
+  cropWidth: Float,
+  cropHeight: Float,
+): Pair<Int, Int> {
+  val safeW = cropWidth.coerceAtLeast(1f)
+  val safeH = cropHeight.coerceAtLeast(1f)
+  var scale = minOf(2.5f, MAX_PNG_EXPORT_WIDTH_PX.toFloat() / safeW)
+  val maxHeightScale = FreeCanvasPdfBitmapCache.MAX_TALL_FULL_HEIGHT_PX.toFloat() / safeH
+  if (scale > maxHeightScale) {
+    scale = maxHeightScale
+  }
+  val estPixels = (safeW * scale).toDouble() * (safeH * scale).toDouble()
+  if (estPixels > MAX_PNG_EXPORT_PIXELS.toDouble()) {
+    val pixelScale = kotlin.math.sqrt(MAX_PNG_EXPORT_PIXELS.toDouble() / estPixels).toFloat()
+    scale *= pixelScale
+  }
+  val outW = (safeW * scale).roundToInt().coerceIn(64, MAX_PNG_EXPORT_WIDTH_PX)
+  val outH = (safeH * scale).roundToInt().coerceIn(64, FreeCanvasPdfBitmapCache.MAX_TALL_FULL_HEIGHT_PX)
+  return outW to outH
+}
+
+internal fun renderSlotToFullResPngBitmap(
+  slot: FreeCanvasSaveSlot,
+  fallbackBackgroundColor: Color,
+  fallbackDecoration: FreeCanvasPageDecoration,
+  isDarkTheme: Boolean,
+  preserveBackground: Boolean,
+  context: Context? = null,
+  textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
+  importedFonts: List<ImportedFontFamily> = emptyList(),
+  fallbackTextFont: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
+  fallbackCustomFontId: String? = null,
+  fallbackDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
+  targetPdfPageIndex: Int? = null,
+): Bitmap {
+  val pdfDoc = FreeCanvasPdfDocument.parseFromSchemaMetadataJson(slot.schemaMetadataJson)
+  if (pdfDoc == null || pdfDoc.pages.isEmpty()) {
+    return renderSlotToBitmap(
+      slot = slot,
+      fallbackBackgroundColor = fallbackBackgroundColor,
+      fallbackDecoration = fallbackDecoration,
+      isDarkTheme = isDarkTheme,
+      preserveBackground = preserveBackground,
+      context = context,
+      textPaletteColors = textPaletteColors,
+      importedFonts = importedFonts,
+      fallbackTextFont = fallbackTextFont,
+      fallbackCustomFontId = fallbackCustomFontId,
+      fallbackDecorationType = fallbackDecorationType,
+      targetPdfPageIndex = targetPdfPageIndex,
+    )
+  }
+
+  val targetPdfPage = pdfDoc.pages[(targetPdfPageIndex ?: 0).coerceIn(0, pdfDoc.pages.lastIndex)]
+  val worldW = pdfDoc.totalWidth
+  val worldH = pdfDoc.totalHeight
+  val useSavedBg = preserveBackground && slot.hasSavedBackground
+  val bgColor =
+    if (useSavedBg) slot.resolvedBackgroundColor(isDarkTheme) else fallbackBackgroundColor
+  val isLightBg = FreeCanvasBackgroundPresets.isLightColor(bgColor)
+  val surroundColor = if (isLightBg) Color(0xFFE6E8EC) else Color(0xFF0A0C10)
+
+  val idx = targetPdfPage.pageIndex
+  val prevBottom = pdfDoc.pages.firstOrNull { it.pageIndex == idx - 1 }?.bottom
+  val nextTop = pdfDoc.pages.firstOrNull { it.pageIndex == idx + 1 }?.top
+  val bandTop =
+    if (prevBottom != null) (prevBottom + targetPdfPage.top) * 0.5f else Float.NEGATIVE_INFINITY
+  val bandBottom =
+    if (nextTop != null) (targetPdfPage.bottom + nextTop) * 0.5f else Float.POSITIVE_INFINITY
+
+  val strokesForRender =
+    slot.strokes.filter { stroke ->
+      val pad = stroke.strokeWidthPx * 0.5f + 24f
+      var sMinY = Float.POSITIVE_INFINITY
+      var sMaxY = Float.NEGATIVE_INFINITY
+      for (pt in stroke.points) {
+        if (!pt.x.isFinite() || !pt.y.isFinite()) continue
+        if (pt.y - pad < sMinY) sMinY = pt.y - pad
+        if (pt.y + pad > sMaxY) sMaxY = pt.y + pad
+      }
+      sMinY.isFinite() && sMaxY >= bandTop && sMinY <= bandBottom
+    }
+  val visibleTextItemsForRender =
+    slot.textItems.filter { item ->
+      if (item.text.isEmpty()) return@filter false
+      val itemBounds =
+        computeTextItemsWorldBounds(
+          items = listOf(item),
+          context = context,
+          importedFonts = importedFonts,
+          fallbackFontOption = fallbackTextFont,
+          fallbackCustomFontId = fallbackCustomFontId,
+        )
+      if (itemBounds != null) {
+        itemBounds.bottom >= bandTop && itemBounds.top <= bandBottom
+      } else {
+        item.centerY in bandTop..bandBottom
+      }
+    }
+
+  var pMinX = targetPdfPage.left
+  var pMinY = targetPdfPage.top
+  var pMaxX = targetPdfPage.right
+  var pMaxY = targetPdfPage.bottom
+  for (stroke in strokesForRender) {
+    val pad = (stroke.strokeWidthPx * 0.5f) + 40f
+    for (pt in stroke.points) {
+      if (!pt.x.isFinite() || !pt.y.isFinite()) continue
+      pMinX = minOf(pMinX, pt.x - pad)
+      pMaxX = maxOf(pMaxX, pt.x + pad)
+      pMinY = minOf(pMinY, pt.y - pad)
+      pMaxY = maxOf(pMaxY, pt.y + pad)
+    }
+  }
+  val bandTextBounds =
+    computeTextItemsWorldBounds(
+      items = visibleTextItemsForRender,
+      context = context,
+      importedFonts = importedFonts,
+      fallbackFontOption = fallbackTextFont,
+      fallbackCustomFontId = fallbackCustomFontId,
+    )
+  if (bandTextBounds != null) {
+    pMinX = minOf(pMinX, bandTextBounds.left - 32f)
+    pMaxX = maxOf(pMaxX, bandTextBounds.right + 32f)
+    pMinY = minOf(pMinY, bandTextBounds.top - 32f)
+    pMaxY = maxOf(pMaxY, bandTextBounds.bottom + 32f)
+  }
+
+  val cropLeft = pMinX
+  val cropTop = maxOf(pMinY, bandTop).let { if (it.isFinite()) it else pMinY }
+  val cropRight = pMaxX
+  val cropBottom = minOf(pMaxY, bandBottom).let { if (it.isFinite()) it else pMaxY }
+  val cropW = (cropRight - cropLeft).coerceAtLeast(1f)
+  val cropH = (cropBottom - cropTop).coerceAtLeast(1f)
+  val (outW, outH) = computeFullResPdfPngDimensions(cropW, cropH)
+  val scaleX = outW.toFloat() / cropW
+  val scaleY = outH.toFloat() / cropH
+  val scale = minOf(scaleX, scaleY)
+
+  val outBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+  val androidCanvas = AndroidCanvas(outBitmap)
+  val density = Density(1f)
+  val drawScope = CanvasDrawScope()
+
+  androidCanvas.drawColor(
+    android.graphics.Color.argb(
+      (surroundColor.alpha * 255f).roundToInt(),
+      (surroundColor.red * 255f).roundToInt(),
+      (surroundColor.green * 255f).roundToInt(),
+      (surroundColor.blue * 255f).roundToInt(),
+    )
+  )
+
+  val dstLeft = ((targetPdfPage.left - cropLeft) * scale).roundToInt()
+  val dstTop = ((targetPdfPage.top - cropTop) * scale).roundToInt()
+  val dstRight = ((targetPdfPage.right - cropLeft) * scale).roundToInt()
+  val dstBottom = ((targetPdfPage.bottom - cropTop) * scale).roundToInt()
+  val fullPageW = (dstRight - dstLeft).coerceAtLeast(64)
+  val fullPageH = (dstBottom - dstTop).coerceAtLeast(64)
+
+  val pdfFile = context?.let { FreeCanvasPdfStorage.pdfFileForId(it, pdfDoc.pdfFileId) }
+  var drewAnyTile = false
+  if (pdfFile != null) {
+    var tileTop = 0
+    while (tileTop < fullPageH) {
+      val tileH = minOf(PNG_EXPORT_TILE_HEIGHT_PX, fullPageH - tileTop)
+      val tileBmp =
+        FreeCanvasPdfStorage.renderPdfPageTileToBitmapSync(
+          file = pdfFile,
+          pageIndex = targetPdfPage.pageIndex,
+          fullWidthPx = fullPageW,
+          fullHeightPx = fullPageH,
+          tileTopPx = tileTop,
+          tileHeightPx = tileH,
+        )
+      if (tileBmp != null) {
+        drewAnyTile = true
+        val tileDst =
+          android.graphics.Rect(
+            dstLeft,
+            dstTop + tileTop,
+            dstRight,
+            dstTop + tileTop + tileH,
+          )
+        try {
+          androidCanvas.drawBitmap(tileBmp, null, tileDst, null)
+        } finally {
+          if (!tileBmp.isRecycled) tileBmp.recycle()
+        }
+      }
+      tileTop += tileH
+    }
+    if (!drewAnyTile) {
+      val fallbackBmp =
+        FreeCanvasPdfStorage.renderPdfPageToBitmapSync(
+          file = pdfFile,
+          pageIndex = targetPdfPage.pageIndex,
+          targetWidthPx = fullPageW,
+          targetHeightPx = fullPageH.coerceAtMost(FreeCanvasPdfBitmapCache.MAX_TALL_FULL_HEIGHT_PX),
+        ) ?: FreeCanvasPdfBitmapCache.getCachedFullPageBitmap(
+          pdfDoc.pdfFileId,
+          targetPdfPage.pageIndex,
+        )?.let { cachedBmp ->
+          runCatching {
+            val copyConfig = cachedBmp.config ?: Bitmap.Config.ARGB_8888
+            cachedBmp.copy(copyConfig, false)
+          }.getOrNull()
+        }
+      if (fallbackBmp != null) {
+        drewAnyTile = true
+        val pageDst = android.graphics.Rect(dstLeft, dstTop, dstRight, dstBottom)
+        try {
+          androidCanvas.drawBitmap(fallbackBmp, null, pageDst, null)
+        } finally {
+          if (!fallbackBmp.isRecycled) fallbackBmp.recycle()
+        }
+      }
+    }
+  }
+  if (!drewAnyTile) {
+    val whitePaint = android.graphics.Paint().apply { color = android.graphics.Color.WHITE }
+    androidCanvas.drawRect(android.graphics.Rect(dstLeft, dstTop, dstRight, dstBottom), whitePaint)
+  }
+
+  if (strokesForRender.isNotEmpty() || visibleTextItemsForRender.isNotEmpty()) {
+    val stripHeightPx = (MAX_PDF_STRIP_PIXELS / outW.coerceAtLeast(1)).coerceIn(256, outH)
+    var stripY = 0
+    while (stripY < outH) {
+      val curStripH = minOf(stripHeightPx, outH - stripY)
+      val stripWorldTop = cropTop + (stripY / scale)
+      val stripWorldBottom = cropTop + ((stripY + curStripH) / scale)
+      val stripStrokes =
+        strokesForRender.filter { stroke ->
+          strokeIntersectsWorldRect(stroke, cropLeft, stripWorldTop, cropRight, stripWorldBottom)
+        }
+      if (stripStrokes.isNotEmpty() || visibleTextItemsForRender.isNotEmpty()) {
+        val stripBmp = Bitmap.createBitmap(outW, curStripH, Bitmap.Config.ARGB_8888)
+        try {
+          drawScope.draw(
+            density = density,
+            layoutDirection = LayoutDirection.Ltr,
+            canvas = androidx.compose.ui.graphics.Canvas(stripBmp.asImageBitmap()),
+            size = Size(outW.toFloat(), curStripH.toFloat()),
+          ) {
+            withTransform({
+              scale(scaleX = scale, scaleY = scale, pivot = Offset.Zero)
+              translate(left = -cropLeft, top = -stripWorldTop)
+            }) {
+              drawInterleavedFreeCanvasContent(
+                drawScope = this,
+                strokes = stripStrokes,
+                activeStroke = null,
+                textItems = visibleTextItemsForRender,
+                canvasBackgroundColor = bgColor,
+                context = context,
+                textPaletteColors = textPaletteColors,
+                importedFonts = importedFonts,
+                defaultTextFont = fallbackTextFont,
+                defaultCustomFontId = fallbackCustomFontId,
+                pathCache = null,
+                cullBounds = null,
+                worldWidth = worldW,
+                worldHeight = worldH,
+                pdfDocument = pdfDoc,
+                pdfPageBitmapProvider = { null },
+              )
+            }
+          }
+          androidCanvas.drawBitmap(stripBmp, 0f, stripY.toFloat(), null)
+        } finally {
+          if (!stripBmp.isRecycled) stripBmp.recycle()
+        }
+      }
+      stripY += curStripH
+    }
+  }
+
+  return outBitmap
+}
+
 internal fun exportFreeCanvasSlotToPng(
   context: Context,
   slot: FreeCanvasSaveSlot,
@@ -500,9 +794,9 @@ internal fun exportFreeCanvasSlotToPng(
   timestampMs: Long = System.currentTimeMillis(),
   targetPdfPageIndex: Int? = null,
 ): FreeCanvasExportResult {
-  val baseName = formatExportDateBaseName(timestampMs)
+  val baseName = formatExportImageBaseName(slot.name, timestampMs)
   val bitmap =
-    renderSlotToBitmap(
+    renderSlotToFullResPngBitmap(
       slot = slot,
       fallbackBackgroundColor = uiState.canvasBackgroundColor,
       fallbackDecoration = uiState.pageDecoration,

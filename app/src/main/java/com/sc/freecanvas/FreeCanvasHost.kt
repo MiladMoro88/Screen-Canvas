@@ -284,6 +284,7 @@ internal enum class FreeCanvasLaunchPhase {
 internal fun FreeCanvasHost(
   visible: Boolean,
   originBoundsInRoot: Rect?,
+  openOriginBoundsInRoot: Rect? = null,
   uiState: FreeCanvasUiState? = null,
   disableBlur: Boolean = false,
   autoHideTopBarEnabled: Boolean = true,
@@ -363,6 +364,7 @@ internal fun FreeCanvasHost(
       onPortraitStatusBarHiddenChanged(false)
       repository.commitOrClearTextFocus()
       repository.cancelOrRollbackRecentEdgeStroke()
+      repository.persistActiveSlotViewportIfChanged()
       repository.pruneEmptyCanvasSavesOnClose()
     }
   }
@@ -521,6 +523,7 @@ internal fun FreeCanvasHost(
       onCloseApp()
       (context as? Activity)?.finish()
     } else {
+      repository.persistActiveSlotViewportIfChanged()
       onRequestClose()
     }
   }
@@ -846,8 +849,14 @@ internal fun FreeCanvasHost(
     val density = LocalDensity.current
     val fullW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
     val fullH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+    val activeOriginBounds =
+      if (phase == FreeCanvasLaunchPhase.MORPHING_OPEN) {
+        openOriginBoundsInRoot ?: originBoundsInRoot
+      } else {
+        originBoundsInRoot
+      }
     val startRect =
-      originBoundsInRoot
+      activeOriginBounds
         ?: Rect(
           left = fullW * 0.08f,
           top = fullH * 0.35f,
@@ -1638,6 +1647,22 @@ private fun FreeCanvasWorkspace(
       if (repository.autoSaveActiveSlotIfNeeded()) {
         repository.showHudMessage(autoSavedToastText)
       }
+    }
+  }
+
+  LaunchedEffect(
+    uiState.saveViewpointLocationEnabled,
+    uiState.activeSaveSlotId,
+    uiState.panZoomRevision,
+    uiState.isPdfViewMode,
+  ) {
+    if (
+      !uiState.isPdfViewMode &&
+        uiState.saveViewpointLocationEnabled &&
+        uiState.activeSaveSlotId != null
+    ) {
+      delay(1_500L)
+      repository.persistActiveSlotViewportIfChanged()
     }
   }
 
@@ -2915,6 +2940,19 @@ private fun FreeCanvasWorkspace(
           onDeleteBookmark = { bookmarkId ->
             repository.deleteBookmark(bookmarkId)
           },
+          onSaveNow =
+            if (!uiState.isPdfViewMode) {
+              {
+                val saved = repository.saveActiveSlotDirect()
+                if (saved != null) {
+                  repository.showHudMessage(
+                    context.getString(R.string.free_canvas_saved_toast, saved.name)
+                  )
+                }
+              }
+            } else {
+              null
+            },
           onDeleteSave = {
             val idx = activeSlotIdx
             showSaveInfoModal = false
@@ -3430,6 +3468,8 @@ private fun FreeCanvasTopBar(
               enabled = blurEnabled,
               shape = barShape,
               scrollOffsetProvider = scrollOffsetProvider,
+              isDockedScrollChrome = true,
+              alwaysLive = true,
             )
             .background(barTint)
             .endCurvedSideBarBorder(
@@ -3663,6 +3703,8 @@ private fun FreeCanvasTopBar(
             enabled = blurEnabled,
             shape = barShape,
             scrollOffsetProvider = scrollOffsetProvider,
+            isDockedScrollChrome = true,
+            alwaysLive = true,
           )
           .background(barTint)
           .bottomCurvedTopBarBorder(

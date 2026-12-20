@@ -406,8 +406,8 @@ class MainMenuRedesignRobolectricTest {
         "Legacy disable_blur=true must migrate cleanly to disableBlur=true",
         migratedRepo.state.value.disableBlur,
       )
-      assertFalse(
-        "Enhanced Blur must default to OFF",
+      assertTrue(
+        "Enhanced Blur must default to ON",
         migratedRepo.state.value.enhancedBlurEnabled,
       )
     } finally {

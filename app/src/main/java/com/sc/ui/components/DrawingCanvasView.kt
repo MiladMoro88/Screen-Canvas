@@ -1366,31 +1366,62 @@ internal fun drawStrokeList(
         }
       }
       if (end > index) {
-        val rawBounds = computeStrokesBounds(strokes, index, end)
-        val groupBounds =
-          if (cullBounds != null) {
-            intersectRect(rawBounds, cullBounds)
-          } else {
-            rawBounds
-          }
-        if (groupBounds != null && !groupBounds.isEmpty) {
-          val opaqueColor = first.color.copy(alpha = 1f)
-          drawScope.drawIntoCanvas { canvas ->
-            val layerPaint = acquireLayerPaint(alpha = first.color.alpha)
-            canvas.saveLayer(groupBounds, layerPaint)
-            for (k in index..end) {
-              val stroke = strokes[k]
-              if (cullBounds == null || strokeIntersectsRect(stroke, cullBounds)) {
-                drawSingleStroke(
-                  drawScope = drawScope,
-                  stroke = stroke,
-                  colorOverride = opaqueColor,
-                  pathCache = pathCache,
-                  activePathCache = if (stroke === activeStroke) activePathCache else null,
-                )
-              }
+        var visibleCount = 0
+        var singleVisibleStroke: DrawingStroke? = null
+        var vMinX = Float.POSITIVE_INFINITY
+        var vMinY = Float.POSITIVE_INFINITY
+        var vMaxX = Float.NEGATIVE_INFINITY
+        var vMaxY = Float.NEGATIVE_INFINITY
+        for (k in index..end) {
+          val stroke = strokes[k]
+          if (cullBounds == null || strokeIntersectsRect(stroke, cullBounds)) {
+            visibleCount++
+            singleVisibleStroke = stroke
+            val pad = stroke.strokeWidthPx * 0.5f + 4f
+            for (pt in stroke.points) {
+              if (!pt.x.isFinite() || !pt.y.isFinite()) continue
+              if (pt.x - pad < vMinX) vMinX = pt.x - pad
+              if (pt.y - pad < vMinY) vMinY = pt.y - pad
+              if (pt.x + pad > vMaxX) vMaxX = pt.x + pad
+              if (pt.y + pad > vMaxY) vMaxY = pt.y + pad
             }
-            canvas.restore()
+          }
+        }
+        if (visibleCount == 1 && singleVisibleStroke != null) {
+          drawSingleStroke(
+            drawScope = drawScope,
+            stroke = singleVisibleStroke,
+            colorOverride = null,
+            pathCache = pathCache,
+            activePathCache = if (singleVisibleStroke === activeStroke) activePathCache else null,
+          )
+        } else if (visibleCount >= 2 && vMinX.isFinite() && vMinY.isFinite()) {
+          val rawBounds = Rect(vMinX, vMinY, vMaxX, vMaxY)
+          val groupBounds =
+            if (cullBounds != null) {
+              intersectRect(rawBounds, cullBounds)
+            } else {
+              rawBounds
+            }
+          if (groupBounds != null && !groupBounds.isEmpty) {
+            val opaqueColor = first.color.copy(alpha = 1f)
+            drawScope.drawIntoCanvas { canvas ->
+              val layerPaint = acquireLayerPaint(alpha = first.color.alpha)
+              canvas.saveLayer(groupBounds, layerPaint)
+              for (k in index..end) {
+                val stroke = strokes[k]
+                if (cullBounds == null || strokeIntersectsRect(stroke, cullBounds)) {
+                  drawSingleStroke(
+                    drawScope = drawScope,
+                    stroke = stroke,
+                    colorOverride = opaqueColor,
+                    pathCache = pathCache,
+                    activePathCache = if (stroke === activeStroke) activePathCache else null,
+                  )
+                }
+              }
+              canvas.restore()
+            }
           }
         }
       } else {
@@ -1657,6 +1688,12 @@ internal class ActiveStrokePathCache {
   private val basePath: Path = Path()
   private val renderPath: Path = Path()
 
+  private var hlCachedId: Long = Long.MIN_VALUE
+  private var hlCachedUseSharp: Boolean = false
+  private var hlCachedPointCount: Int = 0
+  private var hlCachedStrokeWidthPx: Float = -1f
+  private var hlCachedPath: Path = Path()
+
   fun prewarm() {
     if (cachedPointCount != 0 || cachedId != Long.MIN_VALUE) return
     basePath.reset()
@@ -1675,6 +1712,29 @@ internal class ActiveStrokePathCache {
       basePath.reset()
       renderPath.reset()
     }
+    if (hlCachedPointCount != 0 || hlCachedId != Long.MIN_VALUE) {
+      hlCachedId = Long.MIN_VALUE
+      hlCachedPointCount = 0
+      hlCachedStrokeWidthPx = -1f
+      hlCachedPath.reset()
+    }
+  }
+
+  fun pathForHighlighterStroke(stroke: DrawingStroke, strokeWidthPx: Float): Path {
+    val count = stroke.points.size
+    if (
+      stroke.id != hlCachedId ||
+        stroke.useSharpSegments != hlCachedUseSharp ||
+        count != hlCachedPointCount ||
+        abs(strokeWidthPx - hlCachedStrokeWidthPx) > 0.25f
+    ) {
+      hlCachedId = stroke.id
+      hlCachedUseSharp = stroke.useSharpSegments
+      hlCachedPointCount = count
+      hlCachedStrokeWidthPx = strokeWidthPx
+      hlCachedPath = buildHighlighterStrokePath(stroke = stroke, strokeWidthPx = strokeWidthPx)
+    }
+    return hlCachedPath
   }
 
   fun pathForStandardStroke(stroke: DrawingStroke): Path {
@@ -1825,7 +1885,8 @@ internal fun drawSingleStroke(
 
   if (stroke.isHighlighter) {
     val path =
-      pathCache?.get(stroke)
+      activePathCache?.pathForHighlighterStroke(stroke = stroke, strokeWidthPx = strokeWidthPx)
+        ?: pathCache?.get(stroke)
         ?: buildHighlighterStrokePath(stroke = stroke, strokeWidthPx = strokeWidthPx).also { built ->
           pathCache?.put(stroke, built)
         }
@@ -1966,20 +2027,20 @@ internal fun buildHighlighterStrokePath(
     stroke.useSharpSegments && rawPoints.size >= 4 && rawPoints.first() == rawPoints.last()
 
   if (stroke.useSharpSegments || rawPoints.size == 2) {
-    val segStep = (strokeWidthPx * 0.45f).coerceIn(6f, 16f)
+    val segStep = (strokeWidthPx * 0.65f).coerceIn(10f, 24f)
     appendSample(rawPoints[0])
     for (i in 0 until rawPoints.lastIndex) {
       val a = rawPoints[i]
       val b = rawPoints[i + 1]
       val segLen = (b - a).getDistance()
-      val steps = ceil(segLen / segStep).toInt().coerceIn(1, 16)
+      val steps = ceil(segLen / segStep).toInt().coerceIn(1, 6)
       for (s in 1..steps) {
         val t = s.toFloat() / steps.toFloat()
         appendSample(Offset(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t))
       }
     }
   } else {
-    val targetStep = (strokeWidthPx * 0.28f).coerceIn(5f, 12f)
+    val targetStep = (strokeWidthPx * 0.55f).coerceIn(10f, 22f)
     var anchorPt = rawPoints[0]
     appendSample(anchorPt)
     for (i in 1 until rawPoints.size - 1) {
@@ -1987,7 +2048,7 @@ internal fun buildHighlighterStrokePath(
       val nextPt = rawPoints[i + 1]
       val midPt = Offset((ctrlPt.x + nextPt.x) * 0.5f, (ctrlPt.y + nextPt.y) * 0.5f)
       val chordLen = (midPt - anchorPt).getDistance() + (ctrlPt - anchorPt).getDistance() * 0.35f
-      val steps = (chordLen / targetStep).toInt().coerceIn(2, 16)
+      val steps = (chordLen / targetStep).toInt().coerceIn(1, 6)
       for (s in 1..steps) {
         val t = s.toFloat() / steps.toFloat()
         val u = 1f - t
@@ -1999,7 +2060,7 @@ internal fun buildHighlighterStrokePath(
     }
     val endPt = rawPoints.last()
     val lastLen = (endPt - anchorPt).getDistance()
-    val endSteps = (lastLen / targetStep).toInt().coerceIn(1, 10)
+    val endSteps = (lastLen / targetStep).toInt().coerceIn(1, 4)
     for (s in 1..endSteps) {
       val t = s.toFloat() / endSteps.toFloat()
       appendSample(
@@ -2032,7 +2093,7 @@ internal fun buildHighlighterStrokePath(
     outNy: Float,
   ) {
     val dot = (inTx * outTx + inTy * outTy).coerceIn(-1f, 1f)
-    if (dot >= 0.99995f) return
+    if (dot >= 0.996f) return
     val cross = inTx * outTy - inTy * outTx
     if (abs(cross) <= 1e-4f && dot < 0f) {
       // Flat-faceted chisel turnaround fan without circular bulge or open gap

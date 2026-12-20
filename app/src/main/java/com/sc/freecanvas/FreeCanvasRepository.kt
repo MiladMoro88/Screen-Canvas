@@ -757,6 +757,68 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     )
   }
 
+  /** Returns (minPanY, maxPanY) at the current zoom and viewport dimensions for scroll capture. */
+  fun computeVerticalPanRange(): Pair<Float, Float> {
+    val current = _state.value
+    val minZ = current.minZoom
+    val maxZ = current.maxZoom
+    val z = if (current.zoom.isFinite()) current.zoom.coerceIn(minZ, maxZ) else 1f
+    val clampedTop =
+      clampFreeCanvasPan(
+        pan = Offset(current.panOffset.x, 1_000_000f),
+        zoom = z,
+        viewportSize = current.viewportSize,
+        canvasWidth = current.worldWidth,
+        canvasHeight = current.worldHeight,
+        minZoom = minZ,
+        maxZoom = maxZ,
+        isPdf = current.isViewingPdf,
+      ).y
+    val clampedBottom =
+      clampFreeCanvasPan(
+        pan = Offset(current.panOffset.x, -1_000_000f),
+        zoom = z,
+        viewportSize = current.viewportSize,
+        canvasWidth = current.worldWidth,
+        canvasHeight = current.worldHeight,
+        minZoom = minZ,
+        maxZoom = maxZ,
+        isPdf = current.isViewingPdf,
+      ).y
+    return minOf(clampedTop, clampedBottom) to maxOf(clampedTop, clampedBottom)
+  }
+
+  fun setPanOffsetExact(panOffset: Offset) {
+    _state.update { current ->
+      val minZ = current.minZoom
+      val maxZ = current.maxZoom
+      val z = if (current.zoom.isFinite()) current.zoom.coerceIn(minZ, maxZ) else 1f
+      val nextPan =
+        clampFreeCanvasPan(
+          pan = Offset(
+            if (panOffset.x.isFinite()) panOffset.x else current.panOffset.x,
+            if (panOffset.y.isFinite()) panOffset.y else current.panOffset.y,
+          ),
+          zoom = z,
+          viewportSize = current.viewportSize,
+          canvasWidth = current.worldWidth,
+          canvasHeight = current.worldHeight,
+          minZoom = minZ,
+          maxZoom = maxZ,
+          isPdf = current.isViewingPdf,
+        )
+      if (nextPan == current.panOffset) {
+        current
+      } else {
+        current.copy(
+          panOffset = nextPan,
+          viewportCentered = true,
+          panZoomRevision = current.panZoomRevision + 1,
+        )
+      }
+    }
+  }
+
   fun computeTouchDoubleTapTargetZoom(current: FreeCanvasUiState = _state.value): Float {
     val pdfDoc = current.activePdfDocument
     val baseline =
@@ -3379,6 +3441,52 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       persistSaveSlots(updatedSlotsSnapshot, currentDarkTheme)
     }
     return didAutoSave
+  }
+
+  /**
+   * Silently persists only the active save slot's viewport pan/zoom when Save Viewpoint Location
+   * is enabled, without modifying unsaved drawing state, updatedAtMs, or showing any toast.
+   */
+  fun persistActiveSlotViewportIfChanged(): Boolean {
+    val snap = _state.value
+    if (snap.isPdfViewMode || !snap.saveViewpointLocationEnabled) return false
+    val activeSlotId = snap.activeSaveSlotId ?: return false
+    val safeZoom = if (snap.zoom.isFinite() && snap.zoom > 0f) snap.zoom else 1f
+    val safePanX = if (snap.panOffset.x.isFinite()) snap.panOffset.x else 0f
+    val safePanY = if (snap.panOffset.y.isFinite()) snap.panOffset.y else 0f
+    var didPersist = false
+    var updatedSlotsSnapshot: List<FreeCanvasSaveSlot> = emptyList()
+    var currentDarkTheme = false
+    _state.update { current ->
+      val idx = current.saveSlots.indexOfFirst { it.id == activeSlotId }
+      if (idx < 0 || !current.saveViewpointLocationEnabled || current.isPdfViewMode) {
+        return@update current
+      }
+      val existing = current.saveSlots[idx]
+      val unchanged =
+        existing.hasSavedViewport &&
+          kotlin.math.abs(existing.viewportPanX - safePanX) < 0.5f &&
+          kotlin.math.abs(existing.viewportPanY - safePanY) < 0.5f &&
+          kotlin.math.abs(existing.viewportZoom - safeZoom) < 0.001f
+      if (unchanged) return@update current
+      val updatedSlot =
+        existing.copy(
+          hasSavedViewport = true,
+          viewportPanX = safePanX,
+          viewportPanY = safePanY,
+          viewportZoom = safeZoom,
+        )
+      val mutable = current.saveSlots.toMutableList()
+      mutable[idx] = updatedSlot
+      didPersist = true
+      updatedSlotsSnapshot = mutable.toList()
+      currentDarkTheme = current.isDarkTheme
+      current.copy(saveSlots = updatedSlotsSnapshot)
+    }
+    if (didPersist) {
+      persistSaveSlots(updatedSlotsSnapshot, currentDarkTheme)
+    }
+    return didPersist
   }
 
   fun prepareSlotSnapshotForExport(slotIndex: Int): Pair<FreeCanvasSaveSlot, FreeCanvasUiState>? {

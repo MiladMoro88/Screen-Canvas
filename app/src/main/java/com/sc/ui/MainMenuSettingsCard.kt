@@ -58,11 +58,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -121,9 +126,11 @@ internal fun MainMenuSettingsCard(
   freeCanvasState: FreeCanvasUiState,
   callbacks: MenuSettingsCallbacks,
   onClickResetSettings: () -> Unit,
+  onSearchActivated: (searchPillYInRoot: Float) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var searchQuery by rememberSaveable("main_menu_settings_search_query") { mutableStateOf("") }
+  var searchPillYInRoot by remember { mutableFloatStateOf(Float.NaN) }
   val isSearching = searchQuery.isNotBlank()
   val searchResults =
     rememberFilteredMainMenuSettings(
@@ -150,8 +157,23 @@ internal fun MainMenuSettingsCard(
 
       SettingsSearchPill(
         query = searchQuery,
-        onQueryChange = { searchQuery = it },
+        onQueryChange = { next ->
+          val wasEmpty = searchQuery.isBlank()
+          searchQuery = next
+          if (wasEmpty && next.isNotBlank() && !searchPillYInRoot.isNaN()) {
+            onSearchActivated(searchPillYInRoot)
+          }
+        },
         onClear = { searchQuery = "" },
+        onFocused = {
+          if (!searchPillYInRoot.isNaN()) {
+            onSearchActivated(searchPillYInRoot)
+          }
+        },
+        modifier =
+          Modifier.onGloballyPositioned { coords ->
+            searchPillYInRoot = coords.positionInRoot().y
+          },
       )
 
       AnimatedContent(
@@ -192,7 +214,9 @@ internal fun MainMenuSettingsCard(
               }
             } else {
               searchResults.forEach { item ->
-                MainMenuSearchResultCard(item = item, query = searchQuery)
+                key(item.id) {
+                  MainMenuSearchResultCard(item = item, query = searchQuery)
+                }
               }
             }
           }
@@ -371,13 +395,15 @@ private fun SettingsSearchPill(
   query: String,
   onQueryChange: (String) -> Unit,
   onClear: () -> Unit,
+  onFocused: () -> Unit = {},
+  modifier: Modifier = Modifier,
 ) {
   val focusManager = LocalFocusManager.current
   Surface(
     shape = CircleShape,
     color = MaterialTheme.colorScheme.surfaceContainerLow,
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("settings_search_pill"),
+    modifier = modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("settings_search_pill"),
   ) {
     Row(
       verticalAlignment = Alignment.CenterVertically,
@@ -410,7 +436,12 @@ private fun SettingsSearchPill(
           cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
           keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
           keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-          modifier = Modifier.fillMaxWidth().testTag("settings_search_input"),
+          modifier =
+            Modifier.fillMaxWidth()
+              .onFocusChanged { state ->
+                if (state.isFocused) onFocused()
+              }
+              .testTag("settings_search_input"),
         )
       }
       AnimatedVisibility(
@@ -445,7 +476,10 @@ private fun UnsyncedCanvasCategories(
   overlayGroupModifier: Modifier = Modifier,
   freeCanvasGroupModifier: Modifier = Modifier,
 ) {
-  val nestedBg = MaterialTheme.colorScheme.surfaceContainer
+  val nestedBg =
+    MaterialTheme.colorScheme.surfaceContainer.copy(
+      alpha = if (!uiState.disableBlur) 0.86f else 1f
+    )
   Column(
     modifier = Modifier.fillMaxWidth(),
     verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -666,7 +700,10 @@ private fun SyncedGeneralSettingsCategory(
   freeCanvasState: FreeCanvasUiState,
   callbacks: MenuSettingsCallbacks,
 ) {
-  val nestedBg = MaterialTheme.colorScheme.surfaceContainer
+  val nestedBg =
+    MaterialTheme.colorScheme.surfaceContainer.copy(
+      alpha = if (!uiState.disableBlur) 0.86f else 1f
+    )
   SettingsGroupBox(
     title = stringResource(R.string.settings_group_general),
     testTag = "settings_group_general",
@@ -870,7 +907,7 @@ private fun SharedOverlaySubgroup(
   onSelectTransparency: (com.sc.drawing.OverlayTransparency) -> Unit,
 ) {
   SettingsGroupBox(
-    title = stringResource(R.string.settings_group_overlay),
+    title = stringResource(R.string.settings_group_appearance),
     testTag = testTag,
     containerColor = containerColor,
     iconAnimKind = SettingsGroupIconAnim.OVERLAY,

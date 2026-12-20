@@ -114,6 +114,7 @@ import com.sc.drawing.OverlayTransparency
 import com.sc.freecanvas.ExternalPdfChoiceModal
 import com.sc.freecanvas.FreeCanvasBackgroundPresets
 import com.sc.freecanvas.FreeCanvasDeleteFontConfirmDialog
+import com.sc.freecanvas.FreeCanvasGestureDefaults
 import com.sc.freecanvas.FreeCanvasHost
 import com.sc.freecanvas.FreeCanvasImportKind
 import com.sc.freecanvas.FreeCanvasNewDialog
@@ -122,8 +123,10 @@ import com.sc.freecanvas.FreeCanvasUiState
 import com.sc.freecanvas.ImportedFontFamily
 import com.sc.freecanvas.deriveDisplayPathFromTreeUri
 import com.sc.freecanvas.readAndDecodeDcfPackageUri
+import com.sc.drawing.GestureFingerGroup
 import com.sc.ui.components.AnimatedColorPickerModal
 import com.sc.ui.components.GestureConfiguratorModal
+import com.sc.ui.components.LocalBlurEnabled
 import com.sc.ui.components.LocalEnhancedBlurEnabled
 import com.sc.ui.components.PaletteEditTarget
 import com.sc.ui.components.captureBackdrop
@@ -369,6 +372,7 @@ fun ScreenCanvasScreen(
       }
     }
   var freeCanvasButtonBounds by remember { mutableStateOf<Rect?>(null) }
+  var freeCanvasOpenOriginBounds by remember { mutableStateOf<Rect?>(null) }
   var waterSubModalBlockingBack by remember { mutableStateOf(false) }
 
   val context = LocalContext.current
@@ -1177,7 +1181,8 @@ fun ScreenCanvasScreen(
     }
 
   CompositionLocalProvider(
-    LocalEnhancedBlurEnabled provides uiState.enhancedBlurEnabled
+    LocalBlurEnabled provides !uiState.disableBlur,
+    LocalEnhancedBlurEnabled provides uiState.enhancedBlurEnabled,
   ) {
     Surface(
       color = backgroundColor,
@@ -1431,15 +1436,15 @@ fun ScreenCanvasScreen(
                   onOpenFreeCanvas = {
                     effectiveFreeCanvasRepo.expediteInitialLoad()
                     effectiveFreeCanvasRepo.ensureInitialSlotOnOpen()
+                    freeCanvasOpenOriginBounds = freeCanvasButtonBounds
                     onStopActiveOverlay()
                     freeCanvasVisible = true
                   },
                   onOpenSaveSlot = { slotIndex, originBounds ->
                     effectiveFreeCanvasRepo.expediteInitialLoad()
-                    freeCanvasButtonBounds = originBounds ?: freeCanvasButtonBounds
+                    freeCanvasOpenOriginBounds = originBounds ?: freeCanvasButtonBounds
                     onStopActiveOverlay()
                     effectiveFreeCanvasRepo.loadFromSlot(slotIndex)
-                    freeCanvasOpenDirectToken++
                     freeCanvasVisible = true
                   },
                   onClickNew = { showFreeCanvasNewDialog = true },
@@ -1451,6 +1456,18 @@ fun ScreenCanvasScreen(
                   freeCanvasState = mainMenuFreeCanvasState,
                   callbacks = menuSettingsCallbacks,
                   onClickResetSettings = { showResetConfirm = true },
+                  onSearchActivated = { searchPillYInRoot ->
+                    val desiredTopPx =
+                      if (isLandscape) with(density) { 16.dp.toPx() }
+                      else topBarReservePx + with(density) { 12.dp.toPx() }
+                    val delta = (searchPillYInRoot - desiredTopPx).roundToInt()
+                    if (delta > 2) {
+                      menuScope.launch {
+                        val target = (mainScrollState.value + delta).coerceIn(0, mainScrollState.maxValue)
+                        mainScrollState.animateScrollTo(target)
+                      }
+                    }
+                  },
                 )
 
                 VersionLabelPillButton(
@@ -1728,6 +1745,24 @@ fun ScreenCanvasScreen(
             },
           disableBlur = uiState.disableBlur,
           screenBackdrop = screenBackdrop,
+          availableFingerGroups =
+            if (gScope == MenuSettingsScope.FREE_CANVAS) {
+              FreeCanvasGestureDefaults.supportedFingerGroups
+            } else {
+              GestureFingerGroup.entries
+            },
+          availableActions =
+            if (gScope == MenuSettingsScope.FREE_CANVAS) {
+              FreeCanvasGestureDefaults.supportedActions
+            } else {
+              GestureAction.entries
+            },
+          subtitleText =
+            if (gScope == MenuSettingsScope.FREE_CANVAS) {
+              stringResource(R.string.free_canvas_gestures_subtitle)
+            } else {
+              null
+            },
           onDismiss = { gestureConfiguratorScope = null },
           onSave = { bindings ->
             if (gScope == MenuSettingsScope.FREE_CANVAS) {
@@ -1898,22 +1933,25 @@ fun ScreenCanvasScreen(
         )
       }
 
-      FreeCanvasHost(
-        visible = freeCanvasVisible,
-        originBoundsInRoot = freeCanvasButtonBounds,
-        uiState = freeCanvasUiState,
-        disableBlur = uiState.disableBlur,
-        autoHideTopBarEnabled = uiState.autoHideTopBarInFreeCanvas,
-        openDirectlyToken = freeCanvasOpenDirectToken,
-        screenBackdrop = screenBackdrop,
-        onUnsavedBackdropNeededChanged = { freeCanvasUnsavedBackdropActive = it },
-        onPortraitStatusBarHiddenChanged = { rawHidden ->
-          onHidePortraitStatusBarChanged(rawHidden && freeCanvasVisible && !isWaterCanvasOnScreen)
-        },
-        repository = effectiveFreeCanvasRepo,
-        onRequestClose = { freeCanvasVisible = false },
-        onCloseApp = onCloseApp,
-      )
+      Box(modifier = Modifier.fillMaxSize().zIndex(10f)) {
+        FreeCanvasHost(
+          visible = freeCanvasVisible,
+          originBoundsInRoot = freeCanvasButtonBounds,
+          openOriginBoundsInRoot = freeCanvasOpenOriginBounds,
+          uiState = freeCanvasUiState,
+          disableBlur = uiState.disableBlur,
+          autoHideTopBarEnabled = uiState.autoHideTopBarInFreeCanvas,
+          openDirectlyToken = freeCanvasOpenDirectToken,
+          screenBackdrop = screenBackdrop,
+          onUnsavedBackdropNeededChanged = { freeCanvasUnsavedBackdropActive = it },
+          onPortraitStatusBarHiddenChanged = { rawHidden ->
+            onHidePortraitStatusBarChanged(rawHidden && freeCanvasVisible && !isWaterCanvasOnScreen)
+          },
+          repository = effectiveFreeCanvasRepo,
+          onRequestClose = { freeCanvasVisible = false },
+          onCloseApp = onCloseApp,
+        )
+      }
 
       if (externalPdfChoiceActive) {
         Box(modifier = Modifier.fillMaxSize().zIndex(20f)) {

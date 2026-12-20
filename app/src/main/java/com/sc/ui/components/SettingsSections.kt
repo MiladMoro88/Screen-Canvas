@@ -372,7 +372,10 @@ internal fun SettingsGroupBox(
   initiallyExpanded: Boolean = false,
   enabled: Boolean = true,
   forceCollapsed: Boolean = false,
-  containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+  containerColor: Color =
+    MaterialTheme.colorScheme.surfaceContainer.copy(
+      alpha = if (LocalBlurEnabled.current) 0.86f else 1f
+    ),
   iconAnimKind: SettingsGroupIconAnim = SettingsGroupIconAnim.NONE,
   modifier: Modifier = Modifier,
   iconContent: @Composable () -> Unit,

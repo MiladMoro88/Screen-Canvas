@@ -277,7 +277,7 @@ data class DrawingUiState(
   val autoHideTopBarInFreeCanvas: Boolean = true,
   val rotateScreenIndependently: Boolean = false,
   val disableBlur: Boolean = false,
-  val enhancedBlurEnabled: Boolean = false,
+  val enhancedBlurEnabled: Boolean = true,
   val overlayDirection: OverlayDirection = OverlayDirection.VERTICAL,
   val horizontalLeftToRight: Boolean = false,
   val overlaySize: OverlaySize = OverlaySize.MEDIUM,

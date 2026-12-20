@@ -149,6 +149,7 @@ internal fun FreeCanvasSaveInfoModal(
   onToggleBookmark: (Int) -> Unit,
   onRenameBookmark: (bookmarkId: Long, newName: String) -> Unit,
   onDeleteBookmark: (bookmarkId: Long) -> Unit = {},
+  onSaveNow: (() -> Unit)? = null,
   onDeleteSave: () -> Unit,
 ) {
   val haptics = LocalHapticFeedback.current
@@ -789,6 +790,36 @@ internal fun FreeCanvasSaveInfoModal(
                           }
                         }
                       }
+                    }
+                  }
+                  if (!isPdfViewMode && onSaveNow != null) {
+                    val saveNowInteraction = remember { MutableInteractionSource() }
+                    val saveNowTactile =
+                      rememberTactileMotion(saveNowInteraction, pressedScale = 0.96f)
+                    Button(
+                      onClick = {
+                        saveNowTactile.triggerClickBounce()
+                        onSaveNow()
+                      },
+                      interactionSource = saveNowInteraction,
+                      shape = RoundedCornerShape(14.dp),
+                      modifier =
+                        Modifier.fillMaxWidth()
+                          .heightIn(min = 48.dp)
+                          .tactileScale(saveNowTactile)
+                          .testTag("save_info_save_now_button"),
+                    ) {
+                      Icon(
+                        imageVector = Icons.Rounded.Save,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                      )
+                      Spacer(modifier = Modifier.width(8.dp))
+                      Text(
+                        text = stringResource(R.string.free_canvas_save_now),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                      )
                     }
                   }
                 }

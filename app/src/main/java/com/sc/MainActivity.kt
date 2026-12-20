@@ -3,12 +3,15 @@ package com.sc
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.database.ContentObserver
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -276,17 +279,24 @@ class MainActivity : ComponentActivity() {
             val rotationSensor =
               sensorManager?.getDefaultSensor(Sensor.TYPE_GRAVITY)
                 ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-            var currentTarget: Int? =
-              if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
-                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-              } else {
-                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-              }
+            var currentTarget: Int? = null
             var pendingTarget: Int? = null
             var pendingSinceMs = 0L
+            var isSensorRegistered = false
+            var isResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            var systemAutoRotateOn =
+              runCatching {
+                Settings.System.getInt(
+                  context.contentResolver,
+                  Settings.System.ACCELEROMETER_ROTATION,
+                  0,
+                ) == 1
+              }.getOrDefault(false)
+
             val listener =
               object : SensorEventListener {
                 override fun onSensorChanged(event: SensorEvent?) {
+                  if (systemAutoRotateOn) return
                   val values = event?.values ?: return
                   if (values.size < 3) return
                   val nextTarget =
@@ -315,12 +325,84 @@ class MainActivity : ComponentActivity() {
 
                 override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
               }
-            if (sensorManager != null && rotationSensor != null) {
-              sensorManager.registerListener(listener, rotationSensor, SensorManager.SENSOR_DELAY_UI)
+
+            fun resetTargetsFromConfig() {
+              currentTarget =
+                if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                  ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                } else {
+                  ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                }
+              pendingTarget = null
+              pendingSinceMs = 0L
             }
+
+            fun syncSensorBinding() {
+              systemAutoRotateOn =
+                runCatching {
+                  Settings.System.getInt(
+                    context.contentResolver,
+                    Settings.System.ACCELEROMETER_ROTATION,
+                    0,
+                  ) == 1
+                }.getOrDefault(false)
+              val shouldListen = isResumed && !systemAutoRotateOn && sensorManager != null && rotationSensor != null
+              if (shouldListen && !isSensorRegistered) {
+                resetTargetsFromConfig()
+                sensorManager.registerListener(listener, rotationSensor, SensorManager.SENSOR_DELAY_UI)
+                isSensorRegistered = true
+              } else if (!shouldListen && isSensorRegistered) {
+                sensorManager?.unregisterListener(listener)
+                isSensorRegistered = false
+                pendingTarget = null
+              }
+              if (systemAutoRotateOn && requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+              }
+            }
+
+            val autoRotateObserver =
+              object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                  syncSensorBinding()
+                }
+              }
+            runCatching {
+              context.contentResolver.registerContentObserver(
+                Settings.System.getUriFor(Settings.System.ACCELEROMETER_ROTATION),
+                false,
+                autoRotateObserver,
+              )
+            }
+
+            val lifecycleObserver =
+              LifecycleEventObserver { _, event ->
+                when (event) {
+                  Lifecycle.Event.ON_RESUME -> {
+                    isResumed = true
+                    // Force fresh registration after refocus so repeated backgrounding never drops events.
+                    if (isSensorRegistered) {
+                      sensorManager?.unregisterListener(listener)
+                      isSensorRegistered = false
+                    }
+                    syncSensorBinding()
+                  }
+                  Lifecycle.Event.ON_PAUSE -> {
+                    isResumed = false
+                    syncSensorBinding()
+                  }
+                  else -> Unit
+                }
+              }
+            lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+            syncSensorBinding()
+
             onDispose {
-              if (sensorManager != null && rotationSensor != null) {
-                sensorManager.unregisterListener(listener)
+              lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+              runCatching { context.contentResolver.unregisterContentObserver(autoRotateObserver) }
+              if (isSensorRegistered) {
+                sensorManager?.unregisterListener(listener)
+                isSensorRegistered = false
               }
               requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }

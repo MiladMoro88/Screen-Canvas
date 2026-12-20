@@ -199,6 +199,7 @@ internal fun ScrolledTopAppBar(
               shape = barShape,
               scrollOffsetProvider = scrollOffsetProvider,
               isDockedScrollChrome = true,
+              alwaysLive = true,
             )
             .background(barTint)
             .endCurvedSideBarBorder(
@@ -290,6 +291,7 @@ internal fun ScrolledTopAppBar(
             shape = barShape,
             scrollOffsetProvider = scrollOffsetProvider,
             isDockedScrollChrome = true,
+            alwaysLive = true,
           )
           .background(barTint)
           .bottomCurvedTopBarBorder(

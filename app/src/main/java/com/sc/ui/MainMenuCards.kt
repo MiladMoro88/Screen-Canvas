@@ -21,6 +21,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -64,6 +65,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -80,8 +82,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -250,12 +256,36 @@ internal fun WelcomeCard(
                     .testTag("water_canvas_launch_transition"),
               )
             } else {
-              Icon(
-                painter = painterResource(id = R.drawable.ic_launcher_monochrome),
-                contentDescription = stringResource(R.string.app_name),
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.fillMaxSize().padding(2.dp),
-              )
+              val context = LocalContext.current
+              val launcherBgDrawable =
+                remember(context) {
+                  ContextCompat.getDrawable(context, R.drawable.ic_launcher_background)?.mutate()
+                }
+              Box(
+                modifier =
+                  Modifier.fillMaxSize()
+                    .drawBehind {
+                      launcherBgDrawable?.let { bg ->
+                        drawIntoCanvas { canvas ->
+                          bg.setBounds(0, 0, size.width.toInt(), size.height.toInt())
+                          bg.draw(canvas.nativeCanvas)
+                        }
+                      }
+                    }
+                    .testTag("welcome_app_icon_color"),
+              ) {
+                Image(
+                  painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                  contentDescription = stringResource(R.string.app_name),
+                  contentScale = ContentScale.Fit,
+                  modifier =
+                    Modifier.fillMaxSize()
+                      .graphicsLayer {
+                        scaleX = 1.45f
+                        scaleY = 1.45f
+                      },
+                )
+              }
             }
           }
         }
@@ -761,6 +791,7 @@ internal fun FreeCanvasCard(
             modifier =
               Modifier.align(Alignment.BottomCenter)
                 .padding(bottom = 12.dp)
+                .fillMaxWidth(0.60f)
                 .heightIn(min = 48.dp)
                 .zIndex(1f)
                 .tactileScale(newTactile)

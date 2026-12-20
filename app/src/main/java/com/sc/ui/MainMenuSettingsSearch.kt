@@ -177,7 +177,7 @@ internal fun rememberFilteredMainMenuSettings(
   val subFreeCanvas = stringResource(R.string.settings_subsection_free_canvas)
 
   val grpCanvas = stringResource(R.string.settings_group_canvas)
-  val grpOverlay = stringResource(R.string.settings_group_overlay)
+  val grpOverlay = stringResource(R.string.settings_group_appearance)
   val grpBrush = stringResource(R.string.settings_group_brush)
   val grpHighlighter = stringResource(R.string.settings_group_highlighter)
   val grpText = stringResource(R.string.settings_group_text)
@@ -250,6 +250,7 @@ internal fun rememberFilteredMainMenuSettings(
 
   // Note: Water Canvas settings are intentionally never indexed in search.
   val allItems =
+    remember(uiState, freeCanvasState, callbacks, synced, overlaySharedPrefix, overlayGesturesBreadcrumb, freeCanvasBreadcrumbPrefix) {
     buildList {
       // App Settings
       add(
@@ -915,16 +916,27 @@ internal fun rememberFilteredMainMenuSettings(
         }
       )
     }
+    }
 
-  return remember(trimmedQuery, allItems) {
-    allItems
-      .filter { item ->
-        item.title.lowercase().contains(trimmedQuery) ||
-          item.subtitle.lowercase().contains(trimmedQuery) ||
-          item.breadcrumb.lowercase().contains(trimmedQuery) ||
-          item.keywords.lowercase().contains(trimmedQuery)
+  val searchBlobs =
+    remember(allItems) {
+      allItems.map { item ->
+        "${item.title}\n${item.subtitle}\n${item.breadcrumb}\n${item.keywords}".lowercase()
       }
-      .distinctBy { it.id }
+    }
+
+  return remember(trimmedQuery, allItems, searchBlobs) {
+    buildList {
+      val seenIds = HashSet<String>(allItems.size)
+      for (i in allItems.indices) {
+        if (searchBlobs[i].contains(trimmedQuery)) {
+          val item = allItems[i]
+          if (seenIds.add(item.id)) {
+            add(item)
+          }
+        }
+      }
+    }
   }
 }
 
@@ -935,6 +947,11 @@ internal fun MainMenuSearchResultCard(
 ) {
   val isDark = isSystemInDarkTheme()
   val breadcrumbColor = if (isDark) Color(0xFFCBD5E1) else Color(0xFF475569)
+
+  val highlightedBreadcrumb =
+    remember(item.breadcrumb, query) { buildHighlightedSearchText(item.breadcrumb, query) }
+  val highlightedTitle =
+    remember(item.title, query) { buildHighlightedSearchText(item.title, query) }
 
   Surface(
     shape = RoundedCornerShape(22.dp),
@@ -948,14 +965,14 @@ internal fun MainMenuSearchResultCard(
     ) {
       Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
-          text = buildHighlightedSearchText(item.breadcrumb, query),
+          text = highlightedBreadcrumb,
           style = MaterialTheme.typography.labelSmall,
           fontWeight = FontWeight.Medium,
           color = breadcrumbColor,
           modifier = Modifier.testTag("search_result_breadcrumb_${item.id}"),
         )
         Text(
-          text = buildHighlightedSearchText(item.title, query),
+          text = highlightedTitle,
           style = MaterialTheme.typography.titleSmall,
           fontWeight = FontWeight.SemiBold,
           color = MaterialTheme.colorScheme.onSurface,

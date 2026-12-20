@@ -9,6 +9,7 @@
     <string name="free_canvas_close">Close</string>
     <string name="free_canvas_settings">Settings</string>
     <string name="free_canvas_save">Save</string>
+    <string name="free_canvas_save_now">Save Now</string>
     <string name="free_canvas_save_coming_soon">Save will be available in the next version</string>
     <string name="free_canvas_settings_title">Canvas Settings</string>
     <string name="settings_group_canvas">Canvas</string>
@@ -87,6 +88,7 @@
     <string name="enhanced_blur_title">Enhanced Blur</string>
     <string name="enhanced_blur_subtitle">Use continuous live blur behind popups; when off, a static pixel-perfect blur fades smoothly during animations</string>
     <string name="settings_group_overlay">Overlay</string>
+    <string name="settings_group_appearance">Appearance</string>
     <string name="settings_group_brush">Brush</string>
     <string name="settings_group_highlighter">Highlighter</string>
     <string name="settings_group_eraser">Eraser</string>

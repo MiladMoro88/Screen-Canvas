@@ -2458,6 +2458,8 @@ private fun WaterCanvasTopBar(
               backdrop = backdrop,
               enabled = blurEnabled,
               shape = barShape,
+              isDockedScrollChrome = true,
+              alwaysLive = true,
             )
             .background(barTint)
             .endCurvedSideBarBorder(
@@ -2552,6 +2554,8 @@ private fun WaterCanvasTopBar(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = barShape,
+            isDockedScrollChrome = true,
+            alwaysLive = true,
           )
           .background(barTint)
           .then(
