@@ -434,7 +434,11 @@ fun Modifier.endCurvedSideBarBorder(
     }
   }
 
-private class BackdropCoordsHolder(var coords: LayoutCoordinates? = null)
+private class BackdropCoordsHolder(
+  var coords: LayoutCoordinates? = null,
+  var lastTopLeft: Offset = Offset(Float.NaN, Float.NaN),
+  var lastBottomRight: Offset = Offset(Float.NaN, Float.NaN),
+)
 
 private class FrozenSnapshotHolder(
   var hasSnapshot: Boolean = false,
@@ -490,8 +494,7 @@ fun Modifier.liveBackdropBlur(
     }
   }
 
-  // Trigger a fresh source capture on open (once for snapshot mode, or when empty for live mode),
-  // then track exact live window bounds each frame whenever the consumer slides, scales, or morphs.
+  // Trigger a fresh source capture on open (once for snapshot mode, or when empty for live mode).
   LaunchedEffect(backdrop, enabled, mode) {
     if (!enabled || backdrop == null) return@LaunchedEffect
     if (!isLiveMode && frozenHolder.openSeq < 0L) {
@@ -504,28 +507,46 @@ fun Modifier.liveBackdropBlur(
         backdrop.invalidateConsumers()
       }
     }
-    var lastTL = Offset(Float.NaN, Float.NaN)
-    var lastBR = Offset(Float.NaN, Float.NaN)
-    while (true) {
-      withFrameNanos {
-        val coords = targetCoordsHolder.coords
-        if (coords != null && coords.isAttached && coords.size.width > 0 && coords.size.height > 0) {
-          val w = coords.size.width.toFloat()
-          val h = coords.size.height.toFloat()
-          val tl = coords.localToWindow(Offset.Zero)
-          val br = coords.localToWindow(Offset(w, h))
-          val changed =
-            lastTL.x.isNaN() ||
-              abs(tl.x - lastTL.x) >= 0.1f ||
-              abs(tl.y - lastTL.y) >= 0.1f ||
-              abs(br.x - lastBR.x) >= 0.1f ||
-              abs(br.y - lastBR.y) >= 0.1f
-          if (changed) {
-            lastTL = tl
-            lastBR = br
-            sliceTick++
-          }
+  }
+
+  // Track exact live window bounds during real draw frames (slide, scale, morph, swipe) with zero
+  // idle CPU usage and no self-scheduling Compose frame loop.
+  val hostView = LocalView.current
+  DisposableEffect(hostView, enabled, backdrop) {
+    if (!enabled || backdrop == null) {
+      return@DisposableEffect onDispose {}
+    }
+    val preDrawListener = ViewTreeObserver.OnPreDrawListener {
+      val coords = targetCoordsHolder.coords
+      if (coords != null && coords.isAttached && coords.size.width > 0 && coords.size.height > 0) {
+        val w = coords.size.width.toFloat()
+        val h = coords.size.height.toFloat()
+        val tl = coords.localToWindow(Offset.Zero)
+        val br = coords.localToWindow(Offset(w, h))
+        val lastTL = targetCoordsHolder.lastTopLeft
+        val lastBR = targetCoordsHolder.lastBottomRight
+        val changed =
+          lastTL.x.isNaN() ||
+            abs(tl.x - lastTL.x) >= 0.1f ||
+            abs(tl.y - lastTL.y) >= 0.1f ||
+            abs(br.x - lastBR.x) >= 0.1f ||
+            abs(br.y - lastBR.y) >= 0.1f
+        if (changed) {
+          targetCoordsHolder.lastTopLeft = tl
+          targetCoordsHolder.lastBottomRight = br
+          sliceTick++
         }
+      }
+      true
+    }
+    val vto = hostView.viewTreeObserver
+    if (vto.isAlive) {
+      vto.addOnPreDrawListener(preDrawListener)
+    }
+    onDispose {
+      val currentVto = hostView.viewTreeObserver
+      if (currentVto.isAlive) {
+        currentVto.removeOnPreDrawListener(preDrawListener)
       }
     }
   }
