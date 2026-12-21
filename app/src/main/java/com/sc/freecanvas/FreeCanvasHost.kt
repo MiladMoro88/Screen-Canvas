@@ -58,6 +58,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -176,6 +177,7 @@ import com.sc.ui.components.FreeCanvasStrokesCanvas
 import com.sc.ui.components.GestureConfiguratorModal
 import com.sc.ui.components.POPUP_BLUR_ACTIVE_ALPHA
 import com.sc.ui.components.PaletteEditTarget
+import com.sc.ui.components.PredictiveBackImeDismissHandler
 import com.sc.ui.components.SingleLineAutoSizeText
 import com.sc.ui.components.bottomCurvedTopBarBorder
 import com.sc.ui.components.captureBackdrop
@@ -200,6 +202,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 private const val FREE_CANVAS_MORPH_DURATION_MS = 260
 private const val FREE_CANVAS_CLOSE_MORPH_DURATION_MS = 240
+private const val FREE_CANVAS_OUTSIDE_CLOSE_DURATION_MS = 420
+private const val FREE_CANVAS_OUTSIDE_COLLAPSE_END_FRAC = 0.62f
 private const val FREE_CANVAS_PREDICTIVE_SHRINK_FRAC = 0.70f
 private const val FREE_CANVAS_PREDICTIVE_DIALOG_FRAC = 0.30f
 private const val FREE_CANVAS_UNSAVED_CANCEL_MORPH_MS = 420
@@ -319,6 +323,127 @@ internal fun resolveFreeCanvasMorphTargetRect(
   return rawBounds to false
 }
 
+internal enum class FreeCanvasCloseEdge {
+  NONE,
+  ABOVE_VIEWPORT,
+  BELOW_VIEWPORT,
+}
+
+internal data class FreeCanvasOutsideClosePlan(
+  val edge: FreeCanvasCloseEdge,
+  val buttonAnchorRect: Rect,
+  val buttonExitRect: Rect,
+)
+
+internal data class FreeCanvasOutsideCloseVisualState(
+  val morphVisual: FreeCanvasMorphVisualState,
+  val tintAlpha: Float,
+  val isButtonSlidePhase: Boolean,
+  val slideOutProgress: Float,
+)
+
+internal fun resolveFreeCanvasOutsideClosePlan(
+  rawBounds: Rect?,
+  fullWidthPx: Float,
+  fullHeightPx: Float,
+  defaultHeightPx: Float,
+  stickyTopBarActive: Boolean,
+  stickyTopBarBottomPx: Float,
+  viewportBottomInsetPx: Float,
+  anchorMarginPx: Float,
+  isClosing: Boolean,
+): FreeCanvasOutsideClosePlan? {
+  if (!isClosing) return null
+  if (rawBounds == null || rawBounds.width <= 1f || rawBounds.height <= 1f) return null
+  val visibleTopPx =
+    if (stickyTopBarActive && stickyTopBarBottomPx > 1f) stickyTopBarBottomPx else 0f
+  val isAbove = rawBounds.top < visibleTopPx
+  val isBelow = rawBounds.bottom > fullHeightPx
+  if (!isAbove && !isBelow) return null
+
+  val w = rawBounds.width.coerceAtLeast(1f)
+  val h = rawBounds.height.coerceAtLeast(defaultHeightPx.coerceAtLeast(1f))
+  val left = rawBounds.left.coerceIn(0f, (fullWidthPx - w).coerceAtLeast(0f))
+  val right = left + w
+
+  return if (isAbove) {
+    val anchorTop =
+      (visibleTopPx + anchorMarginPx)
+        .coerceAtMost((fullHeightPx - h - anchorMarginPx).coerceAtLeast(0f))
+    val exitTop = (-h - anchorMarginPx).coerceAtMost(visibleTopPx - h - 4f)
+    FreeCanvasOutsideClosePlan(
+      edge = FreeCanvasCloseEdge.ABOVE_VIEWPORT,
+      buttonAnchorRect = Rect(left, anchorTop, right, anchorTop + h),
+      buttonExitRect = Rect(left, exitTop, right, exitTop + h),
+    )
+  } else {
+    val anchorBottom = (fullHeightPx - viewportBottomInsetPx - anchorMarginPx).coerceAtLeast(h)
+    val anchorTop = anchorBottom - h
+    val exitTop = fullHeightPx + anchorMarginPx
+    FreeCanvasOutsideClosePlan(
+      edge = FreeCanvasCloseEdge.BELOW_VIEWPORT,
+      buttonAnchorRect = Rect(left, anchorTop, right, anchorTop + h),
+      buttonExitRect = Rect(left, exitTop, right, exitTop + h),
+    )
+  }
+}
+
+internal fun computeFreeCanvasOutsideCloseVisualState(
+  rawVisualProgress: Float,
+  plan: FreeCanvasOutsideClosePlan,
+  fullWidthPx: Float,
+  fullHeightPx: Float,
+  startCornerDp: Float = 27f,
+): FreeCanvasOutsideCloseVisualState {
+  val closeT = (1f - rawVisualProgress.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+  val isSlidePhase = closeT >= FREE_CANVAS_OUTSIDE_COLLAPSE_END_FRAC
+  return if (!isSlidePhase) {
+    val collapseT = (closeT / FREE_CANVAS_OUTSIDE_COLLAPSE_END_FRAC).coerceIn(0f, 1f)
+    val morphVisual =
+      computeFreeCanvasMorphVisualState(
+        rawProgress = 1f - collapseT,
+        startRect = plan.buttonAnchorRect,
+        fullWidthPx = fullWidthPx,
+        fullHeightPx = fullHeightPx,
+        startCornerDp = startCornerDp,
+      )
+    val tintAlpha =
+      if (collapseT <= 0.25f) 0f
+      else ((collapseT - 0.25f) / 0.75f).coerceIn(0f, 1f).pow(1.9f)
+    FreeCanvasOutsideCloseVisualState(
+      morphVisual = morphVisual,
+      tintAlpha = tintAlpha,
+      isButtonSlidePhase = false,
+      slideOutProgress = 0f,
+    )
+  } else {
+    val slideRaw =
+      ((closeT - FREE_CANVAS_OUTSIDE_COLLAPSE_END_FRAC) /
+          (1f - FREE_CANVAS_OUTSIDE_COLLAPSE_END_FRAC))
+        .coerceIn(0f, 1f)
+    val eased = FastOutSlowInEasing.transform(slideRaw)
+    val a = plan.buttonAnchorRect
+    val b = plan.buttonExitRect
+    val slideLeft = a.left + (b.left - a.left) * eased
+    val slideTop = a.top + (b.top - a.top) * eased
+    FreeCanvasOutsideCloseVisualState(
+      morphVisual =
+        FreeCanvasMorphVisualState(
+          leftPx = slideLeft,
+          topPx = slideTop,
+          widthPx = a.width,
+          heightPx = a.height,
+          cornerDpValue = startCornerDp,
+          colorProgress = 0f,
+          labelAlpha = 1f,
+        ),
+      tintAlpha = 1f,
+      isButtonSlidePhase = true,
+      slideOutProgress = eased,
+    )
+  }
+}
+
 internal fun computeFreeCanvasHostZIndex(
   isShrinkActive: Boolean,
   stickyTopBarActive: Boolean,
@@ -352,6 +477,8 @@ internal fun FreeCanvasHost(
   stickyTopBarActive: Boolean = false,
   stickyTopBarBottomPx: Float = 0f,
   onHostZIndexChanged: (Float) -> Unit = {},
+  onHostActiveChanged: (Boolean) -> Unit = {},
+  onOutsideCloseChromeChanged: (suppressMainTopBar: Boolean, liveTopBarSlideBlur: Boolean) -> Unit = { _, _ -> },
   screenBackdrop: BackdropCaptureState? = null,
   onUnsavedBackdropNeededChanged: (Boolean) -> Unit = {},
   onPortraitStatusBarHiddenChanged: (Boolean) -> Unit = {},
@@ -360,6 +487,7 @@ internal fun FreeCanvasHost(
   onCloseApp: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
+  val hostView = LocalView.current
   val initialDirectOpen = visible && openDirectlyToken > 0
   var phase by remember {
     mutableStateOf(
@@ -540,8 +668,20 @@ internal fun FreeCanvasHost(
       } else {
         morphProgress.snapTo(startingVisual)
         phase = FreeCanvasLaunchPhase.MORPHING_CLOSED
-        val closeMs =
-          (FREE_CANVAS_CLOSE_MORPH_DURATION_MS * startingVisual).roundToInt().coerceAtLeast(60)
+        val rootHeightPx = hostView.height.toFloat()
+        val isOriginOutsideViewport =
+          originBoundsInRoot != null &&
+            originBoundsInRoot.width > 1f &&
+            originBoundsInRoot.height > 1f &&
+            ((stickyTopBarActive && stickyTopBarBottomPx > 1f && originBoundsInRoot.top < stickyTopBarBottomPx) ||
+              (rootHeightPx > 1f && originBoundsInRoot.bottom > rootHeightPx))
+        val baseDurationMs =
+          if (isOriginOutsideViewport) {
+            FREE_CANVAS_OUTSIDE_CLOSE_DURATION_MS
+          } else {
+            FREE_CANVAS_CLOSE_MORPH_DURATION_MS
+          }
+        val closeMs = (baseDurationMs * startingVisual).roundToInt().coerceAtLeast(60)
         morphProgress.animateTo(
           targetValue = 0f,
           animationSpec = tween(durationMillis = closeMs, easing = LinearEasing),
@@ -555,8 +695,15 @@ internal fun FreeCanvasHost(
     }
   }
 
+  LaunchedEffect(phase) {
+    onHostActiveChanged(phase != FreeCanvasLaunchPhase.CLOSED)
+  }
+
   if (phase == FreeCanvasLaunchPhase.CLOSED) {
-    LaunchedEffect(Unit) { onUnsavedBackdropNeededChanged(false) }
+    LaunchedEffect(Unit) {
+      onUnsavedBackdropNeededChanged(false)
+      onOutsideCloseChromeChanged(false, false)
+    }
     return
   }
 
@@ -968,14 +1115,64 @@ internal fun FreeCanvasHost(
     // Slide overlay pill & top bar out backwards during the first 20% of the shrink animation
     val overlayBackExitProgress =
       if (isShrinkActive) ((1f - rawVisualProgress) / 0.20f).coerceIn(0f, 1f) else 0f
-    val desiredHostZIndex =
-      computeFreeCanvasHostZIndex(
-        isShrinkActive = isShrinkActive,
+    val navBottomInsetPx =
+      with(density) { WindowInsets.navigationBars.getBottom(this).toFloat() }
+    val outsideClosePlan =
+      resolveFreeCanvasOutsideClosePlan(
+        rawBounds = if (isClosingOrShrinking) originBoundsInRoot else null,
+        fullWidthPx = fullW,
+        fullHeightPx = fullH,
+        defaultHeightPx = with(density) { 54.dp.toPx() },
         stickyTopBarActive = stickyTopBarActive,
-        originBehindTopBar = originBehindTopBar,
-        rawVisualProgress = rawVisualProgress,
         stickyTopBarBottomPx = stickyTopBarBottomPx,
+        viewportBottomInsetPx = navBottomInsetPx,
+        anchorMarginPx = with(density) { 14.dp.toPx() },
+        isClosing = isClosingOrShrinking,
       )
+    val isOutsideCloseActive = outsideClosePlan != null && isShrinkActive
+    val outsideVisual =
+      if (isOutsideCloseActive) {
+        computeFreeCanvasOutsideCloseVisualState(
+          rawVisualProgress = rawVisualProgress,
+          plan = outsideClosePlan,
+          fullWidthPx = fullW,
+          fullHeightPx = fullH,
+          startCornerDp = 27f,
+        )
+      } else {
+        null
+      }
+    val closeTOverall = (1f - rawVisualProgress).coerceIn(0f, 1f)
+    val suppressMainTopBarForOutsideClose =
+      isOutsideCloseActive &&
+        outsideClosePlan.edge == FreeCanvasCloseEdge.ABOVE_VIEWPORT &&
+        closeTOverall < 0.56f
+    val liveTopBarSlideBlurActive =
+      isOutsideCloseActive &&
+        outsideClosePlan.edge == FreeCanvasCloseEdge.ABOVE_VIEWPORT &&
+        closeTOverall >= 0.56f
+    LaunchedEffect(suppressMainTopBarForOutsideClose, liveTopBarSlideBlurActive) {
+      onOutsideCloseChromeChanged(suppressMainTopBarForOutsideClose, liveTopBarSlideBlurActive)
+    }
+    DisposableEffect(Unit) {
+      onDispose {
+        onOutsideCloseChromeChanged(false, false)
+        onHostActiveChanged(false)
+      }
+    }
+
+    val desiredHostZIndex =
+      when {
+        isOutsideCloseActive && outsideClosePlan.edge == FreeCanvasCloseEdge.ABOVE_VIEWPORT -> 2f
+        else ->
+          computeFreeCanvasHostZIndex(
+            isShrinkActive = isShrinkActive,
+            stickyTopBarActive = stickyTopBarActive,
+            originBehindTopBar = originBehindTopBar,
+            rawVisualProgress = rawVisualProgress,
+            stickyTopBarBottomPx = stickyTopBarBottomPx,
+          )
+      }
     LaunchedEffect(desiredHostZIndex) { onHostZIndexChanged(desiredHostZIndex) }
     DisposableEffect(Unit) { onDispose { onHostZIndexChanged(10f) } }
 
@@ -1011,13 +1208,14 @@ internal fun FreeCanvasHost(
     val isSaveSlotOpenMorph =
       phase == FreeCanvasLaunchPhase.MORPHING_OPEN && openOriginSaveSlot != null
     val morphVisual =
-      computeFreeCanvasMorphVisualState(
-        rawProgress = rawVisualProgress,
-        startRect = startRect,
-        fullWidthPx = fullW,
-        fullHeightPx = fullH,
-        startCornerDp = if (isSaveSlotOpenMorph) 18f else 27f,
-      )
+      outsideVisual?.morphVisual
+        ?: computeFreeCanvasMorphVisualState(
+          rawProgress = rawVisualProgress,
+          startRect = startRect,
+          fullWidthPx = fullW,
+          fullHeightPx = fullH,
+          startCornerDp = if (isSaveSlotOpenMorph) 18f else 27f,
+        )
     val morphStartColor =
       if (isSaveSlotOpenMorph) MaterialTheme.colorScheme.surfaceContainer
       else MaterialTheme.colorScheme.secondary
@@ -1203,8 +1401,9 @@ internal fun FreeCanvasHost(
           if (isShrinkActive) {
             val closeT = (1f - rawVisualProgress).coerceIn(0f, 1f)
             val tintAlpha =
-              if (closeT <= 0.30f) 0f
-              else ((closeT - 0.30f) / 0.70f).coerceIn(0f, 1f).pow(2.2f)
+              outsideVisual?.tintAlpha
+                ?: if (closeT <= 0.30f) 0f
+                else ((closeT - 0.30f) / 0.70f).coerceIn(0f, 1f).pow(2.2f)
             Box(
               modifier =
                 Modifier.fillMaxSize()

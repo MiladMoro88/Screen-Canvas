@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.2.6` |
-| **Version Code** | `75` |
+| **Version Name** | `2.2.7` |
+| **Version Code** | `76` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.2.6.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.2.7.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -669,4 +669,8 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
   - **Main Menu Free Canvas Saves Index Cache & Incremental Diff (`FreeCanvasSaveIndexCache.kt`, `FreeCanvasRepository.kt`)**: Added a persistent lightweight save metadata index (`free_canvas_menu_cache.json`) with deterministic 64-bit content signatures (`computeContentSignature`) and `computeSaveSlotCacheDiff(...)` / `mergeCacheEntries(...)`. Main Menu hydrates stub save rows immediately on launch before full `SAVE_SLOTS_JSON` parsing finishes, defers opening a tapped stub until full decode completes, and incrementally updates the cache on load, Free Canvas open, and save persistence (skipping writes when unchanged).
   - **`"Jumped to Page X"` Toast Icon (`FreeCanvasHost.kt`)**: Matched the localized jumped-to-page toast prefix and rendered `Icons.Rounded.FindInPage` in the HUD toast.
   - **Sync Settings Overlay Exclusive Group Box (`MainMenuSettingsCard.kt`)**: Wrapped Overlay's exclusive `GesturesSection` inside `SettingsGroupBox(..., testTag = "general_overlay_group_tools")` under `SyncedGeneralSettingsCategory` so it matches the surrounding grouped card layout.
+- **2.2.7** (`versionCode = 76`):
+  - **Predictive Back Soft Keyboard Slide-Down (`PredictiveBackImeHandler.kt`, `MainActivity.kt`, `MainMenuSearchPopup.kt`, `FreeCanvasSaveModal.kt`, `FreeCanvasSaveInfoModal.kt`)**: Removed `ViewCompat.setOnApplyWindowInsetsListener(decorView)` from `MainActivity` (replacing status-bar reveal checks with Compose `WindowInsets.statusBars.getTop(...)`) so DecorView `WindowInsets` / `WindowInsetsAnimation` dispatch stays intact. Added `rememberIsImeVisible()` and `PredictiveBackImeDismissHandler` driving API 30+ `WindowInsetsAnimationController` (`controlWindowInsetsAnimation(Type.ime(), ...)`) frame-by-frame with `isGestureActive` retention, safe inset clamping, focus clear, and `BackHandler` fallback. Registered it with LIFO priority after popup dismiss handlers in `MainMenuSearchPopupOverlay` (with `.imeNestedScroll()` on results), `FreeCanvasSaveModal`, and `FreeCanvasSaveInfoModal` so predictive back slides the keyboard down while the Search Popup expands continuously.
+  - **Viewport-Aware Free Canvas Outside-Close Morph & Live Top-Bar Blur (`FreeCanvasHost.kt`, `ScreenCanvasScreen.kt`)**: Added `FreeCanvasCloseEdge`, `FreeCanvasOutsideClosePlan`, `FreeCanvasOutsideCloseVisualState`, `resolveFreeCanvasOutsideClosePlan(...)`, and `computeFreeCanvasOutsideCloseVisualState(...)`. When the Main Menu **Free Canvas** button is **inside** the viewport, the closing morph is unchanged. When it is **outside** (above/behind the sticky top bar or scrolled below the viewport bottom), Free Canvas collapses cleanly into the full rounded **Free Canvas** pill button (Brush icon + label + `secondary` fill) at a visible edge anchor and slides out under the top bar (or off the bottom edge). For above-viewport closes, `ScrolledTopAppBar` stays hidden during collapse (`closeT < 0.56f`) and slides in over a shared `topBarSlideBackdrop` capture box wrapping both Main Menu and `FreeCanvasHost` so the top bar live-blurs the sliding button and cards together on every frame when blur is enabled.
+
 

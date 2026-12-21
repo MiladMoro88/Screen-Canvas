@@ -110,6 +110,7 @@ import com.sc.R
 import com.sc.ui.components.BackdropCaptureState
 import com.sc.ui.components.POPUP_BLUR_ACTIVE_ALPHA
 import com.sc.ui.components.PopupDragHandleBar
+import com.sc.ui.components.PredictiveBackImeDismissHandler
 import com.sc.ui.components.SingleLineAutoSizeText
 import com.sc.ui.components.captureBackdrop
 import com.sc.ui.components.liveBackdropBlur
@@ -368,6 +369,10 @@ internal fun FreeCanvasSaveInfoModal(
         throw e
       }
     }
+
+    PredictiveBackImeDismissHandler(
+      enabled = visible && ((showRenameSaveDialog && !isPdfViewMode) || renamingBookmark != null),
+    )
 
     PredictiveBackHandler(enabled = visible && deletingBookmark != null) { progress ->
       try {

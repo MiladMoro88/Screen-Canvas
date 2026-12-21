@@ -24,6 +24,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.core.content.IntentCompat
 import androidx.core.net.toUri
@@ -204,21 +207,22 @@ class MainActivity : ComponentActivity() {
         var hidePortraitStatusBar by remember { mutableStateOf(false) }
         var isWaterCanvasActive by remember { mutableStateOf(false) }
         val shouldHideStatusBar = isLandscape || hidePortraitStatusBar
+        val statusBarsTopPx = WindowInsets.statusBars.getTop(LocalDensity.current)
+        var lastStatusBarVisible by remember { mutableStateOf(!shouldHideStatusBar) }
+        LaunchedEffect(shouldHideStatusBar, statusBarsTopPx) {
+          val visibleNow =
+            ViewCompat.getRootWindowInsets(rootView)
+              ?.isVisible(WindowInsetsCompat.Type.statusBars())
+              ?: (statusBarsTopPx > 0)
+          if (shouldHideStatusBar && !lastStatusBarVisible && visibleNow) {
+            viewModel.freeCanvasRepository.onExternalSystemBarReveal()
+          }
+          lastStatusBarVisible = visibleNow
+        }
         DisposableEffect(shouldHideStatusBar, rootView) {
           val decorView = window.decorView
-          var lastDecorStatusVisible =
-            ViewCompat.getRootWindowInsets(decorView)?.isVisible(WindowInsetsCompat.Type.statusBars())
-              ?: !shouldHideStatusBar
           @Suppress("DEPRECATION")
           var lastDecorSysUiVis = decorView.systemUiVisibility
-          ViewCompat.setOnApplyWindowInsetsListener(decorView) { v, insets ->
-            val statusVisible = insets.isVisible(WindowInsetsCompat.Type.statusBars())
-            if (shouldHideStatusBar && !lastDecorStatusVisible && statusVisible) {
-              viewModel.freeCanvasRepository.onExternalSystemBarReveal()
-            }
-            lastDecorStatusVisible = statusVisible
-            ViewCompat.onApplyWindowInsets(v, insets)
-          }
           @Suppress("DEPRECATION")
           decorView.setOnSystemUiVisibilityChangeListener { visibility ->
             val wasFullscreen = (lastDecorSysUiVis and View.SYSTEM_UI_FLAG_FULLSCREEN) != 0
@@ -242,7 +246,6 @@ class MainActivity : ComponentActivity() {
             }
           }
           onDispose {
-            ViewCompat.setOnApplyWindowInsetsListener(decorView, null)
             @Suppress("DEPRECATION")
             decorView.setOnSystemUiVisibilityChangeListener(null)
             if (shouldHideStatusBar && controller != null) {

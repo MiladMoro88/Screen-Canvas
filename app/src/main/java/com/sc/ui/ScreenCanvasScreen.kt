@@ -387,6 +387,9 @@ fun ScreenCanvasScreen(
   var freeCanvasOpenOriginSlotIndex by remember { mutableIntStateOf(0) }
   var stickyTopBarBottomPx by remember { mutableFloatStateOf(0f) }
   var freeCanvasHostZIndex by remember { mutableFloatStateOf(10f) }
+  var freeCanvasHostActive by remember { mutableStateOf(false) }
+  var suppressMainTopBarForOutsideClose by remember { mutableStateOf(false) }
+  var freeCanvasLiveTopBarSlideBlur by remember { mutableStateOf(false) }
   var waterSubModalBlockingBack by remember { mutableStateOf(false) }
 
   val context = LocalContext.current
@@ -505,7 +508,7 @@ fun ScreenCanvasScreen(
     }
   }
   val stickyTopBarVisibleState = remember { MutableTransitionState(false) }
-  stickyTopBarVisibleState.targetState = showStickyTopBar
+  stickyTopBarVisibleState.targetState = showStickyTopBar && !suppressMainTopBarForOutsideClose
 
   val gestureModalActive =
     gestureModalVisibleState.currentState || gestureModalVisibleState.targetState
@@ -557,6 +560,18 @@ fun ScreenCanvasScreen(
         (waterCanvasInteractive && !waterHostSettled))
   val screenBackdrop =
     if (!uiState.disableBlur) rememberBackdropCaptureState() else null
+  val topBarSlideBackdrop =
+    if (!uiState.disableBlur) rememberBackdropCaptureState() else null
+  LaunchedEffect(freeCanvasLiveTopBarSlideBlur, topBarSlideBackdrop) {
+    if (freeCanvasLiveTopBarSlideBlur && topBarSlideBackdrop != null) {
+      while (true) {
+        withFrameNanos {
+          topBarSlideBackdrop.invalidate()
+          topBarSlideBackdrop.invalidateConsumers()
+        }
+      }
+    }
+  }
 
   LaunchedEffect(captureScreenForOverlayChrome, screenBackdrop) {
     if (captureScreenForOverlayChrome && screenBackdrop != null) {
@@ -1253,12 +1268,29 @@ fun ScreenCanvasScreen(
           }
         }
 
+      val contentStageZIndex =
+        when {
+          !freeCanvasHostActive -> 1f
+          freeCanvasLiveTopBarSlideBlur || freeCanvasHostZIndex < 3f -> 2f
+          else -> freeCanvasHostZIndex
+        }
       Box(
         modifier =
           Modifier.fillMaxSize()
+            .zIndex(contentStageZIndex)
+            .captureBackdrop(
+              state = topBarSlideBackdrop,
+              active = freeCanvasLiveTopBarSlideBlur && !uiState.disableBlur,
+              scrollOffsetProvider = null,
+            ),
+      ) {
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .zIndex(1f)
             .captureBackdrop(
               state = screenBackdrop,
-              active = captureScreenForOverlayChrome,
+              active = captureScreenForOverlayChrome && !freeCanvasLiveTopBarSlideBlur,
               scrollOffsetProvider = stageScrollOffsetProvider,
             ),
       ) {
@@ -1562,6 +1594,37 @@ fun ScreenCanvasScreen(
         }
       }
 
+        Box(modifier = Modifier.fillMaxSize().zIndex(freeCanvasHostZIndex)) {
+          FreeCanvasHost(
+            visible = freeCanvasVisible,
+            originBoundsInRoot = freeCanvasButtonBounds,
+            openOriginBoundsInRoot = freeCanvasOpenOriginBounds,
+            openOriginSaveSlot = freeCanvasOpenOriginSlot,
+            openOriginSaveSlotIndex = freeCanvasOpenOriginSlotIndex,
+            uiState = freeCanvasUiState,
+            disableBlur = uiState.disableBlur,
+            autoHideTopBarEnabled = uiState.autoHideTopBarInFreeCanvas,
+            openDirectlyToken = freeCanvasOpenDirectToken,
+            stickyTopBarActive = !isLandscape && showStickyTopBar,
+            stickyTopBarBottomPx = stickyTopBarBottomPx,
+            onHostZIndexChanged = { freeCanvasHostZIndex = it },
+            onHostActiveChanged = { freeCanvasHostActive = it },
+            onOutsideCloseChromeChanged = { suppress, liveSlide ->
+              suppressMainTopBarForOutsideClose = suppress
+              freeCanvasLiveTopBarSlideBlur = liveSlide
+            },
+            screenBackdrop = screenBackdrop,
+            onUnsavedBackdropNeededChanged = { freeCanvasUnsavedBackdropActive = it },
+            onPortraitStatusBarHiddenChanged = { rawHidden ->
+              onHidePortraitStatusBarChanged(rawHidden && freeCanvasVisible && !isWaterCanvasOnScreen)
+            },
+            repository = effectiveFreeCanvasRepo,
+            onRequestClose = { freeCanvasVisible = false },
+            onCloseApp = onCloseApp,
+          )
+        }
+      }
+
       if (!waterCanvasInteractive || !waterHostSettled) {
         if (isWaterTransitionChrome || (waterCanvasInteractive && !waterHostSettled)) {
           Box(
@@ -1632,8 +1695,14 @@ fun ScreenCanvasScreen(
               waterMorphActive = false,
               waterLevelNumber = activeWaterCanvasState?.levelNumber ?: 1,
               waterScore = activeWaterCanvasState?.score ?: 0,
-              screenBackdrop = screenBackdrop,
-              scrollOffsetProvider = stageScrollOffsetProvider,
+              screenBackdrop =
+                if (freeCanvasLiveTopBarSlideBlur && topBarSlideBackdrop != null) {
+                  topBarSlideBackdrop
+                } else {
+                  screenBackdrop
+                },
+              scrollOffsetProvider =
+                if (freeCanvasLiveTopBarSlideBlur) { { 0 } } else stageScrollOffsetProvider,
               onToggleOverlay = onToggleOverlay,
               onRequestOverlayPermission = onRequestOverlayPermission,
               onWidthMeasured = { w -> stickyTopBarLeftWidthPx = w },
@@ -1997,30 +2066,7 @@ fun ScreenCanvasScreen(
       }
       }
 
-      Box(modifier = Modifier.fillMaxSize().zIndex(freeCanvasHostZIndex)) {
-        FreeCanvasHost(
-          visible = freeCanvasVisible,
-          originBoundsInRoot = freeCanvasButtonBounds,
-          openOriginBoundsInRoot = freeCanvasOpenOriginBounds,
-          openOriginSaveSlot = freeCanvasOpenOriginSlot,
-          openOriginSaveSlotIndex = freeCanvasOpenOriginSlotIndex,
-          uiState = freeCanvasUiState,
-          disableBlur = uiState.disableBlur,
-          autoHideTopBarEnabled = uiState.autoHideTopBarInFreeCanvas,
-          openDirectlyToken = freeCanvasOpenDirectToken,
-          stickyTopBarActive = !isLandscape && showStickyTopBar,
-          stickyTopBarBottomPx = stickyTopBarBottomPx,
-          onHostZIndexChanged = { freeCanvasHostZIndex = it },
-          screenBackdrop = screenBackdrop,
-          onUnsavedBackdropNeededChanged = { freeCanvasUnsavedBackdropActive = it },
-          onPortraitStatusBarHiddenChanged = { rawHidden ->
-            onHidePortraitStatusBarChanged(rawHidden && freeCanvasVisible && !isWaterCanvasOnScreen)
-          },
-          repository = effectiveFreeCanvasRepo,
-          onRequestClose = { freeCanvasVisible = false },
-          onCloseApp = onCloseApp,
-        )
-      }
+
 
       if (externalPdfChoiceActive) {
         Box(modifier = Modifier.fillMaxSize().zIndex(20f)) {

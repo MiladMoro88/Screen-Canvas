@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeNestedScroll
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -93,8 +95,10 @@ import com.sc.drawing.DrawingUiState
 import com.sc.freecanvas.FreeCanvasUiState
 import com.sc.ui.components.BackdropCaptureState
 import com.sc.ui.components.PopupDragHandleBar
+import com.sc.ui.components.PredictiveBackImeDismissHandler
 import com.sc.ui.components.gesturePopupBackgroundAlpha
 import com.sc.ui.components.liveBackdropBlur
+import com.sc.ui.components.rememberIsImeVisible
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -250,12 +254,9 @@ internal fun MainMenuSearchPopupOverlay(
     }
   }
 
-  val imeBottomPx = WindowInsets.ime.getBottom(density)
-  val isImeVisible = imeBottomPx > 0
+  val isImeVisible = rememberIsImeVisible()
   val hasBackDispatcher = LocalOnBackPressedDispatcherOwner.current != null
   if (hasBackDispatcher) {
-    // When the keyboard is visible, yield back handling to Android so predictive back slides
-    // the keyboard down smoothly while the popup expands to fill the freed viewport.
     PredictiveBackHandler(enabled = visible && !isImeVisible) { progress ->
       try {
         focusManager.clearFocus(force = true)
@@ -279,10 +280,14 @@ internal fun MainMenuSearchPopupOverlay(
         throw e
       }
     }
+    // Registered after popup-dismiss handler so LIFO priority guarantees IME slides down first
+    // while the popup expands in real time to fill the freed viewport.
+    PredictiveBackImeDismissHandler(enabled = visible)
   } else {
     BackHandler(enabled = visible && !isImeVisible) {
       requestAnimatedDismiss()
     }
+    PredictiveBackImeDismissHandler(enabled = visible)
   }
 
   BoxWithConstraints(
@@ -548,10 +553,12 @@ internal fun MainMenuSearchPopupOverlay(
                 modifier = Modifier.padding(horizontal = 14.dp),
               )
 
+              @OptIn(ExperimentalLayoutApi::class)
               Column(
                 modifier =
                   Modifier.fillMaxWidth()
                     .weight(1f)
+                    .imeNestedScroll()
                     .verticalScroll(resultsScrollState)
                     .padding(horizontal = 12.dp, vertical = 12.dp)
                     .testTag("settings_search_results"),
