@@ -459,6 +459,16 @@ fun GestureConfiguratorModal(
                   scrollOffsetProvider = {
                     (mainSwipeState.offsetPx + mainBackProgress.value * 1000f).roundToInt()
                   },
+                  scrimOverlayAlpha =
+                    if (isOverlayMode) {
+                      0f
+                    } else {
+                      val swipeF =
+                        (mainSwipeState.offsetPx / (mainSwipeState.dismissThresholdPx * 2f))
+                          .coerceIn(0f, 1f)
+                      val dF = maxOf(mainBackProgress.value.coerceIn(0f, 1f), swipeF)
+                      (0.45f * (1f - 0.72f * dF)).coerceIn(0f, 0.45f)
+                    },
                 )
                 .background(popupTint)
                 .padding(horizontal = 18.dp, vertical = 14.dp),

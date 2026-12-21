@@ -497,6 +497,8 @@ class MainActivity : ComponentActivity() {
           onResetPaletteColor = viewModel::resetPaletteColor,
           onUpdateHighlightPaletteColor = viewModel::setHighlightPaletteColor,
           onResetHighlightPaletteColor = viewModel::resetHighlightPaletteColor,
+          onSelectOverlayColor = viewModel::selectColor,
+          onSelectOverlayHighlightColor = viewModel::selectHighlightColor,
           onToggleStrokeEraser = viewModel::setStrokeEraserEnabled,
           onToggleShapeAutoCorrection = viewModel::setShapeAutoCorrectionEnabled,
           onToggleAlignToEightAxis = viewModel::setAlignToEightAxisEnabled,

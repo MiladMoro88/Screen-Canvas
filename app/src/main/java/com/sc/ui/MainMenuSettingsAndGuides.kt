@@ -338,6 +338,13 @@ private fun ConfirmActionModal(
                 scrollOffsetProvider = {
                   (swipeState.offsetPx + backProgress.value * 1000f).roundToInt()
                 },
+                scrimOverlayAlpha =
+                  run {
+                    val swipeFrac =
+                      (swipeState.offsetPx / (swipeState.dismissThresholdPx * 2f)).coerceIn(0f, 1f)
+                    val dismissFrac = maxOf(backProgress.value, swipeFrac)
+                    (0.42f * (1f - 0.72f * dismissFrac)).coerceIn(0f, 0.42f)
+                  },
               )
                 .background(popupTint)
                 .swipeDownDismissHandle(swipeState)

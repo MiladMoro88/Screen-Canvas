@@ -62,6 +62,10 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   @Volatile private var prefsLoaded = false
   @Volatile private var userResetWorkspaceExplicitly = false
   @Volatile private var openSlotRequestedBeforeLoad = false
+  @Volatile private var pendingOpenSlotIdBeforeLoad: Long? = null
+  @Volatile private var isShowingCachedMenuStubs = false
+  @Volatile private var cachedMenuIndexEntries: List<SaveSlotCacheEntry> = emptyList()
+  private val indexCacheLock = Any()
   private val initialLoadDeferred = CompletableDeferred<Unit>()
   private val expediteLoadSignal = CompletableDeferred<Unit>()
   private var isStrokeErasingGesture = false
@@ -98,6 +102,20 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     } else {
       scope.launch {
         try {
+          // Immediately hydrate Main Menu save rows from lightweight metadata cache before full decode.
+          val fastCachedEntries = FreeCanvasSaveIndexCache.loadCachedEntries(ctx)
+          if (fastCachedEntries.isNotEmpty()) {
+            synchronized(indexCacheLock) { cachedMenuIndexEntries = fastCachedEntries }
+            val stubSlots = fastCachedEntries.map(FreeCanvasSaveIndexCache::toStubSaveSlot)
+            _state.update { current ->
+              if (current.saveSlots.isEmpty() && !prefsLoaded) {
+                isShowingCachedMenuStubs = true
+                current.copy(saveSlots = stubSlots)
+              } else {
+                current
+              }
+            }
+          }
           // Yield past MainActivity Frame 1 unless explicitly expedited (e.g., user opens Free Canvas or awaitInitialLoad).
           kotlinx.coroutines.withTimeoutOrNull(350L) { expediteLoadSignal.await() }
           val prefs = ctx.freeCanvasDataStore.data.first()
@@ -287,7 +305,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             val syncedSlots =
               if (
                 cleanedLoadedSlots.isEmpty() &&
-                  current.saveSlots.isEmpty() &&
+                  (current.saveSlots.isEmpty() || isShowingCachedMenuStubs) &&
                   current.activeSaveSlotId == null &&
                   current.activePdfDocument == null &&
                   current.strokes.isEmpty() &&
@@ -300,6 +318,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               } else {
                 cleanedLoadedSlots
               }
+            isShowingCachedMenuStubs = false
             val nextActiveSlotId =
               bootstrapSlotCreatedId ?: current.activeSaveSlotId
             syncedThemeValue = current.isDarkTheme
@@ -352,6 +371,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             )
           }
           prefsLoaded = true
+          syncSaveIndexCacheIncrementally(_state.value.saveSlots)
           if (
             adaptedSlotsAfterLoad != null ||
               savedLastThemeIsDark != syncedThemeValue ||
@@ -379,6 +399,15 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         } finally {
           prefsLoaded = true
           initialLoadDeferred.complete(Unit)
+          val deferredOpenId = pendingOpenSlotIdBeforeLoad
+          pendingOpenSlotIdBeforeLoad = null
+          if (deferredOpenId != null) {
+            val realIdx = _state.value.saveSlots.indexOfFirst { it.id == deferredOpenId }
+            if (realIdx >= 0) {
+              openSlotRequestedBeforeLoad = false
+              loadFromSlot(realIdx)
+            }
+          }
           if (openSlotRequestedBeforeLoad) {
             openSlotRequestedBeforeLoad = false
             ensureInitialSlotOnOpen()
@@ -2952,6 +2981,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       return
     }
     openSlotRequestedBeforeLoad = false
+    val currentSnapshot = _state.value.saveSlots
+    scope.launch { syncSaveIndexCacheIncrementally(currentSnapshot) }
     val nowMs = System.currentTimeMillis()
     _state.update { current ->
       if (
@@ -3647,6 +3678,12 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     var currentDarkTheme = false
     _state.update { current ->
       val slot = current.saveSlots.getOrNull(slotIndex) ?: return@update current
+      if (!prefsLoaded) {
+        expediteInitialLoad()
+        pendingOpenSlotIdBeforeLoad = slot.id
+        loadedSlot = slot
+        return@update current
+      }
       loadedSlot = slot
       val mutableSlots = current.saveSlots.toMutableList()
       val previousActiveId = current.activeSaveSlotId
@@ -5224,10 +5261,39 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     return dx * dx + dy * dy
   }
 
+  private fun syncSaveIndexCacheIncrementally(slots: List<FreeCanvasSaveSlot>) {
+    val ctx = appContext ?: return
+    val meaningful = slots.filterNot(::isEmptyNonPdfSlot)
+    val incomingEntries = meaningful.map(FreeCanvasSaveIndexCache::toCacheEntry)
+    val orderedIds = incomingEntries.map { it.id }
+    val mergedToPersist =
+      synchronized(indexCacheLock) {
+        val diff =
+          FreeCanvasSaveIndexCache.computeSaveSlotCacheDiff(
+            cached = cachedMenuIndexEntries,
+            incoming = incomingEntries,
+          )
+        val sameOrder =
+          cachedMenuIndexEntries.size == orderedIds.size &&
+            cachedMenuIndexEntries.indices.all { cachedMenuIndexEntries[it].id == orderedIds[it] }
+        if (!diff.hasChanges && sameOrder) {
+          null
+        } else {
+          FreeCanvasSaveIndexCache.mergeCacheEntries(diff, orderedIds).also {
+            cachedMenuIndexEntries = it
+          }
+        }
+      }
+    if (mergedToPersist != null) {
+      FreeCanvasSaveIndexCache.saveCachedEntries(ctx, mergedToPersist)
+    }
+  }
+
   private fun persistSaveSlots(slots: List<FreeCanvasSaveSlot>, isDarkTheme: Boolean) {
     val serialized = FreeCanvasRepositoryPersistence.encodeSaveSlotsJson(slots)
     appContext?.let { ctx ->
       scope.launch {
+        syncSaveIndexCacheIncrementally(slots)
         ctx.freeCanvasDataStore.edit { prefs ->
           prefs[FreeCanvasPrefKeys.SAVE_SLOTS_JSON] = serialized
           prefs[FreeCanvasPrefKeys.LAST_THEME_IS_DARK] = isDarkTheme

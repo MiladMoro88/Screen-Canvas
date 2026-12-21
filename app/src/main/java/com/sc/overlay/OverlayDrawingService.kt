@@ -126,6 +126,7 @@ class OverlayDrawingService : Service() {
   private val pillVisibleState = mutableStateOf(false)
   private val pillReadyToRevealState = mutableStateOf(false)
   private val pillCollapsedState = mutableStateOf(false)
+  private val pillBubbleCollapsedState = mutableStateOf(false)
   private val pillDraggingState = mutableStateOf(false)
   private val usableScreenSizeState = mutableStateOf(1080 to 2400)
   private val isPortraitState = mutableStateOf(true)
@@ -351,6 +352,7 @@ class OverlayDrawingService : Service() {
     pillReadyToRevealState.value = false
     pillCollapsedState.value =
       shouldHorizontalOverlayStartCollapsed(initialDirection, initialPortrait)
+    pillBubbleCollapsedState.value = false
     pillDraggingState.value = false
     desiredPillContentSize = IntSize.Zero
     initializedPillPlacement = false
@@ -377,6 +379,7 @@ class OverlayDrawingService : Service() {
             val visible by pillVisibleState
             val readyToReveal by pillReadyToRevealState
             val isCollapsed by pillCollapsedState
+            val isBubbleCollapsed by pillBubbleCollapsedState
             val isDragging by pillDraggingState
             val screenSize by usableScreenSizeState
             val composeDensity = LocalDensity.current
@@ -441,6 +444,7 @@ class OverlayDrawingService : Service() {
                 OverlayPillCard(
                   uiState = uiState,
                   isCollapsed = isCollapsed,
+                  isBubbleCollapsed = isBubbleCollapsed,
                   isDragging = isDragging,
                   maxAllowedWidth = maxAllowedWidthDp,
                   maxAllowedHeight = maxAllowedHeightDp,
@@ -477,6 +481,13 @@ class OverlayDrawingService : Service() {
                     closePopover()
                   },
                   onToggleCollapse = { pillCollapsedState.value = !isCollapsed },
+                  onDoubleTapToBubble = {
+                    closePopover()
+                    pillBubbleCollapsedState.value = true
+                  },
+                  onExpandFromBubble = {
+                    pillBubbleCollapsedState.value = false
+                  },
                   onDragStart = {
                     edgeSnapAnimator?.cancel()
                     pillDraggingState.value = true

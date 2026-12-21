@@ -58,6 +58,11 @@ const val POPUP_BLUR_ACTIVE_ALPHA = 0.70f
  */
 val LocalBlurEnabled = compositionLocalOf { true }
 val LocalEnhancedBlurEnabled = compositionLocalOf { true }
+/**
+ * Darkening scrim alpha (0f..1f) rendered over blurred popup slices so light-mode popup
+ * backdrops darken consistently with the surrounding screen scrim.
+ */
+val LocalBackdropScrimAlpha = compositionLocalOf { 0f }
 
 internal val BackdropBlurActiveSemanticsKey = SemanticsPropertyKey<Boolean>("BackdropBlurActive")
 
@@ -370,14 +375,20 @@ fun Modifier.liveBackdropBlur(
   scrollOffsetProvider: (() -> Int)? = null,
   isDockedScrollChrome: Boolean = false,
   alwaysLive: Boolean = false,
+  scrimOverlayAlpha: Float = LocalBackdropScrimAlpha.current,
 ): Modifier {
   val enhancedBlur = LocalEnhancedBlurEnabled.current
-  val effectiveLive = enhancedBlur || alwaysLive
+  // Only alwaysLive chrome (top bars, Free Canvas overlay pill, collapsed bubble) drives
+  // window-level OnDrawListener re-captures. Non-alwaysLive modal popups with Enhanced Blur ON
+  // still re-slice the captured backdrop locally as they slide/resize without triggering a
+  // recursive blur-on-blur re-capture loop across stacked modals.
+  val isLiveSourceConsumer = alwaysLive
+  val trackMovingCoords = enhancedBlur || alwaysLive
   val hostView = LocalView.current
   val blurredLayer = rememberGraphicsLayer()
   var targetOriginInWindow by remember { mutableStateOf(Offset.Zero) }
   val targetCoordsHolder = remember { BackdropCoordsHolder() }
-  val blurRecordHolder = remember(backdrop, enabled, effectiveLive) { BlurRecordHolder() }
+  val blurRecordHolder = remember(backdrop, enabled, trackMovingCoords) { BlurRecordHolder() }
   val blurEffect =
     remember(enabled, radiusPx) {
       if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -387,15 +398,15 @@ fun Modifier.liveBackdropBlur(
       }
     }
 
-  DisposableEffect(backdrop, enabled, effectiveLive) {
+  DisposableEffect(backdrop, enabled, isLiveSourceConsumer) {
     if (enabled && backdrop != null) {
       backdrop.activeConsumerCount++
-      if (effectiveLive) {
+      if (isLiveSourceConsumer) {
         backdrop.liveConsumerCount++
       }
       onDispose {
         backdrop.activeConsumerCount = (backdrop.activeConsumerCount - 1).coerceAtLeast(0)
-        if (effectiveLive) {
+        if (isLiveSourceConsumer) {
           backdrop.liveConsumerCount = (backdrop.liveConsumerCount - 1).coerceAtLeast(0)
         }
       }
@@ -404,15 +415,20 @@ fun Modifier.liveBackdropBlur(
     }
   }
 
-  LaunchedEffect(backdrop, enabled, effectiveLive, isDockedScrollChrome) {
+  LaunchedEffect(backdrop, enabled, isLiveSourceConsumer, trackMovingCoords, isDockedScrollChrome) {
     if (enabled && backdrop != null) {
-      if (effectiveLive) {
+      if (isLiveSourceConsumer) {
         withFrameNanos {
           if (backdrop.layer.size.width <= 0 || backdrop.layer.size.height <= 0) {
             backdrop.invalidate()
           } else {
             backdrop.invalidateConsumers()
           }
+        }
+      } else if (trackMovingCoords) {
+        // Capture once when a non-alwaysLive Enhanced Blur popup opens, then slice locally.
+        withFrameNanos {
+          backdrop.invalidate()
         }
       } else if (isDockedScrollChrome) {
         withFrameNanos {
@@ -550,7 +566,7 @@ fun Modifier.liveBackdropBlur(
         blurredLayer.renderEffect = blurEffect
       }
 
-      if (!effectiveLive) {
+      if (!trackMovingCoords) {
         // Static pixel-perfect blur mode:
         // From frame 0 of a popup's slide-up, snapshot the estimated resting position so the blur
         // smoothly fades 0% -> 100% during arrival, mirroring the 100% -> 0% slide-down dismiss.
@@ -626,12 +642,15 @@ fun Modifier.liveBackdropBlur(
         blurredLayer.alpha = fadeAlpha
         if (fadeAlpha > 0.004f) {
           drawLayer(blurredLayer)
+          if (scrimOverlayAlpha > 0.004f) {
+            drawRect(Color.Black.copy(alpha = (scrimOverlayAlpha * fadeAlpha).coerceIn(0f, 1f)))
+          }
         }
         return@drawBehind
       }
 
-      // Live blur mode (Enhanced Blur ON or alwaysLive top bars):
-      // Re-record only when backdrop content, coordinates, or size changed to avoid slide-up flicker.
+      // Moving-coordinate blur mode (Enhanced Blur ON or alwaysLive chrome):
+      // Re-slice only when backdrop content, coordinates, or size changed to avoid slide-up flicker.
       scrollOffsetProvider?.invoke()
       val needsLiveRecord =
         !blurRecordHolder.hasRecorded ||
@@ -656,5 +675,8 @@ fun Modifier.liveBackdropBlur(
       blurredLayer.alpha = 1f
       blurRecordHolder.lastKnownY = currentTargetOrigin.y
       drawLayer(blurredLayer)
+      if (scrimOverlayAlpha > 0.004f) {
+        drawRect(Color.Black.copy(alpha = scrimOverlayAlpha.coerceIn(0f, 1f)))
+      }
     }
 }

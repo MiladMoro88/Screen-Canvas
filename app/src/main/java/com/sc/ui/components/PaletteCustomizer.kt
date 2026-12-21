@@ -22,13 +22,16 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -84,12 +87,15 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -151,11 +157,33 @@ sealed interface PaletteEditTarget {
   ) : PaletteEditTarget
 }
 
+/**
+ * Resolves which palette slot matches [selectedColor], falling back to slot 0 (first slot)
+ * when no match is present or [selectedColor] is null.
+ */
+fun resolveSelectedPaletteSlot(paletteColors: List<Color>, selectedColor: Color?): Int {
+  if (paletteColors.isEmpty() || selectedColor == null) return 0
+  val targetArgb = selectedColor.toArgb()
+  val idx = paletteColors.indexOfFirst { it.toArgb() == targetArgb }
+  return if (idx >= 0) idx else 0
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun BrushPaletteSection(
   paletteColors: List<Color>,
+  selectedColor: Color? = null,
   onClickSlot: (Int) -> Unit,
+  onLongPressSlot: ((Int) -> Unit)? = null,
 ) {
+  val isDarkTheme = isSystemInDarkTheme()
+  val selectedBorderColor = if (isDarkTheme) Color.White else Color.Black
+  val haptics = LocalHapticFeedback.current
+  val selectedSlotIndex =
+    remember(paletteColors, selectedColor) {
+      resolveSelectedPaletteSlot(paletteColors, selectedColor)
+    }
+
   Column(
     verticalArrangement = Arrangement.spacedBy(12.dp),
     modifier = Modifier.fillMaxWidth().testTag("brush_palette_card"),
@@ -196,6 +224,7 @@ fun BrushPaletteSection(
             val defaultSwatch = CanvasPalette.colors.getOrNull(slotIndex)
             val isModified =
               defaultSwatch != null && color.toArgb() != defaultSwatch.color.toArgb()
+            val isSelectedSlot = slotIndex == selectedSlotIndex
             val slotLabel = defaultSwatch?.name ?: "Slot ${slotIndex + 1}"
 
             val swatchInteraction = remember { MutableInteractionSource() }
@@ -206,40 +235,71 @@ fun BrushPaletteSection(
                 Modifier.size(48.dp)
                   .tactileScale(swatchTactile)
                   .clip(CircleShape)
-                  .clickable(
+                  .combinedClickable(
                     interactionSource = swatchInteraction,
                     indication = LocalIndication.current,
                     role = Role.Button,
-                  ) {
-                    swatchTactile.triggerClickBounce()
-                    onClickSlot(slotIndex)
+                    onClick = {
+                      swatchTactile.triggerClickBounce()
+                      onClickSlot(slotIndex)
+                    },
+                    onLongClick =
+                      if (onLongPressSlot != null) {
+                        {
+                          haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                          swatchTactile.triggerClickBounce()
+                          onLongPressSlot(slotIndex)
+                        }
+                      } else {
+                        null
+                      },
+                  )
+                  .semantics {
+                    contentDescription = "Customize $slotLabel color"
+                    selected = isSelectedSlot
                   }
-                  .semantics { contentDescription = "Customize $slotLabel color" }
                   .testTag("app_palette_circle_$slotIndex"),
             ) {
               Box(
                 contentAlignment = Alignment.Center,
                 modifier =
-                  Modifier.size(40.dp)
-                    .clip(CircleShape)
-                    .background(color)
-                    .border(
-                      width = if (isModified) 2.dp else 1.5.dp,
-                      color =
-                        if (isModified) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.outlineVariant,
-                      shape = CircleShape,
+                  Modifier.size(46.dp)
+                    .then(
+                      if (isSelectedSlot) {
+                        Modifier.border(
+                          width = 2.dp,
+                          color = selectedBorderColor,
+                          shape = CircleShape,
+                        )
+                      } else {
+                        Modifier
+                      }
                     ),
               ) {
-                if (isModified) {
-                  val badgeTint =
-                    if (color.luminance() > 0.5f) Color(0xFF18181B) else Color.White
-                  Icon(
-                    imageVector = Icons.Rounded.Edit,
-                    contentDescription = null,
-                    tint = badgeTint.copy(alpha = 0.88f),
-                    modifier = Modifier.size(14.dp),
-                  )
+                Box(
+                  contentAlignment = Alignment.Center,
+                  modifier =
+                    Modifier.size(40.dp)
+                      .clip(CircleShape)
+                      .background(color)
+                      .border(
+                        width = if (isModified) 2.dp else 1.5.dp,
+                        color =
+                          if (isModified) MaterialTheme.colorScheme.primary
+                          else MaterialTheme.colorScheme.outlineVariant,
+                        shape = CircleShape,
+                      ),
+                ) {
+                  if (isModified) {
+                    val badgeTint =
+                      if (color.luminance() > 0.5f) Color(0xFF18181B) else Color.White
+                    Icon(
+                      imageVector = Icons.Rounded.Edit,
+                      contentDescription = null,
+                      tint = badgeTint.copy(alpha = 0.88f),
+                      modifier = Modifier.size(14.dp),
+                    )
+                  }
                 }
               }
             }
@@ -250,11 +310,22 @@ fun BrushPaletteSection(
   }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HighlightPaletteSection(
   paletteColors: List<Color>,
+  selectedColor: Color? = null,
   onClickSlot: (Int) -> Unit,
+  onLongPressSlot: ((Int) -> Unit)? = null,
 ) {
+  val isDarkTheme = isSystemInDarkTheme()
+  val selectedBorderColor = if (isDarkTheme) Color.White else Color.Black
+  val haptics = LocalHapticFeedback.current
+  val selectedSlotIndex =
+    remember(paletteColors, selectedColor) {
+      resolveSelectedPaletteSlot(paletteColors, selectedColor)
+    }
+
   Column(
     verticalArrangement = Arrangement.spacedBy(12.dp),
     modifier = Modifier.fillMaxWidth().testTag("highlight_palette_card"),
@@ -291,6 +362,7 @@ fun HighlightPaletteSection(
         val defaultSwatch = CanvasHighlightPalette.colors.getOrNull(slotIndex)
         val isModified =
           defaultSwatch != null && color.toArgb() != defaultSwatch.color.toArgb()
+        val isSelectedSlot = slotIndex == selectedSlotIndex
         val slotLabel = defaultSwatch?.name ?: "Slot ${slotIndex + 1}"
 
         val swatchInteraction = remember { MutableInteractionSource() }
@@ -301,40 +373,71 @@ fun HighlightPaletteSection(
             Modifier.size(48.dp)
               .tactileScale(swatchTactile)
               .clip(CircleShape)
-              .clickable(
+              .combinedClickable(
                 interactionSource = swatchInteraction,
                 indication = LocalIndication.current,
                 role = Role.Button,
-              ) {
-                swatchTactile.triggerClickBounce()
-                onClickSlot(slotIndex)
+                onClick = {
+                  swatchTactile.triggerClickBounce()
+                  onClickSlot(slotIndex)
+                },
+                onLongClick =
+                  if (onLongPressSlot != null) {
+                    {
+                      haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                      swatchTactile.triggerClickBounce()
+                      onLongPressSlot(slotIndex)
+                    }
+                  } else {
+                    null
+                  },
+              )
+              .semantics {
+                contentDescription = "Customize highlight $slotLabel color"
+                selected = isSelectedSlot
               }
-              .semantics { contentDescription = "Customize highlight $slotLabel color" }
               .testTag("app_highlight_palette_circle_$slotIndex"),
         ) {
           Box(
             contentAlignment = Alignment.Center,
             modifier =
-              Modifier.size(40.dp)
-                .clip(CircleShape)
-                .background(color)
-                .border(
-                  width = if (isModified) 2.dp else 1.5.dp,
-                  color =
-                    if (isModified) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.outlineVariant,
-                  shape = CircleShape,
+              Modifier.size(46.dp)
+                .then(
+                  if (isSelectedSlot) {
+                    Modifier.border(
+                      width = 2.dp,
+                      color = selectedBorderColor,
+                      shape = CircleShape,
+                    )
+                  } else {
+                    Modifier
+                  }
                 ),
           ) {
-            if (isModified) {
-              val badgeTint =
-                if (color.luminance() > 0.5f) Color(0xFF18181B) else Color.White
-              Icon(
-                imageVector = Icons.Rounded.Edit,
-                contentDescription = null,
-                tint = badgeTint.copy(alpha = 0.88f),
-                modifier = Modifier.size(14.dp),
-              )
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier =
+                Modifier.size(40.dp)
+                  .clip(CircleShape)
+                  .background(color)
+                  .border(
+                    width = if (isModified) 2.dp else 1.5.dp,
+                    color =
+                      if (isModified) MaterialTheme.colorScheme.primary
+                      else MaterialTheme.colorScheme.outlineVariant,
+                    shape = CircleShape,
+                  ),
+            ) {
+              if (isModified) {
+                val badgeTint =
+                  if (color.luminance() > 0.5f) Color(0xFF18181B) else Color.White
+                Icon(
+                  imageVector = Icons.Rounded.Edit,
+                  contentDescription = null,
+                  tint = badgeTint.copy(alpha = 0.88f),
+                  modifier = Modifier.size(14.dp),
+                )
+              }
             }
           }
         }
@@ -571,6 +674,13 @@ fun AnimatedColorPickerModal(
               scrollOffsetProvider = {
                 (swipeState.offsetPx + backProgress.value * 1000f).roundToInt()
               },
+              scrimOverlayAlpha =
+                run {
+                  val swipeFrac =
+                    (swipeState.offsetPx / (swipeState.dismissThresholdPx * 2f)).coerceIn(0f, 1f)
+                  val dismissFrac = maxOf(backProgress.value.coerceIn(0f, 1f), swipeFrac)
+                  (0.52f * (1f - 0.72f * dismissFrac)).coerceIn(0f, 0.52f)
+                },
             )
               .background(dialogTint)
               .nestedScroll(swipeNestedScroll)

@@ -25,12 +25,15 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -105,8 +108,10 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -189,11 +194,14 @@ internal fun FreeCanvasSettingsModal(
   onSelectTransparency: (OverlayTransparency) -> Unit,
   onBrushSizeChange: (Float) -> Unit,
   onClickBrushPaletteSlot: (Int) -> Unit,
+  onLongPressBrushPaletteSlot: ((Int) -> Unit)? = null,
   onHighlightSizeChange: (Float) -> Unit,
   onHighlightOpacityChange: (Int) -> Unit,
   onClickHighlightPaletteSlot: (Int) -> Unit,
+  onLongPressHighlightPaletteSlot: ((Int) -> Unit)? = null,
   onTextFontSizeChange: (Float) -> Unit = {},
   onClickTextPaletteSlot: (Int) -> Unit = {},
+  onLongPressTextPaletteSlot: ((Int) -> Unit)? = null,
   onSelectTextFont: (FreeCanvasFontOption, String?) -> Unit = { _, _ -> },
   onImportFontClick: () -> Unit = {},
   onRequestDeleteImportedFont: (ImportedFontFamily) -> Unit = {},
@@ -377,6 +385,14 @@ internal fun FreeCanvasSettingsModal(
                       (backProgress.value * 1000f).toInt() +
                       listScrollState.value
                   },
+                  scrimOverlayAlpha =
+                    run {
+                      val swipeFraction =
+                        (swipeState.offsetPx / (swipeState.dismissThresholdPx * 2f))
+                          .coerceIn(0f, 1f)
+                      val dismissFrac = maxOf(backProgress.value, swipeFraction)
+                      (0.42f * (1f - 0.72f * dismissFrac)).coerceIn(0f, 0.42f)
+                    },
                 )
                 .background(popupTint)
                 .padding(horizontal = 18.dp, vertical = 14.dp),
@@ -543,7 +559,9 @@ internal fun FreeCanvasSettingsModal(
                   SettingsDivider()
                   BrushPaletteSection(
                     paletteColors = uiState.paletteColors,
+                    selectedColor = uiState.selectedColor,
                     onClickSlot = onClickBrushPaletteSlot,
+                    onLongPressSlot = onLongPressBrushPaletteSlot,
                   )
                 }
 
@@ -575,7 +593,9 @@ internal fun FreeCanvasSettingsModal(
                   SettingsDivider()
                   HighlightPaletteSection(
                     paletteColors = uiState.highlightPaletteColors,
+                    selectedColor = uiState.selectedHighlightColor,
                     onClickSlot = onClickHighlightPaletteSlot,
+                    onLongPressSlot = onLongPressHighlightPaletteSlot,
                   )
                 }
 
@@ -599,7 +619,9 @@ internal fun FreeCanvasSettingsModal(
                   SettingsDivider()
                   TextPaletteSection(
                     paletteColors = uiState.textPaletteColors,
+                    selectedColorIndex = uiState.selectedTextColorIndex,
                     onClickSlot = onClickTextPaletteSlot,
+                    onLongPressSlot = onLongPressTextPaletteSlot,
                   )
                   SettingsDivider()
                   TextDefaultFontSection(
@@ -800,12 +822,19 @@ internal fun TextSizeSettingsSection(
   }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun TextPaletteSection(
   paletteColors: List<Color?>,
+  selectedColorIndex: Int = 0,
   onClickSlot: (Int) -> Unit,
+  onLongPressSlot: ((Int) -> Unit)? = null,
 ) {
   val autoColorLabel = stringResource(R.string.text_color_auto)
+  val isDarkTheme = isSystemInDarkTheme()
+  val selectedBorderColor = if (isDarkTheme) Color.White else Color.Black
+  val haptics = LocalHapticFeedback.current
+  val effectiveSelectedSlot = if (selectedColorIndex <= 0) 1 else selectedColorIndex
   Column(
     verticalArrangement = Arrangement.spacedBy(12.dp),
     modifier = Modifier.fillMaxWidth().testTag("text_default_color_card"),
@@ -842,6 +871,7 @@ internal fun TextPaletteSection(
         if (slotIndex == 0) return@forEachIndexed
         val defaultColor = FreeCanvasTextPalette.defaultPaletteColors.getOrNull(slotIndex)
         val isModified = paletteColor?.toArgb() != defaultColor?.toArgb()
+        val isSelectedSlot = slotIndex == effectiveSelectedSlot
         val slotInteraction = remember { MutableInteractionSource() }
         val slotTactile = rememberTactileMotion(slotInteraction, pressedScale = 0.88f)
 
@@ -851,55 +881,83 @@ internal fun TextPaletteSection(
             Modifier.size(48.dp)
               .tactileScale(slotTactile)
               .clip(CircleShape)
-              .clickable(
+              .combinedClickable(
                 interactionSource = slotInteraction,
                 indication = LocalIndication.current,
                 role = Role.Button,
-              ) {
-                slotTactile.triggerClickBounce()
-                onClickSlot(slotIndex)
-              }
+                onClick = {
+                  slotTactile.triggerClickBounce()
+                  onClickSlot(slotIndex)
+                },
+                onLongClick =
+                  if (onLongPressSlot != null) {
+                    {
+                      haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                      slotTactile.triggerClickBounce()
+                      onLongPressSlot(slotIndex)
+                    }
+                  } else {
+                    null
+                  },
+              )
               .semantics {
                 contentDescription =
                   if (paletteColor == null) "Customize $autoColorLabel color"
                   else "Customize text slot ${slotIndex + 1} color"
+                selected = isSelectedSlot
               }
               .testTag("text_default_color_swatch_$slotIndex"),
         ) {
           Box(
             contentAlignment = Alignment.Center,
             modifier =
-              Modifier.size(40.dp)
-                .clip(CircleShape)
-                .then(if (paletteColor != null) Modifier.background(paletteColor) else Modifier)
-                .border(
-                  width = if (isModified) 2.dp else 1.5.dp,
-                  color =
-                    if (isModified) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.outlineVariant,
-                  shape = CircleShape,
+              Modifier.size(46.dp)
+                .then(
+                  if (isSelectedSlot) {
+                    Modifier.border(
+                      width = 2.dp,
+                      color = selectedBorderColor,
+                      shape = CircleShape,
+                    )
+                  } else {
+                    Modifier
+                  }
                 ),
           ) {
-            if (paletteColor == null) {
-              Canvas(modifier = Modifier.fillMaxSize()) {
-                val triLight =
-                  Path().apply {
-                    moveTo(0f, 0f)
-                    lineTo(size.width, 0f)
-                    lineTo(0f, size.height)
-                    close()
-                  }
-                val triDark =
-                  Path().apply {
-                    moveTo(size.width, 0f)
-                    lineTo(size.width, size.height)
-                    lineTo(0f, size.height)
-                    close()
-                  }
-                drawPath(triLight, FreeCanvasTextPalette.DARK_BG_AUTO_TEXT_COLOR)
-                drawPath(triDark, FreeCanvasTextPalette.LIGHT_BG_AUTO_TEXT_COLOR)
-              }
-            } else if (isModified) {
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier =
+                Modifier.size(40.dp)
+                  .clip(CircleShape)
+                  .then(if (paletteColor != null) Modifier.background(paletteColor) else Modifier)
+                  .border(
+                    width = if (isModified) 2.dp else 1.5.dp,
+                    color =
+                      if (isModified) MaterialTheme.colorScheme.primary
+                      else MaterialTheme.colorScheme.outlineVariant,
+                    shape = CircleShape,
+                  ),
+            ) {
+              if (paletteColor == null) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                  val triLight =
+                    Path().apply {
+                      moveTo(0f, 0f)
+                      lineTo(size.width, 0f)
+                      lineTo(0f, size.height)
+                      close()
+                    }
+                  val triDark =
+                    Path().apply {
+                      moveTo(size.width, 0f)
+                      lineTo(size.width, size.height)
+                      lineTo(0f, size.height)
+                      close()
+                    }
+                  drawPath(triLight, FreeCanvasTextPalette.DARK_BG_AUTO_TEXT_COLOR)
+                  drawPath(triDark, FreeCanvasTextPalette.LIGHT_BG_AUTO_TEXT_COLOR)
+                }
+              } else if (isModified) {
               val badgeTint =
                 if (paletteColor.luminance() > 0.5f) Color(0xFF18181B) else Color.White
               Icon(
@@ -908,6 +966,7 @@ internal fun TextPaletteSection(
                 tint = badgeTint.copy(alpha = 0.88f),
                 modifier = Modifier.size(14.dp),
               )
+              }
             }
           }
         }

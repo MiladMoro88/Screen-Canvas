@@ -141,7 +141,7 @@ internal fun computeSearchPopupMorphFrame(
   val popupWidth = pillWidth + (targetPopupRect.width - pillWidth) * expandT
   val popupHeight = pillHeight + (targetPopupRect.height - pillHeight) * expandT
   val cornerDp = pillCornerDp + (popupCornerDp - pillCornerDp) * expandT
-  val popupAlpha = (expandT / 0.42f).coerceIn(0f, 1f)
+  val popupAlpha = if (t <= 0.004f) 0f else 1f
   // Results fade in after expansion starts and fade out first on close
   val resultsAlpha = ((t - 0.36f) / 0.44f).coerceIn(0f, 1f)
   val scrimAlpha = (0.42f * t).coerceIn(0f, 0.42f)
@@ -250,9 +250,13 @@ internal fun MainMenuSearchPopupOverlay(
     }
   }
 
+  val imeBottomPx = WindowInsets.ime.getBottom(density)
+  val isImeVisible = imeBottomPx > 0
   val hasBackDispatcher = LocalOnBackPressedDispatcherOwner.current != null
   if (hasBackDispatcher) {
-    PredictiveBackHandler(enabled = visible) { progress ->
+    // When the keyboard is visible, yield back handling to Android so predictive back slides
+    // the keyboard down smoothly while the popup expands to fill the freed viewport.
+    PredictiveBackHandler(enabled = visible && !isImeVisible) { progress ->
       try {
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
@@ -276,7 +280,7 @@ internal fun MainMenuSearchPopupOverlay(
       }
     }
   } else {
-    BackHandler(enabled = visible) {
+    BackHandler(enabled = visible && !isImeVisible) {
       requestAnimatedDismiss()
     }
   }
@@ -491,6 +495,7 @@ internal fun MainMenuSearchPopupOverlay(
                 scrollOffsetProvider = {
                   (effectiveProgress * 1000f).roundToInt()
                 },
+                scrimOverlayAlpha = frame.scrimAlpha,
               )
               .background(popupTint),
         ) {

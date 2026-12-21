@@ -77,6 +77,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.FindInPage
 import androidx.compose.material.icons.rounded.LayersClear
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Save
@@ -284,6 +285,59 @@ internal enum class FreeCanvasLaunchPhase {
   MORPHING_CLOSED,
 }
 
+internal fun resolveFreeCanvasMorphTargetRect(
+  rawBounds: Rect?,
+  fullWidthPx: Float,
+  fullHeightPx: Float,
+  defaultHeightPx: Float,
+  stickyTopBarActive: Boolean,
+  stickyTopBarBottomPx: Float,
+  isClosing: Boolean,
+): Pair<Rect, Boolean> {
+  if (rawBounds == null || rawBounds.width <= 1f || rawBounds.height <= 1f) {
+    return Rect(
+      left = fullWidthPx * 0.08f,
+      top = fullHeightPx * 0.35f,
+      right = fullWidthPx * 0.92f,
+      bottom = fullHeightPx * 0.35f + defaultHeightPx,
+    ) to false
+  }
+  val isBehindTopBar =
+    stickyTopBarActive &&
+      stickyTopBarBottomPx > 1f &&
+      rawBounds.top < stickyTopBarBottomPx + 10f
+  if (isClosing && isBehindTopBar) {
+    val h = rawBounds.height.coerceAtLeast(1f)
+    val tuckedTop = (stickyTopBarBottomPx + 10f - h).coerceAtLeast(-h)
+    return Rect(
+      left = rawBounds.left,
+      top = tuckedTop,
+      right = rawBounds.right,
+      bottom = tuckedTop + h,
+    ) to true
+  }
+  return rawBounds to false
+}
+
+internal fun computeFreeCanvasHostZIndex(
+  isShrinkActive: Boolean,
+  stickyTopBarActive: Boolean,
+  originBehindTopBar: Boolean,
+  rawVisualProgress: Float,
+  stickyTopBarBottomPx: Float,
+): Float =
+  if (
+    isShrinkActive &&
+      stickyTopBarActive &&
+      originBehindTopBar &&
+      stickyTopBarBottomPx > 1f &&
+      rawVisualProgress <= 0.80f
+  ) {
+    2f
+  } else {
+    10f
+  }
+
 @Composable
 internal fun FreeCanvasHost(
   visible: Boolean,
@@ -295,6 +349,9 @@ internal fun FreeCanvasHost(
   disableBlur: Boolean = false,
   autoHideTopBarEnabled: Boolean = true,
   openDirectlyToken: Int = 0,
+  stickyTopBarActive: Boolean = false,
+  stickyTopBarBottomPx: Float = 0f,
+  onHostZIndexChanged: (Float) -> Unit = {},
   screenBackdrop: BackdropCaptureState? = null,
   onUnsavedBackdropNeededChanged: (Boolean) -> Unit = {},
   onPortraitStatusBarHiddenChanged: (Boolean) -> Unit = {},
@@ -861,14 +918,22 @@ internal fun FreeCanvasHost(
       } else {
         originBoundsInRoot
       }
-    val startRect =
-      activeOriginBounds
-        ?: Rect(
-          left = fullW * 0.08f,
-          top = fullH * 0.35f,
-          right = fullW * 0.92f,
-          bottom = fullH * 0.35f + with(density) { 54.dp.toPx() },
-        )
+    val isClosingOrShrinking =
+      phase == FreeCanvasLaunchPhase.MORPHING_CLOSED ||
+        standaloneUnsavedCollapseActive ||
+        ((phase == FreeCanvasLaunchPhase.OPEN || phase == FreeCanvasLaunchPhase.MORPHING_OPEN) &&
+          (predictiveBackActive || backProgress.value > 0.001f)) ||
+        (!standaloneUnsavedCollapseActive && (unsavedDialogSettled || unsavedBackProgress.value > 0.001f))
+    val (startRect, originBehindTopBar) =
+      resolveFreeCanvasMorphTargetRect(
+        rawBounds = activeOriginBounds,
+        fullWidthPx = fullW,
+        fullHeightPx = fullH,
+        defaultHeightPx = with(density) { 54.dp.toPx() },
+        stickyTopBarActive = stickyTopBarActive,
+        stickyTopBarBottomPx = stickyTopBarBottomPx,
+        isClosing = isClosingOrShrinking,
+      )
 
     val unsavedTimeline = unsavedBackProgress.value.coerceIn(0f, 1f)
     val unsavedPhaseActive =
@@ -903,6 +968,16 @@ internal fun FreeCanvasHost(
     // Slide overlay pill & top bar out backwards during the first 20% of the shrink animation
     val overlayBackExitProgress =
       if (isShrinkActive) ((1f - rawVisualProgress) / 0.20f).coerceIn(0f, 1f) else 0f
+    val desiredHostZIndex =
+      computeFreeCanvasHostZIndex(
+        isShrinkActive = isShrinkActive,
+        stickyTopBarActive = stickyTopBarActive,
+        originBehindTopBar = originBehindTopBar,
+        rawVisualProgress = rawVisualProgress,
+        stickyTopBarBottomPx = stickyTopBarBottomPx,
+      )
+    LaunchedEffect(desiredHostZIndex) { onHostZIndexChanged(desiredHostZIndex) }
+    DisposableEffect(Unit) { onDispose { onHostZIndexChanged(10f) } }
 
     val unsavedBlurNeed =
       !disableBlur && (unsavedPhaseActive || standaloneUnsavedCollapseActive || standaloneUnsavedDialogActive)
@@ -1312,6 +1387,8 @@ private fun FreeCanvasWorkspace(
   val deletedToastPrefix = stringResource(R.string.free_canvas_deleted_toast, "")
   val exportedToastPrefix = stringResource(R.string.free_canvas_exported_toast, "")
   val importedSingleToastPrefix = stringResource(R.string.free_canvas_imported_single_toast, "")
+  val jumpedPageToastPrefix =
+    stringResource(R.string.free_canvas_save_info_jumped_page_toast, 0).substringBefore("0")
   val autoSavedToastText = stringResource(R.string.free_canvas_auto_saved_toast)
   val savedActiveToastText = stringResource(R.string.free_canvas_saved_active_toast)
   val exportingToastText = stringResource(R.string.free_canvas_exporting_toast)
@@ -2619,10 +2696,16 @@ private fun FreeCanvasWorkspace(
           onClickBrushPaletteSlot = { slotIndex ->
             editingPaletteTarget = PaletteEditTarget.Brush(slotIndex)
           },
+          onLongPressBrushPaletteSlot = { slotIndex ->
+            uiState.paletteColors.getOrNull(slotIndex)?.let(repository::selectColor)
+          },
           onHighlightSizeChange = repository::setAppHighlightThickness,
           onHighlightOpacityChange = repository::setAppHighlightOpacity,
           onClickHighlightPaletteSlot = { slotIndex ->
             editingPaletteTarget = PaletteEditTarget.Highlight(slotIndex)
+          },
+          onLongPressHighlightPaletteSlot = { slotIndex ->
+            uiState.highlightPaletteColors.getOrNull(slotIndex)?.let(repository::selectHighlightColor)
           },
           onTextFontSizeChange = repository::setTextFontSize,
           onClickTextPaletteSlot = { slotIndex ->
@@ -2633,6 +2716,7 @@ private fun FreeCanvasWorkspace(
                   FreeCanvasTextPalette.resolveContrastAutoColor(uiState.canvasBackgroundColor),
               )
           },
+          onLongPressTextPaletteSlot = repository::setTextColorIndex,
           onSelectTextFont = repository::setDefaultFontSelection,
           onImportFontClick = { importFontsLauncher.launch(arrayOf("*/*")) },
           onRequestDeleteImportedFont = { font -> pendingDeleteFont = font },
@@ -3230,6 +3314,8 @@ private fun FreeCanvasWorkspace(
                 Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
               msg.startsWith("Overlay ") ->
                 Icon(Icons.Rounded.UnfoldLess, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+              msg.startsWith(jumpedPageToastPrefix) || msg.startsWith("Jumped to ") ->
+                Icon(Icons.Rounded.FindInPage, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
               else ->
                 Icon(Icons.Rounded.Brush, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
             }

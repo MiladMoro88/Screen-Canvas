@@ -123,6 +123,11 @@ internal data class MenuSettingsCallbacks(
   val onToggleRelativeSizeScaling: (Boolean) -> Unit,
   val onOpenPalettePicker: (MenuPaletteEditRequest) -> Unit,
   val onToggleSyncSettings: (Boolean) -> Unit,
+  val onSelectOverlayBrushSlot: (Int) -> Unit = {},
+  val onSelectOverlayHighlightSlot: (Int) -> Unit = {},
+  val onSelectFreeCanvasBrushSlot: (Int) -> Unit = {},
+  val onSelectFreeCanvasHighlightSlot: (Int) -> Unit = {},
+  val onSelectFreeCanvasTextSlot: (Int) -> Unit = {},
 )
 
 internal data class MainMenuSettingSearchItem(
@@ -382,11 +387,13 @@ internal fun rememberFilteredMainMenuSettings(
         ) {
           BrushPaletteSection(
             paletteColors = uiState.paletteColors,
+            selectedColor = uiState.selectedColor,
             onClickSlot = { slot ->
               callbacks.onOpenPalettePicker(
                 MenuPaletteEditRequest(PaletteEditTarget.Brush(slot), MenuSettingsScope.OVERLAY)
               )
             },
+            onLongPressSlot = callbacks.onSelectOverlayBrushSlot,
           )
         }
       )
@@ -431,11 +438,13 @@ internal fun rememberFilteredMainMenuSettings(
         ) {
           HighlightPaletteSection(
             paletteColors = uiState.highlightPaletteColors,
+            selectedColor = uiState.selectedHighlightColor,
             onClickSlot = { slot ->
               callbacks.onOpenPalettePicker(
                 MenuPaletteEditRequest(PaletteEditTarget.Highlight(slot), MenuSettingsScope.OVERLAY)
               )
             },
+            onLongPressSlot = callbacks.onSelectOverlayHighlightSlot,
           )
         }
       )
@@ -604,6 +613,7 @@ internal fun rememberFilteredMainMenuSettings(
           ) {
             BrushPaletteSection(
               paletteColors = freeCanvasState.paletteColors,
+              selectedColor = freeCanvasState.selectedColor,
               onClickSlot = { slot ->
                 callbacks.onOpenPalettePicker(
                   MenuPaletteEditRequest(
@@ -612,6 +622,7 @@ internal fun rememberFilteredMainMenuSettings(
                   )
                 )
               },
+              onLongPressSlot = callbacks.onSelectFreeCanvasBrushSlot,
             )
           }
         )
@@ -656,6 +667,7 @@ internal fun rememberFilteredMainMenuSettings(
           ) {
             HighlightPaletteSection(
               paletteColors = freeCanvasState.highlightPaletteColors,
+              selectedColor = freeCanvasState.selectedHighlightColor,
               onClickSlot = { slot ->
                 callbacks.onOpenPalettePicker(
                   MenuPaletteEditRequest(
@@ -664,6 +676,7 @@ internal fun rememberFilteredMainMenuSettings(
                   )
                 )
               },
+              onLongPressSlot = callbacks.onSelectFreeCanvasHighlightSlot,
             )
           }
         )
@@ -694,6 +707,7 @@ internal fun rememberFilteredMainMenuSettings(
         ) {
           TextPaletteSection(
             paletteColors = freeCanvasState.textPaletteColors,
+            selectedColorIndex = freeCanvasState.selectedTextColorIndex,
             onClickSlot = { slot ->
               callbacks.onOpenPalettePicker(
                 MenuPaletteEditRequest(
@@ -708,6 +722,7 @@ internal fun rememberFilteredMainMenuSettings(
                 )
               )
             },
+            onLongPressSlot = callbacks.onSelectFreeCanvasTextSlot,
           )
         }
       )

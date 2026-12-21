@@ -69,6 +69,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -89,6 +90,8 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -165,6 +168,8 @@ fun ScreenCanvasScreen(
   onResetPaletteColor: (Int) -> Unit,
   onUpdateHighlightPaletteColor: (Int, Color) -> Unit,
   onResetHighlightPaletteColor: (Int) -> Unit,
+  onSelectOverlayColor: (Color) -> Unit = {},
+  onSelectOverlayHighlightColor: (Color) -> Unit = {},
   onToggleStrokeEraser: (Boolean) -> Unit = {},
   onEraserSizeChange: (Float) -> Unit = {},
   onSaveGestureBindings: (Map<GestureTrigger, GestureAction>) -> Unit = {},
@@ -380,6 +385,8 @@ fun ScreenCanvasScreen(
   var freeCanvasOpenOriginBounds by remember { mutableStateOf<Rect?>(null) }
   var freeCanvasOpenOriginSlot by remember { mutableStateOf<com.sc.freecanvas.FreeCanvasSaveSlot?>(null) }
   var freeCanvasOpenOriginSlotIndex by remember { mutableIntStateOf(0) }
+  var stickyTopBarBottomPx by remember { mutableFloatStateOf(0f) }
+  var freeCanvasHostZIndex by remember { mutableFloatStateOf(10f) }
   var waterSubModalBlockingBack by remember { mutableStateOf(false) }
 
   val context = LocalContext.current
@@ -814,6 +821,23 @@ fun ScreenCanvasScreen(
           } else {
             onSetSyncSettingsEnabled(false)
           }
+        },
+        onSelectOverlayBrushSlot = { slot ->
+          uiState.paletteColors.getOrNull(slot)?.let(onSelectOverlayColor)
+        },
+        onSelectOverlayHighlightSlot = { slot ->
+          uiState.highlightPaletteColors.getOrNull(slot)?.let(onSelectOverlayHighlightColor)
+        },
+        onSelectFreeCanvasBrushSlot = { slot ->
+          mainMenuFreeCanvasState.paletteColors.getOrNull(slot)?.let(effectiveFreeCanvasRepo::selectColor)
+        },
+        onSelectFreeCanvasHighlightSlot = { slot ->
+          mainMenuFreeCanvasState.highlightPaletteColors
+            .getOrNull(slot)
+            ?.let(effectiveFreeCanvasRepo::selectHighlightColor)
+        },
+        onSelectFreeCanvasTextSlot = { slot ->
+          effectiveFreeCanvasRepo.setTextColorIndex(slot)
         },
       )
     }
@@ -1593,7 +1617,12 @@ fun ScreenCanvasScreen(
               },
             modifier =
               Modifier.align(if (isLandscape) Alignment.CenterStart else Alignment.TopCenter)
-                .zIndex(3f),
+                .zIndex(3f)
+                .onGloballyPositioned { coords ->
+                  if (!isLandscape) {
+                    stickyTopBarBottomPx = coords.boundsInRoot().bottom
+                  }
+                },
           ) {
             ScrolledTopAppBar(
               isOverlayActive = uiState.isOverlayActive,
@@ -1686,6 +1715,7 @@ fun ScreenCanvasScreen(
         }
       }
 
+      Box(modifier = Modifier.fillMaxSize().zIndex(7f)) {
       if (colorPickerActive) {
         val activeRequest = editingPaletteRequest
         val pickerScope = activeRequest?.scope ?: MenuSettingsScope.OVERLAY
@@ -1965,8 +1995,9 @@ fun ScreenCanvasScreen(
           },
         )
       }
+      }
 
-      Box(modifier = Modifier.fillMaxSize().zIndex(10f)) {
+      Box(modifier = Modifier.fillMaxSize().zIndex(freeCanvasHostZIndex)) {
         FreeCanvasHost(
           visible = freeCanvasVisible,
           originBoundsInRoot = freeCanvasButtonBounds,
@@ -1977,6 +2008,9 @@ fun ScreenCanvasScreen(
           disableBlur = uiState.disableBlur,
           autoHideTopBarEnabled = uiState.autoHideTopBarInFreeCanvas,
           openDirectlyToken = freeCanvasOpenDirectToken,
+          stickyTopBarActive = !isLandscape && showStickyTopBar,
+          stickyTopBarBottomPx = stickyTopBarBottomPx,
+          onHostZIndexChanged = { freeCanvasHostZIndex = it },
           screenBackdrop = screenBackdrop,
           onUnsavedBackdropNeededChanged = { freeCanvasUnsavedBackdropActive = it },
           onPortraitStatusBarHiddenChanged = { rawHidden ->

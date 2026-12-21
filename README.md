@@ -2,7 +2,7 @@
 
 Draw, annotate, highlight, and take notes anywhere on Android — right on top of any app with the floating **Overlay**, or inside **Free Canvas**, a spacious infinite workspace with PDF annotation, rich text, custom fonts, and portable `.dcf` packages.
 
-**Latest version:** `2.2.5`  
+**Latest version:** `2.2.6`  
 **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
 **Technical docs:** Looking for architecture details, data schemas, signing certificates, or full changelog? See **[`README_Technical.md`](./README_Technical.md)**.
 
@@ -24,7 +24,7 @@ Draw, annotate, highlight, and take notes anywhere on Android — right on top o
 
 ## Getting Started
 
-1. **Install the APK** — Download the latest release APK (`apk/Screen-Canvas-v2.2.5.apk`) and install it on Android 7.0 (API 24) or newer.
+1. **Install the APK** — Download the latest release APK (`apk/Screen-Canvas-v2.2.6.apk`) and install it on Android 7.0 (API 24) or newer.
 2. **Grant Overlay Permission (for Overlay mode)** — Tap **Show Overlay** on the Main Menu and allow *Display over other apps* when prompted. Free Canvas works right away without extra permissions.
 3. **Quick Launch Options**
    - **Quick Settings Tile:** Pull down the notification shade and add the *Screen Canvas* tile to toggle the overlay from anywhere.
@@ -45,8 +45,8 @@ The redesigned Main Menu organizes everything into four clean cards:
 ### 2. Floating Overlay
 When active, a compact floating tool pill sits along the edge of your screen:
 - **Tools:** Brush, Highlighter, Eraser, Undo, Redo, and **Touch Mode** (pass taps through to the app underneath).
-- **Customize on the Fly:** Tap an active tool again to open quick sliders for thickness, opacity, and colors.
-- **Drag & Collapse:** Drag the pill anywhere along the edge, or swipe it inward to collapse it out of your way while you read or present.
+- **Customize on the Fly:** Tap an active tool again to open quick sliders for thickness, opacity, and colors. In color palettes, tap a circle to edit it or **long-press** it to make it the default color (marked with a crisp white/black selection ring).
+- **Drag & Collapse:** Drag the pill anywhere along the edge, swipe it inward to tuck it away, or **double-tap** anywhere on the pill (in both Overlay and Free Canvas) to collapse it into a compact draggable tool bubble.
 
 ### 3. Free Canvas & PDF Studio
 - **Paper & Decorations:** Pick from 8 curated paper presets or any custom color, and switch between *Blank*, *Close / Normal / Far Lines*, *Small / Big Grid*, *Dotted*, and *Densely Dotted* styles (with *Solid*, *Dashed*, or *Dotted* line styles).

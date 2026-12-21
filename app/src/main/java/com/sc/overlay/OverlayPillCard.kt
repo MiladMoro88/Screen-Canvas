@@ -2,18 +2,26 @@ package com.sc.overlay
 
 import android.annotation.SuppressLint
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.widget.FrameLayout
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -30,6 +38,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -85,6 +94,7 @@ private fun RawScreenDragHandle(
   onDragStart: () -> Unit,
   onDragByRaw: (Float, Float) -> Unit,
   onDragEnd: () -> Unit,
+  onDoubleTap: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val handleBg =
@@ -109,14 +119,28 @@ private fun RawScreenDragHandle(
       factory = { ctx ->
         FrameLayout(ctx).apply {
           contentDescription = ctx.getString(R.string.cd_drag_handle)
+          val vc = ViewConfiguration.get(ctx)
+          val touchSlop = vc.scaledTouchSlop.toFloat()
+          val doubleTapTimeout = ViewConfiguration.getDoubleTapTimeout().toLong()
           var lastRawX = 0f
           var lastRawY = 0f
+          var downRawX = 0f
+          var downRawY = 0f
+          var downTimeMs = 0L
+          var movedFar = false
+          var lastTapUpTimeMs = -1L
+          var lastTapUpX = 0f
+          var lastTapUpY = 0f
           setOnTouchListener { v, event ->
             when (event.actionMasked) {
               MotionEvent.ACTION_DOWN -> {
                 v.parent?.requestDisallowInterceptTouchEvent(true)
                 lastRawX = event.rawX
                 lastRawY = event.rawY
+                downRawX = event.rawX
+                downRawY = event.rawY
+                downTimeMs = event.eventTime
+                movedFar = false
                 onDragStart()
                 true
               }
@@ -124,15 +148,38 @@ private fun RawScreenDragHandle(
                 v.parent?.requestDisallowInterceptTouchEvent(true)
                 val dx = event.rawX - lastRawX
                 val dy = event.rawY - lastRawY
+                if (kotlin.math.hypot(event.rawX - downRawX, event.rawY - downRawY) > touchSlop) {
+                  movedFar = true
+                }
                 lastRawX = event.rawX
                 lastRawY = event.rawY
                 onDragByRaw(dx, dy)
                 true
               }
-              MotionEvent.ACTION_UP,
+              MotionEvent.ACTION_UP -> {
+                v.parent?.requestDisallowInterceptTouchEvent(false)
+                onDragEnd()
+                val pressDur = event.eventTime - downTimeMs
+                if (!movedFar && pressDur <= 320L) {
+                  val sinceLast = event.eventTime - lastTapUpTimeMs
+                  val dist = kotlin.math.hypot(event.rawX - lastTapUpX, event.rawY - lastTapUpY)
+                  if (lastTapUpTimeMs >= 0L && sinceLast in 1L..doubleTapTimeout && dist <= touchSlop * 2.5f) {
+                    lastTapUpTimeMs = -1L
+                    onDoubleTap()
+                  } else {
+                    lastTapUpTimeMs = event.eventTime
+                    lastTapUpX = event.rawX
+                    lastTapUpY = event.rawY
+                  }
+                } else if (movedFar) {
+                  lastTapUpTimeMs = -1L
+                }
+                true
+              }
               MotionEvent.ACTION_CANCEL -> {
                 v.parent?.requestDisallowInterceptTouchEvent(false)
                 onDragEnd()
+                lastTapUpTimeMs = -1L
                 true
               }
               else -> false
@@ -227,6 +274,7 @@ private fun Modifier.overlayScrollIndicator(
 internal fun OverlayPillCard(
   uiState: DrawingUiState,
   isCollapsed: Boolean,
+  isBubbleCollapsed: Boolean = false,
   isDragging: Boolean,
   maxAllowedWidth: Dp,
   maxAllowedHeight: Dp,
@@ -241,6 +289,8 @@ internal fun OverlayPillCard(
   onRedo: () -> Unit,
   onToggleTouchMode: () -> Unit,
   onToggleCollapse: () -> Unit,
+  onDoubleTapToBubble: () -> Unit = {},
+  onExpandFromBubble: () -> Unit = {},
   onDragStart: () -> Unit,
   onDragByRaw: (Float, Float) -> Unit,
   onDragEnd: () -> Unit,
@@ -295,6 +345,119 @@ internal fun OverlayPillCard(
   val maxAllowedWidthPx = with(density) { maxAllowedWidth.roundToPx().coerceAtLeast(1) }
   val maxAllowedHeightPx = with(density) { maxAllowedHeight.roundToPx().coerceAtLeast(1) }
 
+  val bubbleDiameter = overlayBubbleDiameterFor(spec)
+  val bubbleDiameterPx = with(density) { bubbleDiameter.roundToPx() }
+  val activeToolKind =
+    resolveOverlayActiveToolKind(
+      selectedTool = uiState.selectedTool,
+      isTouchMode = uiState.isScreenInteractable,
+      isTextToolActive = false,
+    )
+  val bubbleIconTint =
+    when (activeToolKind) {
+      OverlayActiveToolKind.BRUSH -> uiState.selectedColor
+      OverlayActiveToolKind.HIGHLIGHTER -> uiState.selectedHighlightColor
+      OverlayActiveToolKind.ERASER -> MaterialTheme.colorScheme.tertiary
+      OverlayActiveToolKind.TEXT -> MaterialTheme.colorScheme.primary
+      OverlayActiveToolKind.TOUCH -> MaterialTheme.colorScheme.secondary
+    }
+
+  LaunchedEffect(isBubbleCollapsed, bubbleDiameterPx) {
+    if (isBubbleCollapsed) {
+      onDesiredContentSizeChanged(IntSize(bubbleDiameterPx, bubbleDiameterPx))
+    }
+  }
+
+  AnimatedContent(
+    targetState = isBubbleCollapsed,
+    transitionSpec = {
+      (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+        scaleIn(initialScale = 0.68f, animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f))) togetherWith
+        (fadeOut(tween(120, easing = FastOutSlowInEasing)) +
+          scaleOut(targetScale = 0.68f, animationSpec = tween(120, easing = FastOutSlowInEasing))) using
+        SizeTransform(clip = false) { _, _ ->
+          spring(dampingRatio = 0.84f, stiffness = 430f)
+        }
+    },
+    label = "overlayBubbleMorph",
+  ) { collapsedToBubble ->
+    if (collapsedToBubble) {
+      Surface(
+        shape = CircleShape,
+        color = containerColor,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shadowElevation = containerShadow,
+        border = containerBorder,
+        modifier =
+          Modifier.size(bubbleDiameter)
+            .scale(dragScale)
+            .testTag("overlay_collapsed_bubble"),
+      ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+          AndroidView(
+            factory = { ctx ->
+              FrameLayout(ctx).apply {
+                contentDescription = ctx.getString(R.string.cd_expand_overlay_bubble)
+                val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
+                var lastRawX = 0f
+                var lastRawY = 0f
+                var downRawX = 0f
+                var downRawY = 0f
+                var movedFar = false
+                setOnTouchListener { v, event ->
+                  when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                      v.parent?.requestDisallowInterceptTouchEvent(true)
+                      lastRawX = event.rawX
+                      lastRawY = event.rawY
+                      downRawX = event.rawX
+                      downRawY = event.rawY
+                      movedFar = false
+                      onDragStart()
+                      true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                      v.parent?.requestDisallowInterceptTouchEvent(true)
+                      val dx = event.rawX - lastRawX
+                      val dy = event.rawY - lastRawY
+                      if (kotlin.math.hypot(event.rawX - downRawX, event.rawY - downRawY) > touchSlop) {
+                        movedFar = true
+                      }
+                      lastRawX = event.rawX
+                      lastRawY = event.rawY
+                      onDragByRaw(dx, dy)
+                      true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                      v.parent?.requestDisallowInterceptTouchEvent(false)
+                      onDragEnd()
+                      if (!movedFar) {
+                        onExpandFromBubble()
+                      }
+                      true
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                      v.parent?.requestDisallowInterceptTouchEvent(false)
+                      onDragEnd()
+                      true
+                    }
+                    else -> false
+                  }
+                }
+              }
+            },
+            modifier = Modifier.fillMaxSize(),
+          )
+          OverlayBubbleIcon(
+            toolKind = activeToolKind,
+            tint = bubbleIconTint,
+            iconSize = (spec.toolIconSize + 4.dp),
+          )
+        }
+      }
+      return@AnimatedContent
+    }
+
   Surface(
     shape = RoundedCornerShape(spec.cornerRadius),
     color = containerColor,
@@ -305,6 +468,7 @@ internal fun OverlayPillCard(
       Modifier.scale(dragScale)
         .widthIn(max = maxAllowedWidth)
         .heightIn(max = maxAllowedHeight)
+        .detectOverlayDoubleTap(onDoubleTap = onDoubleTapToBubble)
         .pillSwipeToCollapse(
           isHorizontal = isHorizontal,
           horizontalLeftToRight = ltr,
@@ -375,6 +539,7 @@ internal fun OverlayPillCard(
           onDragStart = onDragStart,
           onDragByRaw = onDragByRaw,
           onDragEnd = onDragEnd,
+          onDoubleTap = onDoubleTapToBubble,
           modifier =
             Modifier.onSizeChanged {
               startFixedSize = it
@@ -524,6 +689,7 @@ internal fun OverlayPillCard(
             onDragStart = onDragStart,
             onDragByRaw = onDragByRaw,
             onDragEnd = onDragEnd,
+            onDoubleTap = onDoubleTapToBubble,
             modifier =
               Modifier.onSizeChanged {
                 startFixedSize = it
@@ -742,6 +908,7 @@ internal fun OverlayPillCard(
             onDragStart = onDragStart,
             onDragByRaw = onDragByRaw,
             onDragEnd = onDragEnd,
+            onDoubleTap = onDoubleTapToBubble,
             modifier =
               Modifier.onSizeChanged {
                 endFixedSize = it
@@ -751,5 +918,6 @@ internal fun OverlayPillCard(
         }
       }
     }
+  }
   }
 }

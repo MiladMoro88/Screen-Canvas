@@ -413,6 +413,7 @@ private fun UnsyncedCanvasCategories(
             MenuPaletteEditRequest(PaletteEditTarget.Brush(slot), MenuSettingsScope.OVERLAY)
           )
         },
+        onLongPressSlot = callbacks.onSelectOverlayBrushSlot,
       )
       SharedHighlighterSubgroup(
         testTag = "overlay_settings_group_highlighter",
@@ -429,6 +430,7 @@ private fun UnsyncedCanvasCategories(
             MenuPaletteEditRequest(PaletteEditTarget.Highlight(slot), MenuSettingsScope.OVERLAY)
           )
         },
+        onLongPressSlot = callbacks.onSelectOverlayHighlightSlot,
       )
       SharedEraserSubgroup(
         testTag = "overlay_settings_group_eraser",
@@ -510,6 +512,7 @@ private fun UnsyncedCanvasCategories(
             MenuPaletteEditRequest(PaletteEditTarget.Brush(slot), MenuSettingsScope.FREE_CANVAS)
           )
         },
+        onLongPressSlot = callbacks.onSelectFreeCanvasBrushSlot,
       )
       SharedHighlighterSubgroup(
         testTag = "free_canvas_menu_group_highlighter",
@@ -526,6 +529,7 @@ private fun UnsyncedCanvasCategories(
             MenuPaletteEditRequest(PaletteEditTarget.Highlight(slot), MenuSettingsScope.FREE_CANVAS)
           )
         },
+        onLongPressSlot = callbacks.onSelectFreeCanvasHighlightSlot,
       )
       FreeCanvasTextSubgroup(
         testTag = "free_canvas_menu_group_text",
@@ -637,6 +641,7 @@ private fun SyncedGeneralSettingsCategory(
           MenuPaletteEditRequest(PaletteEditTarget.Brush(slot), MenuSettingsScope.OVERLAY)
         )
       },
+      onLongPressSlot = callbacks.onSelectOverlayBrushSlot,
     )
     SharedHighlighterSubgroup(
       testTag = "general_settings_group_highlighter",
@@ -653,6 +658,7 @@ private fun SyncedGeneralSettingsCategory(
           MenuPaletteEditRequest(PaletteEditTarget.Highlight(slot), MenuSettingsScope.OVERLAY)
         )
       },
+      onLongPressSlot = callbacks.onSelectOverlayHighlightSlot,
     )
     SharedEraserSubgroup(
       testTag = "general_settings_group_eraser",
@@ -689,11 +695,25 @@ private fun SyncedGeneralSettingsCategory(
       title = stringResource(R.string.settings_subsection_overlay),
       testTag = "settings_subsection_overlay",
     )
-    GesturesSection(
-      activeGestureCount = uiState.gestureBindings.values.count { it != GestureAction.NONE },
-      subtitle = stringResource(R.string.gestures_subtitle),
-      onOpenConfigurator = callbacks.onOpenOverlayGestures,
-    )
+    SettingsGroupBox(
+      title = stringResource(R.string.settings_group_tools),
+      testTag = "general_overlay_group_tools",
+      containerColor = nestedBg,
+      iconAnimKind = SettingsGroupIconAnim.TOOLS,
+      iconContent = {
+        Icon(
+          imageVector = Icons.Rounded.AutoFixHigh,
+          contentDescription = null,
+          modifier = Modifier.size(20.dp),
+        )
+      },
+    ) {
+      GesturesSection(
+        activeGestureCount = uiState.gestureBindings.values.count { it != GestureAction.NONE },
+        subtitle = stringResource(R.string.gestures_subtitle),
+        onOpenConfigurator = callbacks.onOpenOverlayGestures,
+      )
+    }
 
     // Subsection 3: Free Canvas (Canvas, Text, Saves, Tools with FC Gestures & Relative Size Scaling)
     SubsectionHeader(
@@ -828,6 +848,7 @@ private fun SharedBrushSubgroup(
   paletteColors: List<Color>,
   onThicknessChange: (Float) -> Unit,
   onClickSlot: (Int) -> Unit,
+  onLongPressSlot: ((Int) -> Unit)? = null,
 ) {
   SettingsGroupBox(
     title = stringResource(R.string.settings_group_brush),
@@ -844,7 +865,12 @@ private fun SharedBrushSubgroup(
       onThicknessChange = onThicknessChange,
     )
     SettingsDivider()
-    BrushPaletteSection(paletteColors = paletteColors, onClickSlot = onClickSlot)
+    BrushPaletteSection(
+      paletteColors = paletteColors,
+      selectedColor = selectedColor,
+      onClickSlot = onClickSlot,
+      onLongPressSlot = onLongPressSlot,
+    )
   }
 }
 
@@ -860,6 +886,7 @@ private fun SharedHighlighterSubgroup(
   onThicknessChange: (Float) -> Unit,
   onOpacityChange: (Int) -> Unit,
   onClickSlot: (Int) -> Unit,
+  onLongPressSlot: ((Int) -> Unit)? = null,
 ) {
   SettingsGroupBox(
     title = stringResource(R.string.settings_group_highlighter),
@@ -887,7 +914,12 @@ private fun SharedHighlighterSubgroup(
       onOpacityChange = onOpacityChange,
     )
     SettingsDivider()
-    HighlightPaletteSection(paletteColors = paletteColors, onClickSlot = onClickSlot)
+    HighlightPaletteSection(
+      paletteColors = paletteColors,
+      selectedColor = selectedColor,
+      onClickSlot = onClickSlot,
+      onLongPressSlot = onLongPressSlot,
+    )
   }
 }
 
@@ -978,6 +1010,7 @@ private fun FreeCanvasTextSubgroup(
     SettingsDivider()
     TextPaletteSection(
       paletteColors = freeCanvasState.textPaletteColors,
+      selectedColorIndex = freeCanvasState.selectedTextColorIndex,
       onClickSlot = { slot ->
         callbacks.onOpenPalettePicker(
           MenuPaletteEditRequest(
@@ -992,6 +1025,7 @@ private fun FreeCanvasTextSubgroup(
           )
         )
       },
+      onLongPressSlot = callbacks.onSelectFreeCanvasTextSlot,
     )
     SettingsDivider()
     TextDefaultFontSection(

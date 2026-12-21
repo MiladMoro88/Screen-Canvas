@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -95,6 +96,8 @@ import com.sc.overlay.FloatingBrushSettingsMenu
 import com.sc.overlay.FloatingClearConfirmMenu
 import com.sc.overlay.FloatingHighlightSettingsMenu
 import com.sc.overlay.FloatingTextSettingsMenu
+import com.sc.overlay.OverlayActiveToolKind
+import com.sc.overlay.OverlayBubbleIcon
 import com.sc.overlay.OverlayGestureColorPickerPopup
 import com.sc.overlay.OverlayGestureSizePickerPopup
 import com.sc.overlay.OverlayGestureSliderPopup
@@ -107,9 +110,12 @@ import com.sc.overlay.PillIconButton
 import com.sc.overlay.PillRedoButton
 import com.sc.overlay.PillUndoButton
 import com.sc.overlay.computeEdgeSnapTarget
+import com.sc.overlay.detectOverlayDoubleTap
+import com.sc.overlay.overlayBubbleDiameterFor
 import com.sc.overlay.overlaySizeSpec
 import com.sc.overlay.pillSwipeToCollapse
 import com.sc.overlay.popoverContainerAlpha
+import com.sc.overlay.resolveOverlayActiveToolKind
 import com.sc.ui.components.BackdropCaptureState
 import com.sc.ui.components.POPUP_BLUR_ACTIVE_ALPHA
 import com.sc.ui.components.liveBackdropBlur
@@ -184,6 +190,7 @@ internal fun FreeCanvasToolOverlay(
     var anchoredRight by remember { mutableStateOf(true) }
     var initializedPlacement by remember { mutableStateOf(false) }
     var isDragging by remember { mutableStateOf(false) }
+    var isBubbleCollapsed by remember { mutableStateOf(false) }
 
     val pillOffsetX = remember { Animatable(0f) }
     val pillOffsetY = remember { Animatable(0f) }
@@ -366,75 +373,196 @@ internal fun FreeCanvasToolOverlay(
           }
           .onSizeChanged { pillSize = it }
     ) {
-      FreeCanvasPillSurface(
-        uiState = uiState,
-        spec = spec,
-        isCollapsed = isCollapsed,
-        isDragging = isDragging,
-        maxAllowedWidth = maxPillW,
-        maxAllowedHeight = maxPillH,
-        backdrop = backdrop,
-        blurEnabled = blurEnabled,
-        onBrushTopYChanged = { brushButtonOffsetInPillY = it },
-        onHighlightTopYChanged = { highlightButtonOffsetInPillY = it },
-        onTextTopYChanged = { textButtonOffsetInPillY = it },
-        onEraserTopYChanged = { eraserButtonOffsetInPillY = it },
-        onSelectTool = onSelectTool,
-        onClickTextTool = onClickTextTool,
-        onToggleTouchMode = onToggleTouchMode,
-        onLongPressBrush = onLongPressBrush,
-        onLongPressHighlight = onLongPressHighlight,
-        onLongPressText = onLongPressText,
-        onLongPressEraser = onLongPressEraser,
-        onUndo = onUndo,
-        onRedo = onRedo,
-        onToggleCollapse = onToggleCollapse,
-        onDragStart = { isDragging = true },
-        onDragBy = { dx, dy ->
-          val maxX = (parentW - measuredW - marginPx).coerceAtLeast(minXPx).toFloat()
-          val maxY = (parentH - measuredH - marginPx).coerceAtLeast(safeTopPx).toFloat()
-          scope.launch {
-            pillOffsetX.snapTo((pillOffsetX.value + dx).coerceIn(minXPx.toFloat(), maxX))
-            pillOffsetY.snapTo((pillOffsetY.value + dy).coerceIn(safeTopPx.toFloat(), maxY))
+      val bubbleDiameter = overlayBubbleDiameterFor(spec)
+      val activeToolKind =
+        resolveOverlayActiveToolKind(
+          selectedTool = uiState.selectedTool,
+          isTouchMode = uiState.isTouchMode,
+          isTextToolActive = uiState.selectedTextId != null,
+        )
+      val bubbleIconTint =
+        when (activeToolKind) {
+          OverlayActiveToolKind.BRUSH -> uiState.selectedColor
+          OverlayActiveToolKind.HIGHLIGHTER -> uiState.selectedHighlightColor
+          OverlayActiveToolKind.ERASER -> MaterialTheme.colorScheme.tertiary
+          OverlayActiveToolKind.TEXT ->
+            uiState.textPaletteColors.getOrNull(uiState.selectedTextColorIndex)
+              ?: FreeCanvasTextPalette.resolveContrastAutoColor(uiState.canvasBackgroundColor)
+          OverlayActiveToolKind.TOUCH -> MaterialTheme.colorScheme.primary
+        }
+      val bubbleContainerColor by
+        animateColorAsState(
+          targetValue =
+            when (uiState.overlayTransparency) {
+              OverlayTransparency.OPAQUE -> MaterialTheme.colorScheme.surfaceContainerLow
+              OverlayTransparency.SEMI_TRANSPARENT ->
+                MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = POPUP_BLUR_ACTIVE_ALPHA)
+              OverlayTransparency.TRANSPARENT -> Color.Transparent
+            },
+          animationSpec = tween(FREE_PILL_ANIM_MS, easing = FastOutSlowInEasing),
+          label = "freeBubbleColor",
+        )
+      val bubbleBorder =
+        when (uiState.overlayTransparency) {
+          OverlayTransparency.OPAQUE -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+          OverlayTransparency.SEMI_TRANSPARENT ->
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+          OverlayTransparency.TRANSPARENT -> null
+        }
+      val bubbleScale by
+        animateFloatAsState(
+          targetValue = if (isDragging) 0.90f else 1f,
+          animationSpec = tween(130, easing = FastOutSlowInEasing),
+          label = "freeBubbleDragScale",
+        )
+      val onBubbleDragEnd: () -> Unit = {
+        isDragging = false
+        val relativeStartX = (pillOffsetX.value.roundToInt() - safeLeftPx).coerceAtLeast(0)
+        val relativeStartY = (pillOffsetY.value.roundToInt() - safeTopPx).coerceAtLeast(0)
+        val snap =
+          computeEdgeSnapTarget(
+            startX = relativeStartX,
+            startY = relativeStartY,
+            w = measuredW,
+            h = measuredH,
+            usableW = usableW,
+            usableH = usableH,
+            direction = uiState.overlayDirection,
+            previousAnchoredRight = anchoredRight,
+            resetToDefaultEdge = false,
+          )
+        anchoredRight = snap.anchoredRight
+        val targetX =
+          (snap.x + safeLeftPx).coerceIn(
+            minXPx,
+            (parentW - measuredW - marginPx).coerceAtLeast(minXPx),
+          )
+        val targetY =
+          (snap.y + safeTopPx).coerceIn(
+            safeTopPx,
+            (parentH - measuredH - marginPx).coerceAtLeast(safeTopPx),
+          )
+        scope.launch {
+          launch {
+            pillOffsetX.animateTo(targetX.toFloat(), tween(260, easing = FreeCollapseEasing))
           }
-        },
-        onDragEnd = {
-          isDragging = false
-          val relativeStartX = (pillOffsetX.value.roundToInt() - safeLeftPx).coerceAtLeast(0)
-          val relativeStartY = (pillOffsetY.value.roundToInt() - safeTopPx).coerceAtLeast(0)
-          val snap =
-            computeEdgeSnapTarget(
-              startX = relativeStartX,
-              startY = relativeStartY,
-              w = measuredW,
-              h = measuredH,
-              usableW = usableW,
-              usableH = usableH,
-              direction = uiState.overlayDirection,
-              previousAnchoredRight = anchoredRight,
-              resetToDefaultEdge = false,
-            )
-          anchoredRight = snap.anchoredRight
-          val targetX =
-            (snap.x + safeLeftPx).coerceIn(
-              minXPx,
-              (parentW - measuredW - marginPx).coerceAtLeast(minXPx),
-            )
-          val targetY =
-            (snap.y + safeTopPx).coerceIn(
-              safeTopPx,
-              (parentH - measuredH - marginPx).coerceAtLeast(safeTopPx),
-            )
-          scope.launch {
-            launch {
-              pillOffsetX.animateTo(targetX.toFloat(), tween(260, easing = FreeCollapseEasing))
+          launch {
+            pillOffsetY.animateTo(targetY.toFloat(), tween(260, easing = FreeCollapseEasing))
+          }
+        }
+      }
+
+      AnimatedContent(
+        targetState = isBubbleCollapsed,
+        transitionSpec = {
+          (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+            scaleIn(
+              initialScale = 0.68f,
+              animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+            )) togetherWith
+            (fadeOut(tween(120, easing = FastOutSlowInEasing)) +
+              scaleOut(
+                targetScale = 0.68f,
+                animationSpec = tween(120, easing = FastOutSlowInEasing),
+              )) using
+            SizeTransform(clip = false) { _, _ ->
+              spring(dampingRatio = 0.84f, stiffness = 430f)
             }
-            launch {
-              pillOffsetY.animateTo(targetY.toFloat(), tween(260, easing = FreeCollapseEasing))
+        },
+        label = "freeCanvasBubbleMorph",
+      ) { collapsedToBubble ->
+        if (collapsedToBubble) {
+          Surface(
+            shape = CircleShape,
+            color = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shadowElevation = if (uiState.overlayTransparency == OverlayTransparency.OPAQUE) 4.dp else 0.dp,
+            border = bubbleBorder,
+            modifier =
+              Modifier.size(bubbleDiameter)
+                .scale(bubbleScale)
+                .pointerInput(Unit) {
+                  detectTapGestures(onTap = { isBubbleCollapsed = false })
+                }
+                .pointerInput(parentW, parentH, minXPx, safeTopPx, measuredW, measuredH) {
+                  detectDragGestures(
+                    onDragStart = { isDragging = true },
+                    onDrag = { change, dragAmount ->
+                      change.consume()
+                      val maxX = (parentW - measuredW - marginPx).coerceAtLeast(minXPx).toFloat()
+                      val maxY = (parentH - measuredH - marginPx).coerceAtLeast(safeTopPx).toFloat()
+                      scope.launch {
+                        pillOffsetX.snapTo((pillOffsetX.value + dragAmount.x).coerceIn(minXPx.toFloat(), maxX))
+                        pillOffsetY.snapTo((pillOffsetY.value + dragAmount.y).coerceIn(safeTopPx.toFloat(), maxY))
+                      }
+                    },
+                    onDragEnd = onBubbleDragEnd,
+                    onDragCancel = onBubbleDragEnd,
+                  )
+                }
+                .testTag("free_canvas_collapsed_bubble"),
+          ) {
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier =
+                Modifier.fillMaxSize()
+                  .liveBackdropBlur(
+                    backdrop = backdrop,
+                    enabled = blurEnabled && uiState.overlayTransparency == OverlayTransparency.SEMI_TRANSPARENT,
+                    shape = CircleShape,
+                    scrollOffsetProvider = { uiState.panZoomRevision.toInt() },
+                    alwaysLive = true,
+                  )
+                  .background(bubbleContainerColor),
+            ) {
+              OverlayBubbleIcon(
+                toolKind = activeToolKind,
+                tint = bubbleIconTint,
+                iconSize = spec.toolIconSize + 4.dp,
+              )
             }
           }
-        },
-      )
+        } else {
+          FreeCanvasPillSurface(
+            uiState = uiState,
+            spec = spec,
+            isCollapsed = isCollapsed,
+            isDragging = isDragging,
+            maxAllowedWidth = maxPillW,
+            maxAllowedHeight = maxPillH,
+            backdrop = backdrop,
+            blurEnabled = blurEnabled,
+            onBrushTopYChanged = { brushButtonOffsetInPillY = it },
+            onHighlightTopYChanged = { highlightButtonOffsetInPillY = it },
+            onTextTopYChanged = { textButtonOffsetInPillY = it },
+            onEraserTopYChanged = { eraserButtonOffsetInPillY = it },
+            onSelectTool = onSelectTool,
+            onClickTextTool = onClickTextTool,
+            onToggleTouchMode = onToggleTouchMode,
+            onLongPressBrush = onLongPressBrush,
+            onLongPressHighlight = onLongPressHighlight,
+            onLongPressText = onLongPressText,
+            onLongPressEraser = onLongPressEraser,
+            onUndo = onUndo,
+            onRedo = onRedo,
+            onToggleCollapse = onToggleCollapse,
+            onDoubleTapToBubble = {
+              onDismissPopover()
+              isBubbleCollapsed = true
+            },
+            onDragStart = { isDragging = true },
+            onDragBy = { dx, dy ->
+              val maxX = (parentW - measuredW - marginPx).coerceAtLeast(minXPx).toFloat()
+              val maxY = (parentH - measuredH - marginPx).coerceAtLeast(safeTopPx).toFloat()
+              scope.launch {
+                pillOffsetX.snapTo((pillOffsetX.value + dx).coerceIn(minXPx.toFloat(), maxX))
+                pillOffsetY.snapTo((pillOffsetY.value + dy).coerceIn(safeTopPx.toFloat(), maxY))
+              }
+            },
+            onDragEnd = onBubbleDragEnd,
+          )
+        }
+      }
     }
 
     // Popover backdrop dim/outside-tap & menus (anchored for long-press tools, centered for gesture popups)
@@ -747,6 +875,7 @@ private fun FreeCanvasPillSurface(
   onUndo: () -> Unit,
   onRedo: () -> Unit,
   onToggleCollapse: () -> Unit,
+  onDoubleTapToBubble: () -> Unit = {},
   onDragStart: () -> Unit,
   onDragBy: (Float, Float) -> Unit,
   onDragEnd: () -> Unit,
@@ -802,6 +931,7 @@ private fun FreeCanvasPillSurface(
       Modifier.scale(dragScale)
         .widthIn(max = maxAllowedWidth)
         .heightIn(max = maxAllowedHeight)
+        .detectOverlayDoubleTap(onDoubleTap = onDoubleTapToBubble)
         .pillSwipeToCollapse(
           isHorizontal = isHorizontal,
           horizontalLeftToRight = ltr,

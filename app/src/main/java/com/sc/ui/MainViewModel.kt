@@ -81,10 +81,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun resetPaletteColor(index: Int) = repository.resetPaletteColor(index)
 
+  fun selectColor(color: Color) = repository.selectColor(color)
+
   fun setHighlightPaletteColor(index: Int, color: Color) =
     repository.setHighlightPaletteColor(index, color)
 
   fun resetHighlightPaletteColor(index: Int) = repository.resetHighlightPaletteColor(index)
+
+  fun selectHighlightColor(color: Color) = repository.selectHighlightColor(color)
 
   fun setStrokeEraserEnabled(enabled: Boolean) = repository.setStrokeEraserEnabled(enabled)
 
