@@ -748,6 +748,7 @@ private fun FloatingFingerTabBar(
             backdrop = tabListBackdrop,
             enabled = blurEnabled,
             shape = CircleShape,
+            alwaysLive = true,
           )
           .background(barTint)
           .padding(4.dp),
@@ -964,8 +965,7 @@ private fun GestureActionPickerPopup(
           .pointerInput(Unit) { detectTapGestures {} }
           .testTag("gesture_action_picker_dialog"),
     ) {
-      CompositionLocalProvider(LocalStaticBlurInsetMode provides StaticBlurInsetMode.NONE) {
-        Column(
+      Column(
           modifier =
             Modifier.liveBackdropBlur(
               backdrop = modalBackdrop,
@@ -1111,7 +1111,6 @@ private fun GestureActionPickerPopup(
           }
         }
         }
-      }
     }
   }
 }

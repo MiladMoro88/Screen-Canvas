@@ -70,7 +70,6 @@ import com.sc.ui.components.BackdropCaptureState
 import com.sc.ui.components.POPUP_BLUR_ACTIVE_ALPHA
 import com.sc.ui.components.PopupDragHandleBar
 import com.sc.ui.components.SingleLineAutoSizeText
-import com.sc.ui.components.StaticBlurInsetMode
 import com.sc.ui.components.liveBackdropBlur
 import com.sc.ui.components.rememberSwipeDownDismissState
 import com.sc.ui.components.rememberTactileMotion
@@ -336,7 +335,6 @@ private fun ConfirmActionModal(
                 backdrop = screenBackdrop,
                 enabled = blurEnabled,
                 shape = dialogShape,
-                staticInsetMode = StaticBlurInsetMode.NONE,
                 scrollOffsetProvider = {
                   (swipeState.offsetPx + backProgress.value * 1000f).roundToInt()
                 },

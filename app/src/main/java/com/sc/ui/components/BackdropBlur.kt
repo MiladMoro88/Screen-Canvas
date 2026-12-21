@@ -29,7 +29,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -39,60 +39,83 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 const val POPUP_BACKDROP_BLUR_RADIUS_PX = 10f
 const val POPUP_BLUR_ACTIVE_ALPHA = 0.70f
 
 /**
- * When true (default), popups use continuous real-time live backdrop blur.
- * When false, popups capture a static pixel-perfect blurred snapshot of their resting background
- * position from the beginning of the slide-up animation and smoothly fade opacity 0% -> 100% /
- * 100% -> 0% with slide motion. Top bars always use live blur when blur is enabled.
+ * When true (default), every popup, top bar, and in-app overlay uses full real-time live blur.
+ * When false, top bars and in-app overlays stay full live blur, while popups capture one frozen
+ * full-frame blurred snapshot and dynamically crop/transform it to match their exact live window
+ * position, size, and scale on every animation frame (mimicking live blur with pixel-perfect
+ * resting alignment).
  */
 val LocalBlurEnabled = compositionLocalOf { true }
 val LocalEnhancedBlurEnabled = compositionLocalOf { true }
+
 /**
  * Darkening scrim alpha (0f..1f) rendered over blurred popup slices so light-mode popup
  * backdrops darken consistently with the surrounding screen scrim.
  */
 val LocalBackdropScrimAlpha = compositionLocalOf { 0f }
 
-/**
- * Controls which window insets a popup container applies around its centered content so static
- * blur snapshots on frame 0 match the exact final resting pixel coordinates.
- */
-enum class StaticBlurInsetMode {
-  SYSTEM_BARS,
-  SYSTEM_BARS_AND_CUTOUT,
-  NONE,
-}
-
-val LocalStaticBlurInsetMode = compositionLocalOf { StaticBlurInsetMode.SYSTEM_BARS }
-
-internal fun computeEstimatedStaticBlurRestingY(
-  windowHeightPx: Float,
-  contentHeightPx: Float,
-  safeTopPx: Float,
-  safeBottomPx: Float,
-  currentTargetY: Float,
-): Float {
-  val usableH = (windowHeightPx - safeTopPx - safeBottomPx).coerceAtLeast(contentHeightPx)
-  val centeredY =
-    (safeTopPx + ((usableH - contentHeightPx) * 0.5f).coerceAtLeast(0f)).roundToInt().toFloat()
-  return minOf(currentTargetY, centeredY).coerceAtLeast(0f)
-}
-
 internal val BackdropBlurActiveSemanticsKey = SemanticsPropertyKey<Boolean>("BackdropBlurActive")
+
+/**
+ * 2D transform mapping a full-frame blurred backdrop layer into a consumer's local draw space,
+ * keeping backdrop pixels locked to exact window coordinates across slide, resize, morph, and
+ * scale animations.
+ */
+internal data class BackdropSliceTransform(
+  val scaleX: Float,
+  val scaleY: Float,
+  val translateX: Float,
+  val translateY: Float,
+)
+
+internal fun computeBackdropSliceTransform(
+  backdropOriginInWindow: Offset,
+  targetTopLeftInWindow: Offset,
+  targetBottomRightInWindow: Offset,
+  targetLocalWidth: Float,
+  targetLocalHeight: Float,
+): BackdropSliceTransform {
+  val renderedW = targetBottomRightInWindow.x - targetTopLeftInWindow.x
+  val renderedH = targetBottomRightInWindow.y - targetTopLeftInWindow.y
+  val scaleX = if (abs(renderedW) > 0.01f) targetLocalWidth / renderedW else 1f
+  val scaleY = if (abs(renderedH) > 0.01f) targetLocalHeight / renderedH else 1f
+  return BackdropSliceTransform(
+    scaleX = scaleX,
+    scaleY = scaleY,
+    translateX = backdropOriginInWindow.x - targetTopLeftInWindow.x,
+    translateY = backdropOriginInWindow.y - targetTopLeftInWindow.y,
+  )
+}
+
+internal enum class BackdropBlurMode {
+  LIVE,
+  SNAPSHOT_TRACKED,
+}
+
+internal fun resolveBackdropBlurMode(
+  enhancedBlurEnabled: Boolean,
+  alwaysLive: Boolean,
+): BackdropBlurMode =
+  if (enhancedBlurEnabled || alwaysLive) {
+    BackdropBlurMode.LIVE
+  } else {
+    BackdropBlurMode.SNAPSHOT_TRACKED
+  }
 
 class BackdropCaptureState(
   val layer: GraphicsLayer,
+  internal val blurredSnapshotLayer: GraphicsLayer? = null,
 ) {
   var originInWindow: Offset by mutableStateOf(Offset.Zero)
   internal var originCoords: LayoutCoordinates? = null
@@ -110,11 +133,14 @@ class BackdropCaptureState(
   internal var recordedSeq: Long = 0L
   internal var lastNotifiedSeq: Long = 0L
   internal var lastQueuedSeq: Long = -1L
+  internal var blurredSeq: Long = -1L
+  internal var blurredSize: IntSize = IntSize.Zero
+  internal var blurredRadiusPx: Float = -1f
   @Volatile internal var isCaptureActive: Boolean = false
 
   /** Forces both backdrop capture and all blurred consumers to refresh on the next frame. */
   fun invalidate() {
-    remainingSelfDraws = 1
+    remainingSelfDraws = 2
     captureTick++
     blurTick++
   }
@@ -133,6 +159,35 @@ class BackdropCaptureState(
     if (size.width <= 0 || size.height <= 0 || recordedSeq <= 0L) {
       invalidate()
     }
+  }
+
+  internal fun ensureBlurredLayer(
+    density: Density,
+    layoutDirection: LayoutDirection,
+    radiusPx: Float,
+    blurEffect: BlurEffect,
+  ): GraphicsLayer? {
+    val target = blurredSnapshotLayer ?: return null
+    val srcSize = layer.size
+    if (srcSize.width <= 0 || srcSize.height <= 0 || isRecording) {
+      return if (blurredSeq >= 0L && blurredSize.width > 0 && blurredSize.height > 0) target else null
+    }
+    val needsRebuild =
+      blurredSeq != recordedSeq ||
+        blurredSize != srcSize ||
+        abs(blurredRadiusPx - radiusPx) > 0.01f
+    if (needsRebuild) {
+      if (target.renderEffect != blurEffect) {
+        target.renderEffect = blurEffect
+      }
+      target.record(density = density, layoutDirection = layoutDirection, size = srcSize) {
+        drawLayer(layer)
+      }
+      blurredSeq = recordedSeq
+      blurredSize = srcSize
+      blurredRadiusPx = radiusPx
+    }
+    return target
   }
 
   internal fun requestConsumerRefresh() {
@@ -183,7 +238,8 @@ class BackdropCaptureState(
 @Composable
 fun rememberBackdropCaptureState(): BackdropCaptureState {
   val layer = rememberGraphicsLayer()
-  return remember(layer) { BackdropCaptureState(layer) }
+  val blurredLayer = rememberGraphicsLayer()
+  return remember(layer, blurredLayer) { BackdropCaptureState(layer, blurredLayer) }
 }
 
 @Composable
@@ -231,7 +287,6 @@ fun Modifier.captureBackdrop(
         drawContent()
         return@drawWithContent
       }
-      // Read captureTick and optional scrollOffsetProvider so updates re-record synchronously.
       state.captureTick
       scrollOffsetProvider?.invoke()
       state.sawDeferredConsumerDuringRecord = false
@@ -245,8 +300,6 @@ fun Modifier.captureBackdrop(
         state.isRecording = false
       }
       drawLayer(state.layer)
-      // Trigger a follow-up consumer pass whenever a fresh capture completes for active
-      // consumers or when a consumer had to defer drawing while recording.
       if (
         state.sawDeferredConsumerDuringRecord ||
           (state.activeConsumerCount > 0 && state.recordedSeq != state.lastNotifiedSeq)
@@ -383,16 +436,13 @@ fun Modifier.endCurvedSideBarBorder(
 
 private class BackdropCoordsHolder(var coords: LayoutCoordinates? = null)
 
-private class BlurRecordHolder(
-  var hasRecorded: Boolean = false,
-  var lastSize: IntSize = IntSize.Zero,
-  var restingTargetOrigin: Offset? = null,
-  var staticSnapshotDone: Boolean = false,
-  var staticRecordedOrigin: Offset = Offset.Zero,
-  var lastRecordedTargetOrigin: Offset = Offset(Float.NaN, Float.NaN),
-  var lastRecordedSeq: Long = -1L,
-  var lastKnownY: Float = Float.NaN,
-  var lockedAtRest: Boolean = false,
+private class FrozenSnapshotHolder(
+  var hasSnapshot: Boolean = false,
+  var locked: Boolean = false,
+  var openSeq: Long = -1L,
+  var snapshotSize: IntSize = IntSize.Zero,
+  var snapshotRadiusPx: Float = -1f,
+  var snapshotBackdropOrigin: Offset = Offset.Zero,
 )
 
 @Composable
@@ -402,23 +452,18 @@ fun Modifier.liveBackdropBlur(
   shape: Shape = RectangleShape,
   radiusPx: Float = POPUP_BACKDROP_BLUR_RADIUS_PX,
   scrollOffsetProvider: (() -> Int)? = null,
-  isDockedScrollChrome: Boolean = false,
+  @Suppress("UNUSED_PARAMETER") isDockedScrollChrome: Boolean = false,
   alwaysLive: Boolean = false,
   scrimOverlayAlpha: Float = LocalBackdropScrimAlpha.current,
-  staticInsetMode: StaticBlurInsetMode = LocalStaticBlurInsetMode.current,
 ): Modifier {
   val enhancedBlur = LocalEnhancedBlurEnabled.current
-  // Only alwaysLive chrome (top bars, Free Canvas overlay pill, collapsed bubble) drives
-  // window-level OnDrawListener re-captures. Non-alwaysLive modal popups with Enhanced Blur ON
-  // still re-slice the captured backdrop locally as they slide/resize without triggering a
-  // recursive blur-on-blur re-capture loop across stacked modals.
-  val isLiveSourceConsumer = alwaysLive
-  val trackMovingCoords = enhancedBlur || alwaysLive
-  val hostView = LocalView.current
-  val blurredLayer = rememberGraphicsLayer()
-  var targetOriginInWindow by remember { mutableStateOf(Offset.Zero) }
+  val mode = resolveBackdropBlurMode(enhancedBlurEnabled = enhancedBlur, alwaysLive = alwaysLive)
+  val isLiveMode = mode == BackdropBlurMode.LIVE
+  val frozenSnapshotLayer = rememberGraphicsLayer()
+  val frozenHolder = remember(backdrop, enabled, mode) { FrozenSnapshotHolder() }
   val targetCoordsHolder = remember { BackdropCoordsHolder() }
-  val blurRecordHolder = remember(backdrop, enabled, trackMovingCoords) { BlurRecordHolder() }
+  var sliceTick by remember { mutableIntStateOf(0) }
+  var targetOriginInWindow by remember { mutableStateOf(Offset.Zero) }
   val blurEffect =
     remember(enabled, radiusPx) {
       if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -428,15 +473,15 @@ fun Modifier.liveBackdropBlur(
       }
     }
 
-  DisposableEffect(backdrop, enabled, isLiveSourceConsumer) {
+  DisposableEffect(backdrop, enabled, isLiveMode) {
     if (enabled && backdrop != null) {
       backdrop.activeConsumerCount++
-      if (isLiveSourceConsumer) {
+      if (isLiveMode) {
         backdrop.liveConsumerCount++
       }
       onDispose {
         backdrop.activeConsumerCount = (backdrop.activeConsumerCount - 1).coerceAtLeast(0)
-        if (isLiveSourceConsumer) {
+        if (isLiveMode) {
           backdrop.liveConsumerCount = (backdrop.liveConsumerCount - 1).coerceAtLeast(0)
         }
       }
@@ -445,108 +490,41 @@ fun Modifier.liveBackdropBlur(
     }
   }
 
-  LaunchedEffect(backdrop, enabled, isLiveSourceConsumer, trackMovingCoords, isDockedScrollChrome) {
-    if (enabled && backdrop != null) {
-      if (isLiveSourceConsumer) {
-        withFrameNanos {
-          if (backdrop.layer.size.width <= 0 || backdrop.layer.size.height <= 0) {
-            backdrop.invalidate()
-          } else {
-            backdrop.invalidateConsumers()
-          }
-        }
-      } else if (trackMovingCoords) {
-        // Avoid forcing a redundant full re-capture when the backdrop already has a valid frame
-        // (prevents nested modal flash/flicker when opening Enhanced Blur popups).
-        withFrameNanos {
-          if (backdrop.recordedSeq <= 0L || backdrop.layer.size.width <= 0 || backdrop.layer.size.height <= 0) {
-            backdrop.invalidate()
-          } else {
-            backdrop.invalidateConsumers()
-          }
-        }
-      } else if (isDockedScrollChrome) {
-        withFrameNanos {
-          backdrop.invalidate()
-        }
-        withFrameNanos {
-          if (backdrop.layer.size.width <= 0 || backdrop.layer.size.height <= 0) {
-            backdrop.invalidate()
-          } else {
-            backdrop.invalidateConsumers()
-          }
-        }
+  // Trigger a fresh source capture on open (once for snapshot mode, or when empty for live mode),
+  // then track exact live window bounds each frame whenever the consumer slides, scales, or morphs.
+  LaunchedEffect(backdrop, enabled, mode) {
+    if (!enabled || backdrop == null) return@LaunchedEffect
+    if (!isLiveMode && frozenHolder.openSeq < 0L) {
+      frozenHolder.openSeq = backdrop.recordedSeq
+    }
+    withFrameNanos {
+      if (!isLiveMode || backdrop.recordedSeq <= 0L || backdrop.layer.size.width <= 0 || backdrop.layer.size.height <= 0) {
+        backdrop.invalidate()
       } else {
-        // Static popup mode: show resting-position blur immediately from frame 0 while fading
-        // opacity 0% -> 100% with the slide-up animation, then lock exact coordinates at rest.
-        blurRecordHolder.lockedAtRest = false
-        withFrameNanos {
-          if (backdrop.layer.size.width <= 0 || backdrop.layer.size.height <= 0) {
-            backdrop.invalidate()
-          } else {
-            backdrop.invalidateConsumers()
+        backdrop.invalidateConsumers()
+      }
+    }
+    var lastTL = Offset(Float.NaN, Float.NaN)
+    var lastBR = Offset(Float.NaN, Float.NaN)
+    while (true) {
+      withFrameNanos {
+        val coords = targetCoordsHolder.coords
+        if (coords != null && coords.isAttached && coords.size.width > 0 && coords.size.height > 0) {
+          val w = coords.size.width.toFloat()
+          val h = coords.size.height.toFloat()
+          val tl = coords.localToWindow(Offset.Zero)
+          val br = coords.localToWindow(Offset(w, h))
+          val changed =
+            lastTL.x.isNaN() ||
+              abs(tl.x - lastTL.x) >= 0.1f ||
+              abs(tl.y - lastTL.y) >= 0.1f ||
+              abs(br.x - lastBR.x) >= 0.1f ||
+              abs(br.y - lastBR.y) >= 0.1f
+          if (changed) {
+            lastTL = tl
+            lastBR = br
+            sliceTick++
           }
-        }
-        var startNanos = -1L
-        var lastY = Float.NaN
-        var lastX = Float.NaN
-        var stableFrames = 0
-        var hasLockedOnce = false
-        while (true) {
-          var shouldStop = false
-          withFrameNanos { frameNanos ->
-            if (startNanos < 0L) startNanos = frameNanos
-            val coords = targetCoordsHolder.coords
-            if (coords != null && coords.isAttached && coords.size.width > 0 && coords.size.height > 0) {
-              val pos = coords.positionInWindow()
-              val moved =
-                lastY.isNaN() ||
-                  lastX.isNaN() ||
-                  abs(pos.y - lastY) >= 0.25f ||
-                  abs(pos.x - lastX) >= 0.25f
-              if (!moved) {
-                stableFrames++
-              } else {
-                stableFrames = 0
-              }
-              lastY = pos.y
-              lastX = pos.x
-              val elapsedNanos = frameNanos - startNanos
-              if (stableFrames >= 5 && elapsedNanos >= 240_000_000L) {
-                val prevResting = blurRecordHolder.restingTargetOrigin
-                val differs =
-                  prevResting == null ||
-                    abs(pos.y - prevResting.y) > 0.25f ||
-                    abs(pos.x - prevResting.x) > 0.25f
-                if (differs || !hasLockedOnce) {
-                  blurRecordHolder.restingTargetOrigin = pos
-                  blurRecordHolder.lockedAtRest = true
-                  hasLockedOnce = true
-                  if (differs) {
-                    blurRecordHolder.staticSnapshotDone = false
-                    if (backdrop.recordedSeq <= 0L) {
-                      backdrop.invalidate()
-                    } else {
-                      backdrop.invalidateConsumers()
-                    }
-                  }
-                }
-                if (stableFrames >= 8 && elapsedNanos >= 900_000_000L) {
-                  shouldStop = true
-                }
-              } else if (elapsedNanos >= 1_200_000_000L && !hasLockedOnce) {
-                blurRecordHolder.restingTargetOrigin = pos
-                blurRecordHolder.lockedAtRest = true
-                blurRecordHolder.staticSnapshotDone = false
-                hasLockedOnce = true
-                backdrop.invalidateConsumers()
-                shouldStop = true
-              }
-            } else if (frameNanos - startNanos >= 1_200_000_000L) {
-              shouldStop = true
-            }
-          }
-          if (shouldStop) break
         }
       }
     }
@@ -570,166 +548,114 @@ fun Modifier.liveBackdropBlur(
       if (!enabled || blurEffect == null || backdrop == null) {
         return@drawBehind
       }
-      // Always observe blurTick before early returns so consumers re-draw as soon as an
-      // empty or mid-recording backdrop finishes capturing its first valid frame.
+      // Observe reactive ticks before early returns so consumers update immediately after capture
+      // and on every transform/scale/position frame.
       backdrop.blurTick
+      sliceTick
+      targetOriginInWindow
+      scrollOffsetProvider?.invoke()
+
       val width = size.width
       val height = size.height
       if (width <= 0.5f || height <= 0.5f) return@drawBehind
-      val layerSize = backdrop.layer.size
-      if (layerSize.width <= 0 || layerSize.height <= 0) return@drawBehind
+      val coords = targetCoordsHolder.coords?.takeIf { it.isAttached }
+      val targetTopLeft = coords?.localToWindow(Offset.Zero) ?: targetOriginInWindow
+      val targetBottomRight =
+        coords?.localToWindow(Offset(width, height))
+          ?: Offset(targetTopLeft.x + width, targetTopLeft.y + height)
 
-      val targetSize =
-        IntSize(width.roundToInt().coerceAtLeast(1), height.roundToInt().coerceAtLeast(1))
-
-      val backdropOrigin =
+      val liveBackdropOrigin =
         backdrop.originCoords?.takeIf { it.isAttached }?.positionInWindow()
           ?: backdrop.originInWindow
-      val currentTargetOrigin =
-        targetCoordsHolder.coords?.takeIf { it.isAttached }?.positionInWindow()
-          ?: targetOriginInWindow
 
-      if (backdrop.isRecording) {
-        backdrop.sawDeferredConsumerDuringRecord = true
-        if (blurRecordHolder.hasRecorded) {
-          drawLayer(blurredLayer)
-          if (scrimOverlayAlpha > 0.004f) {
-            drawRect(
-              Color.Black.copy(alpha = (scrimOverlayAlpha * blurredLayer.alpha).coerceIn(0f, 1f))
+      if (isLiveMode) {
+        if (backdrop.isRecording) {
+          backdrop.sawDeferredConsumerDuringRecord = true
+        }
+        val blurredLayer =
+          backdrop.ensureBlurredLayer(
+            density = this,
+            layoutDirection = layoutDirection,
+            radiusPx = radiusPx,
+            blurEffect = blurEffect,
+          )
+        if (blurredLayer != null) {
+          val transform =
+            computeBackdropSliceTransform(
+              backdropOriginInWindow = liveBackdropOrigin,
+              targetTopLeftInWindow = targetTopLeft,
+              targetBottomRightInWindow = targetBottomRight,
+              targetLocalWidth = width,
+              targetLocalHeight = height,
             )
+          withTransform({
+            scale(scaleX = transform.scaleX, scaleY = transform.scaleY, pivot = Offset.Zero)
+            translate(left = transform.translateX, top = transform.translateY)
+          }) {
+            drawLayer(blurredLayer)
+          }
+          if (scrimOverlayAlpha > 0.004f) {
+            drawRect(Color.Black.copy(alpha = scrimOverlayAlpha.coerceIn(0f, 1f)))
           }
         }
         return@drawBehind
       }
 
-      if (blurredLayer.renderEffect != blurEffect) {
-        blurredLayer.renderEffect = blurEffect
+      // Unified Snapshot-Tracked Mode (Enhanced Blur OFF, non-overlay/non-topbar popups):
+      // Freeze one full-frame blurred snapshot of what is underneath (giving authentic edge bleed
+      // matching full live blur), then crop & transform it pixel-perfectly relative to live
+      // position, size, and scale on every frame of slide-up, slide-down, morph, or drag.
+      val srcSize = backdrop.layer.size
+      val gotFreshPostOpenFrame =
+        !frozenHolder.locked &&
+          frozenHolder.openSeq >= 0L &&
+          backdrop.recordedSeq > frozenHolder.openSeq
+      val needsSnapshotCapture =
+        !backdrop.isRecording &&
+          backdrop.recordedSeq > 0L &&
+          srcSize.width > 0 &&
+          srcSize.height > 0 &&
+          (!frozenHolder.hasSnapshot ||
+            gotFreshPostOpenFrame ||
+            frozenHolder.snapshotSize != srcSize ||
+            abs(frozenHolder.snapshotRadiusPx - radiusPx) > 0.01f)
+      if (needsSnapshotCapture) {
+        if (frozenSnapshotLayer.renderEffect != blurEffect) {
+          frozenSnapshotLayer.renderEffect = blurEffect
+        }
+        frozenSnapshotLayer.record(
+          density = this,
+          layoutDirection = layoutDirection,
+          size = srcSize,
+        ) {
+          drawLayer(backdrop.layer)
+        }
+        frozenHolder.hasSnapshot = true
+        if (gotFreshPostOpenFrame) {
+          frozenHolder.locked = true
+        }
+        frozenHolder.snapshotSize = srcSize
+        frozenHolder.snapshotRadiusPx = radiusPx
+        frozenHolder.snapshotBackdropOrigin = liveBackdropOrigin
       }
-
-      if (!trackMovingCoords) {
-        // Static pixel-perfect blur mode:
-        // From frame 0 of a popup's slide-up, snapshot the estimated resting position so the blur
-        // smoothly fades 0% -> 100% during arrival, mirroring the 100% -> 0% slide-down dismiss.
-        val isScrollingLive = isDockedScrollChrome && scrollOffsetProvider != null
-        val scrollVal = if (isScrollingLive) scrollOffsetProvider.invoke() else 0
-        val winH = hostView.height.toFloat().coerceAtLeast(height)
-        val rootInsets = ViewCompat.getRootWindowInsets(hostView)
-        val safeInsets =
-          when (staticInsetMode) {
-            StaticBlurInsetMode.NONE -> null
-            StaticBlurInsetMode.SYSTEM_BARS ->
-              rootInsets?.getInsets(
-                WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars()
-              )
-            StaticBlurInsetMode.SYSTEM_BARS_AND_CUTOUT ->
-              rootInsets?.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-              )
-          }
-        val safeTopPx = (safeInsets?.top ?: 0).toFloat()
-        val safeBottomPx = (safeInsets?.bottom ?: 0).toFloat()
-        val estimatedRestingY =
-          if (isScrollingLive) {
-            currentTargetOrigin.y
-          } else {
-            computeEstimatedStaticBlurRestingY(
-              windowHeightPx = winH,
-              contentHeightPx = height,
-              safeTopPx = safeTopPx,
-              safeBottomPx = safeBottomPx,
-              currentTargetY = currentTargetOrigin.y,
-            )
-          }
-        val lockedResting = blurRecordHolder.restingTargetOrigin
-        val sizeChanged = blurRecordHolder.lastSize != targetSize
-        val captureUpdated = blurRecordHolder.lastRecordedSeq != backdrop.recordedSeq
-        val originChanged = blurRecordHolder.staticRecordedOrigin != backdropOrigin
-        val recordTargetOrigin =
-          when {
-            isScrollingLive -> currentTargetOrigin
-            blurRecordHolder.lockedAtRest && lockedResting != null -> lockedResting
-            lockedResting != null && !sizeChanged -> lockedResting
-            else -> Offset(currentTargetOrigin.x, estimatedRestingY)
-          }
-        val targetOriginMoved =
-          blurRecordHolder.lockedAtRest &&
-            (abs(recordTargetOrigin.y - blurRecordHolder.lastRecordedTargetOrigin.y) > 0.5f ||
-              abs(recordTargetOrigin.x - blurRecordHolder.lastRecordedTargetOrigin.x) > 0.5f)
-        val needsRecord =
-          !blurRecordHolder.staticSnapshotDone ||
-            captureUpdated ||
-            originChanged ||
-            sizeChanged ||
-            targetOriginMoved ||
-            isScrollingLive
-
-        if (needsRecord) {
-          val dx = backdropOrigin.x - recordTargetOrigin.x
-          val dy = backdropOrigin.y - recordTargetOrigin.y
-          blurredLayer.record(size = targetSize) {
-            translate(left = dx, top = dy) {
-              drawLayer(backdrop.layer)
-            }
-          }
-          blurRecordHolder.hasRecorded = true
-          blurRecordHolder.lastSize = targetSize
-          blurRecordHolder.restingTargetOrigin = recordTargetOrigin
-          blurRecordHolder.staticRecordedOrigin = backdropOrigin
-          blurRecordHolder.lastRecordedTargetOrigin = recordTargetOrigin
-          blurRecordHolder.lastRecordedSeq = backdrop.recordedSeq
-          blurRecordHolder.staticSnapshotDone = true
+      if (frozenHolder.hasSnapshot) {
+        val transform =
+          computeBackdropSliceTransform(
+            backdropOriginInWindow = frozenHolder.snapshotBackdropOrigin,
+            targetTopLeftInWindow = targetTopLeft,
+            targetBottomRightInWindow = targetBottomRight,
+            targetLocalWidth = width,
+            targetLocalHeight = height,
+          )
+        withTransform({
+          scale(scaleX = transform.scaleX, scaleY = transform.scaleY, pivot = Offset.Zero)
+          translate(left = transform.translateX, top = transform.translateY)
+        }) {
+          drawLayer(frozenSnapshotLayer)
         }
-        if (isScrollingLive && scrollVal == Int.MIN_VALUE) {
-          return@drawBehind
+        if (scrimOverlayAlpha > 0.004f) {
+          drawRect(Color.Black.copy(alpha = scrimOverlayAlpha.coerceIn(0f, 1f)))
         }
-
-        val restingY = blurRecordHolder.restingTargetOrigin?.y ?: currentTargetOrigin.y
-        val slideDisplacement = (currentTargetOrigin.y - restingY).coerceAtLeast(0f)
-        val fadeDistance = (winH - restingY).coerceAtLeast(height * 0.5f).coerceAtLeast(1f)
-        val fadeAlpha =
-          if (isScrollingLive || winH <= 1f || slideDisplacement <= 0.5f) {
-            1f
-          } else {
-            (1f - (slideDisplacement / fadeDistance)).coerceIn(0f, 1f)
-          }
-        blurredLayer.alpha = fadeAlpha
-        if (fadeAlpha > 0.004f) {
-          drawLayer(blurredLayer)
-          if (scrimOverlayAlpha > 0.004f) {
-            drawRect(Color.Black.copy(alpha = (scrimOverlayAlpha * fadeAlpha).coerceIn(0f, 1f)))
-          }
-        }
-        return@drawBehind
-      }
-
-      // Moving-coordinate blur mode (Enhanced Blur ON or alwaysLive chrome):
-      // Re-slice only when backdrop content, coordinates, or size changed to avoid slide-up flicker.
-      scrollOffsetProvider?.invoke()
-      val needsLiveRecord =
-        !blurRecordHolder.hasRecorded ||
-          blurRecordHolder.lastSize != targetSize ||
-          blurRecordHolder.lastRecordedSeq != backdrop.recordedSeq ||
-          blurRecordHolder.staticRecordedOrigin != backdropOrigin ||
-          blurRecordHolder.lastRecordedTargetOrigin != currentTargetOrigin
-      if (needsLiveRecord) {
-        val dx = backdropOrigin.x - currentTargetOrigin.x
-        val dy = backdropOrigin.y - currentTargetOrigin.y
-        blurredLayer.record(size = targetSize) {
-          translate(left = dx, top = dy) {
-            drawLayer(backdrop.layer)
-          }
-        }
-        blurRecordHolder.hasRecorded = true
-        blurRecordHolder.lastSize = targetSize
-        blurRecordHolder.staticRecordedOrigin = backdropOrigin
-        blurRecordHolder.lastRecordedTargetOrigin = currentTargetOrigin
-        blurRecordHolder.lastRecordedSeq = backdrop.recordedSeq
-      }
-      blurredLayer.alpha = 1f
-      blurRecordHolder.lastKnownY = currentTargetOrigin.y
-      drawLayer(blurredLayer)
-      if (scrimOverlayAlpha > 0.004f) {
-        drawRect(Color.Black.copy(alpha = scrimOverlayAlpha.coerceIn(0f, 1f)))
       }
     }
 }

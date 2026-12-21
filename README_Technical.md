@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.2.8` |
-| **Version Code** | `77` |
+| **Version Name** | `2.2.9` |
+| **Version Code** | `78` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.2.8.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.2.9.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -676,6 +676,6 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
   - **Free Canvas Closing Morph Targets, Primary Accent Color & Top-Bar Consistency (`FreeCanvasHost.kt`, `MainMenuCards.kt`, `ScreenCanvasScreen.kt`)**: Fixed the animated Free Canvas morph button/tint/icon/label to use the exact button accent color (`primary` / `onPrimary`) instead of `secondary` / `onSecondary`. Updated `resolveFreeCanvasOutsideClosePlan(...)` with `slidesToButtonPosition`: buttons occluded under the sticky top bar (`top < visibleTopPx && bottom > 0f`) or partially visible at the bottom edge now slide straight onto their exact resting `rawBounds`, while buttons fully scrolled off-screen (`bottom <= 0f` or `top >= fullHeightPx`) slide cleanly off-screen. Added `onClosingButtonHiddenChanged` / `hideFreeCanvasButton` (`alpha = 0f`, preserving layout bounds) so the static Main Menu Free Canvas button stays hidden until the closing button finishes sliding into place. Extended live-blurred `ScrolledTopAppBar` slide-in to all closing animations, including inside-viewport closes (`closeT >= 0.42f` at `zIndex(2f)` beneath the top bar).
   - **Enhanced Blur Flicker Fix (`BackdropBlur.kt`, `GestureConfiguratorModal.kt`)**: Drew `scrimOverlayAlpha` inside the `backdrop.isRecording` fallback branch to eliminate 1-frame bright flashes in light mode, deduplicated queued `requestConsumerRefresh()` calls via `lastQueuedSeq`, raised `onWindowFrameDrawn()` `remainingSelfDraws` to `2` to stop capture/consumer ping-pong, avoided redundant `backdrop.invalidate()` on already-captured Enhanced Blur popups on mount, and stopped `GestureConfiguratorModal` from re-recording `tabListBackdrop` during whole-modal slide animations.
   - **Pixel-Exact Static Blur Slide-Up Alignment (`BackdropBlur.kt`, `PaletteCustomizer.kt`, `GestureConfiguratorModal.kt`, `MainMenuSettingsAndGuides.kt`, `FreeCanvasSlotDialogs.kt`, `FreeCanvasSaveModal.kt`)**: Added `StaticBlurInsetMode` (`SYSTEM_BARS`, `SYSTEM_BARS_AND_CUTOUT`, `NONE`), `LocalStaticBlurInsetMode`, and `computeEstimatedStaticBlurRestingY(...)` with integer rounding so frame-0 static blur snapshots match each popup's actual inset padding (`statusBars + navigationBars` by default, `systemBars + displayCutout` on `AnimatedColorPickerModal`, `NONE` on centered no-inset dialogs).
-
-
-
+- **2.2.9** (`versionCode = 78`):
+  - **Unified Backdrop Blur Engine (`BackdropBlur.kt`)**: Removed all per-popup static blur inset/resting-Y heuristics (`StaticBlurInsetMode`, `LocalStaticBlurInsetMode`, `computeEstimatedStaticBlurRestingY`, `lockedAtRest`, and fade-alpha hacks) so every popup, top bar, and in-app overlay shares one unified algorithm (`BackdropBlurMode.LIVE` vs `BackdropBlurMode.SNAPSHOT_TRACKED` via `resolveBackdropBlurMode(...)`). Added `ensureBlurredLayer(...)` on `BackdropCaptureState` to blur the **full** backdrop layer once per capture (preserving authentic edge bleed across every slice) and `computeBackdropSliceTransform(...)` using live `localToWindow(Offset.Zero)` and `localToWindow(Offset(w, h))` coordinates so slices stay pixel-locked across slide, resize, morph, drag, and scale animations.
+  - **Revised Enhanced Blur Policy (`BackdropBlur.kt`, `WaterCanvasHost.kt`, `GestureConfiguratorModal.kt`, `PaletteCustomizer.kt`, `MainMenuSettingsAndGuides.kt`, `FreeCanvasSaveModal.kt`, `FreeCanvasSlotDialogs.kt`)**: With **Enhanced Blur ON**, every in-app popup, top bar, and overlay uses full real-time live blur (`liveConsumerCount++`). With **Enhanced Blur OFF**, all top bars and in-app overlays remain full live blur (added `alwaysLive = true` to `water_canvas_ink_bar`, `water_canvas_floating_pill`, and `GestureFloatingTabBar`), while every popup captures one fresh post-open full-frame blurred snapshot (`FrozenSnapshotHolder` with `openSeq` + `locked`) and crops/transforms it dynamically each frame at `alpha = 1f` with exact resting alignment.

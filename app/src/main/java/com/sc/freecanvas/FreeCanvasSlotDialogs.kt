@@ -111,7 +111,6 @@ import com.sc.ui.components.BackdropCaptureState
 import com.sc.ui.components.POPUP_BLUR_ACTIVE_ALPHA
 import com.sc.ui.components.PopupDragHandleBar
 import com.sc.ui.components.SingleLineAutoSizeText
-import com.sc.ui.components.StaticBlurInsetMode
 import com.sc.ui.components.decorationStrokeStyle
 import com.sc.ui.components.drawInterleavedFreeCanvasContent
 import com.sc.ui.components.liveBackdropBlur
@@ -531,7 +530,6 @@ internal fun FreeCanvasNewDialog(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = dialogShape,
-            staticInsetMode = StaticBlurInsetMode.NONE,
             scrollOffsetProvider = {
               (swipeState.offsetPx * 10f).toInt() + (backProgress * 1000f).toInt()
             },
@@ -888,7 +886,6 @@ internal fun FreeCanvasSlotActionsDialog(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = dialogShape,
-            staticInsetMode = StaticBlurInsetMode.NONE,
             scrollOffsetProvider = {
               (swipeState.offsetPx * 10f).toInt() + (backProgress * 1000f).toInt()
             },
@@ -1134,7 +1131,6 @@ internal fun FreeCanvasDeleteConfirmDialog(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = dialogShape,
-            staticInsetMode = StaticBlurInsetMode.NONE,
             scrollOffsetProvider = {
               (swipeState.offsetPx * 10f).toInt() + (backProgress * 1000f).toInt()
             },
@@ -1312,7 +1308,6 @@ internal fun FreeCanvasExportFormatDialog(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = dialogShape,
-            staticInsetMode = StaticBlurInsetMode.NONE,
             scrollOffsetProvider = {
               (swipeState.offsetPx * 10f).toInt() + (backProgress * 1000f).toInt()
             },
@@ -1510,7 +1505,6 @@ internal fun FreeCanvasExportShareDialog(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = dialogShape,
-            staticInsetMode = StaticBlurInsetMode.NONE,
             scrollOffsetProvider = {
               (swipeState.offsetPx * 10f).toInt() + (backProgress * 1000f).toInt()
             },
@@ -1698,7 +1692,6 @@ internal fun FreeCanvasDcfFontPromptDialog(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = dialogShape,
-            staticInsetMode = StaticBlurInsetMode.NONE,
             scrollOffsetProvider = {
               (swipeState.offsetPx * 10f).toInt() + (backProgress * 1000f).toInt()
             },
@@ -1870,7 +1863,6 @@ internal fun FreeCanvasResetConfirmDialog(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = dialogShape,
-            staticInsetMode = StaticBlurInsetMode.NONE,
             scrollOffsetProvider = {
               (swipeState.offsetPx * 10f).toInt() + (backProgress * 1000f).toInt()
             },
@@ -2152,7 +2144,6 @@ internal fun FreeCanvasCloseUnsavedDialog(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = dialogShape,
-            staticInsetMode = StaticBlurInsetMode.NONE,
             scrollOffsetProvider = scrollOffsetProvider,
           )
             .background(dialogTint)
@@ -2356,7 +2347,6 @@ internal fun FreeCanvasLoadUnsavedDialog(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = dialogShape,
-            staticInsetMode = StaticBlurInsetMode.NONE,
             scrollOffsetProvider = {
               (swipeState.offsetPx * 10f).toInt() + (backProgress * 1000f).toInt()
             },
@@ -2562,7 +2552,6 @@ internal fun FreeCanvasDeleteFontConfirmDialog(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = dialogShape,
-            staticInsetMode = StaticBlurInsetMode.NONE,
             scrollOffsetProvider = {
               (swipeState.offsetPx * 10f).toInt() + (backProgress * 1000f).toInt()
             },
@@ -2835,7 +2824,6 @@ internal fun ExternalPdfChoiceModal(
                 backdrop = screenBackdrop,
                 enabled = blurEnabled,
                 shape = dialogShape,
-                staticInsetMode = StaticBlurInsetMode.NONE,
                 scrollOffsetProvider = {
                   (swipeState.offsetPx * 10f).toInt() + (backProgress.value * 1000f).toInt()
                 },

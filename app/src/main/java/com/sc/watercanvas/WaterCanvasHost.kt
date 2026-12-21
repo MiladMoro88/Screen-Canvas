@@ -2751,7 +2751,12 @@ private fun WaterCanvasBottomControls(
       Box(
         modifier =
           Modifier.fillMaxSize()
-            .liveBackdropBlur(backdrop = backdrop, enabled = blurEnabled, shape = CircleShape)
+            .liveBackdropBlur(
+              backdrop = backdrop,
+              enabled = blurEnabled,
+              shape = CircleShape,
+              alwaysLive = true,
+            )
             .background(pillTint)
             .padding(2.5.dp),
       ) {
@@ -2784,7 +2789,12 @@ private fun WaterCanvasBottomControls(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier =
-          Modifier.liveBackdropBlur(backdrop = backdrop, enabled = blurEnabled, shape = CircleShape)
+          Modifier.liveBackdropBlur(
+              backdrop = backdrop,
+              enabled = blurEnabled,
+              shape = CircleShape,
+              alwaysLive = true,
+            )
             .background(pillTint)
             .padding(horizontal = 8.dp, vertical = 6.dp),
       ) {
