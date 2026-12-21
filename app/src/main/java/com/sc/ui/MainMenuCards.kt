@@ -641,6 +641,7 @@ internal fun OverlayScreenPreview(
 internal fun FreeCanvasCard(
   freeCanvasState: FreeCanvasUiState,
   morphToWaterCanvas: Boolean = false,
+  hideFreeCanvasButton: Boolean = false,
   onOpenFreeCanvas: () -> Unit,
   onOpenSaveSlot: (slotIndex: Int, originBounds: Rect?) -> Unit,
   onClickNew: () -> Unit,
@@ -694,6 +695,7 @@ internal fun FreeCanvasCard(
           Modifier.fillMaxWidth()
             .height(54.dp)
             .onGloballyPositioned { coords -> onFreeCanvasBoundsChanged(coords.boundsInRoot()) }
+            .graphicsLayer { alpha = if (hideFreeCanvasButton) 0f else 1f }
             .tactileScale(freeCanvasTactile)
             .testTag("free_canvas_button"),
       ) {

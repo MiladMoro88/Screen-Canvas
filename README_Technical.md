@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.2.7` |
-| **Version Code** | `76` |
+| **Version Name** | `2.2.8` |
+| **Version Code** | `77` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.2.7.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.2.8.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -672,5 +672,10 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - **2.2.7** (`versionCode = 76`):
   - **Predictive Back Soft Keyboard Slide-Down (`PredictiveBackImeHandler.kt`, `MainActivity.kt`, `MainMenuSearchPopup.kt`, `FreeCanvasSaveModal.kt`, `FreeCanvasSaveInfoModal.kt`)**: Removed `ViewCompat.setOnApplyWindowInsetsListener(decorView)` from `MainActivity` (replacing status-bar reveal checks with Compose `WindowInsets.statusBars.getTop(...)`) so DecorView `WindowInsets` / `WindowInsetsAnimation` dispatch stays intact. Added `rememberIsImeVisible()` and `PredictiveBackImeDismissHandler` driving API 30+ `WindowInsetsAnimationController` (`controlWindowInsetsAnimation(Type.ime(), ...)`) frame-by-frame with `isGestureActive` retention, safe inset clamping, focus clear, and `BackHandler` fallback. Registered it with LIFO priority after popup dismiss handlers in `MainMenuSearchPopupOverlay` (with `.imeNestedScroll()` on results), `FreeCanvasSaveModal`, and `FreeCanvasSaveInfoModal` so predictive back slides the keyboard down while the Search Popup expands continuously.
   - **Viewport-Aware Free Canvas Outside-Close Morph & Live Top-Bar Blur (`FreeCanvasHost.kt`, `ScreenCanvasScreen.kt`)**: Added `FreeCanvasCloseEdge`, `FreeCanvasOutsideClosePlan`, `FreeCanvasOutsideCloseVisualState`, `resolveFreeCanvasOutsideClosePlan(...)`, and `computeFreeCanvasOutsideCloseVisualState(...)`. When the Main Menu **Free Canvas** button is **inside** the viewport, the closing morph is unchanged. When it is **outside** (above/behind the sticky top bar or scrolled below the viewport bottom), Free Canvas collapses cleanly into the full rounded **Free Canvas** pill button (Brush icon + label + `secondary` fill) at a visible edge anchor and slides out under the top bar (or off the bottom edge). For above-viewport closes, `ScrolledTopAppBar` stays hidden during collapse (`closeT < 0.56f`) and slides in over a shared `topBarSlideBackdrop` capture box wrapping both Main Menu and `FreeCanvasHost` so the top bar live-blurs the sliding button and cards together on every frame when blur is enabled.
+- **2.2.8** (`versionCode = 77`):
+  - **Free Canvas Closing Morph Targets, Primary Accent Color & Top-Bar Consistency (`FreeCanvasHost.kt`, `MainMenuCards.kt`, `ScreenCanvasScreen.kt`)**: Fixed the animated Free Canvas morph button/tint/icon/label to use the exact button accent color (`primary` / `onPrimary`) instead of `secondary` / `onSecondary`. Updated `resolveFreeCanvasOutsideClosePlan(...)` with `slidesToButtonPosition`: buttons occluded under the sticky top bar (`top < visibleTopPx && bottom > 0f`) or partially visible at the bottom edge now slide straight onto their exact resting `rawBounds`, while buttons fully scrolled off-screen (`bottom <= 0f` or `top >= fullHeightPx`) slide cleanly off-screen. Added `onClosingButtonHiddenChanged` / `hideFreeCanvasButton` (`alpha = 0f`, preserving layout bounds) so the static Main Menu Free Canvas button stays hidden until the closing button finishes sliding into place. Extended live-blurred `ScrolledTopAppBar` slide-in to all closing animations, including inside-viewport closes (`closeT >= 0.42f` at `zIndex(2f)` beneath the top bar).
+  - **Enhanced Blur Flicker Fix (`BackdropBlur.kt`, `GestureConfiguratorModal.kt`)**: Drew `scrimOverlayAlpha` inside the `backdrop.isRecording` fallback branch to eliminate 1-frame bright flashes in light mode, deduplicated queued `requestConsumerRefresh()` calls via `lastQueuedSeq`, raised `onWindowFrameDrawn()` `remainingSelfDraws` to `2` to stop capture/consumer ping-pong, avoided redundant `backdrop.invalidate()` on already-captured Enhanced Blur popups on mount, and stopped `GestureConfiguratorModal` from re-recording `tabListBackdrop` during whole-modal slide animations.
+  - **Pixel-Exact Static Blur Slide-Up Alignment (`BackdropBlur.kt`, `PaletteCustomizer.kt`, `GestureConfiguratorModal.kt`, `MainMenuSettingsAndGuides.kt`, `FreeCanvasSlotDialogs.kt`, `FreeCanvasSaveModal.kt`)**: Added `StaticBlurInsetMode` (`SYSTEM_BARS`, `SYSTEM_BARS_AND_CUTOUT`, `NONE`), `LocalStaticBlurInsetMode`, and `computeEstimatedStaticBlurRestingY(...)` with integer rounding so frame-0 static blur snapshots match each popup's actual inset padding (`statusBars + navigationBars` by default, `systemBars + displayCutout` on `AnimatedColorPickerModal`, `NONE` on centered no-inset dialogs).
+
 
 

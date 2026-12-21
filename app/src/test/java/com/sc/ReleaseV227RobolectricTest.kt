@@ -90,9 +90,8 @@ class ReleaseV227RobolectricTest {
     assertEquals(990f, plan.buttonAnchorRect.right, 0.01f)
     assertEquals(256f, plan.buttonAnchorRect.top, 0.01f)
     assertEquals(140f, plan.buttonAnchorRect.height, 0.01f)
-    assertEquals(90f, plan.buttonExitRect.left, 0.01f)
-    assertEquals(990f, plan.buttonExitRect.right, 0.01f)
-    assertTrue(plan.buttonExitRect.bottom < 220f)
+    assertTrue(plan.slidesToButtonPosition)
+    assertEquals(aboveBounds.top, plan.buttonExitRect.top, 0.01f)
   }
 
   @Test
@@ -116,7 +115,8 @@ class ReleaseV227RobolectricTest {
     assertEquals(90f, plan.buttonAnchorRect.left, 0.01f)
     assertEquals(990f, plan.buttonAnchorRect.right, 0.01f)
     assertEquals(2284f, plan.buttonAnchorRect.bottom, 0.01f)
-    assertTrue(plan.buttonExitRect.top > 2400f)
+    assertTrue(plan.slidesToButtonPosition)
+    assertEquals(belowBounds.top, plan.buttonExitRect.top, 0.01f)
   }
 
   @Test

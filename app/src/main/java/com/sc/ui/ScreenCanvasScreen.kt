@@ -390,6 +390,7 @@ fun ScreenCanvasScreen(
   var freeCanvasHostActive by remember { mutableStateOf(false) }
   var suppressMainTopBarForOutsideClose by remember { mutableStateOf(false) }
   var freeCanvasLiveTopBarSlideBlur by remember { mutableStateOf(false) }
+  var freeCanvasClosingButtonHidden by remember { mutableStateOf(false) }
   var waterSubModalBlockingBack by remember { mutableStateOf(false) }
 
   val context = LocalContext.current
@@ -1498,6 +1499,7 @@ fun ScreenCanvasScreen(
                 FreeCanvasCard(
                   freeCanvasState = mainMenuFreeCanvasState,
                   morphToWaterCanvas = overscrollMotion.target == WaterCanvasTarget.WATER,
+                  hideFreeCanvasButton = freeCanvasClosingButtonHidden,
                   onOpenFreeCanvas = {
                     effectiveFreeCanvasRepo.expediteInitialLoad()
                     effectiveFreeCanvasRepo.ensureInitialSlotOnOpen()
@@ -1613,6 +1615,7 @@ fun ScreenCanvasScreen(
               suppressMainTopBarForOutsideClose = suppress
               freeCanvasLiveTopBarSlideBlur = liveSlide
             },
+            onClosingButtonHiddenChanged = { freeCanvasClosingButtonHidden = it },
             screenBackdrop = screenBackdrop,
             onUnsavedBackdropNeededChanged = { freeCanvasUnsavedBackdropActive = it },
             onPortraitStatusBarHiddenChanged = { rawHidden ->

@@ -265,13 +265,10 @@ fun GestureConfiguratorModal(
     ) {
       while (true) {
         withFrameNanos {
-          if (
-            tabTransitionRunning ||
-              tabScrolling ||
-              mainModalTransitioning ||
-              mainPredictiveBackActive
-          ) {
+          if (tabTransitionRunning || tabScrolling) {
             tabListBackdrop.invalidate()
+          } else if (mainModalTransitioning || mainPredictiveBackActive) {
+            tabListBackdrop.invalidateConsumers()
           }
           if (actionPickerTransitioning || mainPredictiveBackActive || pickerPredictiveBackActive) {
             modalBackdrop.invalidate()
@@ -967,20 +964,21 @@ private fun GestureActionPickerPopup(
           .pointerInput(Unit) { detectTapGestures {} }
           .testTag("gesture_action_picker_dialog"),
     ) {
-      Column(
-        modifier =
-          Modifier.liveBackdropBlur(
-            backdrop = modalBackdrop,
-            enabled = blurEnabled,
-            shape = pickerShape,
-            scrollOffsetProvider = {
-              (swipeState.offsetPx + backProgress * 1000f).roundToInt()
-            },
-          )
-            .background(pickerTint)
-            .padding(horizontal = 18.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
+      CompositionLocalProvider(LocalStaticBlurInsetMode provides StaticBlurInsetMode.NONE) {
+        Column(
+          modifier =
+            Modifier.liveBackdropBlur(
+              backdrop = modalBackdrop,
+              enabled = blurEnabled,
+              shape = pickerShape,
+              scrollOffsetProvider = {
+                (swipeState.offsetPx + backProgress * 1000f).roundToInt()
+              },
+            )
+              .background(pickerTint)
+              .padding(horizontal = 18.dp, vertical = 14.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
         Column(
           modifier = Modifier.fillMaxWidth().swipeDownDismissHandle(swipeState),
           verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1111,6 +1109,7 @@ private fun GestureActionPickerPopup(
           ) {
             SingleLineAutoSizeText(text = stringResource(R.string.action_cancel))
           }
+        }
         }
       }
     }

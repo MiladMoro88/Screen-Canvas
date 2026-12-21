@@ -103,6 +103,7 @@ import com.sc.ui.components.POPUP_BLUR_ACTIVE_ALPHA
 import com.sc.ui.components.PopupDragHandleBar
 import com.sc.ui.components.PredictiveBackImeDismissHandler
 import com.sc.ui.components.SingleLineAutoSizeText
+import com.sc.ui.components.StaticBlurInsetMode
 import com.sc.ui.components.captureBackdrop
 import com.sc.ui.components.liveBackdropBlur
 import com.sc.ui.components.rememberBackdropCaptureState
@@ -1725,6 +1726,7 @@ private fun FreeCanvasOverwriteConfirmDialog(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = dialogShape,
+            staticInsetMode = StaticBlurInsetMode.NONE,
             scrollOffsetProvider = {
               (swipeState.offsetPx * 10f).toInt() + (backProgress * 1000f).toInt()
             },
@@ -1898,6 +1900,7 @@ internal fun FreeCanvasRenameSlotDialog(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = dialogShape,
+            staticInsetMode = StaticBlurInsetMode.NONE,
             scrollOffsetProvider = {
               (swipeState.offsetPx * 10f).toInt() + (backProgress * 1000f).toInt()
             },

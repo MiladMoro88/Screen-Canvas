@@ -64,6 +64,31 @@ val LocalEnhancedBlurEnabled = compositionLocalOf { true }
  */
 val LocalBackdropScrimAlpha = compositionLocalOf { 0f }
 
+/**
+ * Controls which window insets a popup container applies around its centered content so static
+ * blur snapshots on frame 0 match the exact final resting pixel coordinates.
+ */
+enum class StaticBlurInsetMode {
+  SYSTEM_BARS,
+  SYSTEM_BARS_AND_CUTOUT,
+  NONE,
+}
+
+val LocalStaticBlurInsetMode = compositionLocalOf { StaticBlurInsetMode.SYSTEM_BARS }
+
+internal fun computeEstimatedStaticBlurRestingY(
+  windowHeightPx: Float,
+  contentHeightPx: Float,
+  safeTopPx: Float,
+  safeBottomPx: Float,
+  currentTargetY: Float,
+): Float {
+  val usableH = (windowHeightPx - safeTopPx - safeBottomPx).coerceAtLeast(contentHeightPx)
+  val centeredY =
+    (safeTopPx + ((usableH - contentHeightPx) * 0.5f).coerceAtLeast(0f)).roundToInt().toFloat()
+  return minOf(currentTargetY, centeredY).coerceAtLeast(0f)
+}
+
 internal val BackdropBlurActiveSemanticsKey = SemanticsPropertyKey<Boolean>("BackdropBlurActive")
 
 class BackdropCaptureState(
@@ -84,6 +109,7 @@ class BackdropCaptureState(
   internal var sawDeferredConsumerDuringRecord: Boolean = false
   internal var recordedSeq: Long = 0L
   internal var lastNotifiedSeq: Long = 0L
+  internal var lastQueuedSeq: Long = -1L
   @Volatile internal var isCaptureActive: Boolean = false
 
   /** Forces both backdrop capture and all blurred consumers to refresh on the next frame. */
@@ -110,11 +136,14 @@ class BackdropCaptureState(
   }
 
   internal fun requestConsumerRefresh() {
-    if (consumerRefreshPosted) return
+    if (!isCaptureActive || activeConsumerCount <= 0) return
+    if (consumerRefreshPosted || (recordedSeq > 0L && lastQueuedSeq == recordedSeq)) return
+    val queuedSeq = recordedSeq
+    lastQueuedSeq = queuedSeq
     consumerRefreshPosted = true
     mainHandler.post {
       consumerRefreshPosted = false
-      if (isCaptureActive && activeConsumerCount > 0) {
+      if (isCaptureActive && activeConsumerCount > 0 && lastNotifiedSeq <= queuedSeq) {
         lastNotifiedSeq = recordedSeq
         if (remainingSelfDraws < 1) {
           remainingSelfDraws = 1
@@ -138,7 +167,7 @@ class BackdropCaptureState(
     mainHandler.post {
       autoCapturePosted = false
       if (isCaptureActive && liveConsumerCount > 0) {
-        remainingSelfDraws = 1
+        remainingSelfDraws = 2
         captureTick++
         blurTick++
       }
@@ -376,6 +405,7 @@ fun Modifier.liveBackdropBlur(
   isDockedScrollChrome: Boolean = false,
   alwaysLive: Boolean = false,
   scrimOverlayAlpha: Float = LocalBackdropScrimAlpha.current,
+  staticInsetMode: StaticBlurInsetMode = LocalStaticBlurInsetMode.current,
 ): Modifier {
   val enhancedBlur = LocalEnhancedBlurEnabled.current
   // Only alwaysLive chrome (top bars, Free Canvas overlay pill, collapsed bubble) drives
@@ -426,9 +456,14 @@ fun Modifier.liveBackdropBlur(
           }
         }
       } else if (trackMovingCoords) {
-        // Capture once when a non-alwaysLive Enhanced Blur popup opens, then slice locally.
+        // Avoid forcing a redundant full re-capture when the backdrop already has a valid frame
+        // (prevents nested modal flash/flicker when opening Enhanced Blur popups).
         withFrameNanos {
-          backdrop.invalidate()
+          if (backdrop.recordedSeq <= 0L || backdrop.layer.size.width <= 0 || backdrop.layer.size.height <= 0) {
+            backdrop.invalidate()
+          } else {
+            backdrop.invalidateConsumers()
+          }
         }
       } else if (isDockedScrollChrome) {
         withFrameNanos {
@@ -558,6 +593,11 @@ fun Modifier.liveBackdropBlur(
         backdrop.sawDeferredConsumerDuringRecord = true
         if (blurRecordHolder.hasRecorded) {
           drawLayer(blurredLayer)
+          if (scrimOverlayAlpha > 0.004f) {
+            drawRect(
+              Color.Black.copy(alpha = (scrimOverlayAlpha * blurredLayer.alpha).coerceIn(0f, 1f))
+            )
+          }
         }
         return@drawBehind
       }
@@ -573,19 +613,32 @@ fun Modifier.liveBackdropBlur(
         val isScrollingLive = isDockedScrollChrome && scrollOffsetProvider != null
         val scrollVal = if (isScrollingLive) scrollOffsetProvider.invoke() else 0
         val winH = hostView.height.toFloat().coerceAtLeast(height)
+        val rootInsets = ViewCompat.getRootWindowInsets(hostView)
         val safeInsets =
-          ViewCompat.getRootWindowInsets(hostView)?.getInsets(
-            WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-          )
+          when (staticInsetMode) {
+            StaticBlurInsetMode.NONE -> null
+            StaticBlurInsetMode.SYSTEM_BARS ->
+              rootInsets?.getInsets(
+                WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars()
+              )
+            StaticBlurInsetMode.SYSTEM_BARS_AND_CUTOUT ->
+              rootInsets?.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+              )
+          }
         val safeTopPx = (safeInsets?.top ?: 0).toFloat()
         val safeBottomPx = (safeInsets?.bottom ?: 0).toFloat()
-        val usableH = (winH - safeTopPx - safeBottomPx).coerceAtLeast(height)
         val estimatedRestingY =
           if (isScrollingLive) {
             currentTargetOrigin.y
           } else {
-            val centeredY = safeTopPx + ((usableH - height) * 0.5f).coerceAtLeast(0f)
-            minOf(currentTargetOrigin.y, centeredY).coerceAtLeast(0f)
+            computeEstimatedStaticBlurRestingY(
+              windowHeightPx = winH,
+              contentHeightPx = height,
+              safeTopPx = safeTopPx,
+              safeBottomPx = safeBottomPx,
+              currentTargetY = currentTargetOrigin.y,
+            )
           }
         val lockedResting = blurRecordHolder.restingTargetOrigin
         val sizeChanged = blurRecordHolder.lastSize != targetSize
@@ -600,8 +653,8 @@ fun Modifier.liveBackdropBlur(
           }
         val targetOriginMoved =
           blurRecordHolder.lockedAtRest &&
-            (abs(recordTargetOrigin.y - blurRecordHolder.lastRecordedTargetOrigin.y) > 0.25f ||
-              abs(recordTargetOrigin.x - blurRecordHolder.lastRecordedTargetOrigin.x) > 0.25f)
+            (abs(recordTargetOrigin.y - blurRecordHolder.lastRecordedTargetOrigin.y) > 0.5f ||
+              abs(recordTargetOrigin.x - blurRecordHolder.lastRecordedTargetOrigin.x) > 0.5f)
         val needsRecord =
           !blurRecordHolder.staticSnapshotDone ||
             captureUpdated ||

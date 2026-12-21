@@ -67,6 +67,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -665,15 +666,18 @@ fun AnimatedColorPickerModal(
                 .pointerInput(Unit) { detectTapGestures {} }
                 .testTag("color_picker_dialog"),
         ) {
-        Column(
-          modifier =
-            Modifier.liveBackdropBlur(
-              backdrop = screenBackdrop,
-              enabled = blurEnabled,
-              shape = pickerShape,
-              scrollOffsetProvider = {
-                (swipeState.offsetPx + backProgress.value * 1000f).roundToInt()
-              },
+        CompositionLocalProvider(
+          LocalStaticBlurInsetMode provides StaticBlurInsetMode.SYSTEM_BARS_AND_CUTOUT
+        ) {
+          Column(
+            modifier =
+              Modifier.liveBackdropBlur(
+                backdrop = screenBackdrop,
+                enabled = blurEnabled,
+                shape = pickerShape,
+                scrollOffsetProvider = {
+                  (swipeState.offsetPx + backProgress.value * 1000f).roundToInt()
+                },
               scrimOverlayAlpha =
                 run {
                   val swipeFrac =
@@ -885,6 +889,7 @@ fun AnimatedColorPickerModal(
               )
             }
           }
+        }
         }
         }
       }

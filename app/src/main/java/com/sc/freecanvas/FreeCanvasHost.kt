@@ -333,6 +333,7 @@ internal data class FreeCanvasOutsideClosePlan(
   val edge: FreeCanvasCloseEdge,
   val buttonAnchorRect: Rect,
   val buttonExitRect: Rect,
+  val slidesToButtonPosition: Boolean = false,
 )
 
 internal data class FreeCanvasOutsideCloseVisualState(
@@ -370,20 +371,36 @@ internal fun resolveFreeCanvasOutsideClosePlan(
     val anchorTop =
       (visibleTopPx + anchorMarginPx)
         .coerceAtMost((fullHeightPx - h - anchorMarginPx).coerceAtLeast(0f))
-    val exitTop = (-h - anchorMarginPx).coerceAtMost(visibleTopPx - h - 4f)
+    // If the button is merely occluded under the top bar (still within the screen span),
+    // slide up to the exact button location; only exit completely off-screen when fully above 0.
+    val isUnderTopBarOnScreen = rawBounds.bottom > 0f
+    val exitTop =
+      if (isUnderTopBarOnScreen) {
+        rawBounds.top
+      } else {
+        (-h - anchorMarginPx).coerceAtMost(visibleTopPx - h - 4f)
+      }
     FreeCanvasOutsideClosePlan(
       edge = FreeCanvasCloseEdge.ABOVE_VIEWPORT,
       buttonAnchorRect = Rect(left, anchorTop, right, anchorTop + h),
       buttonExitRect = Rect(left, exitTop, right, exitTop + h),
+      slidesToButtonPosition = isUnderTopBarOnScreen,
     )
   } else {
     val anchorBottom = (fullHeightPx - viewportBottomInsetPx - anchorMarginPx).coerceAtLeast(h)
     val anchorTop = anchorBottom - h
-    val exitTop = fullHeightPx + anchorMarginPx
+    val isPartiallyBelowOnScreen = rawBounds.top < fullHeightPx
+    val exitTop =
+      if (isPartiallyBelowOnScreen) {
+        rawBounds.top
+      } else {
+        fullHeightPx + anchorMarginPx
+      }
     FreeCanvasOutsideClosePlan(
       edge = FreeCanvasCloseEdge.BELOW_VIEWPORT,
       buttonAnchorRect = Rect(left, anchorTop, right, anchorTop + h),
       buttonExitRect = Rect(left, exitTop, right, exitTop + h),
+      slidesToButtonPosition = isPartiallyBelowOnScreen,
     )
   }
 }
@@ -479,6 +496,7 @@ internal fun FreeCanvasHost(
   onHostZIndexChanged: (Float) -> Unit = {},
   onHostActiveChanged: (Boolean) -> Unit = {},
   onOutsideCloseChromeChanged: (suppressMainTopBar: Boolean, liveTopBarSlideBlur: Boolean) -> Unit = { _, _ -> },
+  onClosingButtonHiddenChanged: (Boolean) -> Unit = {},
   screenBackdrop: BackdropCaptureState? = null,
   onUnsavedBackdropNeededChanged: (Boolean) -> Unit = {},
   onPortraitStatusBarHiddenChanged: (Boolean) -> Unit = {},
@@ -703,6 +721,7 @@ internal fun FreeCanvasHost(
     LaunchedEffect(Unit) {
       onUnsavedBackdropNeededChanged(false)
       onOutsideCloseChromeChanged(false, false)
+      onClosingButtonHiddenChanged(false)
     }
     return
   }
@@ -1143,20 +1162,21 @@ internal fun FreeCanvasHost(
         null
       }
     val closeTOverall = (1f - rawVisualProgress).coerceIn(0f, 1f)
-    val suppressMainTopBarForOutsideClose =
-      isOutsideCloseActive &&
-        outsideClosePlan.edge == FreeCanvasCloseEdge.ABOVE_VIEWPORT &&
-        closeTOverall < 0.56f
+    val topBarSlideThreshold = if (isOutsideCloseActive) 0.56f else 0.42f
+    val suppressMainTopBarForClose =
+      isShrinkActive && stickyTopBarActive && closeTOverall < topBarSlideThreshold
     val liveTopBarSlideBlurActive =
-      isOutsideCloseActive &&
-        outsideClosePlan.edge == FreeCanvasCloseEdge.ABOVE_VIEWPORT &&
-        closeTOverall >= 0.56f
-    LaunchedEffect(suppressMainTopBarForOutsideClose, liveTopBarSlideBlurActive) {
-      onOutsideCloseChromeChanged(suppressMainTopBarForOutsideClose, liveTopBarSlideBlurActive)
+      isShrinkActive && stickyTopBarActive && closeTOverall >= topBarSlideThreshold
+    LaunchedEffect(suppressMainTopBarForClose, liveTopBarSlideBlurActive) {
+      onOutsideCloseChromeChanged(suppressMainTopBarForClose, liveTopBarSlideBlurActive)
+    }
+    LaunchedEffect(isShrinkActive) {
+      onClosingButtonHiddenChanged(isShrinkActive)
     }
     DisposableEffect(Unit) {
       onDispose {
         onOutsideCloseChromeChanged(false, false)
+        onClosingButtonHiddenChanged(false)
         onHostActiveChanged(false)
       }
     }
@@ -1164,6 +1184,7 @@ internal fun FreeCanvasHost(
     val desiredHostZIndex =
       when {
         isOutsideCloseActive && outsideClosePlan.edge == FreeCanvasCloseEdge.ABOVE_VIEWPORT -> 2f
+        liveTopBarSlideBlurActive -> 2f
         else ->
           computeFreeCanvasHostZIndex(
             isShrinkActive = isShrinkActive,
@@ -1218,7 +1239,7 @@ internal fun FreeCanvasHost(
         )
     val morphStartColor =
       if (isSaveSlotOpenMorph) MaterialTheme.colorScheme.surfaceContainer
-      else MaterialTheme.colorScheme.secondary
+      else MaterialTheme.colorScheme.primary
     val morphColor =
       lerp(
         morphStartColor,
@@ -1289,14 +1310,14 @@ internal fun FreeCanvasHost(
                   Icon(
                     imageVector = Icons.Rounded.Brush,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSecondary,
+                    tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(22.dp),
                   )
                   Text(
                     text = stringResource(R.string.free_canvas_button),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSecondary,
+                    color = MaterialTheme.colorScheme.onPrimary,
                   )
                 }
               }
@@ -1408,7 +1429,7 @@ internal fun FreeCanvasHost(
               modifier =
                 Modifier.fillMaxSize()
                   .background(
-                    MaterialTheme.colorScheme.secondary.copy(alpha = tintAlpha.coerceIn(0f, 1f))
+                    MaterialTheme.colorScheme.primary.copy(alpha = tintAlpha.coerceIn(0f, 1f))
                   )
                   .testTag("free_canvas_back_tint_overlay")
             )
@@ -1432,14 +1453,14 @@ internal fun FreeCanvasHost(
                   Icon(
                     imageVector = Icons.Rounded.Brush,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSecondary,
+                    tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(22.dp),
                   )
                   Text(
                     text = stringResource(R.string.free_canvas_button),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSecondary,
+                    color = MaterialTheme.colorScheme.onPrimary,
                   )
                 }
               }
