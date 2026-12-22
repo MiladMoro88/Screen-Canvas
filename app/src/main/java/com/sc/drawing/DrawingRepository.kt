@@ -1015,6 +1015,25 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     }
   }
 
+  /**
+   * Enables pass-through Touch mode without reverting to the previous tool if already active.
+   */
+  fun enableTouchMode() {
+    clearEraseTracking()
+    _state.update { current ->
+      if (current.isScreenInteractable) {
+        current
+      } else {
+        current.copy(
+          isScreenInteractable = true,
+          previousToolBeforeTouch = current.selectedTool,
+          activeStroke = null,
+          eraserCursorPosition = null,
+        )
+      }
+    }
+  }
+
   fun setOverlayActive(active: Boolean) {
     clearEraseTracking()
     _state.update {

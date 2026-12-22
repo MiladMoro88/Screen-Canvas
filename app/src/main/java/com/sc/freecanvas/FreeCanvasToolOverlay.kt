@@ -59,6 +59,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -96,8 +97,10 @@ import com.sc.overlay.FloatingBrushSettingsMenu
 import com.sc.overlay.FloatingClearConfirmMenu
 import com.sc.overlay.FloatingHighlightSettingsMenu
 import com.sc.overlay.FloatingTextSettingsMenu
+import com.sc.overlay.LocalOverlayDoubleTapGuard
 import com.sc.overlay.OverlayActiveToolKind
 import com.sc.overlay.OverlayBubbleIcon
+import com.sc.overlay.OverlayDoubleTapGuard
 import com.sc.overlay.OverlayGestureColorPickerPopup
 import com.sc.overlay.OverlayGestureSizePickerPopup
 import com.sc.overlay.OverlayGestureSliderPopup
@@ -452,21 +455,23 @@ internal fun FreeCanvasToolOverlay(
         }
       }
 
+      val doubleTapGuard = remember { OverlayDoubleTapGuard() }
+      CompositionLocalProvider(LocalOverlayDoubleTapGuard provides doubleTapGuard) {
       AnimatedContent(
         targetState = isBubbleCollapsed,
         transitionSpec = {
-          (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+          (fadeIn(tween(240, delayMillis = 30, easing = FastOutSlowInEasing)) +
             scaleIn(
-              initialScale = 0.68f,
-              animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+              initialScale = 0.78f,
+              animationSpec = spring(dampingRatio = 0.86f, stiffness = 360f),
             )) togetherWith
-            (fadeOut(tween(120, easing = FastOutSlowInEasing)) +
+            (fadeOut(tween(170, easing = FastOutSlowInEasing)) +
               scaleOut(
-                targetScale = 0.68f,
-                animationSpec = tween(120, easing = FastOutSlowInEasing),
+                targetScale = 0.78f,
+                animationSpec = tween(170, easing = FastOutSlowInEasing),
               )) using
-            SizeTransform(clip = false) { _, _ ->
-              spring(dampingRatio = 0.84f, stiffness = 430f)
+            SizeTransform(clip = true) { _, _ ->
+              spring(dampingRatio = 0.90f, stiffness = 340f)
             }
         },
         label = "freeCanvasBubbleMorph",
@@ -562,6 +567,7 @@ internal fun FreeCanvasToolOverlay(
             onDragEnd = onBubbleDragEnd,
           )
         }
+      }
       }
     }
 

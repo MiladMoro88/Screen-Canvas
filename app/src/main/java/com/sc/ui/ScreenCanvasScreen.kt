@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -20,6 +21,7 @@ import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -92,6 +94,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -509,7 +512,10 @@ fun ScreenCanvasScreen(
     }
   }
   val stickyTopBarVisibleState = remember { MutableTransitionState(false) }
-  stickyTopBarVisibleState.targetState = showStickyTopBar && !suppressMainTopBarForOutsideClose
+  val immediateSuppressForClose =
+    suppressMainTopBarForOutsideClose ||
+      (freeCanvasHostActive && !freeCanvasVisible && !freeCanvasLiveTopBarSlideBlur)
+  stickyTopBarVisibleState.targetState = showStickyTopBar && !immediateSuppressForClose
 
   val gestureModalActive =
     gestureModalVisibleState.currentState || gestureModalVisibleState.targetState
@@ -1655,22 +1661,29 @@ fun ScreenCanvasScreen(
             )
           }
         } else if (!mountLiveWaterHost || overscrollMotion.transitionAnim.value <= 0.15f) {
+          val topBarEnterMs = if (freeCanvasLiveTopBarSlideBlur) 340 else 160
+          val topBarFadeInMs = if (freeCanvasLiveTopBarSlideBlur) 260 else 130
+          val suppressExitFlash =
+            suppressMainTopBarForOutsideClose ||
+              (freeCanvasHostActive && !freeCanvasLiveTopBarSlideBlur)
           AnimatedVisibility(
             visibleState = stickyTopBarVisibleState,
             enter =
               if (isLandscape) {
                 slideInHorizontally(
                   initialOffsetX = { -it },
-                  animationSpec = tween(durationMillis = 160, easing = StickyBarDecelerateEasing),
-                ) + fadeIn(tween(durationMillis = 130, easing = LinearOutSlowInEasing))
+                  animationSpec = tween(durationMillis = topBarEnterMs, easing = StickyBarDecelerateEasing),
+                ) + fadeIn(tween(durationMillis = topBarFadeInMs, easing = LinearOutSlowInEasing))
               } else {
                 slideInVertically(
                   initialOffsetY = { -it },
-                  animationSpec = tween(durationMillis = 160, easing = StickyBarDecelerateEasing),
-                ) + fadeIn(tween(durationMillis = 130, easing = LinearOutSlowInEasing))
+                  animationSpec = tween(durationMillis = topBarEnterMs, easing = StickyBarDecelerateEasing),
+                ) + fadeIn(tween(durationMillis = topBarFadeInMs, easing = LinearOutSlowInEasing))
               },
             exit =
-              if (isLandscape) {
+              if (suppressExitFlash) {
+                ExitTransition.None
+              } else if (isLandscape) {
                 slideOutHorizontally(
                   targetOffsetX = { -it },
                   animationSpec = tween(durationMillis = 130, easing = StickyBarAccelerateEasing),
@@ -1686,7 +1699,9 @@ fun ScreenCanvasScreen(
                 .zIndex(3f)
                 .onGloballyPositioned { coords ->
                   if (!isLandscape) {
-                    stickyTopBarBottomPx = coords.boundsInRoot().bottom
+                    val pos = coords.positionInRoot()
+                    val sz = coords.size
+                    stickyTopBarBottomPx = pos.y + sz.height
                   }
                 },
           ) {
@@ -1925,19 +1940,54 @@ fun ScreenCanvasScreen(
 
       if (freeCanvasNewActive) {
         val newDialogBackProgress = remember { Animatable(0f) }
+        val canDismissNewDialog =
+          showFreeCanvasNewDialog && menuImportKind == FreeCanvasImportKind.NONE
+        LaunchedEffect(freeCanvasNewActive) {
+          if (!freeCanvasNewActive) newDialogBackProgress.snapTo(0f)
+        }
+        if (hasBackDispatcher) {
+          PredictiveBackHandler(enabled = canDismissNewDialog) { progress ->
+            try {
+              progress.collect { backEvent ->
+                newDialogBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+                screenBackdrop?.invalidateConsumers()
+              }
+              menuScope.launch {
+                newDialogBackProgress.animateTo(
+                  targetValue = 1f,
+                  animationSpec = tween(durationMillis = 115, easing = StickyBarAccelerateEasing),
+                )
+              }
+              showFreeCanvasNewDialog = false
+            } catch (e: CancellationException) {
+              menuScope.launch {
+                newDialogBackProgress.animateTo(
+                  targetValue = 0f,
+                  animationSpec = tween(durationMillis = 150, easing = StickyBarDecelerateEasing),
+                )
+              }
+              throw e
+            }
+          }
+        } else {
+          BackHandler(enabled = canDismissNewDialog) { showFreeCanvasNewDialog = false }
+        }
         AnimatedVisibility(
           visibleState = freeCanvasNewVisibleState,
           enter = fadeIn(tween(160, easing = LinearOutSlowInEasing)),
           exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
         ) {
+          val backVal = newDialogBackProgress.value.coerceIn(0f, 1f)
           Box(
             modifier =
               Modifier.fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.38f))
+                .background(
+                  Color.Black.copy(alpha = (0.38f * (1f - 0.72f * backVal)).coerceIn(0f, 0.38f))
+                )
                 .clickable(
                   interactionSource = remember { MutableInteractionSource() },
                   indication = null,
-                  onClick = { showFreeCanvasNewDialog = false },
+                  onClick = { if (canDismissNewDialog) showFreeCanvasNewDialog = false },
                 )
           )
         }
@@ -1988,15 +2038,49 @@ fun ScreenCanvasScreen(
       if (deleteFontActive) {
         val targetFont = pendingDeleteFont ?: lastPendingDeleteFont
         if (targetFont != null) {
+          val deleteFontBackProgress = remember { Animatable(0f) }
+          LaunchedEffect(deleteFontActive) {
+            if (!deleteFontActive) deleteFontBackProgress.snapTo(0f)
+          }
+          if (hasBackDispatcher) {
+            PredictiveBackHandler(enabled = pendingDeleteFont != null) { progress ->
+              try {
+                progress.collect { backEvent ->
+                  deleteFontBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+                  screenBackdrop?.invalidateConsumers()
+                }
+                menuScope.launch {
+                  deleteFontBackProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 115, easing = StickyBarAccelerateEasing),
+                  )
+                }
+                pendingDeleteFont = null
+              } catch (e: CancellationException) {
+                menuScope.launch {
+                  deleteFontBackProgress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = 150, easing = StickyBarDecelerateEasing),
+                  )
+                }
+                throw e
+              }
+            }
+          } else {
+            BackHandler(enabled = pendingDeleteFont != null) { pendingDeleteFont = null }
+          }
           AnimatedVisibility(
             visibleState = deleteFontVisibleState,
             enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
             exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
           ) {
+            val backVal = deleteFontBackProgress.value.coerceIn(0f, 1f)
             Box(
               modifier =
                 Modifier.fillMaxSize()
-                  .background(Color.Black.copy(alpha = 0.38f))
+                  .background(
+                    Color.Black.copy(alpha = (0.38f * (1f - 0.72f * backVal)).coerceIn(0f, 0.38f))
+                  )
                   .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -2027,7 +2111,7 @@ fun ScreenCanvasScreen(
               font = targetFont,
               disableBlur = uiState.disableBlur,
               backdrop = screenBackdrop,
-              backProgress = 0f,
+              backProgress = deleteFontBackProgress.value,
               onDismiss = { pendingDeleteFont = null },
               onConfirmDelete = {
                 effectiveFreeCanvasRepo.deleteImportedFont(targetFont.id)

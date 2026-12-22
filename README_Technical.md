@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.2.9` |
-| **Version Code** | `78` |
+| **Version Name** | `2.2.10` |
+| **Version Code** | `79` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.2.9.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.2.10.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -679,3 +679,11 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - **2.2.9** (`versionCode = 78`):
   - **Unified Backdrop Blur Engine (`BackdropBlur.kt`)**: Removed all per-popup static blur inset/resting-Y heuristics (`StaticBlurInsetMode`, `LocalStaticBlurInsetMode`, `computeEstimatedStaticBlurRestingY`, `lockedAtRest`, and fade-alpha hacks) so every popup, top bar, and in-app overlay shares one unified algorithm (`BackdropBlurMode.LIVE` vs `BackdropBlurMode.SNAPSHOT_TRACKED` via `resolveBackdropBlurMode(...)`). Added `ensureBlurredLayer(...)` on `BackdropCaptureState` to blur the **full** backdrop layer once per capture (preserving authentic edge bleed across every slice) and `computeBackdropSliceTransform(...)` using live `localToWindow(Offset.Zero)` and `localToWindow(Offset(w, h))` coordinates so slices stay pixel-locked across slide, resize, morph, drag, and scale animations.
   - **Revised Enhanced Blur Policy (`BackdropBlur.kt`, `WaterCanvasHost.kt`, `GestureConfiguratorModal.kt`, `PaletteCustomizer.kt`, `MainMenuSettingsAndGuides.kt`, `FreeCanvasSaveModal.kt`, `FreeCanvasSlotDialogs.kt`)**: With **Enhanced Blur ON**, every in-app popup, top bar, and overlay uses full real-time live blur (`liveConsumerCount++`). With **Enhanced Blur OFF**, all top bars and in-app overlays remain full live blur (added `alwaysLive = true` to `water_canvas_ink_bar`, `water_canvas_floating_pill`, and `GestureFloatingTabBar`), while every popup captures one fresh post-open full-frame blurred snapshot (`FrozenSnapshotHolder` with `openSeq` + `locked`) and crops/transforms it dynamically each frame at `alpha = 1f` with exact resting alignment.
+- **2.2.10** (`versionCode = 79`):
+  - **Predictive Back & Back Dismissal for Popups (`ScreenCanvasScreen.kt`, `FreeCanvasHost.kt`)**: Replaced shadowing `BackHandler` calls with proper `PredictiveBackHandler` handlers on Main Menu `FreeCanvasNewDialog`, `FreeCanvasDeleteFontConfirmDialog`, `pendingOpenPdfViewOnlySlotId`, and `pendingPdfExportConfirm` so predictive back and standard back dismiss dialogs cleanly without LIFO interception.
+  - **Free Canvas Close Animation — Portrait & Landscape Fixes (`MainMenuCards.kt`, `FreeCanvasHost.kt`, `ScreenCanvasScreen.kt`)**: Switched origin and slot coordinate tracking from clipped `boundsInRoot()` to unclipped `positionInRoot() + size` so off-screen buttons produce exact negative or `> fullHeightPx` rects. Updated `resolveFreeCanvasOutsideClosePlan(...)` so landscape (`!stickyTopBarActive`) always slides up/down completely off-screen, portrait buttons under the sticky top bar slide to their exact position, and below-viewport buttons slide down cleanly. Slowed Main Menu top bar slide-in for in-viewport closes (`topBarSlideThreshold = 0.62f`, `340ms`/`260ms`) while preserving `0.56f` for outside/under-top-bar variants, and fixed top bar flash-in/out.
+  - **Landscape Scrollbar Top-Bar Tracking (`FreeCanvasHost.kt`)**: Scaled `activeTopBarLeftPx` and `activeTopBarBottomPx` by `effectiveTopBarVisibleFrac` (incorporating `overlayBackExitProgress`) so PDF and canvas scrollbars move smoothly alongside the sliding left top bar in landscape.
+  - **Collapsed Tool Bubble & Undo/Redo Double-Tap Guard (`OverlayBubbleHelpers.kt`, `OverlayPillCard.kt`, `OverlayPillControls.kt`, `FreeCanvasToolOverlay.kt`)**: Refined bubble collapse/expand morph animation curves and introduced `OverlayDoubleTapGuard` / `LocalOverlayDoubleTapGuard` + `Modifier.excludeFromOverlayDoubleTap()` applied to `PillUndoButton` and `PillRedoButton` so rapid Undo/Redo taps never collapse the overlay.
+  - **Touch Button Idempotence (`DrawingRepository.kt`, `FreeCanvasRepository.kt`, `OverlayDrawingService.kt`, `FreeCanvasHost.kt`)**: Added `enableTouchMode()` so clicking the Touch button while already in Touch mode stays in Touch mode instead of returning to the previous drawing tool (`toggleTouchMode()` remains intact for gesture bindings).
+  - **Export as PDF for PDF Canvases with Confirmation (`FreeCanvasExport.kt`, `FreeCanvasSlotDialogs.kt`, `FreeCanvasSaveInfoModal.kt`, `FreeCanvasHost.kt`, `strings.xml`)**: Enabled **Export as PDF** on PDF canvases in both the Export format dialog and Saves Info Export tab. Tapping it displays `FreeCanvasPdfExportConfirmDialog` warning that drawings outside PDF pages are excluded (`Cancel` | `Export`). Confirming writes a multi-page annotated PDF preserving each original page's dimensions with strokes and text clipped to page bounds (`writeAnnotatedPdfSlotToStream`).
+

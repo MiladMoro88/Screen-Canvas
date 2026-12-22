@@ -5305,7 +5305,7 @@ class FreeCanvasRobolectricTest {
       composeTestRule.runOnUiThread { showPdfSlotDialog = true }
       composeTestRule.waitForIdle()
       composeTestRule.onNodeWithTag("free_canvas_export_as_image_button").assertIsDisplayed()
-      composeTestRule.onNodeWithTag("free_canvas_export_as_pdf_button").assertDoesNotExist()
+      composeTestRule.onNodeWithTag("free_canvas_export_as_pdf_button").assertIsDisplayed()
       composeTestRule.onNodeWithTag("free_canvas_export_as_file_button").assertIsDisplayed()
     } finally {
       kotlinx.coroutines.runBlocking {
@@ -6726,8 +6726,8 @@ class FreeCanvasRobolectricTest {
       composeTestRule.onNodeWithTag("save_info_type_badge").performScrollTo().assertIsDisplayed()
       composeTestRule.onNodeWithTag("save_info_export_image_button").performScrollTo().assertIsDisplayed()
       composeTestRule.onNodeWithTag("save_info_export_file_button").performScrollTo().assertIsDisplayed()
-      // Export as PDF must be hidden for PDF documents
-      composeTestRule.onNodeWithTag("save_info_export_pdf_button").assertDoesNotExist()
+      // Export as PDF is now shown for PDF documents (with confirmation dialog before exporting)
+      composeTestRule.onNodeWithTag("save_info_export_pdf_button").performScrollTo().assertIsDisplayed()
       composeTestRule.onNodeWithTag("save_info_page_total_label").performScrollTo().assert(hasText("/ 3"))
 
       // Toggle bookmark on page 1 -> jump to page 3 -> toggle bookmark on page 3 -> long press to rename
@@ -6884,7 +6884,7 @@ class FreeCanvasRobolectricTest {
       composeTestRule.onNodeWithTag("free_canvas_save_info_popup").assertIsDisplayed()
       composeTestRule.onNodeWithTag("save_info_pdf_path").performScrollTo().assertIsDisplayed()
       composeTestRule.onNodeWithTag("save_info_rename_button").assertDoesNotExist()
-      composeTestRule.onNodeWithTag("save_info_export_pdf_button").assertDoesNotExist()
+      composeTestRule.onNodeWithTag("save_info_export_pdf_button").performScrollTo().assertIsDisplayed()
       composeTestRule.onNodeWithTag("save_info_group_danger").assertDoesNotExist()
       composeTestRule.onNodeWithTag("save_info_close_button").performClick()
       composeTestRule.waitForIdle()

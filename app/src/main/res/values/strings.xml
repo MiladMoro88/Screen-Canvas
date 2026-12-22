@@ -368,4 +368,6 @@
     <string name="cd_clear_search">Clear search</string>
     <string name="settings_search_no_results">No matching settings found</string>
     <string name="cd_expand_overlay_bubble">Expand overlay toolbar</string>
+    <string name="free_canvas_export_pdf_confirm_title">Export PDF?</string>
+    <string name="free_canvas_export_pdf_confirm_message">Drawings outside of PDF pages do not get exported in the PDF output.</string>
 </resources>

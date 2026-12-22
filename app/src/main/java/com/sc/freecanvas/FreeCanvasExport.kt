@@ -1483,17 +1483,247 @@ private fun writeJpegPagesToPdfStream(
   docOut.writeTo(outputStream)
 }
 
+internal fun filterStrokesForPdfPage(
+  strokes: List<DrawingStroke>,
+  page: FreeCanvasPdfPage,
+): List<DrawingStroke> =
+  strokes.filter { stroke ->
+    strokeIntersectsWorldRect(stroke, page.left, page.top, page.right, page.bottom)
+  }
+
+internal fun writeAnnotatedPdfSlotToStream(
+  outputStream: OutputStream,
+  slot: FreeCanvasSaveSlot,
+  uiState: FreeCanvasUiState,
+  context: Context? = null,
+) {
+  val pdfDoc = FreeCanvasPdfDocument.parseFromSchemaMetadataJson(slot.schemaMetadataJson)
+  require(pdfDoc != null && pdfDoc.pages.isNotEmpty()) { "Invalid PDF canvas metadata" }
+
+  val nonBlankTexts = slot.textItems.filter { it.text.isNotEmpty() }
+  val pdfFile = context?.let { FreeCanvasPdfStorage.pdfFileForId(it, pdfDoc.pdfFileId) }
+  val useSavedBg = uiState.preserveCanvasBackground && slot.hasSavedBackground
+  val bgColor =
+    if (useSavedBg) slot.resolvedBackgroundColor(uiState.isDarkTheme)
+    else uiState.canvasBackgroundColor
+
+  fun pageDimensionsFor(page: FreeCanvasPdfPage): PdfPageExportDimensions {
+    val cropW = page.width.coerceAtLeast(1f)
+    val cropH = page.height.coerceAtLeast(1f)
+    val maxDim = maxOf(cropW, cropH)
+    val scale = if (maxDim > MAX_PDF_PAGE_DIM_PX) MAX_PDF_PAGE_DIM_PX.toFloat() / maxDim else 1f
+    val pageW = (cropW * scale).roundToInt().coerceIn(1, MAX_PDF_PAGE_DIM_PX)
+    val pageH = (cropH * scale).roundToInt().coerceIn(1, MAX_PDF_PAGE_DIM_PX)
+    val maxStripH = (MAX_PDF_STRIP_PIXELS / pageW.coerceAtLeast(1)).coerceIn(128, pageH)
+    return PdfPageExportDimensions(
+      pageW = pageW,
+      pageH = pageH,
+      scale = scale,
+      stripHeightPx = maxStripH,
+    )
+  }
+
+  fun renderAnnotatedPdfStripBitmap(
+    page: FreeCanvasPdfPage,
+    dims: PdfPageExportDimensions,
+    stripTopPx: Int,
+    stripHeightPx: Int,
+    pageStrokes: List<DrawingStroke>,
+    pageTexts: List<FreeCanvasTextItem>,
+  ): Bitmap {
+    val outW = dims.pageW
+    val outH = stripHeightPx.coerceAtLeast(1)
+    val scale = dims.scale
+    val stripWorldTop = page.top + (stripTopPx / scale)
+    val stripWorldBottom = page.top + ((stripTopPx + outH) / scale)
+    val outBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+    val androidCanvas = AndroidCanvas(outBitmap)
+    androidCanvas.drawColor(android.graphics.Color.WHITE)
+
+    val tileBmp =
+      if (pdfFile != null) {
+        FreeCanvasPdfStorage.renderPdfPageTileToBitmapSync(
+          file = pdfFile,
+          pageIndex = page.pageIndex,
+          fullWidthPx = outW,
+          fullHeightPx = dims.pageH,
+          tileTopPx = stripTopPx,
+          tileHeightPx = outH,
+        ) ?: if (stripTopPx == 0 && outH == dims.pageH) {
+          FreeCanvasPdfStorage.renderPdfPageToBitmapSync(
+            file = pdfFile,
+            pageIndex = page.pageIndex,
+            targetWidthPx = outW,
+            targetHeightPx = dims.pageH.coerceAtMost(FreeCanvasPdfBitmapCache.MAX_TALL_FULL_HEIGHT_PX),
+          )
+        } else {
+          null
+        }
+      } else {
+        null
+      }
+
+    if (tileBmp != null) {
+      try {
+        androidCanvas.drawBitmap(
+          tileBmp,
+          null,
+          android.graphics.Rect(0, 0, outW, outH),
+          null,
+        )
+      } finally {
+        if (!tileBmp.isRecycled) tileBmp.recycle()
+      }
+    }
+
+    val stripStrokes =
+      pageStrokes.filter { stroke ->
+        strokeIntersectsWorldRect(stroke, page.left, stripWorldTop, page.right, stripWorldBottom)
+      }
+    if (stripStrokes.isNotEmpty() || pageTexts.isNotEmpty()) {
+      val contentBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+      try {
+        val drawScope = CanvasDrawScope()
+        drawScope.draw(
+          density = Density(1f),
+          layoutDirection = LayoutDirection.Ltr,
+          canvas = androidx.compose.ui.graphics.Canvas(contentBitmap.asImageBitmap()),
+          size = Size(outW.toFloat(), outH.toFloat()),
+        ) {
+          withTransform({
+            scale(scaleX = scale, scaleY = scale, pivot = Offset.Zero)
+            translate(left = -page.left, top = -stripWorldTop)
+          }) {
+            drawInterleavedFreeCanvasContent(
+              drawScope = this,
+              strokes = stripStrokes,
+              activeStroke = null,
+              textItems = pageTexts,
+              canvasBackgroundColor = bgColor,
+              context = context,
+              textPaletteColors = uiState.textPaletteColors,
+              importedFonts = uiState.importedFonts,
+              defaultTextFont = uiState.defaultTextFont,
+              defaultCustomFontId = uiState.defaultCustomFontId,
+              pathCache = null,
+              cullBounds = null,
+              worldWidth = pdfDoc.totalWidth,
+              worldHeight = pdfDoc.totalHeight,
+              pdfDocument = pdfDoc,
+              pdfPageBitmapProvider = { null },
+            )
+          }
+        }
+        androidCanvas.drawBitmap(contentBitmap, 0f, 0f, null)
+      } finally {
+        if (!contentBitmap.isRecycled) contentBitmap.recycle()
+      }
+    }
+    return outBitmap
+  }
+
+  val pages = pdfDoc.pages.sortedBy { it.pageIndex }
+  val perPageContent =
+    pages.map { page ->
+      val pageStrokes = filterStrokesForPdfPage(slot.strokes, page)
+      val pageTexts =
+        nonBlankTexts.filter { item ->
+          val bounds =
+            computeTextItemsWorldBounds(
+              items = listOf(item),
+              context = context,
+              importedFonts = uiState.importedFonts,
+              fallbackFontOption = uiState.defaultTextFont,
+              fallbackCustomFontId = uiState.defaultCustomFontId,
+            )
+          if (bounds != null) {
+            bounds.right >= page.left &&
+              bounds.left <= page.right &&
+              bounds.bottom >= page.top &&
+              bounds.top <= page.bottom
+          } else {
+            item.centerX in page.left..page.right && item.centerY in page.top..page.bottom
+          }
+        }
+      Triple(page, pageStrokes, pageTexts)
+    }
+
+  val outPdf = PdfDocument()
+  var useFallbackWriter = false
+  try {
+    for (idx in perPageContent.indices) {
+      val (page, pageStrokes, pageTexts) = perPageContent[idx]
+      val dims = pageDimensionsFor(page)
+      val pageInfo = PdfDocument.PageInfo.Builder(dims.pageW, dims.pageH, idx + 1).create()
+      val outPage =
+        try {
+          outPdf.startPage(pageInfo)
+        } catch (e: IllegalStateException) {
+          if (idx == 0) {
+            useFallbackWriter = true
+            null
+          } else {
+            throw e
+          }
+        } catch (e: UnsatisfiedLinkError) {
+          if (idx == 0) {
+            useFallbackWriter = true
+            null
+          } else {
+            throw e
+          }
+        }
+      if (outPage == null) break
+      var y = 0
+      while (y < dims.pageH) {
+        val stripH = minOf(dims.stripHeightPx, dims.pageH - y)
+        val stripBmp =
+          renderAnnotatedPdfStripBitmap(page, dims, y, stripH, pageStrokes, pageTexts)
+        try {
+          outPage.canvas.drawBitmap(stripBmp, 0f, y.toFloat(), null)
+        } finally {
+          if (!stripBmp.isRecycled) stripBmp.recycle()
+        }
+        y += stripH
+      }
+      outPdf.finishPage(outPage)
+    }
+    if (!useFallbackWriter) {
+      outPdf.writeTo(outputStream)
+    }
+  } finally {
+    runCatching { outPdf.close() }
+  }
+
+  if (useFallbackWriter) {
+    val encodedPages =
+      perPageContent.map { (page, pageStrokes, pageTexts) ->
+        val dims = pageDimensionsFor(page)
+        val strips = ArrayList<PdfJpegStrip>()
+        var y = 0
+        while (y < dims.pageH) {
+          val stripH = minOf(dims.stripHeightPx, dims.pageH - y)
+          val bmp = renderAnnotatedPdfStripBitmap(page, dims, y, stripH, pageStrokes, pageTexts)
+          try {
+            val jpegOut = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.JPEG, 92, jpegOut)
+            strips.add(PdfJpegStrip(topPx = y, heightPx = stripH, jpegBytes = jpegOut.toByteArray()))
+          } finally {
+            if (!bmp.isRecycled) bmp.recycle()
+          }
+          y += stripH
+        }
+        PdfFallbackPage(widthPx = dims.pageW, heightPx = dims.pageH, strips = strips)
+      }
+    writeJpegPagesToPdfStream(encodedPages, outputStream)
+  }
+}
+
 internal fun exportFreeCanvasSlotToPdf(
   context: Context,
   slot: FreeCanvasSaveSlot,
   uiState: FreeCanvasUiState,
 ): FreeCanvasExportResult {
-  if (slot.isPdfDocument) {
-    return FreeCanvasExportResult(
-      success = false,
-      errorMessage = "PDF documents cannot be exported as PDF",
-    )
-  }
   val baseName = sanitizeExportFileBaseName(slot.name, fallback = "Canvas")
   return exportBytesToDestination(
     context = context,
@@ -1503,12 +1733,21 @@ internal fun exportFreeCanvasSlotToPdf(
     mimeType = "application/pdf",
     fallbackMimeType = null,
     writeContent = { out ->
-      writeSlotAsPdfToStream(
-        outputStream = out,
-        slot = slot,
-        uiState = uiState,
-        context = context,
-      )
+      if (slot.isPdfDocument) {
+        writeAnnotatedPdfSlotToStream(
+          outputStream = out,
+          slot = slot,
+          uiState = uiState,
+          context = context,
+        )
+      } else {
+        writeSlotAsPdfToStream(
+          outputStream = out,
+          slot = slot,
+          uiState = uiState,
+          context = context,
+        )
+      }
     },
   ).copy(mimeType = "application/pdf", isImage = false)
 }

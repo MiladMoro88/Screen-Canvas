@@ -477,7 +477,7 @@ class OverlayDrawingService : Service() {
                   onUndo = { repository.undo() },
                   onRedo = { repository.redo() },
                   onToggleTouchMode = {
-                    repository.toggleTouchMode()
+                    repository.enableTouchMode()
                     closePopover()
                   },
                   onToggleCollapse = { pillCollapsedState.value = !isCollapsed },

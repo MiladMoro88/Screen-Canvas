@@ -271,6 +271,7 @@ internal fun PillUndoButton(
     contentDescription = stringResource(R.string.action_undo),
     testTag = "overlay_undo_button",
     onClick = onClick,
+    modifier = Modifier.excludeFromOverlayDoubleTap(),
   ) { tint ->
     Icon(
       imageVector = Icons.AutoMirrored.Rounded.Undo,
@@ -296,6 +297,7 @@ internal fun PillRedoButton(
     contentDescription = stringResource(R.string.action_redo),
     testTag = "overlay_redo_button",
     onClick = onClick,
+    modifier = Modifier.excludeFromOverlayDoubleTap(),
   ) { tint ->
     Icon(
       imageVector = Icons.AutoMirrored.Rounded.Redo,

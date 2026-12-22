@@ -80,7 +80,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -694,7 +694,13 @@ internal fun FreeCanvasCard(
         modifier =
           Modifier.fillMaxWidth()
             .height(54.dp)
-            .onGloballyPositioned { coords -> onFreeCanvasBoundsChanged(coords.boundsInRoot()) }
+            .onGloballyPositioned { coords ->
+              val pos = coords.positionInRoot()
+              val sz = coords.size
+              onFreeCanvasBoundsChanged(
+                Rect(pos.x, pos.y, pos.x + sz.width, pos.y + sz.height)
+              )
+            }
             .graphicsLayer { alpha = if (hideFreeCanvasButton) 0f else 1f }
             .tactileScale(freeCanvasTactile)
             .testTag("free_canvas_button"),
@@ -940,7 +946,11 @@ private fun MainMenuFreeCanvasSaveRow(
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)),
     modifier =
       Modifier.fillMaxWidth()
-        .onGloballyPositioned { coords -> cardBounds = coords.boundsInRoot() }
+        .onGloballyPositioned { coords ->
+          val pos = coords.positionInRoot()
+          val sz = coords.size
+          cardBounds = Rect(pos.x, pos.y, pos.x + sz.width, pos.y + sz.height)
+        }
         .tactileScale(slotTactile),
   ) {
     MainMenuFreeCanvasSaveSlotContent(

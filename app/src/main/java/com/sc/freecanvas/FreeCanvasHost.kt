@@ -371,9 +371,10 @@ internal fun resolveFreeCanvasOutsideClosePlan(
     val anchorTop =
       (visibleTopPx + anchorMarginPx)
         .coerceAtMost((fullHeightPx - h - anchorMarginPx).coerceAtLeast(0f))
-    // If the button is merely occluded under the top bar (still within the screen span),
-    // slide up to the exact button location; only exit completely off-screen when fully above 0.
-    val isUnderTopBarOnScreen = rawBounds.bottom > 0f
+    // In portrait (stickyTopBarActive), if the button is merely occluded under the top bar
+    // (still within the screen span), slide up to the exact button location.
+    // In landscape (no sticky top bar above), always slide completely up off-screen.
+    val isUnderTopBarOnScreen = stickyTopBarActive && rawBounds.bottom > 0f
     val exitTop =
       if (isUnderTopBarOnScreen) {
         rawBounds.top
@@ -687,11 +688,13 @@ internal fun FreeCanvasHost(
         morphProgress.snapTo(startingVisual)
         phase = FreeCanvasLaunchPhase.MORPHING_CLOSED
         val rootHeightPx = hostView.height.toFloat()
+        val visibleTopPx =
+          if (stickyTopBarActive && stickyTopBarBottomPx > 1f) stickyTopBarBottomPx else 0f
         val isOriginOutsideViewport =
           originBoundsInRoot != null &&
             originBoundsInRoot.width > 1f &&
             originBoundsInRoot.height > 1f &&
-            ((stickyTopBarActive && stickyTopBarBottomPx > 1f && originBoundsInRoot.top < stickyTopBarBottomPx) ||
+            (originBoundsInRoot.top < visibleTopPx ||
               (rootHeightPx > 1f && originBoundsInRoot.bottom > rootHeightPx))
         val baseDurationMs =
           if (isOriginOutsideViewport) {
@@ -1162,7 +1165,7 @@ internal fun FreeCanvasHost(
         null
       }
     val closeTOverall = (1f - rawVisualProgress).coerceIn(0f, 1f)
-    val topBarSlideThreshold = if (isOutsideCloseActive) 0.56f else 0.42f
+    val topBarSlideThreshold = if (isOutsideCloseActive) 0.56f else 0.62f
     val suppressMainTopBarForClose =
       isShrinkActive && stickyTopBarActive && closeTOverall < topBarSlideThreshold
     val liveTopBarSlideBlurActive =
@@ -1728,6 +1731,8 @@ private fun FreeCanvasWorkspace(
   var editingPlacedTextId by remember { mutableStateOf<Long?>(null) }
   var pendingShareResult by remember { mutableStateOf<FreeCanvasExportResult?>(null) }
   var lastShareResult by remember { mutableStateOf<FreeCanvasExportResult?>(null) }
+  var pendingPdfExportConfirm by remember { mutableStateOf<Pair<FreeCanvasSaveSlot, FreeCanvasUiState>?>(null) }
+  var lastPdfExportConfirm by remember { mutableStateOf<Pair<FreeCanvasSaveSlot, FreeCanvasUiState>?>(null) }
   var pendingOpenPdfViewOnlySlotId by remember { mutableStateOf<Long?>(null) }
   var lastOpenPdfViewOnlySlotId by remember { mutableStateOf<Long?>(null) }
   var renderedTopBarLandscape by remember { mutableStateOf(isLandscape) }
@@ -1739,15 +1744,17 @@ private fun FreeCanvasWorkspace(
       topBarSize.height > 0
   val topBarEnterProgress = remember { Animatable(0f) }
   val topBarVisibleFrac = topBarEnterProgress.value.coerceIn(0f, 1f)
+  val effectiveTopBarVisibleFrac =
+    (1f - maxOf(1f - topBarVisibleFrac, overlayBackExitProgress.coerceIn(0f, 1f))).coerceIn(0f, 1f)
   val activeTopBarBottomPx =
     if (!renderedTopBarLandscape && topBarMeasured) {
-      (topBarSize.height * topBarVisibleFrac).roundToInt()
+      (topBarSize.height * effectiveTopBarVisibleFrac).roundToInt()
     } else {
       0
     }
   val activeTopBarLeftPx =
     if (renderedTopBarLandscape && topBarMeasured) {
-      (topBarSize.width * topBarVisibleFrac).roundToInt()
+      (topBarSize.width * effectiveTopBarVisibleFrac).roundToInt()
     } else {
       0
     }
@@ -1900,6 +1907,8 @@ private fun FreeCanvasWorkspace(
   placedTextVisibleState.targetState = editingPlacedTextId != null && activePlacedTextItem != null
   val openPdfViewOnlyUnsavedVisibleState = remember { MutableTransitionState(false) }
   openPdfViewOnlyUnsavedVisibleState.targetState = pendingOpenPdfViewOnlySlotId != null
+  val pdfExportConfirmVisibleState = remember { MutableTransitionState(false) }
+  pdfExportConfirmVisibleState.targetState = pendingPdfExportConfirm != null
 
   val settingsModalActive =
     settingsVisibleState.currentState || settingsVisibleState.targetState
@@ -1920,12 +1929,15 @@ private fun FreeCanvasWorkspace(
   val openPdfViewOnlyUnsavedActive =
     openPdfViewOnlyUnsavedVisibleState.currentState ||
       openPdfViewOnlyUnsavedVisibleState.targetState
+  val pdfExportConfirmModalActive =
+    pdfExportConfirmVisibleState.currentState || pdfExportConfirmVisibleState.targetState
 
   val hasInnerOverlay =
     showSettingsModal ||
       showSaveModal ||
       showSaveInfoModal ||
       pendingShareResult != null ||
+      pendingPdfExportConfirm != null ||
       showGestureConfigurator ||
       editingPaletteTarget != null ||
       pendingDeleteFont != null ||
@@ -1948,6 +1960,7 @@ private fun FreeCanvasWorkspace(
       showSaveModal ||
       showSaveInfoModal ||
       pendingShareResult != null ||
+      pendingPdfExportConfirm != null ||
       showGestureConfigurator ||
       editingPaletteTarget != null ||
       pendingDeleteFont != null
@@ -2027,6 +2040,8 @@ private fun FreeCanvasWorkspace(
         !showSaveModal &&
         !showSaveInfoModal &&
         pendingShareResult == null &&
+        pendingPdfExportConfirm == null &&
+        pendingOpenPdfViewOnlySlotId == null &&
         !showGestureConfigurator &&
         editingPaletteTarget == null &&
         editingPlacedTextId == null
@@ -2061,6 +2076,18 @@ private fun FreeCanvasWorkspace(
       deleteFontBackProgress.snapTo(0f)
     }
   }
+  val openPdfViewOnlyBackProgress = remember { Animatable(0f) }
+  LaunchedEffect(openPdfViewOnlyUnsavedActive) {
+    if (!openPdfViewOnlyUnsavedActive) {
+      openPdfViewOnlyBackProgress.snapTo(0f)
+    }
+  }
+  val pdfExportConfirmBackProgress = remember { Animatable(0f) }
+  LaunchedEffect(pdfExportConfirmModalActive) {
+    if (!pdfExportConfirmModalActive) {
+      pdfExportConfirmBackProgress.snapTo(0f)
+    }
+  }
   if (LocalOnBackPressedDispatcherOwner.current != null) {
     PredictiveBackHandler(enabled = pendingShareResult != null) { progress ->
       try {
@@ -2078,6 +2105,52 @@ private fun FreeCanvasWorkspace(
       } catch (e: CancellationException) {
         coroutineScope.launch {
           shareBackProgress.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 150, easing = TopBarDecelerateEasing),
+          )
+        }
+        throw e
+      }
+    }
+    PredictiveBackHandler(enabled = pendingPdfExportConfirm != null) { progress ->
+      try {
+        progress.collect { backEvent ->
+          pdfExportConfirmBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+          topModalBackdrop?.invalidateConsumers()
+        }
+        coroutineScope.launch {
+          pdfExportConfirmBackProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+          )
+        }
+        pendingPdfExportConfirm = null
+      } catch (e: CancellationException) {
+        coroutineScope.launch {
+          pdfExportConfirmBackProgress.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 150, easing = TopBarDecelerateEasing),
+          )
+        }
+        throw e
+      }
+    }
+    PredictiveBackHandler(enabled = pendingOpenPdfViewOnlySlotId != null) { progress ->
+      try {
+        progress.collect { backEvent ->
+          openPdfViewOnlyBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+          settingsBackdrop?.invalidateConsumers()
+        }
+        coroutineScope.launch {
+          openPdfViewOnlyBackProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+          )
+        }
+        pendingOpenPdfViewOnlySlotId = null
+      } catch (e: CancellationException) {
+        coroutineScope.launch {
+          openPdfViewOnlyBackProgress.animateTo(
             targetValue = 0f,
             animationSpec = tween(durationMillis = 150, easing = TopBarDecelerateEasing),
           )
@@ -2111,6 +2184,12 @@ private fun FreeCanvasWorkspace(
   } else {
     BackHandler(enabled = pendingShareResult != null) {
       pendingShareResult = null
+    }
+    BackHandler(enabled = pendingPdfExportConfirm != null) {
+      pendingPdfExportConfirm = null
+    }
+    BackHandler(enabled = pendingOpenPdfViewOnlySlotId != null) {
+      pendingOpenPdfViewOnlySlotId = null
     }
     BackHandler(enabled = pendingDeleteFont != null && showSettingsModal) {
       pendingDeleteFont = null
@@ -2159,6 +2238,10 @@ private fun FreeCanvasWorkspace(
       (saveInfoVisibleState.currentState != saveInfoVisibleState.targetState) ||
       (shareVisibleState.currentState != shareVisibleState.targetState) ||
       shareBackProgress.isRunning ||
+      (pdfExportConfirmVisibleState.currentState != pdfExportConfirmVisibleState.targetState) ||
+      pdfExportConfirmBackProgress.isRunning ||
+      (openPdfViewOnlyUnsavedVisibleState.currentState != openPdfViewOnlyUnsavedVisibleState.targetState) ||
+      openPdfViewOnlyBackProgress.isRunning ||
       (colorPickerVisibleState.currentState != colorPickerVisibleState.targetState) ||
       (gestureVisibleState.currentState != gestureVisibleState.targetState) ||
       (deleteFontVisibleState.currentState != deleteFontVisibleState.targetState) ||
@@ -2309,7 +2392,8 @@ private fun FreeCanvasWorkspace(
                     colorPickerActive ||
                     gestureModalActive ||
                     deleteFontActive ||
-                    openPdfViewOnlyUnsavedActive),
+                    openPdfViewOnlyUnsavedActive ||
+                    pdfExportConfirmModalActive),
               scrollOffsetProvider = { uiState.panZoomRevision.toInt() },
             )
       ) {
@@ -2590,7 +2674,7 @@ private fun FreeCanvasWorkspace(
             },
             onToggleTouchMode = {
               openPopover = OverlayPopover.NONE
-              repository.toggleTouchMode()
+              repository.enableTouchMode()
             },
             onLongPressBrush = {
               repository.selectTool(DrawingTool.BRUSH)
@@ -3059,7 +3143,13 @@ private fun FreeCanvasWorkspace(
             val stateSnapshot = prepared?.second ?: uiState
             showSaveModal = false
             if (slot != null) {
-              launchExportPdf(slot, stateSnapshot)
+              if (slot.isPdfDocument) {
+                val payload = slot to stateSnapshot
+                lastPdfExportConfirm = payload
+                pendingPdfExportConfirm = payload
+              } else {
+                launchExportPdf(slot, stateSnapshot)
+              }
             }
           },
           onExportSlotAsFile = { slotIndex ->
@@ -3127,18 +3217,12 @@ private fun FreeCanvasWorkspace(
         val activeSlotName =
           activeSlot?.name
             ?: stringResource(R.string.free_canvas_slot_default_name, (activeSlotIdx ?: 0) + 1)
-        val openPdfBackProgress = remember { Animatable(0f) }
-
-        BackHandler(enabled = pendingOpenPdfViewOnlySlotId != null) {
-          pendingOpenPdfViewOnlySlotId = null
-        }
-
         AnimatedVisibility(
           visibleState = openPdfViewOnlyUnsavedVisibleState,
           enter = fadeIn(tween(180, easing = LinearOutSlowInEasing)),
           exit = fadeOut(tween(150, easing = FastOutSlowInEasing)),
         ) {
-          val backVal = openPdfBackProgress.value.coerceIn(0f, 1f)
+          val backVal = openPdfViewOnlyBackProgress.value.coerceIn(0f, 1f)
           Box(
             modifier =
               Modifier.fillMaxSize()
@@ -3177,9 +3261,9 @@ private fun FreeCanvasWorkspace(
             activeSlotName = activeSlotName,
             disableBlur = disableBlur,
             backdrop = settingsBackdrop,
-            backProgress = openPdfBackProgress.value.coerceIn(0f, 1f),
+            backProgress = openPdfViewOnlyBackProgress.value.coerceIn(0f, 1f),
             scrollOffsetProvider = {
-              (openPdfBackProgress.value * 1000f).roundToInt()
+              (openPdfViewOnlyBackProgress.value * 1000f).roundToInt()
             },
             onDismiss = { pendingOpenPdfViewOnlySlotId = null },
             onSaveAndClose = {
@@ -3270,7 +3354,12 @@ private fun FreeCanvasWorkspace(
               else activeSlotIdx?.let { repository.prepareSlotSnapshotForExport(it) }
             showSaveInfoModal = false
             if (prepared != null) {
-              launchExportPdf(prepared.first, prepared.second)
+              if (prepared.first.isPdfDocument) {
+                lastPdfExportConfirm = prepared
+                pendingPdfExportConfirm = prepared
+              } else {
+                launchExportPdf(prepared.first, prepared.second)
+              }
             }
           },
           onExportAsFile = {
@@ -3735,6 +3824,64 @@ private fun FreeCanvasWorkspace(
                 runCatching { context.startActivity(chooser) }
               }
               pendingShareResult = null
+            },
+          )
+        }
+      }
+    }
+
+    if (pdfExportConfirmModalActive) {
+      val activePayload = pendingPdfExportConfirm ?: lastPdfExportConfirm
+      if (activePayload != null) {
+        AnimatedVisibility(
+          visibleState = pdfExportConfirmVisibleState,
+          enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+          exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
+        ) {
+          val backVal = pdfExportConfirmBackProgress.value.coerceIn(0f, 1f)
+          Box(
+            modifier =
+              Modifier.fillMaxSize()
+                .background(
+                  Color.Black.copy(alpha = (0.40f * (1f - 0.72f * backVal)).coerceIn(0f, 0.40f))
+                )
+                .pointerInput(Unit) {
+                  detectTapGestures { pendingPdfExportConfirm = null }
+                }
+          )
+        }
+
+        AnimatedVisibility(
+          visibleState = pdfExportConfirmVisibleState,
+          enter =
+            slideInVertically(
+              initialOffsetY = { it },
+              animationSpec =
+                spring(
+                  dampingRatio = Spring.DampingRatioNoBouncy,
+                  stiffness = 400f,
+                  visibilityThreshold = IntOffset.VisibilityThreshold,
+                ),
+            ),
+          exit =
+            slideOutVertically(
+              targetOffsetY = { it },
+              animationSpec = tween(180, easing = FastOutSlowInEasing),
+            ),
+          modifier = Modifier.fillMaxSize(),
+        ) {
+          FreeCanvasPdfExportConfirmDialog(
+            slotName = activePayload.first.name,
+            disableBlur = disableBlur,
+            backdrop = topModalBackdrop,
+            backProgress = pdfExportConfirmBackProgress.value.coerceIn(0f, 1f),
+            onDismiss = { pendingPdfExportConfirm = null },
+            onConfirmExport = {
+              val payload = pendingPdfExportConfirm ?: lastPdfExportConfirm
+              pendingPdfExportConfirm = null
+              if (payload != null) {
+                launchExportPdf(payload.first, payload.second)
+              }
             },
           )
         }

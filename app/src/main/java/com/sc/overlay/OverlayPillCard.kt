@@ -49,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -368,15 +369,23 @@ internal fun OverlayPillCard(
     }
   }
 
+  val doubleTapGuard = remember { OverlayDoubleTapGuard() }
+  CompositionLocalProvider(LocalOverlayDoubleTapGuard provides doubleTapGuard) {
   AnimatedContent(
     targetState = isBubbleCollapsed,
     transitionSpec = {
-      (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
-        scaleIn(initialScale = 0.68f, animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f))) togetherWith
-        (fadeOut(tween(120, easing = FastOutSlowInEasing)) +
-          scaleOut(targetScale = 0.68f, animationSpec = tween(120, easing = FastOutSlowInEasing))) using
-        SizeTransform(clip = false) { _, _ ->
-          spring(dampingRatio = 0.84f, stiffness = 430f)
+      (fadeIn(tween(240, delayMillis = 30, easing = FastOutSlowInEasing)) +
+        scaleIn(
+          initialScale = 0.78f,
+          animationSpec = spring(dampingRatio = 0.86f, stiffness = 360f),
+        )) togetherWith
+        (fadeOut(tween(170, easing = FastOutSlowInEasing)) +
+          scaleOut(
+            targetScale = 0.78f,
+            animationSpec = tween(170, easing = FastOutSlowInEasing),
+          )) using
+        SizeTransform(clip = true) { _, _ ->
+          spring(dampingRatio = 0.90f, stiffness = 340f)
         }
     },
     label = "overlayBubbleMorph",
@@ -918,6 +927,7 @@ internal fun OverlayPillCard(
         }
       }
     }
+  }
   }
   }
 }

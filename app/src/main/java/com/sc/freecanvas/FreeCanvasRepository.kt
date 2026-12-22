@@ -927,6 +927,30 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     return resultTouchMode
   }
 
+  /**
+   * Enables Free Canvas Touch mode without reverting to the previous tool if already active.
+   */
+  fun enableTouchMode(): Boolean {
+    val current = _state.value
+    if (current.isPdfViewMode) return false
+    if (current.isTouchMode) return true
+    commitOrClearTextFocus()
+    clearEraseTracking()
+    _state.update { state ->
+      if (state.isPdfViewMode || state.isTouchMode) {
+        state
+      } else {
+        state.copy(
+          isTouchMode = true,
+          previousToolBeforeTouch = state.selectedTool,
+          eraserCursorCanvasPosition = null,
+          activeStroke = null,
+        )
+      }
+    }
+    return true
+  }
+
   fun selectColor(color: Color) {
     clearEraseTracking()
     _state.update {

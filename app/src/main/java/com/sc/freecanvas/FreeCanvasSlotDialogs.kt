@@ -1382,35 +1382,33 @@ internal fun FreeCanvasExportFormatDialog(
           )
         }
 
-        if (!isPdfSlot) {
-          val pdfInteraction = remember { MutableInteractionSource() }
-          val pdfTactile = rememberTactileMotion(pdfInteraction, pressedScale = 0.95f)
-          FilledTonalButton(
-            onClick = {
-              pdfTactile.triggerClickBounce()
-              onExportAsPdf()
-            },
-            interactionSource = pdfInteraction,
-            shape = RoundedCornerShape(18.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            modifier =
-              Modifier.fillMaxWidth()
-                .heightIn(min = 50.dp)
-                .tactileScale(pdfTactile)
-                .testTag("free_canvas_export_as_pdf_button"),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.PictureAsPdf,
-              contentDescription = null,
-              modifier = Modifier.size(20.dp),
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            SingleLineAutoSizeText(
-              text = stringResource(R.string.free_canvas_export_as_pdf),
-              style = MaterialTheme.typography.labelLarge,
-              fontWeight = FontWeight.SemiBold,
-            )
-          }
+        val pdfInteraction = remember { MutableInteractionSource() }
+        val pdfTactile = rememberTactileMotion(pdfInteraction, pressedScale = 0.95f)
+        FilledTonalButton(
+          onClick = {
+            pdfTactile.triggerClickBounce()
+            onExportAsPdf()
+          },
+          interactionSource = pdfInteraction,
+          shape = RoundedCornerShape(18.dp),
+          contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+          modifier =
+            Modifier.fillMaxWidth()
+              .heightIn(min = 50.dp)
+              .tactileScale(pdfTactile)
+              .testTag("free_canvas_export_as_pdf_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.PictureAsPdf,
+            contentDescription = null,
+            modifier = Modifier.size(20.dp),
+          )
+          Spacer(modifier = Modifier.width(10.dp))
+          SingleLineAutoSizeText(
+            text = stringResource(R.string.free_canvas_export_as_pdf),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+          )
         }
 
         val fileInteraction = remember { MutableInteractionSource() }
@@ -1440,6 +1438,158 @@ internal fun FreeCanvasExportFormatDialog(
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Bold,
           )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+internal fun FreeCanvasPdfExportConfirmDialog(
+  slotName: String,
+  disableBlur: Boolean,
+  backdrop: BackdropCaptureState?,
+  backProgress: Float,
+  onDismiss: () -> Unit,
+  onConfirmExport: () -> Unit,
+) {
+  val blurEnabled = !disableBlur && backdrop != null
+  val dialogShape = RoundedCornerShape(28.dp)
+  val dialogTint =
+    MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+      alpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 1f
+    )
+  val swipeState = rememberSwipeDownDismissState(resetKey = slotName, onDismiss = onDismiss)
+
+  LaunchedEffect(blurEnabled, swipeState.isDragging, swipeState.offsetPx) {
+    if (blurEnabled && (swipeState.isDragging || swipeState.offsetPx > 0.5f)) {
+      while (true) {
+        withFrameNanos { backdrop.invalidateConsumers() }
+      }
+    }
+  }
+
+  Box(
+    modifier = Modifier.fillMaxSize().padding(24.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Surface(
+      shape = dialogShape,
+      color = Color.Transparent,
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+      tonalElevation = if (blurEnabled) 0.dp else 8.dp,
+      shadowElevation = if (blurEnabled) 0.dp else 12.dp,
+      modifier =
+        Modifier.widthIn(max = 360.dp)
+          .fillMaxWidth()
+          .graphicsLayer {
+            val dy = swipeState.offsetPx
+            val totalY = (if (backProgress > 0f) backProgress * size.height * 0.45f else 0f) + dy
+            if (totalY > 0.01f) translationY = totalY
+            if (dy > 0.01f) {
+              val fadeT = (dy / (swipeState.dismissThresholdPx * 2.5f)).coerceIn(0f, 1f)
+              alpha = (1f - 0.16f * fadeT).coerceIn(0.6f, 1f)
+            }
+          }
+          .pointerInput(Unit) { detectTapGestures {} }
+          .testTag("free_canvas_pdf_export_confirm_dialog"),
+    ) {
+      Column(
+        modifier =
+          Modifier.liveBackdropBlur(
+            backdrop = backdrop,
+            enabled = blurEnabled,
+            shape = dialogShape,
+            scrollOffsetProvider = {
+              (swipeState.offsetPx * 10f).toInt() + (backProgress * 1000f).toInt()
+            },
+          )
+            .background(dialogTint)
+            .swipeDownDismissHandle(swipeState)
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        PopupDragHandleBar(verticalPadding = 0.dp)
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.size(38.dp),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Icon(
+                imageVector = Icons.Rounded.PictureAsPdf,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+              )
+            }
+          }
+          Text(
+            text = stringResource(R.string.free_canvas_export_pdf_confirm_title),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+        }
+
+        Text(
+          text = stringResource(R.string.free_canvas_export_pdf_confirm_message),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          val cancelInteraction = remember { MutableInteractionSource() }
+          val cancelTactile = rememberTactileMotion(cancelInteraction, pressedScale = 0.94f)
+          OutlinedButton(
+            onClick = {
+              cancelTactile.triggerClickBounce()
+              onDismiss()
+            },
+            interactionSource = cancelInteraction,
+            shape = CircleShape,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier =
+              Modifier.weight(1f)
+                .heightIn(min = 48.dp)
+                .tactileScale(cancelTactile)
+                .testTag("free_canvas_pdf_export_confirm_cancel_button"),
+          ) {
+            SingleLineAutoSizeText(
+              text = stringResource(R.string.action_cancel),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+
+          val exportInteraction = remember { MutableInteractionSource() }
+          val exportTactile = rememberTactileMotion(exportInteraction, pressedScale = 0.94f)
+          Button(
+            onClick = {
+              exportTactile.triggerClickBounce()
+              onConfirmExport()
+            },
+            interactionSource = exportInteraction,
+            shape = CircleShape,
+            modifier =
+              Modifier.weight(1f)
+                .heightIn(min = 48.dp)
+                .tactileScale(exportTactile)
+                .testTag("free_canvas_pdf_export_confirm_export_button"),
+          ) {
+            SingleLineAutoSizeText(
+              text = stringResource(R.string.free_canvas_action_export),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+            )
+          }
         }
       }
     }
