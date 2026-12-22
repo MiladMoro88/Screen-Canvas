@@ -103,6 +103,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -121,6 +122,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -129,6 +131,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -201,7 +204,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val FREE_CANVAS_MORPH_DURATION_MS = 260
-private const val FREE_CANVAS_CLOSE_MORPH_DURATION_MS = 240
+private const val FREE_CANVAS_CLOSE_MORPH_DURATION_MS = 280
 private const val FREE_CANVAS_OUTSIDE_CLOSE_DURATION_MS = 420
 private const val FREE_CANVAS_OUTSIDE_COLLAPSE_END_FRAC = 0.62f
 private const val FREE_CANVAS_PREDICTIVE_SHRINK_FRAC = 0.70f
@@ -462,6 +465,17 @@ internal fun computeFreeCanvasOutsideCloseVisualState(
   }
 }
 
+internal fun computeFreeCanvasCloseTopBarSlideProgress(
+  closeTOverall: Float,
+  isShrinkActive: Boolean,
+  stickyTopBarActive: Boolean,
+  isOutsideCloseActive: Boolean,
+): Float {
+  if (!isShrinkActive || !stickyTopBarActive) return 0f
+  val threshold = if (isOutsideCloseActive) 0.56f else 0.62f
+  return ((closeTOverall.coerceIn(0f, 1f) - threshold) / (1f - threshold)).coerceIn(0f, 1f)
+}
+
 internal fun computeFreeCanvasHostZIndex(
   isShrinkActive: Boolean,
   stickyTopBarActive: Boolean,
@@ -496,7 +510,12 @@ internal fun FreeCanvasHost(
   stickyTopBarBottomPx: Float = 0f,
   onHostZIndexChanged: (Float) -> Unit = {},
   onHostActiveChanged: (Boolean) -> Unit = {},
-  onOutsideCloseChromeChanged: (suppressMainTopBar: Boolean, liveTopBarSlideBlur: Boolean) -> Unit = { _, _ -> },
+  onOutsideCloseChromeChanged: (
+    suppressMainTopBar: Boolean,
+    liveTopBarSlideBlur: Boolean,
+    topBarSlideProgress: Float,
+    isCloseDrivingTopBar: Boolean,
+  ) -> Unit = { _, _, _, _ -> },
   onClosingButtonHiddenChanged: (Boolean) -> Unit = {},
   screenBackdrop: BackdropCaptureState? = null,
   onUnsavedBackdropNeededChanged: (Boolean) -> Unit = {},
@@ -723,7 +742,7 @@ internal fun FreeCanvasHost(
   if (phase == FreeCanvasLaunchPhase.CLOSED) {
     LaunchedEffect(Unit) {
       onUnsavedBackdropNeededChanged(false)
-      onOutsideCloseChromeChanged(false, false)
+      onOutsideCloseChromeChanged(false, false, 0f, false)
       onClosingButtonHiddenChanged(false)
     }
     return
@@ -1165,39 +1184,45 @@ internal fun FreeCanvasHost(
         null
       }
     val closeTOverall = (1f - rawVisualProgress).coerceIn(0f, 1f)
-    val topBarSlideThreshold = if (isOutsideCloseActive) 0.56f else 0.62f
+    val topBarSlideProgress =
+      computeFreeCanvasCloseTopBarSlideProgress(
+        closeTOverall = closeTOverall,
+        isShrinkActive = isShrinkActive,
+        stickyTopBarActive = stickyTopBarActive,
+        isOutsideCloseActive = isOutsideCloseActive,
+      )
+    val isCloseDrivingTopBar = isShrinkActive && stickyTopBarActive
     val suppressMainTopBarForClose =
-      isShrinkActive && stickyTopBarActive && closeTOverall < topBarSlideThreshold
+      isCloseDrivingTopBar && topBarSlideProgress <= 0.001f
     val liveTopBarSlideBlurActive =
-      isShrinkActive && stickyTopBarActive && closeTOverall >= topBarSlideThreshold
-    LaunchedEffect(suppressMainTopBarForClose, liveTopBarSlideBlurActive) {
-      onOutsideCloseChromeChanged(suppressMainTopBarForClose, liveTopBarSlideBlurActive)
+      isCloseDrivingTopBar && topBarSlideProgress > 0.001f
+    SideEffect {
+      onOutsideCloseChromeChanged(
+        suppressMainTopBarForClose,
+        liveTopBarSlideBlurActive,
+        topBarSlideProgress,
+        isCloseDrivingTopBar,
+      )
     }
     LaunchedEffect(isShrinkActive) {
       onClosingButtonHiddenChanged(isShrinkActive)
     }
     DisposableEffect(Unit) {
       onDispose {
-        onOutsideCloseChromeChanged(false, false)
+        onOutsideCloseChromeChanged(false, false, 0f, false)
         onClosingButtonHiddenChanged(false)
         onHostActiveChanged(false)
       }
     }
 
+    // Keep Free Canvas above the Main Menu top bar until the frame-paced top bar actually starts sliding in.
     val desiredHostZIndex =
-      when {
-        isOutsideCloseActive && outsideClosePlan.edge == FreeCanvasCloseEdge.ABOVE_VIEWPORT -> 2f
-        liveTopBarSlideBlurActive -> 2f
-        else ->
-          computeFreeCanvasHostZIndex(
-            isShrinkActive = isShrinkActive,
-            stickyTopBarActive = stickyTopBarActive,
-            originBehindTopBar = originBehindTopBar,
-            rawVisualProgress = rawVisualProgress,
-            stickyTopBarBottomPx = stickyTopBarBottomPx,
-          )
+      if (liveTopBarSlideBlurActive) {
+        2f
+      } else {
+        10f
       }
-    LaunchedEffect(desiredHostZIndex) { onHostZIndexChanged(desiredHostZIndex) }
+    SideEffect { onHostZIndexChanged(desiredHostZIndex) }
     DisposableEffect(Unit) { onDispose { onHostZIndexChanged(10f) } }
 
     val unsavedBlurNeed =
@@ -1373,19 +1398,19 @@ internal fun FreeCanvasHost(
               }
             )
       ) {
+        val morphContainerShape = clipShape ?: RectangleShape
         Box(
           modifier =
             Modifier.fillMaxSize()
-              .then(
-                if (clipShape != null) {
-                  Modifier.graphicsLayer {
-                    shape = clipShape
-                    clip = true
-                  }.background(shrinkClipBgColor)
-                } else {
-                  Modifier
+              .graphicsLayer {
+                shape = morphContainerShape
+                clip = isShrinkActive
+              }
+              .drawBehind {
+                if (isShrinkActive) {
+                  drawRect(color = shrinkClipBgColor)
                 }
-              )
+              }
               .then(
                 if (isClosingMorph) Modifier.testTag("free_canvas_morph_surface") else Modifier
               )
@@ -2372,7 +2397,8 @@ private fun FreeCanvasWorkspace(
                 (colorPickerActive ||
                   gestureModalActive ||
                   deleteFontActive ||
-                  shareModalActive),
+                  shareModalActive ||
+                  pdfExportConfirmModalActive),
             scrollOffsetProvider = { uiState.panZoomRevision.toInt() },
           )
     ) {
