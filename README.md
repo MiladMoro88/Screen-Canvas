@@ -2,7 +2,7 @@
 
 Draw, annotate, highlight, and take notes anywhere on Android — right on top of any app with the floating **Overlay**, or inside **Free Canvas**, a spacious infinite workspace with PDF annotation, rich text, custom fonts, and portable `.dcf` packages.
 
-**Latest version:** `2.2.11`  
+**Latest version:** `2.2.12`  
 **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
 **Technical docs:** Looking for architecture details, data schemas, signing certificates, or full changelog? See **[`README_Technical.md`](./README_Technical.md)**.
 
@@ -24,7 +24,7 @@ Draw, annotate, highlight, and take notes anywhere on Android — right on top o
 
 ## Getting Started
 
-1. **Install the APK** — Download the latest release APK (`apk/Screen-Canvas-v2.2.11.apk`) and install it on Android 7.0 (API 24) or newer.
+1. **Install the APK** — Download the latest release APK (`apk/Screen-Canvas-v2.2.12.apk`) and install it on Android 7.0 (API 24) or newer.
 2. **Grant Overlay Permission (for Overlay mode)** — Tap **Show Overlay** on the Main Menu and allow *Display over other apps* when prompted. Free Canvas works right away without extra permissions.
 3. **Quick Launch Options**
    - **Quick Settings Tile:** Pull down the notification shade and add the *Screen Canvas* tile to toggle the overlay from anywhere.

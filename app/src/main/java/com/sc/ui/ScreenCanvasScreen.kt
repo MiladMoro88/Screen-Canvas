@@ -21,14 +21,11 @@ import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -69,6 +66,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -513,12 +511,46 @@ fun ScreenCanvasScreen(
       mainScrollState.value.toFloat() >= threshold
     }
   }
-  val stickyTopBarVisibleState = remember { MutableTransitionState(false) }
+  val isFramePacedCloseBar = freeCanvasCloseDrivingTopBar && !isLandscape && showStickyTopBar
+  val stickyTopBarAnim = remember { Animatable(0f) }
+  var wasFramePacedCloseBar by remember { mutableStateOf(false) }
   val immediateSuppressForClose =
     suppressMainTopBarForOutsideClose ||
       (freeCanvasHostActive && !freeCanvasVisible && !freeCanvasLiveTopBarSlideBlur && !freeCanvasCloseDrivingTopBar)
-  stickyTopBarVisibleState.targetState =
-    showStickyTopBar && (freeCanvasCloseDrivingTopBar || !immediateSuppressForClose)
+  val stickyTopBarTarget =
+    if (showStickyTopBar && (isFramePacedCloseBar || !immediateSuppressForClose)) 1f else 0f
+  if (isFramePacedCloseBar) {
+    SideEffect { wasFramePacedCloseBar = true }
+  }
+  LaunchedEffect(isFramePacedCloseBar, stickyTopBarTarget, isLandscape) {
+    if (isFramePacedCloseBar) {
+      return@LaunchedEffect
+    }
+    if (wasFramePacedCloseBar) {
+      stickyTopBarAnim.snapTo(stickyTopBarTarget)
+      wasFramePacedCloseBar = false
+      return@LaunchedEffect
+    }
+    if (immediateSuppressForClose && stickyTopBarTarget == 0f) {
+      stickyTopBarAnim.snapTo(0f)
+      return@LaunchedEffect
+    }
+    val isEntering = stickyTopBarTarget > stickyTopBarAnim.value
+    stickyTopBarAnim.animateTo(
+      targetValue = stickyTopBarTarget,
+      animationSpec =
+        tween(
+          durationMillis = if (isEntering) 160 else 130,
+          easing = if (isEntering) StickyBarDecelerateEasing else StickyBarAccelerateEasing,
+        ),
+    )
+  }
+  val effectiveStickyTopBarProgress =
+    when {
+      isFramePacedCloseBar -> freeCanvasTopBarSlideProgress.coerceIn(0f, 1f)
+      wasFramePacedCloseBar -> stickyTopBarTarget
+      else -> stickyTopBarAnim.value.coerceIn(0f, 1f)
+    }
 
   val gestureModalActive =
     gestureModalVisibleState.currentState || gestureModalVisibleState.targetState
@@ -537,7 +569,10 @@ fun ScreenCanvasScreen(
   val externalPdfChoiceActive =
     externalPdfChoiceVisibleState.currentState || externalPdfChoiceVisibleState.targetState
   val stickyTopBarActive =
-    stickyTopBarVisibleState.currentState || stickyTopBarVisibleState.targetState
+    isFramePacedCloseBar ||
+      (wasFramePacedCloseBar && stickyTopBarTarget > 0.5f) ||
+      stickyTopBarAnim.value > 0.001f ||
+      stickyTopBarTarget > 0.5f
   val modalConsumerRefreshRunning =
     !uiState.disableBlur &&
       uiState.enhancedBlurEnabled &&
@@ -549,7 +584,7 @@ fun ScreenCanvasScreen(
         (freeCanvasNewVisibleState.currentState != freeCanvasNewVisibleState.targetState) ||
         (deleteFontVisibleState.currentState != deleteFontVisibleState.targetState) ||
         (externalPdfChoiceVisibleState.currentState != externalPdfChoiceVisibleState.targetState) ||
-        (stickyTopBarVisibleState.currentState != stickyTopBarVisibleState.targetState) ||
+        stickyTopBarAnim.isRunning ||
         searchPopupTransitioning)
 
   var freeCanvasUnsavedBackdropActive by remember { mutableStateOf(false) }
@@ -1290,7 +1325,7 @@ fun ScreenCanvasScreen(
             .zIndex(contentStageZIndex)
             .captureBackdrop(
               state = topBarSlideBackdrop,
-              active = freeCanvasLiveTopBarSlideBlur && !uiState.disableBlur,
+              active = (isFramePacedCloseBar || freeCanvasLiveTopBarSlideBlur) && !uiState.disableBlur,
               scrollOffsetProvider = null,
             ),
       ) {
@@ -1300,7 +1335,7 @@ fun ScreenCanvasScreen(
             .zIndex(1f)
             .captureBackdrop(
               state = screenBackdrop,
-              active = captureScreenForOverlayChrome && !freeCanvasLiveTopBarSlideBlur,
+              active = captureScreenForOverlayChrome,
               scrollOffsetProvider = stageScrollOffsetProvider,
             ),
       ) {
@@ -1508,7 +1543,7 @@ fun ScreenCanvasScreen(
                 FreeCanvasCard(
                   freeCanvasState = mainMenuFreeCanvasState,
                   morphToWaterCanvas = overscrollMotion.target == WaterCanvasTarget.WATER,
-                  hideFreeCanvasButton = freeCanvasClosingButtonHidden,
+                  hideFreeCanvasButton = freeCanvasClosingButtonHidden && freeCanvasHostActive,
                   onOpenFreeCanvas = {
                     effectiveFreeCanvasRepo.expediteInitialLoad()
                     effectiveFreeCanvasRepo.ensureInitialSlotOnOpen()
@@ -1665,113 +1700,57 @@ fun ScreenCanvasScreen(
               onRequestOverlayPermission = onRequestOverlayPermission,
             )
           }
-        } else if (!mountLiveWaterHost || overscrollMotion.transitionAnim.value <= 0.15f) {
-          val isFramePacedCloseBar = freeCanvasCloseDrivingTopBar && !isLandscape && showStickyTopBar
-          val suppressExitFlash =
-            suppressMainTopBarForOutsideClose ||
-              (freeCanvasHostActive && !freeCanvasLiveTopBarSlideBlur)
-          if (isFramePacedCloseBar) {
-            Box(
-              modifier =
-                Modifier.align(Alignment.TopCenter)
-                  .zIndex(3f)
-                  .onGloballyPositioned { coords ->
+        } else if (
+          (!mountLiveWaterHost || overscrollMotion.transitionAnim.value <= 0.15f) &&
+            stickyTopBarActive
+        ) {
+          Box(
+            modifier =
+              Modifier.align(if (isLandscape) Alignment.CenterStart else Alignment.TopCenter)
+                .zIndex(3f)
+                .onGloballyPositioned { coords ->
+                  if (!isLandscape) {
                     val pos = coords.positionInRoot()
                     val sz = coords.size
                     stickyTopBarBottomPx = pos.y + sz.height
                   }
-                  .graphicsLayer {
-                    val p = freeCanvasTopBarSlideProgress.coerceIn(0f, 1f)
-                    val easedSlide = StickyBarDecelerateEasing.transform(p)
-                    translationY = -size.height * (1f - easedSlide)
-                    alpha =
-                      if (p <= 0.001f) 0f
-                      else LinearOutSlowInEasing.transform((p / 0.72f).coerceIn(0f, 1f))
-                  },
-            ) {
-              ScrolledTopAppBar(
-                isOverlayActive = uiState.isOverlayActive,
-                hasOverlayPermission = hasOverlayPermission,
-                disableBlur = uiState.disableBlur || freeCanvasTopBarSlideProgress <= 0.001f,
-                isLandscape = false,
-                waterMorphActive = false,
-                waterLevelNumber = activeWaterCanvasState?.levelNumber ?: 1,
-                waterScore = activeWaterCanvasState?.score ?: 0,
-                screenBackdrop =
-                  if (freeCanvasLiveTopBarSlideBlur && topBarSlideBackdrop != null) {
-                    topBarSlideBackdrop
+                }
+                .graphicsLayer {
+                  val p = effectiveStickyTopBarProgress.coerceIn(0f, 1f)
+                  if (isLandscape) {
+                    translationX = if (size.width > 0f) -size.width * (1f - p) else -10000f
+                    translationY = 0f
+                    alpha = LinearOutSlowInEasing.transform((p / 0.85f).coerceIn(0f, 1f))
                   } else {
-                    screenBackdrop
-                  },
-                scrollOffsetProvider = { 0 },
-                onToggleOverlay = onToggleOverlay,
-                onRequestOverlayPermission = onRequestOverlayPermission,
-                onWidthMeasured = { w -> stickyTopBarLeftWidthPx = w },
-              )
-            }
-          } else {
-            AnimatedVisibility(
-              visibleState = stickyTopBarVisibleState,
-              enter =
-                if (freeCanvasHostActive) {
-                  fadeIn(tween(durationMillis = 1, easing = LinearOutSlowInEasing))
-                } else if (isLandscape) {
-                  slideInHorizontally(
-                    initialOffsetX = { -it },
-                    animationSpec = tween(durationMillis = 160, easing = StickyBarDecelerateEasing),
-                  ) + fadeIn(tween(durationMillis = 130, easing = LinearOutSlowInEasing))
-                } else {
-                  slideInVertically(
-                    initialOffsetY = { -it },
-                    animationSpec = tween(durationMillis = 160, easing = StickyBarDecelerateEasing),
-                  ) + fadeIn(tween(durationMillis = 130, easing = LinearOutSlowInEasing))
+                    val easedSlide =
+                      if (isFramePacedCloseBar) StickyBarDecelerateEasing.transform(p) else p
+                    translationX = 0f
+                    translationY =
+                      if (size.height > 0f) -size.height * (1f - easedSlide) else -10000f
+                    alpha = 1f
+                  }
                 },
-              exit =
-                if (suppressExitFlash) {
-                  ExitTransition.None
-                } else if (isLandscape) {
-                  slideOutHorizontally(
-                    targetOffsetX = { -it },
-                    animationSpec = tween(durationMillis = 130, easing = StickyBarAccelerateEasing),
-                  ) + fadeOut(tween(durationMillis = 100, easing = FastOutSlowInEasing))
+          ) {
+            ScrolledTopAppBar(
+              isOverlayActive = uiState.isOverlayActive,
+              hasOverlayPermission = hasOverlayPermission,
+              disableBlur = uiState.disableBlur,
+              isLandscape = isLandscape,
+              waterMorphActive = false,
+              waterLevelNumber = activeWaterCanvasState?.levelNumber ?: 1,
+              waterScore = activeWaterCanvasState?.score ?: 0,
+              screenBackdrop =
+                if (freeCanvasLiveTopBarSlideBlur && topBarSlideBackdrop != null) {
+                  topBarSlideBackdrop
                 } else {
-                  slideOutVertically(
-                    targetOffsetY = { -it },
-                    animationSpec = tween(durationMillis = 130, easing = StickyBarAccelerateEasing),
-                  ) + fadeOut(tween(durationMillis = 100, easing = FastOutSlowInEasing))
+                  screenBackdrop
                 },
-              modifier =
-                Modifier.align(if (isLandscape) Alignment.CenterStart else Alignment.TopCenter)
-                  .zIndex(3f)
-                  .onGloballyPositioned { coords ->
-                    if (!isLandscape) {
-                      val pos = coords.positionInRoot()
-                      val sz = coords.size
-                      stickyTopBarBottomPx = pos.y + sz.height
-                    }
-                  },
-            ) {
-              ScrolledTopAppBar(
-                isOverlayActive = uiState.isOverlayActive,
-                hasOverlayPermission = hasOverlayPermission,
-                disableBlur = uiState.disableBlur,
-                isLandscape = isLandscape,
-                waterMorphActive = false,
-                waterLevelNumber = activeWaterCanvasState?.levelNumber ?: 1,
-                waterScore = activeWaterCanvasState?.score ?: 0,
-                screenBackdrop =
-                  if (freeCanvasLiveTopBarSlideBlur && topBarSlideBackdrop != null) {
-                    topBarSlideBackdrop
-                  } else {
-                    screenBackdrop
-                  },
-                scrollOffsetProvider =
-                  if (freeCanvasLiveTopBarSlideBlur) { { 0 } } else stageScrollOffsetProvider,
-                onToggleOverlay = onToggleOverlay,
-                onRequestOverlayPermission = onRequestOverlayPermission,
-                onWidthMeasured = { w -> stickyTopBarLeftWidthPx = w },
-              )
-            }
+              scrollOffsetProvider =
+                if (freeCanvasLiveTopBarSlideBlur) { { 0 } } else stageScrollOffsetProvider,
+              onToggleOverlay = onToggleOverlay,
+              onRequestOverlayPermission = onRequestOverlayPermission,
+              onWidthMeasured = { w -> stickyTopBarLeftWidthPx = w },
+            )
           }
         }
       }

@@ -703,6 +703,11 @@ internal fun FreeCanvasHost(
         repository.cancelOrRollbackRecentEdgeStroke()
         hasCompletedOpen = false
         phase = FreeCanvasLaunchPhase.CLOSED
+        onUnsavedBackdropNeededChanged(false)
+        onOutsideCloseChromeChanged(false, false, 0f, false)
+        onClosingButtonHiddenChanged(false)
+        onHostZIndexChanged(10f)
+        onHostActiveChanged(false)
       } else {
         morphProgress.snapTo(startingVisual)
         phase = FreeCanvasLaunchPhase.MORPHING_CLOSED
@@ -731,6 +736,11 @@ internal fun FreeCanvasHost(
         repository.clearTransientEffects()
         hasCompletedOpen = false
         phase = FreeCanvasLaunchPhase.CLOSED
+        onUnsavedBackdropNeededChanged(false)
+        onOutsideCloseChromeChanged(false, false, 0f, false)
+        onClosingButtonHiddenChanged(false)
+        onHostZIndexChanged(10f)
+        onHostActiveChanged(false)
       }
     }
   }
@@ -738,12 +748,23 @@ internal fun FreeCanvasHost(
   LaunchedEffect(phase) {
     onHostActiveChanged(phase != FreeCanvasLaunchPhase.CLOSED)
   }
-
-  if (phase == FreeCanvasLaunchPhase.CLOSED) {
-    LaunchedEffect(Unit) {
+  DisposableEffect(Unit) {
+    onDispose {
       onUnsavedBackdropNeededChanged(false)
       onOutsideCloseChromeChanged(false, false, 0f, false)
       onClosingButtonHiddenChanged(false)
+      onHostZIndexChanged(10f)
+      onHostActiveChanged(false)
+    }
+  }
+
+  if (phase == FreeCanvasLaunchPhase.CLOSED) {
+    SideEffect {
+      onUnsavedBackdropNeededChanged(false)
+      onOutsideCloseChromeChanged(false, false, 0f, false)
+      onClosingButtonHiddenChanged(false)
+      onHostZIndexChanged(10f)
+      onHostActiveChanged(false)
     }
     return
   }
@@ -901,6 +922,11 @@ internal fun FreeCanvasHost(
           unsavedBackProgress.snapTo(0f)
           hasCompletedOpen = false
           phase = FreeCanvasLaunchPhase.CLOSED
+          onUnsavedBackdropNeededChanged(false)
+          onOutsideCloseChromeChanged(false, false, 0f, false)
+          onClosingButtonHiddenChanged(false)
+          onHostZIndexChanged(10f)
+          onHostActiveChanged(false)
         } else {
           unsavedBackProgress.snapTo(0f)
           backProgress.snapTo(0f)
@@ -1204,15 +1230,8 @@ internal fun FreeCanvasHost(
         isCloseDrivingTopBar,
       )
     }
-    LaunchedEffect(isShrinkActive) {
+    SideEffect {
       onClosingButtonHiddenChanged(isShrinkActive)
-    }
-    DisposableEffect(Unit) {
-      onDispose {
-        onOutsideCloseChromeChanged(false, false, 0f, false)
-        onClosingButtonHiddenChanged(false)
-        onHostActiveChanged(false)
-      }
     }
 
     // Keep Free Canvas above the Main Menu top bar until the frame-paced top bar actually starts sliding in.
@@ -1223,7 +1242,6 @@ internal fun FreeCanvasHost(
         10f
       }
     SideEffect { onHostZIndexChanged(desiredHostZIndex) }
-    DisposableEffect(Unit) { onDispose { onHostZIndexChanged(10f) } }
 
     val unsavedBlurNeed =
       !disableBlur && (unsavedPhaseActive || standaloneUnsavedCollapseActive || standaloneUnsavedDialogActive)
