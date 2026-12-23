@@ -46,7 +46,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckBox
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -1082,17 +1082,14 @@ internal fun FreeCanvasPlacedTextModal(
               )
 
               // Behavior Group: per-textbox checkbox toggle
-              com.sc.ui.components.SettingsGroupBox(
-                title = stringResource(R.string.placed_text_group_behavior),
-                testTag = "placed_text_group_behavior",
-                iconContent = {
-                  Icon(
-                    imageVector = Icons.Rounded.Tune,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                  )
-                },
+              Column(
+                modifier = Modifier.fillMaxWidth().testTag("placed_text_group_behavior"),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
               ) {
+                SettingTitleRow(
+                  icon = Icons.Rounded.Tune,
+                  title = stringResource(R.string.placed_text_group_behavior),
+                )
                 com.sc.ui.components.SettingsToggleCard(
                   title = stringResource(R.string.checkbox_every_line_title),
                   subtitle = stringResource(R.string.checkbox_every_line_subtitle),
@@ -1102,7 +1099,7 @@ internal fun FreeCanvasPlacedTextModal(
                   onToggle = { onToggleCheckboxEveryLine(activeItem.id) },
                   iconContent = {
                     Icon(
-                      imageVector = Icons.Rounded.CheckBox,
+                      imageVector = Icons.Rounded.Checklist,
                       contentDescription = null,
                       tint = MaterialTheme.colorScheme.primary,
                       modifier = Modifier.size(20.dp),

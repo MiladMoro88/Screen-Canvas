@@ -60,7 +60,7 @@ fun resolveOverlayActiveToolKind(
  */
 internal fun overlayBubbleDiameterFor(spec: OverlaySizeSpec): Dp {
   val minor = spec.buttonSize + spec.padMinor * 2
-  return (minor + 8.dp).coerceAtLeast(48.dp)
+  return (minor + 5.dp).coerceAtLeast(49.dp)
 }
 
 
@@ -269,6 +269,7 @@ data class OverlaySessionPlacement(
  */
 class OverlaySessionPositionMemory {
   private val positions = HashMap<OverlayPositionKey, OverlaySessionPlacement>()
+  private val bubblePositions = HashMap<OverlayPositionKey, OverlaySessionPlacement>()
 
   fun get(isLandscape: Boolean, direction: com.sc.drawing.OverlayDirection): OverlaySessionPlacement? =
     positions[OverlayPositionKey(isLandscape, direction)]
@@ -281,8 +282,23 @@ class OverlaySessionPositionMemory {
     positions[OverlayPositionKey(isLandscape, direction)] = placement
   }
 
+  fun getBubble(
+    isLandscape: Boolean,
+    direction: com.sc.drawing.OverlayDirection,
+  ): OverlaySessionPlacement? =
+    bubblePositions[OverlayPositionKey(isLandscape, direction)]
+
+  fun putBubble(
+    isLandscape: Boolean,
+    direction: com.sc.drawing.OverlayDirection,
+    placement: OverlaySessionPlacement,
+  ) {
+    bubblePositions[OverlayPositionKey(isLandscape, direction)] = placement
+  }
+
   fun clear() {
     positions.clear()
+    bubblePositions.clear()
   }
 
   companion object {

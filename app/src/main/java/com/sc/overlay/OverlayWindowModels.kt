@@ -123,6 +123,32 @@ internal fun computePillWindowBounds(
   )
 }
 
+internal fun computeBubbleSessionPlacement(
+  x: Int,
+  y: Int,
+  bubbleW: Int,
+  bubbleH: Int,
+  usableW: Int,
+  usableH: Int,
+  direction: OverlayDirection,
+  anchoredRight: Boolean,
+): OverlaySessionPlacement {
+  val safeW = bubbleW.coerceAtLeast(1)
+  val safeH = bubbleH.coerceAtLeast(1)
+  val maxX = (usableW - safeW - EDGE_SNAP_MARGIN_PX).coerceAtLeast(EDGE_SNAP_MARGIN_PX)
+  val maxY = (usableH - safeH - EDGE_SNAP_MARGIN_PX).coerceAtLeast(EDGE_SNAP_MARGIN_PX)
+  val rangeX = (maxX - EDGE_SNAP_MARGIN_PX).coerceAtLeast(1)
+  val rangeY = (maxY - EDGE_SNAP_MARGIN_PX).coerceAtLeast(1)
+  val clampedX = x.coerceIn(EDGE_SNAP_MARGIN_PX, maxX)
+  val clampedY = y.coerceIn(EDGE_SNAP_MARGIN_PX, maxY)
+  return OverlaySessionPlacement(
+    xFraction = ((clampedX - EDGE_SNAP_MARGIN_PX).toFloat() / rangeX).coerceIn(0f, 1f),
+    yFraction = ((clampedY - EDGE_SNAP_MARGIN_PX).toFloat() / rangeY).coerceIn(0f, 1f),
+    anchoredRight = anchoredRight,
+    anchoredBottom = direction == OverlayDirection.HORIZONTAL && clampedY + safeH / 2 > usableH / 2,
+  )
+}
+
 internal data class EdgeSnapTarget(
   val x: Int,
   val y: Int,

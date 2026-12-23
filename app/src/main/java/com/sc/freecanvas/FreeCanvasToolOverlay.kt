@@ -240,7 +240,12 @@ internal fun FreeCanvasToolOverlay(
     ): Pair<Offset, Boolean> {
       val maxX = (parentW - w - marginPx).coerceAtLeast(minXPx)
       val maxY = (parentH - h - marginPx).coerceAtLeast(safeTopPx)
-      val saved = OverlaySessionPositionMemory.freeCanvasSession.get(landscape, direction)
+      val saved =
+        if (isBubbleCollapsed) {
+          OverlaySessionPositionMemory.freeCanvasSession.getBubble(landscape, direction)
+        } else {
+          OverlaySessionPositionMemory.freeCanvasSession.get(landscape, direction)
+        }
       if (saved == null) {
         return defaultPositionFor(direction, w, h) to true
       }
@@ -518,18 +523,19 @@ internal fun FreeCanvasToolOverlay(
         val targetY = (snap.y + safeTopPx).coerceIn(safeTopPx, maxY)
         val rangeX = (maxX - minXPx).coerceAtLeast(1)
         val rangeY = (maxY - safeTopPx).coerceAtLeast(1)
-        OverlaySessionPositionMemory.freeCanvasSession.put(
+        val bubblePlacement =
+          OverlaySessionPlacement(
+            xFraction = ((targetX - minXPx).toFloat() / rangeX).coerceIn(0f, 1f),
+            yFraction = ((targetY - safeTopPx).toFloat() / rangeY).coerceIn(0f, 1f),
+            anchoredRight = snap.anchoredRight,
+            anchoredBottom =
+              uiState.overlayDirection == OverlayDirection.HORIZONTAL &&
+                targetY + measuredH / 2 > (safeTopPx + parentH) / 2,
+          )
+        OverlaySessionPositionMemory.freeCanvasSession.putBubble(
           isLandscape = isLandscapeNow,
           direction = uiState.overlayDirection,
-          placement =
-            OverlaySessionPlacement(
-              xFraction = ((targetX - minXPx).toFloat() / rangeX).coerceIn(0f, 1f),
-              yFraction = ((targetY - safeTopPx).toFloat() / rangeY).coerceIn(0f, 1f),
-              anchoredRight = snap.anchoredRight,
-              anchoredBottom =
-                uiState.overlayDirection == OverlayDirection.HORIZONTAL &&
-                  targetY + measuredH / 2 > (safeTopPx + parentH) / 2,
-            ),
+          placement = bubblePlacement,
         )
         interactionTick++
         scope.launch {

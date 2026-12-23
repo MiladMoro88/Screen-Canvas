@@ -26,8 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckBox
-import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material3.Button
@@ -343,8 +342,7 @@ internal fun FloatingTextSettingsMenu(
           modifier = Modifier.weight(1f).padding(end = 6.dp),
         ) {
           Icon(
-            imageVector =
-              if (checkboxEveryLine) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
+            imageVector = Icons.Rounded.Checklist,
             contentDescription = null,
             tint =
               if (checkboxEveryLine) MaterialTheme.colorScheme.primary

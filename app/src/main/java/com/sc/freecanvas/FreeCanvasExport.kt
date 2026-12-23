@@ -545,24 +545,29 @@ internal fun renderSlotToFullResPngBitmap(
   fallbackDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
   targetPdfPageIndex: Int? = null,
   checkboxCheckedLineStyle: CheckboxCheckedLineStyle = CheckboxCheckedLineStyle.SQUIGGLY,
+  onProgress: ((Float) -> Unit)? = null,
 ): Bitmap {
   val pdfDoc = FreeCanvasPdfDocument.parseFromSchemaMetadataJson(slot.schemaMetadataJson)
   if (pdfDoc == null || pdfDoc.pages.isEmpty()) {
-    return renderSlotToBitmap(
-      slot = slot,
-      fallbackBackgroundColor = fallbackBackgroundColor,
-      fallbackDecoration = fallbackDecoration,
-      isDarkTheme = isDarkTheme,
-      preserveBackground = preserveBackground,
-      context = context,
-      textPaletteColors = textPaletteColors,
-      importedFonts = importedFonts,
-      fallbackTextFont = fallbackTextFont,
-      fallbackCustomFontId = fallbackCustomFontId,
-      fallbackDecorationType = fallbackDecorationType,
-      targetPdfPageIndex = targetPdfPageIndex,
-      checkboxCheckedLineStyle = checkboxCheckedLineStyle,
-    )
+    onProgress?.invoke(0.15f)
+    val rendered =
+      renderSlotToBitmap(
+        slot = slot,
+        fallbackBackgroundColor = fallbackBackgroundColor,
+        fallbackDecoration = fallbackDecoration,
+        isDarkTheme = isDarkTheme,
+        preserveBackground = preserveBackground,
+        context = context,
+        textPaletteColors = textPaletteColors,
+        importedFonts = importedFonts,
+        fallbackTextFont = fallbackTextFont,
+        fallbackCustomFontId = fallbackCustomFontId,
+        fallbackDecorationType = fallbackDecorationType,
+        targetPdfPageIndex = targetPdfPageIndex,
+        checkboxCheckedLineStyle = checkboxCheckedLineStyle,
+      )
+    onProgress?.invoke(1f)
+    return rendered
   }
 
   val targetPdfPage = pdfDoc.pages[(targetPdfPageIndex ?: 0).coerceIn(0, pdfDoc.pages.lastIndex)]
@@ -675,6 +680,7 @@ internal fun renderSlotToFullResPngBitmap(
 
   val pdfFile = context?.let { FreeCanvasPdfStorage.pdfFileForId(it, pdfDoc.pdfFileId) }
   var drewAnyTile = false
+  onProgress?.invoke(0.08f)
   if (pdfFile != null) {
     var tileTop = 0
     while (tileTop < fullPageH) {
@@ -704,6 +710,8 @@ internal fun renderSlotToFullResPngBitmap(
         }
       }
       tileTop += tileH
+      val frac = (tileTop.toFloat() / fullPageH.toFloat()).coerceIn(0f, 1f)
+      onProgress?.invoke(0.08f + frac * 0.44f)
     }
     if (!drewAnyTile) {
       val fallbackBmp =
@@ -788,8 +796,11 @@ internal fun renderSlotToFullResPngBitmap(
         }
       }
       stripY += curStripH
+      val stripFrac = (stripY.toFloat() / outH.toFloat()).coerceIn(0f, 1f)
+      onProgress?.invoke(0.55f + stripFrac * 0.42f)
     }
   }
+  onProgress?.invoke(1f)
 
   return outBitmap
 }
@@ -800,8 +811,10 @@ internal fun exportFreeCanvasSlotToPng(
   uiState: FreeCanvasUiState,
   timestampMs: Long = System.currentTimeMillis(),
   targetPdfPageIndex: Int? = null,
+  onProgress: ((Float) -> Unit)? = null,
 ): FreeCanvasExportResult {
   val baseName = formatExportImageBaseName(slot.name, timestampMs)
+  onProgress?.invoke(0.05f)
   val bitmap =
     renderSlotToFullResPngBitmap(
       slot = slot,
@@ -817,9 +830,13 @@ internal fun exportFreeCanvasSlotToPng(
       fallbackDecorationType = uiState.pageDecorationType,
       targetPdfPageIndex = targetPdfPageIndex,
       checkboxCheckedLineStyle = uiState.checkboxCheckedLineStyle,
+      onProgress = { renderProg ->
+        onProgress?.invoke(0.05f + renderProg.coerceIn(0f, 1f) * 0.75f)
+      },
     )
 
   return try {
+    onProgress?.invoke(0.85f)
     exportBytesToDestination(
       context = context,
       uiState = uiState,
@@ -831,7 +848,9 @@ internal fun exportFreeCanvasSlotToPng(
           throw IllegalStateException("PNG compression failed")
         }
       },
-    ).copy(mimeType = "image/png", isImage = true)
+    ).copy(mimeType = "image/png", isImage = true).also {
+      onProgress?.invoke(1f)
+    }
   } finally {
     bitmap.recycle()
   }
@@ -860,18 +879,26 @@ internal fun generatePdfDcfIconPngBytes(
         fallbackCustomFontId = uiState.defaultCustomFontId,
         fallbackDecorationType = uiState.pageDecorationType,
         targetPdfPageIndex = 0,
-        maxOutputPx = 384,
+        maxOutputPx = 256,
         failIfPdfPageMissing = true,
         checkboxCheckedLineStyle = uiState.checkboxCheckedLineStyle,
       )
     }.getOrNull() ?: return null
+  val squareBmp =
+    runCatching {
+      FreeCanvasPdfBitmapCache.cropBitmapToTopSquare(
+        source = bmp,
+        sidePx = FreeCanvasPdfBitmapCache.DEFAULT_THUMBNAIL_MAX_PX,
+      )
+    }.getOrNull() ?: bmp
   return try {
     val out = ByteArrayOutputStream()
-    if (!bmp.compress(Bitmap.CompressFormat.PNG, 100, out)) return null
+    if (!squareBmp.compress(Bitmap.CompressFormat.PNG, 100, out)) return null
     out.toByteArray().takeIf { it.isNotEmpty() }
   } catch (_: Throwable) {
     null
   } finally {
+    if (squareBmp !== bmp && !squareBmp.isRecycled) squareBmp.recycle()
     if (!bmp.isRecycled) bmp.recycle()
   }
 }
@@ -1301,8 +1328,10 @@ internal fun writeSlotAsPdfToStream(
   slot: FreeCanvasSaveSlot,
   uiState: FreeCanvasUiState,
   context: Context? = null,
+  onProgress: ((Float) -> Unit)? = null,
 ) {
   require(!slot.isPdfDocument) { "Cannot re-export a PDF canvas via canvas-to-PDF export" }
+  onProgress?.invoke(0.03f)
   val pages =
     buildCanvasPdfExportPages(
       slot = slot,
@@ -1316,6 +1345,7 @@ internal fun writeSlotAsPdfToStream(
       fallbackCustomFontId = uiState.defaultCustomFontId,
     )
   require(pages.isNotEmpty()) { "No pages to export" }
+  onProgress?.invoke(0.08f)
 
   val pdfDocument = PdfDocument()
   var useFallbackWriter = false
@@ -1366,11 +1396,16 @@ internal fun writeSlotAsPdfToStream(
           if (!stripBitmap.isRecycled) stripBitmap.recycle()
         }
         y += stripH
+        val pageFrac = (y.toFloat() / dims.pageH.toFloat()).coerceIn(0f, 1f)
+        val overallFrac = (idx.toFloat() + pageFrac) / pages.size.toFloat()
+        onProgress?.invoke(0.08f + overallFrac * 0.82f)
       }
       pdfDocument.finishPage(pdfPage)
     }
     if (!useFallbackWriter) {
+      onProgress?.invoke(0.94f)
       pdfDocument.writeTo(outputStream)
+      onProgress?.invoke(1f)
     }
   } finally {
     runCatching { pdfDocument.close() }
@@ -1378,7 +1413,7 @@ internal fun writeSlotAsPdfToStream(
 
   if (useFallbackWriter) {
     val encodedPages =
-      pages.map { page ->
+      pages.mapIndexed { idx, page ->
         val dims = computePdfPageExportDimensions(page)
         val strips = ArrayList<PdfJpegStrip>()
         var y = 0
@@ -1406,10 +1441,15 @@ internal fun writeSlotAsPdfToStream(
             if (!bmp.isRecycled) bmp.recycle()
           }
           y += stripH
+          val pageFrac = (y.toFloat() / dims.pageH.toFloat()).coerceIn(0f, 1f)
+          val overallFrac = (idx.toFloat() + pageFrac) / pages.size.toFloat()
+          onProgress?.invoke(0.08f + overallFrac * 0.82f)
         }
         PdfFallbackPage(widthPx = dims.pageW, heightPx = dims.pageH, strips = strips)
       }
+    onProgress?.invoke(0.94f)
     writeJpegPagesToPdfStream(encodedPages, outputStream)
+    onProgress?.invoke(1f)
   }
 }
 
@@ -1509,9 +1549,11 @@ internal fun writeAnnotatedPdfSlotToStream(
   slot: FreeCanvasSaveSlot,
   uiState: FreeCanvasUiState,
   context: Context? = null,
+  onProgress: ((Float) -> Unit)? = null,
 ) {
   val pdfDoc = FreeCanvasPdfDocument.parseFromSchemaMetadataJson(slot.schemaMetadataJson)
   require(pdfDoc != null && pdfDoc.pages.isNotEmpty()) { "Invalid PDF canvas metadata" }
+  onProgress?.invoke(0.03f)
 
   val nonBlankTexts = slot.textItems.filter { it.text.isNotEmpty() || it.checkboxEveryLine }
   val pdfFile = context?.let { FreeCanvasPdfStorage.pdfFileForId(it, pdfDoc.pdfFileId) }
@@ -1661,6 +1703,7 @@ internal fun writeAnnotatedPdfSlotToStream(
         }
       Triple(page, pageStrokes, pageTexts)
     }
+  onProgress?.invoke(0.08f)
 
   val outPdf = PdfDocument()
   var useFallbackWriter = false
@@ -1699,11 +1742,16 @@ internal fun writeAnnotatedPdfSlotToStream(
           if (!stripBmp.isRecycled) stripBmp.recycle()
         }
         y += stripH
+        val pageFrac = (y.toFloat() / dims.pageH.toFloat()).coerceIn(0f, 1f)
+        val overallFrac = (idx.toFloat() + pageFrac) / perPageContent.size.toFloat()
+        onProgress?.invoke(0.08f + overallFrac * 0.82f)
       }
       outPdf.finishPage(outPage)
     }
     if (!useFallbackWriter) {
+      onProgress?.invoke(0.94f)
       outPdf.writeTo(outputStream)
+      onProgress?.invoke(1f)
     }
   } finally {
     runCatching { outPdf.close() }
@@ -1711,7 +1759,7 @@ internal fun writeAnnotatedPdfSlotToStream(
 
   if (useFallbackWriter) {
     val encodedPages =
-      perPageContent.map { (page, pageStrokes, pageTexts) ->
+      perPageContent.mapIndexed { idx, (page, pageStrokes, pageTexts) ->
         val dims = pageDimensionsFor(page)
         val strips = ArrayList<PdfJpegStrip>()
         var y = 0
@@ -1726,10 +1774,15 @@ internal fun writeAnnotatedPdfSlotToStream(
             if (!bmp.isRecycled) bmp.recycle()
           }
           y += stripH
+          val pageFrac = (y.toFloat() / dims.pageH.toFloat()).coerceIn(0f, 1f)
+          val overallFrac = (idx.toFloat() + pageFrac) / perPageContent.size.toFloat()
+          onProgress?.invoke(0.08f + overallFrac * 0.82f)
         }
         PdfFallbackPage(widthPx = dims.pageW, heightPx = dims.pageH, strips = strips)
       }
+    onProgress?.invoke(0.94f)
     writeJpegPagesToPdfStream(encodedPages, outputStream)
+    onProgress?.invoke(1f)
   }
 }
 
@@ -1737,8 +1790,10 @@ internal fun exportFreeCanvasSlotToPdf(
   context: Context,
   slot: FreeCanvasSaveSlot,
   uiState: FreeCanvasUiState,
+  onProgress: ((Float) -> Unit)? = null,
 ): FreeCanvasExportResult {
   val baseName = sanitizeExportFileBaseName(slot.name, fallback = "Canvas")
+  onProgress?.invoke(0.02f)
   return exportBytesToDestination(
     context = context,
     uiState = uiState,
@@ -1753,6 +1808,7 @@ internal fun exportFreeCanvasSlotToPdf(
           slot = slot,
           uiState = uiState,
           context = context,
+          onProgress = onProgress,
         )
       } else {
         writeSlotAsPdfToStream(
@@ -1760,10 +1816,13 @@ internal fun exportFreeCanvasSlotToPdf(
           slot = slot,
           uiState = uiState,
           context = context,
+          onProgress = onProgress,
         )
       }
     },
-  ).copy(mimeType = "application/pdf", isImage = false)
+  ).copy(mimeType = "application/pdf", isImage = false).also {
+    onProgress?.invoke(1f)
+  }
 }
 
 internal fun exportBytesToDestination(

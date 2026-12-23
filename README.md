@@ -2,7 +2,7 @@
 
 Draw, annotate, highlight, check off tasks, and take notes anywhere on Android — right on top of any app with the floating **Overlay**, or inside **Free Canvas**, an expansive infinite workspace with multi-page PDF annotation, rich text boxes with per-line checkboxes, custom fonts, and portable `.dcf` packages.
 
-> **Latest version:** `2.3.0` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
+> **Latest version:** `2.3.1` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
 > **Developers:** Looking for architecture details, module maps, DataStore keys, signing info, or full engineering history? See **[`README_Technical.md`](./README_Technical.md)**.
 
 ---
@@ -23,7 +23,7 @@ Draw, annotate, highlight, check off tasks, and take notes anywhere on Android �
 
 ## 🚀 Getting Started
 
-1. **Install the APK** — Download `apk/Screen-Canvas-v2.3.0.apk` and install it on Android 7.0 (API 24) or newer.
+1. **Install the APK** — Download `apk/Screen-Canvas-v2.3.1.apk` and install it on Android 7.0 (API 24) or newer.
 2. **Allow Overlay Permission (for Overlay mode)** — Tap **Show Overlay** on the Main Menu and grant *Display over other apps* when prompted. Free Canvas works right away without extra permissions.
 3. **Quick Ways to Launch**
    - **Quick Settings Tile:** Add the *Screen Canvas* tile to your notification shade to toggle the floating overlay from anywhere.
@@ -149,7 +149,13 @@ Every setting in Screen Canvas is listed below. You can also find any option ins
 
 ## 🗒️ Changelog
 
-### 2.3.0 (Latest)
+### 2.3.1 (Latest)
+- ✅ **Cleaner Textbox Behavior & Icons:** Styled the **Behavior** section inside the placed text box popup to match other category headers, updated the checkbox toggle icon to a checklist icon in both the Text tool popup and placed text box popup, and increased checked strikethrough line opacity so it stays easy to read while remaining softly translucent.
+- 🫧 **Bubble Refinements & Rotation Fix:** Defaulted **Auto Collapse** to **off**, trimmed the collapsed bubble size slightly (still wider than the expanded toolbar and scaling with Small/Medium/Big), and fixed a bug where rotating the device while collapsed as a bubble and rotating back could shift the overlay downward.
+- 📊 **Progress Bars for Every Export:** Exporting a **PNG image**, **PDF**, or **.dcf file** now shows the **Exporting...** progress bar for both Free Canvas and PDF canvases—whether started from inside Free Canvas or the Main Menu long-press menu.
+- 🖼️ **Square, Lightweight & Cached PDF Icons:** PDF save icons are now generated as crisp, compact **square** thumbnails cached on disk and pre-warmed by **Fast Startup**, cutting icon size and making the Main Menu load much faster.
+
+### 2.3.0
 - ✨ **Per-textbox checkboxes:** Add checkboxes to every line of individual text boxes from the Text tool popup or a placed text box's new **Behavior** group. Tap any checkbox to check or uncheck it with a toned-down strikethrough line.
 - 〰️ **Checkbox Checked Line Style:** Choose **Squiggly** (default), **Straight**, or **Dashed** checked lines across all text boxes inside Free Canvas **Text** settings.
 - 💾 **Import/Export Settings (XML):** Save all App, Overlay, and Free Canvas settings to an XML backup or restore them with clear validation error reporting.

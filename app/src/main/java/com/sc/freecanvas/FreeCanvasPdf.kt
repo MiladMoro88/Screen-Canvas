@@ -2,12 +2,15 @@ package com.sc.freecanvas
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color as AndroidColor
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
@@ -845,7 +848,10 @@ object FreeCanvasPdfStorage {
 internal object FreeCanvasPdfBitmapCache {
   private const val CACHE_SIZE_BYTES = 128 * 1024 * 1024 // 128 MB LRU cap
   private const val THUMBNAIL_CACHE_SIZE_BYTES = 8 * 1024 * 1024 // 8 MB LRU cap for slot card previews
-  const val DEFAULT_THUMBNAIL_MAX_PX = 256
+  const val DEFAULT_THUMBNAIL_MAX_PX = 192
+  private const val THUMB_DISK_CACHE_DIR = "pdf_thumbs"
+  private const val THUMB_DISK_CACHE_WEBP_QUALITY = 78
+  @Volatile private var lastThumbCacheDir: File? = null
   const val MAX_SINGLE_PAGE_HEIGHT_PX = 4096
   const val TILE_HEIGHT_PX = 1440
   const val MAX_TALL_FULL_HEIGHT_PX = 40000
@@ -1170,48 +1176,131 @@ internal object FreeCanvasPdfBitmapCache {
     thumbnailLruCache.put(key, bitmap)
   }
 
+  fun cropBitmapToTopSquare(source: Bitmap, sidePx: Int): Bitmap {
+    val safeSide = sidePx.coerceAtLeast(1)
+    val srcW = source.width.coerceAtLeast(1)
+    val srcH = source.height.coerceAtLeast(1)
+    if (srcW == safeSide && srcH == safeSide && source.config == Bitmap.Config.RGB_565) {
+      return source
+    }
+    val cropSide = minOf(srcW, srcH)
+    val srcLeft = ((srcW - cropSide) / 2).coerceAtLeast(0)
+    // Top-center crop matches ContentScale.Crop + Alignment.TopCenter on save slot preview plates.
+    val srcRect = Rect(srcLeft, 0, srcLeft + cropSide, cropSide)
+    val dstRect = Rect(0, 0, safeSide, safeSide)
+    val out = Bitmap.createBitmap(safeSide, safeSide, Bitmap.Config.RGB_565)
+    val canvas = AndroidCanvas(out)
+    canvas.drawColor(AndroidColor.WHITE)
+    val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    canvas.drawBitmap(source, srcRect, dstRect, paint)
+    return out
+  }
+
+  private fun safeThumbId(pdfFileId: String): String =
+    pdfFileId.replace(Regex("[^A-Za-z0-9._-]"), "_")
+
+  private fun thumbDiskCacheDir(context: Context): File {
+    val dir = File(context.cacheDir, THUMB_DISK_CACHE_DIR)
+    lastThumbCacheDir = dir
+    if (!dir.exists()) dir.mkdirs()
+    return dir
+  }
+
+  private fun thumbDiskFile(context: Context, pdfFileId: String, safeMax: Int): File =
+    File(thumbDiskCacheDir(context), "${safeThumbId(pdfFileId)}_${safeMax}.webp")
+
+  private fun readThumbFromDisk(context: Context, pdfFileId: String, safeMax: Int): Bitmap? {
+    val file = thumbDiskFile(context, pdfFileId, safeMax)
+    if (!file.isFile || file.length() <= 0L) return null
+    return runCatching {
+      val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
+      val decoded = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return null
+      if (decoded.isRecycled || decoded.width != safeMax || decoded.height != safeMax) {
+        if (!decoded.isRecycled) decoded.recycle()
+        return null
+      }
+      decoded
+    }.getOrNull()
+  }
+
+  private fun writeThumbToDisk(context: Context, pdfFileId: String, safeMax: Int, bitmap: Bitmap) {
+    runCatching {
+      val file = thumbDiskFile(context, pdfFileId, safeMax)
+      val tmp = File(file.parentFile, "${file.name}.tmp")
+      val format =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          Bitmap.CompressFormat.WEBP_LOSSY
+        } else {
+          @Suppress("DEPRECATION") Bitmap.CompressFormat.WEBP
+        }
+      FileOutputStream(tmp).use { out ->
+        if (!bitmap.compress(format, THUMB_DISK_CACHE_WEBP_QUALITY, out)) {
+          tmp.delete()
+          return
+        }
+      }
+      if (!tmp.renameTo(file)) {
+        tmp.copyTo(file, overwrite = true)
+        tmp.delete()
+      }
+    }
+  }
+
   fun renderPdfPage1ThumbnailSync(
     context: Context,
     pdfDoc: FreeCanvasPdfDocument,
     maxSidePx: Int = DEFAULT_THUMBNAIL_MAX_PX,
   ): Bitmap? {
     val page0 = pdfDoc.pages.firstOrNull() ?: return null
-    val key = thumbnailCacheKey(pdfDoc.pdfFileId, maxSidePx)
+    val safeMax = maxSidePx.coerceIn(96, 512)
+    val key = thumbnailCacheKey(pdfDoc.pdfFileId, safeMax)
     thumbnailLruCache.get(key)?.let { cached ->
       if (!cached.isRecycled) return cached
     }
-    val safeMax = maxSidePx.coerceIn(96, 512)
+
+    // Fast path: compact square WebP disk cache avoids re-opening PdfRenderer across launches
+    readThumbFromDisk(context, pdfDoc.pdfFileId, safeMax)?.let { diskCached ->
+      thumbnailLruCache.put(key, diskCached)
+      return diskCached
+    }
+
     val pageW = page0.width.coerceAtLeast(1f)
     val pageH = page0.height.coerceAtLeast(1f)
     val isTall = pageH > pageW * 1.6f
-    val croppedWorldH = if (isTall) pageW * 1.6f else pageH
-    val scale = safeMax.toFloat() / maxOf(pageW, croppedWorldH)
-    val targetW = (pageW * scale).roundToInt().coerceIn(48, safeMax)
-    val targetH = (croppedWorldH * scale).roundToInt().coerceIn(48, safeMax)
 
     // Reuse already-rendered full page 0 bitmap from RAM when available (non-tall pages)
     if (!isTall) {
       getCachedFullPageBitmap(pdfDoc.pdfFileId, page0.pageIndex)?.let { fullCached ->
-        val scaled =
-          runCatching { Bitmap.createScaledBitmap(fullCached, targetW, targetH, true) }.getOrNull()
-        if (scaled != null) {
-          thumbnailLruCache.put(key, scaled)
-          return scaled
+        val squared = runCatching { cropBitmapToTopSquare(fullCached, safeMax) }.getOrNull()
+        if (squared != null && !squared.isRecycled) {
+          thumbnailLruCache.put(key, squared)
+          writeThumbToDisk(context, pdfDoc.pdfFileId, safeMax, squared)
+          return squared
         }
       }
     }
 
     val pdfFile = FreeCanvasPdfStorage.pdfFileForId(context, pdfDoc.pdfFileId)
+    val targetW: Int
+    val targetH: Int
+    if (pageW <= pageH) {
+      targetW = safeMax
+      targetH = (safeMax * (pageH / pageW)).roundToInt().coerceIn(safeMax, (safeMax * 2))
+    } else {
+      targetH = safeMax
+      targetW = (safeMax * (pageW / pageH)).roundToInt().coerceIn(safeMax, (safeMax * 2))
+    }
+
     val rendered =
       if (isTall) {
-        val fullTargetH = (targetW * (pageH / pageW)).roundToInt().coerceIn(targetH, MAX_TALL_FULL_HEIGHT_PX)
+        val fullTargetH = (targetW * (pageH / pageW)).roundToInt().coerceIn(safeMax, MAX_TALL_FULL_HEIGHT_PX)
         FreeCanvasPdfStorage.renderPdfPageTileToBitmapSync(
           file = pdfFile,
           pageIndex = page0.pageIndex,
           fullWidthPx = targetW,
           fullHeightPx = fullTargetH,
           tileTopPx = 0,
-          tileHeightPx = targetH,
+          tileHeightPx = safeMax,
         ) ?: FreeCanvasPdfStorage.renderPdfPageToBitmapSync(
           file = pdfFile,
           pageIndex = page0.pageIndex,
@@ -1230,12 +1319,19 @@ internal object FreeCanvasPdfBitmapCache {
           fullWidthPx = targetW,
           fullHeightPx = targetH,
           tileTopPx = 0,
-          tileHeightPx = targetH,
+          tileHeightPx = safeMax,
         )
       }
     if (rendered != null && !rendered.isRecycled) {
-      thumbnailLruCache.put(key, rendered)
-      return rendered
+      val squared = runCatching { cropBitmapToTopSquare(rendered, safeMax) }.getOrNull()
+      if (squared !== rendered && !rendered.isRecycled) {
+        rendered.recycle()
+      }
+      if (squared != null && !squared.isRecycled) {
+        thumbnailLruCache.put(key, squared)
+        writeThumbToDisk(context, pdfDoc.pdfFileId, safeMax, squared)
+        return squared
+      }
     }
     return null
   }
@@ -1247,25 +1343,21 @@ internal object FreeCanvasPdfBitmapCache {
     onThumbnailReady: () -> Unit,
   ): Bitmap? {
     val page0 = pdfDoc.pages.firstOrNull() ?: return null
-    val key = thumbnailCacheKey(pdfDoc.pdfFileId, maxSidePx)
+    val safeMax = maxSidePx.coerceIn(96, 512)
+    val key = thumbnailCacheKey(pdfDoc.pdfFileId, safeMax)
     thumbnailLruCache.get(key)?.let { cached ->
       if (!cached.isRecycled) return cached
     }
 
-    // Fast path: if full page 0 is already in RAM for a standard-aspect PDF, scale synchronously in <1ms
+    // Fast path: if full page 0 is already in RAM for a standard-aspect PDF, crop to square in <1ms
     val pageW = page0.width.coerceAtLeast(1f)
     val pageH = page0.height.coerceAtLeast(1f)
     if (pageH <= pageW * 1.6f) {
       getCachedFullPageBitmap(pdfDoc.pdfFileId, page0.pageIndex)?.let { fullCached ->
-        val safeMax = maxSidePx.coerceIn(96, 512)
-        val scale = safeMax.toFloat() / maxOf(pageW, pageH)
-        val targetW = (pageW * scale).roundToInt().coerceIn(48, safeMax)
-        val targetH = (pageH * scale).roundToInt().coerceIn(48, safeMax)
-        val scaled =
-          runCatching { Bitmap.createScaledBitmap(fullCached, targetW, targetH, true) }.getOrNull()
-        if (scaled != null) {
-          thumbnailLruCache.put(key, scaled)
-          return scaled
+        val squared = runCatching { cropBitmapToTopSquare(fullCached, safeMax) }.getOrNull()
+        if (squared != null && !squared.isRecycled) {
+          thumbnailLruCache.put(key, squared)
+          return squared
         }
       }
     }
@@ -1500,7 +1592,7 @@ internal object FreeCanvasPdfBitmapCache {
     return null
   }
 
-  fun clearForPdf(pdfFileId: String) {
+  fun clearForPdf(pdfFileId: String, context: Context? = null) {
     val prefix = "$pdfFileId|"
     val toCancel = ArrayList<Job>()
     synchronized(lock) {
@@ -1534,6 +1626,17 @@ internal object FreeCanvasPdfBitmapCache {
     for (k in thumbnailLruCache.snapshot().keys) {
       if (k.startsWith(prefix)) {
         thumbnailLruCache.remove(k)
+      }
+    }
+    val dir = context?.let { File(it.cacheDir, THUMB_DISK_CACHE_DIR) } ?: lastThumbCacheDir
+    if (dir != null && dir.isDirectory) {
+      val safePrefix = "${safeThumbId(pdfFileId)}_"
+      runCatching {
+        dir.listFiles()?.forEach { file ->
+          if (file.name.startsWith(safePrefix)) {
+            file.delete()
+          }
+        }
       }
     }
   }

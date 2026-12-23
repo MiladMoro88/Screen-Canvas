@@ -626,7 +626,7 @@ internal fun tonedDownCheckedLineColorArgb(textColorArgb: Int): Int {
   val outR = (r + (lum - r) * mix).roundToInt().coerceIn(0, 255)
   val outG = (g + (lum - g) * mix).roundToInt().coerceIn(0, 255)
   val outB = (b + (lum - b) * mix).roundToInt().coerceIn(0, 255)
-  val outA = (a * 0.56f).roundToInt().coerceIn(0, 255)
+  val outA = (a * 0.80f).roundToInt().coerceIn(0, 255)
   return android.graphics.Color.argb(outA, outR, outG, outB)
 }
 

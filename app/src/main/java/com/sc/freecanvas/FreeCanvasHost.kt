@@ -1659,7 +1659,6 @@ private fun FreeCanvasWorkspace(
     stringResource(R.string.free_canvas_save_info_jumped_page_toast, 0).substringBefore("0")
   val autoSavedToastText = stringResource(R.string.free_canvas_auto_saved_toast)
   val savedActiveToastText = stringResource(R.string.free_canvas_saved_active_toast)
-  val exportingToastText = stringResource(R.string.free_canvas_exporting_toast)
 
   val exportFolderLauncher =
     rememberLauncherForActivityResult(
@@ -1804,8 +1803,8 @@ private fun FreeCanvasWorkspace(
     } else {
       0
     }
-  val dcfExportProgressFlow = remember { kotlinx.coroutines.flow.MutableStateFlow<Float?>(null) }
-  val dcfExportProgress by dcfExportProgressFlow.collectAsState()
+  val exportProgressFlow = remember { kotlinx.coroutines.flow.MutableStateFlow<Float?>(null) }
+  val exportProgress by exportProgressFlow.collectAsState()
 
   val launchExportImage: (FreeCanvasSaveSlot, FreeCanvasUiState) -> Unit = { slot, stateSnapshot ->
     val activePdfPageIndex =
@@ -1826,14 +1825,22 @@ private fun FreeCanvasWorkspace(
         0
       }
     coroutineScope.launch {
+      exportProgressFlow.value = 0.02f
       val result =
-        withContext(Dispatchers.IO) {
-          exportFreeCanvasSlotToPng(
-            context = context,
-            slot = slot,
-            uiState = stateSnapshot,
-            targetPdfPageIndex = activePdfPageIndex,
-          )
+        try {
+          withContext(Dispatchers.IO) {
+            exportFreeCanvasSlotToPng(
+              context = context,
+              slot = slot,
+              uiState = stateSnapshot,
+              targetPdfPageIndex = activePdfPageIndex,
+              onProgress = { prog ->
+                exportProgressFlow.value = prog.coerceIn(0f, 1f)
+              },
+            )
+          }
+        } finally {
+          exportProgressFlow.value = null
         }
       if (result.success && result.displayName != null) {
         lastShareResult = result
@@ -1846,13 +1853,21 @@ private fun FreeCanvasWorkspace(
 
   val launchExportPdf: (FreeCanvasSaveSlot, FreeCanvasUiState) -> Unit = { slot, stateSnapshot ->
     coroutineScope.launch {
+      exportProgressFlow.value = 0.02f
       val result =
-        withContext(Dispatchers.IO) {
-          exportFreeCanvasSlotToPdf(
-            context = context,
-            slot = slot,
-            uiState = stateSnapshot,
-          )
+        try {
+          withContext(Dispatchers.IO) {
+            exportFreeCanvasSlotToPdf(
+              context = context,
+              slot = slot,
+              uiState = stateSnapshot,
+              onProgress = { prog ->
+                exportProgressFlow.value = prog.coerceIn(0f, 1f)
+              },
+            )
+          }
+        } finally {
+          exportProgressFlow.value = null
         }
       if (result.success && result.displayName != null) {
         lastShareResult = result
@@ -1865,7 +1880,7 @@ private fun FreeCanvasWorkspace(
 
   val launchExportFile: (FreeCanvasSaveSlot, FreeCanvasUiState) -> Unit = { slot, stateSnapshot ->
     coroutineScope.launch {
-      dcfExportProgressFlow.value = 0.02f
+      exportProgressFlow.value = 0.02f
       val result =
         try {
           withContext(Dispatchers.IO) {
@@ -1874,12 +1889,12 @@ private fun FreeCanvasWorkspace(
               slot = slot,
               uiState = stateSnapshot,
               onProgress = { prog ->
-                dcfExportProgressFlow.value = prog.coerceIn(0f, 1f)
+                exportProgressFlow.value = prog.coerceIn(0f, 1f)
               },
             )
           }
         } finally {
-          dcfExportProgressFlow.value = null
+          exportProgressFlow.value = null
         }
       if (result.success && result.displayName != null) {
         lastShareResult = result
@@ -3562,56 +3577,13 @@ private fun FreeCanvasWorkspace(
       val toastTopDp = if (isLandscape) 14.dp else 74.dp
 
       // Exporting progress pill toast
-      AnimatedVisibility(
-        visible = dcfExportProgress != null,
-        enter =
-          fadeIn(tween(150, easing = FastOutSlowInEasing)) +
-            scaleIn(initialScale = 0.92f, animationSpec = tween(150, easing = FastOutSlowInEasing)),
-        exit =
-          fadeOut(tween(130, easing = FastOutSlowInEasing)) +
-            scaleOut(targetScale = 0.92f, animationSpec = tween(130, easing = FastOutSlowInEasing)),
+      FreeCanvasExportProgressToast(
+        progress = exportProgress,
         modifier =
           Modifier.align(Alignment.TopCenter)
             .then(if (isLandscape) Modifier else Modifier.statusBarsPadding())
             .padding(top = toastTopDp),
-      ) {
-        val progVal = (dcfExportProgress ?: 0f).coerceIn(0f, 1f)
-        Surface(
-          shape = RoundedCornerShape(16.dp),
-          color = MaterialTheme.colorScheme.surfaceContainerHigh,
-          contentColor = MaterialTheme.colorScheme.onSurface,
-          shadowElevation = 6.dp,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-          modifier = Modifier.widthIn(min = 180.dp, max = 250.dp).testTag("free_canvas_exporting_toast"),
-        ) {
-          androidx.compose.foundation.layout.Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Icon(
-                Icons.Rounded.Download,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp),
-              )
-              Text(
-                text = exportingToastText,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-              )
-            }
-            LinearProgressIndicator(
-              progress = { progVal },
-              modifier = Modifier.fillMaxWidth().heightIn(min = 4.dp),
-            )
-          }
-        }
-      }
+      )
 
       // HUD Toast rendered above workspace modals so Save/Load/Export/Delete/Import toasts are always visible
       AnimatedVisibility(

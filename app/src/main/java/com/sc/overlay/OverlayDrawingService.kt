@@ -213,13 +213,24 @@ class OverlayDrawingService : Service() {
 
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
+    val oldUsableSize = usableScreenSizeState.value
+    val oldPortrait = isPortraitState.value
     val newSize = getUsableScreenSize()
+    val newPortrait = isScreenPortrait(newConfig, knownSize = newSize)
+    val portraitChanged = newPortrait != oldPortrait
+    val direction = repository.state.value.overlayDirection
+
+    if (portraitChanged && pillBubbleCollapsedState.value) {
+      saveCurrentBubblePlacement(
+        isLandscape = !oldPortrait,
+        direction = direction,
+        knownUsableSize = oldUsableSize,
+      )
+    }
+
     usableScreenSizeState.value = newSize
-    val newPortrait = isScreenPortrait(newConfig)
-    val portraitChanged = newPortrait != isPortraitState.value
     isPortraitState.value = newPortrait
 
-    val direction = repository.state.value.overlayDirection
     if (portraitChanged) {
       pendingSessionPlacementRestore = true
       if (direction == OverlayDirection.HORIZONTAL) {
@@ -657,7 +668,13 @@ class OverlayDrawingService : Service() {
 
     val isLandscapeNow = curUsableW > curUsableH
     val currentDirection = repository.state.value.overlayDirection
-    val savedPlacement = sessionPositionMemory.get(isLandscapeNow, currentDirection)
+    val isBubbleNow = pillBubbleCollapsedState.value
+    val savedPlacement =
+      if (isBubbleNow) {
+        sessionPositionMemory.getBubble(isLandscapeNow, currentDirection)
+      } else {
+        sessionPositionMemory.get(isLandscapeNow, currentDirection)
+      }
 
     if (!initializedPillPlacement) {
       initializedPillPlacement = true
@@ -748,11 +765,49 @@ class OverlayDrawingService : Service() {
     }
   }
 
+  private fun currentBubbleDiameterPx(): Int {
+    val density = resources.displayMetrics.density
+    val spec = overlaySizeSpec(repository.state.value.overlaySize)
+    return (overlayBubbleDiameterFor(spec).value * density).roundToInt().coerceAtLeast(1)
+  }
+
+  private fun saveCurrentBubblePlacement(
+    isLandscape: Boolean,
+    direction: OverlayDirection,
+    knownUsableSize: Pair<Int, Int>? = null,
+  ) {
+    val pParams = pillParams ?: return
+    val (usableW, usableH) = knownUsableSize ?: getUsableScreenSize()
+    val bubblePx = currentBubbleDiameterPx()
+    val placement =
+      computeBubbleSessionPlacement(
+        x = pParams.x,
+        y = pParams.y,
+        bubbleW = bubblePx,
+        bubbleH = bubblePx,
+        usableW = usableW,
+        usableH = usableH,
+        direction = direction,
+        anchoredRight = anchoredRight,
+      )
+    sessionPositionMemory.putBubble(
+      isLandscape = isLandscape,
+      direction = direction,
+      placement = placement,
+    )
+  }
+
   private fun collapsePillToBubble() {
     if (pillBubbleCollapsedState.value) return
     if (desiredPillContentSize.width > 0 && desiredPillContentSize.height > 0) {
       lastExpandedPillContentSize = desiredPillContentSize
     }
+    val (curUsableW, curUsableH) = getUsableScreenSize()
+    saveCurrentBubblePlacement(
+      isLandscape = curUsableW > curUsableH,
+      direction = repository.state.value.overlayDirection,
+      knownUsableSize = curUsableW to curUsableH,
+    )
     pillBubbleCollapsedState.value = true
   }
 
@@ -1320,18 +1375,27 @@ class OverlayDrawingService : Service() {
     val maxY = (usableH - h - EDGE_SNAP_MARGIN_PX).coerceAtLeast(EDGE_SNAP_MARGIN_PX)
     val rangeX = (maxX - EDGE_SNAP_MARGIN_PX).coerceAtLeast(1)
     val rangeY = (maxY - EDGE_SNAP_MARGIN_PX).coerceAtLeast(1)
-    sessionPositionMemory.put(
-      isLandscape = usableW > usableH,
-      direction = direction,
-      placement =
-        OverlaySessionPlacement(
-          xFraction = ((targetX - EDGE_SNAP_MARGIN_PX).toFloat() / rangeX).coerceIn(0f, 1f),
-          yFraction = ((targetY - EDGE_SNAP_MARGIN_PX).toFloat() / rangeY).coerceIn(0f, 1f),
-          anchoredRight = snap.anchoredRight,
-          anchoredBottom =
-            direction == OverlayDirection.HORIZONTAL && targetY + h / 2 > usableH / 2,
-        ),
-    )
+    val placement =
+      OverlaySessionPlacement(
+        xFraction = ((targetX - EDGE_SNAP_MARGIN_PX).toFloat() / rangeX).coerceIn(0f, 1f),
+        yFraction = ((targetY - EDGE_SNAP_MARGIN_PX).toFloat() / rangeY).coerceIn(0f, 1f),
+        anchoredRight = snap.anchoredRight,
+        anchoredBottom =
+          direction == OverlayDirection.HORIZONTAL && targetY + h / 2 > usableH / 2,
+      )
+    if (pillBubbleCollapsedState.value) {
+      sessionPositionMemory.putBubble(
+        isLandscape = usableW > usableH,
+        direction = direction,
+        placement = placement,
+      )
+    } else {
+      sessionPositionMemory.put(
+        isLandscape = usableW > usableH,
+        direction = direction,
+        placement = placement,
+      )
+    }
 
     if (startX == targetX && startY == targetY) return
 

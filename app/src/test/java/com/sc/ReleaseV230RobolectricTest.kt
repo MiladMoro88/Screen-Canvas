@@ -404,13 +404,13 @@ class ReleaseV230RobolectricTest {
   fun `v230 part B defaults and XML round-trip cover collapse toggles and fast startup`() {
     val drawingDefaults = DrawingUiState()
     assertTrue(drawingDefaults.doubleClickToCollapseEnabled)
-    assertTrue(drawingDefaults.autoCollapseOverlayEnabled)
+    assertFalse(drawingDefaults.autoCollapseOverlayEnabled)
     assertTrue(drawingDefaults.fastStartupEnabled)
     assertEquals(5_000L, OVERLAY_AUTO_COLLAPSE_TIMEOUT_MS)
 
     val fcDefaults = FreeCanvasUiState()
     assertTrue(fcDefaults.doubleClickToCollapseEnabled)
-    assertTrue(fcDefaults.autoCollapseOverlayEnabled)
+    assertFalse(fcDefaults.autoCollapseOverlayEnabled)
 
     val xml =
       buildSettingsExportXml(

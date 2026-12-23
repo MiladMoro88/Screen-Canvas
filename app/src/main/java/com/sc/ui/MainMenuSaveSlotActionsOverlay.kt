@@ -23,26 +23,33 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.sc.R
 import com.sc.freecanvas.DCF_FILE_EXTENSION
 import com.sc.freecanvas.DEFAULT_EXPORT_LOCATION_DISPLAY
 import com.sc.freecanvas.FreeCanvasDeleteConfirmDialog
 import com.sc.freecanvas.FreeCanvasExportFormatDialog
+import com.sc.freecanvas.FreeCanvasExportProgressToast
 import com.sc.freecanvas.FreeCanvasExportResult
 import com.sc.freecanvas.FreeCanvasExportShareDialog
 import com.sc.freecanvas.FreeCanvasPdfExportConfirmDialog
@@ -56,6 +63,7 @@ import com.sc.freecanvas.exportFreeCanvasSlotToPng
 import com.sc.ui.components.BackdropCaptureState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -149,19 +157,28 @@ internal fun MainMenuSaveSlotActionsOverlay(
   LaunchedEffect(pendingDeleteSlotIndex) { if (pendingDeleteSlotIndex != null) deleteBack.snapTo(0f) }
   LaunchedEffect(pendingShareResult) { if (pendingShareResult != null) shareBack.snapTo(0f) }
 
+  val exportProgressFlow = remember { MutableStateFlow<Float?>(null) }
+  val exportProgress by exportProgressFlow.collectAsState()
+
   val launchExportPng: (Int) -> Unit = { idx ->
     val slot = freeCanvasRepository.state.value.saveSlots.getOrNull(idx)
     if (slot != null) {
       val snapshot = freeCanvasRepository.state.value
       scope.launch {
+        exportProgressFlow.value = 0.02f
         val result =
-          withContext(Dispatchers.IO) {
-            exportFreeCanvasSlotToPng(
-              context = context,
-              slot = slot,
-              uiState = snapshot,
-              targetPdfPageIndex = 0,
-            )
+          try {
+            withContext(Dispatchers.IO) {
+              exportFreeCanvasSlotToPng(
+                context = context,
+                slot = slot,
+                uiState = snapshot,
+                targetPdfPageIndex = 0,
+                onProgress = { prog -> exportProgressFlow.value = prog.coerceIn(0f, 1f) },
+              )
+            }
+          } finally {
+            exportProgressFlow.value = null
           }
         if (result.success && result.displayName != null) {
           pendingShareResult = result
@@ -182,13 +199,19 @@ internal fun MainMenuSaveSlotActionsOverlay(
     if (slot != null) {
       val snapshot = freeCanvasRepository.state.value
       scope.launch {
+        exportProgressFlow.value = 0.02f
         val result =
-          withContext(Dispatchers.IO) {
-            exportFreeCanvasSlotToPdf(
-              context = context,
-              slot = slot,
-              uiState = snapshot,
-            )
+          try {
+            withContext(Dispatchers.IO) {
+              exportFreeCanvasSlotToPdf(
+                context = context,
+                slot = slot,
+                uiState = snapshot,
+                onProgress = { prog -> exportProgressFlow.value = prog.coerceIn(0f, 1f) },
+              )
+            }
+          } finally {
+            exportProgressFlow.value = null
           }
         if (result.success && result.displayName != null) {
           pendingShareResult = result
@@ -209,13 +232,19 @@ internal fun MainMenuSaveSlotActionsOverlay(
     if (slot != null) {
       val snapshot = freeCanvasRepository.state.value
       scope.launch {
+        exportProgressFlow.value = 0.02f
         val result =
-          withContext(Dispatchers.IO) {
-            exportFreeCanvasSlotToDcf(
-              context = context,
-              slot = slot,
-              uiState = snapshot,
-            )
+          try {
+            withContext(Dispatchers.IO) {
+              exportFreeCanvasSlotToDcf(
+                context = context,
+                slot = slot,
+                uiState = snapshot,
+                onProgress = { prog -> exportProgressFlow.value = prog.coerceIn(0f, 1f) },
+              )
+            }
+          } finally {
+            exportProgressFlow.value = null
           }
         if (result.success && result.displayName != null) {
           pendingShareResult = result
@@ -525,6 +554,20 @@ internal fun MainMenuSaveSlotActionsOverlay(
           },
         )
       }
+    }
+  }
+
+  if (exportProgress != null) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().zIndex(18f)) {
+      val isLandscapeLayout = maxWidth > maxHeight
+      val toastTopDp = if (isLandscapeLayout) 14.dp else 74.dp
+      FreeCanvasExportProgressToast(
+        progress = exportProgress,
+        modifier =
+          Modifier.align(Alignment.TopCenter)
+            .then(if (isLandscapeLayout) Modifier else Modifier.statusBarsPadding())
+            .padding(top = toastTopDp),
+      )
     }
   }
 }

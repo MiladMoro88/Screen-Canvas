@@ -219,7 +219,7 @@ data class FreeCanvasUiState(
   val overlaySize: OverlaySize = OverlaySize.MEDIUM,
   val overlayTransparency: OverlayTransparency = OverlayTransparency.SEMI_TRANSPARENT,
   val doubleClickToCollapseEnabled: Boolean = true,
-  val autoCollapseOverlayEnabled: Boolean = true,
+  val autoCollapseOverlayEnabled: Boolean = false,
   val strokeEraserEnabled: Boolean = true,
   val shapeAutoCorrectionEnabled: Boolean = true,
   val alignToEightAxisEnabled: Boolean = true,
