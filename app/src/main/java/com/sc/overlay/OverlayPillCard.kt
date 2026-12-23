@@ -13,6 +13,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -54,6 +55,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -297,6 +299,8 @@ internal fun OverlayPillCard(
   onDragEnd: () -> Unit,
   onCloseOverlay: () -> Unit,
   onDesiredContentSizeChanged: (IntSize) -> Unit = {},
+  onOverlayInteraction: () -> Unit = {},
+  bubbleContentAlignment: Alignment = Alignment.TopStart,
 ) {
   val dragScale by
     animateFloatAsState(
@@ -363,16 +367,33 @@ internal fun OverlayPillCard(
       OverlayActiveToolKind.TOUCH -> MaterialTheme.colorScheme.secondary
     }
 
-  LaunchedEffect(isBubbleCollapsed, bubbleDiameterPx) {
-    if (isBubbleCollapsed) {
+  val bubbleMorphTransition =
+    updateTransition(targetState = isBubbleCollapsed, label = "overlayBubbleMorph")
+  LaunchedEffect(
+    isBubbleCollapsed,
+    bubbleDiameterPx,
+    bubbleMorphTransition.currentState,
+    bubbleMorphTransition.targetState,
+  ) {
+    if (
+      isBubbleCollapsed &&
+        bubbleMorphTransition.currentState &&
+        bubbleMorphTransition.targetState
+    ) {
       onDesiredContentSizeChanged(IntSize(bubbleDiameterPx, bubbleDiameterPx))
     }
   }
 
+  val latestOnDragStart by rememberUpdatedState(onDragStart)
+  val latestOnDragByRaw by rememberUpdatedState(onDragByRaw)
+  val latestOnDragEnd by rememberUpdatedState(onDragEnd)
+  val latestOnExpandFromBubble by rememberUpdatedState(onExpandFromBubble)
+  val latestOnDesiredContentSizeChanged by rememberUpdatedState(onDesiredContentSizeChanged)
+
   val doubleTapGuard = remember { OverlayDoubleTapGuard() }
   CompositionLocalProvider(LocalOverlayDoubleTapGuard provides doubleTapGuard) {
-  AnimatedContent(
-    targetState = isBubbleCollapsed,
+  bubbleMorphTransition.AnimatedContent(
+    contentAlignment = bubbleContentAlignment,
     transitionSpec = {
       (fadeIn(tween(240, delayMillis = 30, easing = FastOutSlowInEasing)) +
         scaleIn(
@@ -388,7 +409,6 @@ internal fun OverlayPillCard(
           spring(dampingRatio = 0.90f, stiffness = 340f)
         }
     },
-    label = "overlayBubbleMorph",
   ) { collapsedToBubble ->
     if (collapsedToBubble) {
       Surface(
@@ -422,32 +442,39 @@ internal fun OverlayPillCard(
                       downRawX = event.rawX
                       downRawY = event.rawY
                       movedFar = false
-                      onDragStart()
                       true
                     }
                     MotionEvent.ACTION_MOVE -> {
                       v.parent?.requestDisallowInterceptTouchEvent(true)
                       val dx = event.rawX - lastRawX
                       val dy = event.rawY - lastRawY
-                      if (kotlin.math.hypot(event.rawX - downRawX, event.rawY - downRawY) > touchSlop) {
+                      if (!movedFar && kotlin.math.hypot(event.rawX - downRawX, event.rawY - downRawY) > touchSlop) {
                         movedFar = true
+                        latestOnDragStart()
+                        latestOnDragByRaw(event.rawX - downRawX, event.rawY - downRawY)
+                      } else if (movedFar) {
+                        latestOnDragByRaw(dx, dy)
                       }
                       lastRawX = event.rawX
                       lastRawY = event.rawY
-                      onDragByRaw(dx, dy)
                       true
                     }
                     MotionEvent.ACTION_UP -> {
                       v.parent?.requestDisallowInterceptTouchEvent(false)
-                      onDragEnd()
-                      if (!movedFar) {
-                        onExpandFromBubble()
+                      if (movedFar) {
+                        latestOnDragEnd()
+                      } else {
+                        latestOnExpandFromBubble()
                       }
+                      movedFar = false
                       true
                     }
                     MotionEvent.ACTION_CANCEL -> {
                       v.parent?.requestDisallowInterceptTouchEvent(false)
-                      onDragEnd()
+                      if (movedFar) {
+                        latestOnDragEnd()
+                      }
+                      movedFar = false
                       true
                     }
                     else -> false
@@ -477,7 +504,11 @@ internal fun OverlayPillCard(
       Modifier.scale(dragScale)
         .widthIn(max = maxAllowedWidth)
         .heightIn(max = maxAllowedHeight)
-        .detectOverlayDoubleTap(onDoubleTap = onDoubleTapToBubble)
+        .observeOverlayInteraction(onInteraction = onOverlayInteraction)
+        .detectOverlayDoubleTap(
+          enabled = uiState.doubleClickToCollapseEnabled,
+          onDoubleTap = onDoubleTapToBubble,
+        )
         .pillSwipeToCollapse(
           isHorizontal = isHorizontal,
           horizontalLeftToRight = ltr,
@@ -531,7 +562,7 @@ internal fun OverlayPillCard(
             height = padMinorPx * 2 + maxOf(start.height, middle.height, end.height),
           )
         }
-      onDesiredContentSizeChanged(desired)
+      latestOnDesiredContentSizeChanged(desired)
     }
 
     if (!isHorizontal) {

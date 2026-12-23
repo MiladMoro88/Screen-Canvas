@@ -24,8 +24,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -644,6 +646,7 @@ internal fun FreeCanvasCard(
   hideFreeCanvasButton: Boolean = false,
   onOpenFreeCanvas: () -> Unit,
   onOpenSaveSlot: (slotIndex: Int, originBounds: Rect?) -> Unit,
+  onLongPressSaveSlot: (slotIndex: Int) -> Unit = {},
   onClickNew: () -> Unit,
   onFreeCanvasBoundsChanged: (Rect) -> Unit,
   modifier: Modifier = Modifier,
@@ -770,6 +773,7 @@ internal fun FreeCanvasCard(
                     slot = slot,
                     freeCanvasState = freeCanvasState,
                     onClick = { bounds -> onOpenSaveSlot(index, bounds) },
+                    onLongPress = { onLongPressSaveSlot(index) },
                   )
                 }
               }
@@ -929,16 +933,19 @@ internal fun MainMenuFreeCanvasSaveSlotContent(
   }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MainMenuFreeCanvasSaveRow(
   index: Int,
   slot: FreeCanvasSaveSlot,
   freeCanvasState: FreeCanvasUiState,
   onClick: (Rect?) -> Unit,
+  onLongPress: () -> Unit = {},
 ) {
   val slotInteraction = remember(slot.id) { MutableInteractionSource() }
   val slotTactile = rememberTactileMotion(slotInteraction, pressedScale = 0.97f)
   var cardBounds by remember(slot.id) { mutableStateOf<Rect?>(null) }
+  val view = androidx.compose.ui.platform.LocalView.current
 
   Surface(
     shape = RoundedCornerShape(18.dp),
@@ -961,13 +968,17 @@ private fun MainMenuFreeCanvasSaveRow(
       badgeTestTag = "main_menu_save_slot_type_badge_$index",
       modifier =
         Modifier.clip(RoundedCornerShape(18.dp))
-          .clickable(
+          .combinedClickable(
             interactionSource = slotInteraction,
             indication = LocalIndication.current,
             role = Role.Button,
             onClick = {
               slotTactile.triggerClickBounce()
               onClick(cardBounds)
+            },
+            onLongClick = {
+              view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+              onLongPress()
             },
           )
           .testTag("main_menu_save_slot_$index"),

@@ -46,6 +46,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -57,6 +58,7 @@ import androidx.compose.material.icons.rounded.FormatUnderlined
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -387,6 +389,7 @@ internal fun FreeCanvasPlacedTextModal(
   importedFonts: List<ImportedFontFamily> = emptyList(),
   defaultTextFont: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
   defaultCustomFontId: String? = null,
+  checkboxCheckedLineStyle: CheckboxCheckedLineStyle = CheckboxCheckedLineStyle.SQUIGGLY,
   disableBlur: Boolean,
   canvasBackdrop: BackdropCaptureState?,
   onDismiss: () -> Unit,
@@ -398,6 +401,7 @@ internal fun FreeCanvasPlacedTextModal(
   onToggleItalic: (Long) -> Unit = {},
   onToggleUnderline: (Long) -> Unit = {},
   onToggleStrikethrough: (Long) -> Unit = {},
+  onToggleCheckboxEveryLine: (Long) -> Unit = {},
   onUnavailableStyleClick: (String) -> Unit = {},
   onSelectPaletteColor: (Long, Int) -> Unit,
   onOpenCustomColorPicker: (FreeCanvasTextItem) -> Unit,
@@ -722,6 +726,7 @@ internal fun FreeCanvasPlacedTextModal(
                 importedFonts = importedFonts,
                 defaultTextFont = defaultTextFont,
                 defaultCustomFontId = defaultCustomFontId,
+                checkboxCheckedLineStyle = checkboxCheckedLineStyle,
               )
 
               // Font Size Slider (max 250px by default; latches to opened size when > 250px so sliding down is smooth)
@@ -1076,6 +1081,41 @@ internal fun FreeCanvasPlacedTextModal(
                 thickness = 1.dp,
               )
 
+              // Behavior Group: per-textbox checkbox toggle
+              com.sc.ui.components.SettingsGroupBox(
+                title = stringResource(R.string.placed_text_group_behavior),
+                testTag = "placed_text_group_behavior",
+                iconContent = {
+                  Icon(
+                    imageVector = Icons.Rounded.Tune,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                  )
+                },
+              ) {
+                com.sc.ui.components.SettingsToggleCard(
+                  title = stringResource(R.string.checkbox_every_line_title),
+                  subtitle = stringResource(R.string.checkbox_every_line_subtitle),
+                  checked = activeItem.checkboxEveryLine,
+                  cardTag = "placed_text_checkbox_every_line_card",
+                  switchTag = "placed_text_checkbox_every_line_switch",
+                  onToggle = { onToggleCheckboxEveryLine(activeItem.id) },
+                  iconContent = {
+                    Icon(
+                      imageVector = Icons.Rounded.CheckBox,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(20.dp),
+                    )
+                  },
+                )
+              }
+
+              HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                thickness = 1.dp,
+              )
+
               val deleteInteraction = remember { MutableInteractionSource() }
               val deleteTactile = rememberTactileMotion(deleteInteraction, pressedScale = 0.96f)
               FilledTonalButton(
@@ -1198,6 +1238,7 @@ private fun PlacedTextPreviewCard(
   importedFonts: List<ImportedFontFamily>,
   defaultTextFont: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
   defaultCustomFontId: String? = null,
+  checkboxCheckedLineStyle: CheckboxCheckedLineStyle = CheckboxCheckedLineStyle.SQUIGGLY,
 ) {
   val context = LocalContext.current
   val patternColor = freeCanvasPageDecorationColor(canvasBackgroundColor)
@@ -1280,6 +1321,7 @@ private fun PlacedTextPreviewCard(
             importedFonts = importedFonts,
             fallbackFontOption = defaultTextFont,
             fallbackCustomFontId = defaultCustomFontId,
+            checkboxCheckedLineStyle = checkboxCheckedLineStyle,
           )
         }
       }

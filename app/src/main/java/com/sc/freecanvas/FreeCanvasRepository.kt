@@ -170,6 +170,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             prefs[FreeCanvasPrefKeys.OVERLAY_TRANSPARENCY]?.let { name ->
               runCatching { OverlayTransparency.valueOf(name) }.getOrNull()
             }
+          val savedDoubleClickToCollapse = prefs[FreeCanvasPrefKeys.DOUBLE_CLICK_TO_COLLAPSE]
+          val savedAutoCollapseOverlay = prefs[FreeCanvasPrefKeys.AUTO_COLLAPSE_OVERLAY]
           val savedStrokeEraser = prefs[FreeCanvasPrefKeys.STROKE_ERASER]
           val savedShapeAutoCorrection = prefs[FreeCanvasPrefKeys.SHAPE_AUTO_CORRECTION]
           val savedAlignToEightAxis = prefs[FreeCanvasPrefKeys.ALIGN_TO_EIGHT_AXIS]
@@ -272,6 +274,10 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             prefs[FreeCanvasPrefKeys.TEXT_CUSTOM_FONT_ID]?.takeIf { customId ->
               savedImportedFonts.any { it.id == customId && it.hasNormal }
             }
+          val savedCheckboxCheckedLineStyle =
+            prefs[FreeCanvasPrefKeys.CHECKBOX_CHECKED_LINE_STYLE]?.let { name ->
+              runCatching { CheckboxCheckedLineStyle.valueOf(name) }.getOrNull()
+            }
           val savedLastThemeIsDark = prefs[FreeCanvasPrefKeys.LAST_THEME_IS_DARK]
           var adaptedSlotsAfterLoad: List<FreeCanvasSaveSlot>? = null
           var syncedThemeValue = false
@@ -345,6 +351,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               textPaletteColors = savedTextPalette ?: current.textPaletteColors,
               defaultTextFont = savedTextFontOption ?: current.defaultTextFont,
               defaultCustomFontId = savedTextCustomFontId,
+              checkboxCheckedLineStyle =
+                savedCheckboxCheckedLineStyle ?: current.checkboxCheckedLineStyle,
               importedFonts = savedImportedFonts,
               brushThicknessPx = resolvedBrush,
               savedBrushThicknessPx = resolvedBrush,
@@ -362,6 +370,10 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               horizontalLeftToRight = savedLtr ?: current.horizontalLeftToRight,
               overlaySize = savedSize ?: current.overlaySize,
               overlayTransparency = savedTransparency ?: current.overlayTransparency,
+              doubleClickToCollapseEnabled =
+                savedDoubleClickToCollapse ?: current.doubleClickToCollapseEnabled,
+              autoCollapseOverlayEnabled =
+                savedAutoCollapseOverlay ?: current.autoCollapseOverlayEnabled,
               strokeEraserEnabled = savedStrokeEraser ?: current.strokeEraserEnabled,
               shapeAutoCorrectionEnabled =
                 savedShapeAutoCorrection ?: current.shapeAutoCorrectionEnabled,
@@ -592,6 +604,41 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     }
   }
 
+  fun applyImportedBackgroundColors(
+    lightBackgroundColor: Color? = null,
+    darkBackgroundColor: Color? = null,
+    activeBackgroundOverride: Color? = null,
+    hasOverrideField: Boolean = false,
+  ) {
+    var resolvedLight = FreeCanvasBackgroundPresets.defaultLightColor
+    var resolvedDark = FreeCanvasBackgroundPresets.defaultDarkColor
+    var resolvedOverride: Color? = null
+    _state.update { current ->
+      resolvedLight = lightBackgroundColor ?: current.lightBackgroundColor
+      resolvedDark = darkBackgroundColor ?: current.darkBackgroundColor
+      resolvedOverride = if (hasOverrideField) activeBackgroundOverride else current.activeBackgroundOverride
+      current.copy(
+        lightBackgroundColor = resolvedLight,
+        darkBackgroundColor = resolvedDark,
+        activeBackgroundOverride = resolvedOverride,
+      )
+    }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.freeCanvasDataStore.edit { prefs ->
+          prefs[FreeCanvasPrefKeys.LIGHT_BG_COLOR] = resolvedLight.toArgb()
+          prefs[FreeCanvasPrefKeys.DARK_BG_COLOR] = resolvedDark.toArgb()
+          val overrideColor = resolvedOverride
+          if (overrideColor != null) {
+            prefs[FreeCanvasPrefKeys.BG_OVERRIDE_COLOR] = overrideColor.toArgb()
+          } else {
+            prefs.remove(FreeCanvasPrefKeys.BG_OVERRIDE_COLOR)
+          }
+        }
+      }
+    }
+  }
+
   fun setPageDecoration(decoration: FreeCanvasPageDecoration) {
     _state.update { it.copy(pageDecoration = decoration) }
     appContext?.let { ctx ->
@@ -612,6 +659,21 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         }
       }
     }
+  }
+
+  fun setCheckboxCheckedLineStyle(style: CheckboxCheckedLineStyle) {
+    _state.update { it.copy(checkboxCheckedLineStyle = style) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.freeCanvasDataStore.edit { prefs ->
+          prefs[FreeCanvasPrefKeys.CHECKBOX_CHECKED_LINE_STYLE] = style.name
+        }
+      }
+    }
+  }
+
+  fun setNewTextCheckboxEveryLine(enabled: Boolean) {
+    _state.update { it.copy(newTextCheckboxEveryLine = enabled) }
   }
 
   fun updateViewportSize(size: IntSize) {
@@ -1095,6 +1157,30 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     notifySharedSettingsChanged()
   }
 
+  fun setDoubleClickToCollapseEnabled(enabled: Boolean) {
+    _state.update { it.copy(doubleClickToCollapseEnabled = enabled) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.freeCanvasDataStore.edit { prefs ->
+          prefs[FreeCanvasPrefKeys.DOUBLE_CLICK_TO_COLLAPSE] = enabled
+        }
+      }
+    }
+    notifySharedSettingsChanged()
+  }
+
+  fun setAutoCollapseOverlayEnabled(enabled: Boolean) {
+    _state.update { it.copy(autoCollapseOverlayEnabled = enabled) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.freeCanvasDataStore.edit { prefs ->
+          prefs[FreeCanvasPrefKeys.AUTO_COLLAPSE_OVERLAY] = enabled
+        }
+      }
+    }
+    notifySharedSettingsChanged()
+  }
+
   fun setRelativeSizeScaling(enabled: Boolean) {
     _state.update { it.copy(relativeSizeScaling = enabled) }
     appContext?.let { ctx ->
@@ -1147,6 +1233,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       horizontalLeftToRight = s.horizontalLeftToRight,
       overlaySize = s.overlaySize,
       overlayTransparency = s.overlayTransparency,
+      doubleClickToCollapseEnabled = s.doubleClickToCollapseEnabled,
+      autoCollapseOverlayEnabled = s.autoCollapseOverlayEnabled,
       savedBrushThicknessPx = s.savedBrushThicknessPx,
       paletteColors = s.paletteColors,
       selectedColor = s.selectedColor,
@@ -1196,6 +1284,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           horizontalLeftToRight = snapshot.horizontalLeftToRight,
           overlaySize = snapshot.overlaySize,
           overlayTransparency = snapshot.overlayTransparency,
+          doubleClickToCollapseEnabled = snapshot.doubleClickToCollapseEnabled,
+          autoCollapseOverlayEnabled = snapshot.autoCollapseOverlayEnabled,
           brushThicknessPx = clampedBrush,
           savedBrushThicknessPx = clampedBrush,
           paletteColors = resolvedPalette,
@@ -1221,6 +1311,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             prefs[FreeCanvasPrefKeys.HORIZONTAL_LTR] = snapshot.horizontalLeftToRight
             prefs[FreeCanvasPrefKeys.OVERLAY_SIZE] = snapshot.overlaySize.name
             prefs[FreeCanvasPrefKeys.OVERLAY_TRANSPARENCY] = snapshot.overlayTransparency.name
+            prefs[FreeCanvasPrefKeys.DOUBLE_CLICK_TO_COLLAPSE] = snapshot.doubleClickToCollapseEnabled
+            prefs[FreeCanvasPrefKeys.AUTO_COLLAPSE_OVERLAY] = snapshot.autoCollapseOverlayEnabled
             prefs[FreeCanvasPrefKeys.BRUSH_THICKNESS] = clampedBrush
             prefs[FreeCanvasPrefKeys.PALETTE_COLORS] = serializedPalette
             prefs[FreeCanvasPrefKeys.SELECTED_COLOR] = snapshot.selectedColor.toArgb()
@@ -1758,6 +1850,55 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     }
   }
 
+  fun togglePlacedTextCheckboxEveryLine(textId: Long) {
+    prePlacedSliderSnapshot = null
+    _state.update { current ->
+      if (current.textItems.none { it.id == textId }) return@update current
+      val baseline = current.textItems.toList()
+      val updated =
+        current.textItems.map { item ->
+          if (item.id == textId) item.copy(checkboxEveryLine = !item.checkboxEveryLine) else item
+        }
+      withRecomputedUnsavedChanges(
+        current.copy(
+          textItems = updated,
+          undoHistory =
+            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
+          redoHistory = emptyList(),
+        )
+      )
+    }
+  }
+
+  fun toggleTextItemCheckboxLine(textId: Long, lineIndex: Int) {
+    if (lineIndex < 0) return
+    prePlacedSliderSnapshot = null
+    _state.update { current ->
+      val target = current.textItems.firstOrNull { it.id == textId } ?: return@update current
+      if (!target.checkboxEveryLine) return@update current
+      val baseline = current.textItems.toList()
+      val updated =
+        current.textItems.map { item ->
+          if (item.id == textId) {
+            val nextChecked =
+              if (lineIndex in item.checkedLineIndices) item.checkedLineIndices - lineIndex
+              else item.checkedLineIndices + lineIndex
+            item.copy(checkedLineIndices = nextChecked)
+          } else {
+            item
+          }
+        }
+      withRecomputedUnsavedChanges(
+        current.copy(
+          textItems = updated,
+          undoHistory =
+            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
+          redoHistory = emptyList(),
+        )
+      )
+    }
+  }
+
   fun updatePlacedTextPaletteColor(textId: Long, colorIndex: Int) {
     prePlacedSliderSnapshot = null
     _state.update { current ->
@@ -1878,6 +2019,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           colorIndex = current.selectedTextColorIndex,
           fontOption = current.defaultTextFont,
           customFontId = current.defaultCustomFontId,
+          checkboxEveryLine = current.newTextCheckboxEveryLine,
           zOrder = assignedZOrder,
         )
       rawSelectedTextRotationDeg = 0f
@@ -1974,7 +2116,17 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     _state.update { current ->
       val updated =
         current.textItems.map { item ->
-          if (item.id == id) item.copy(text = newText) else item
+          if (item.id == id) {
+            val remappedChecked =
+              if (item.checkboxEveryLine) {
+                remapCheckedLineIndicesOnTextEdit(item.text, newText, item.checkedLineIndices)
+              } else {
+                item.checkedLineIndices
+              }
+            item.copy(text = newText, checkedLineIndices = remappedChecked)
+          } else {
+            item
+          }
         }
       withRecomputedUnsavedChanges(current.copy(textItems = updated))
     }
@@ -3095,7 +3247,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         redoHistory = emptyList(),
         activeStroke = null,
         selectedTool = DrawingTool.BRUSH,
-        isTouchMode = false,
+        isTouchMode = current.isTouchMode,
         panOffset = centeredPan,
         zoom = 1f,
         viewportCentered = hasViewport,
@@ -3166,7 +3318,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         redoHistory = emptyList(),
         activeStroke = null,
         selectedTool = DrawingTool.BRUSH,
-        isTouchMode = false,
+        isTouchMode = current.isTouchMode,
         panOffset = centeredPan,
         zoom = 1f,
         viewportCentered = hasViewport,
@@ -3829,7 +3981,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         pdfViewDisplayName = null,
         pdfViewStoragePath = null,
         pdfViewBookmarks = emptyList(),
-        isTouchMode = false,
+        isTouchMode = current.isTouchMode,
         undoHistory = emptyList(),
         redoHistory = emptyList(),
         activeStroke = null,
@@ -4476,7 +4628,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         pdfViewDisplayName = null,
         pdfViewStoragePath = null,
         pdfViewBookmarks = emptyList(),
-        isTouchMode = false,
+        isTouchMode = current.isTouchMode,
         undoHistory = emptyList(),
         redoHistory = emptyList(),
         activeStroke = null,
@@ -5214,7 +5366,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           ta.isBold == tb.isBold &&
           ta.isItalic == tb.isItalic &&
           ta.isUnderline == tb.isUnderline &&
-          ta.isStrikethrough == tb.isStrikethrough
+          ta.isStrikethrough == tb.isStrikethrough &&
+          ta.checkboxEveryLine == tb.checkboxEveryLine &&
+          ta.checkedLineIndices == tb.checkedLineIndices
       }
       else -> false
     }

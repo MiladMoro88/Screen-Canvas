@@ -113,6 +113,7 @@ internal fun renderSlotToBitmap(
   fallbackCustomFontId: String? = null,
   fallbackDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
   targetPdfPageIndex: Int? = null,
+  checkboxCheckedLineStyle: CheckboxCheckedLineStyle = CheckboxCheckedLineStyle.SQUIGGLY,
 ): Bitmap =
   renderSlotToBitmapInternal(
     slot = slot,
@@ -129,6 +130,7 @@ internal fun renderSlotToBitmap(
     targetPdfPageIndex = targetPdfPageIndex,
     maxOutputPx = 2048,
     failIfPdfPageMissing = false,
+    checkboxCheckedLineStyle = checkboxCheckedLineStyle,
   )!!
 
 private fun renderSlotToBitmapInternal(
@@ -146,6 +148,7 @@ private fun renderSlotToBitmapInternal(
   targetPdfPageIndex: Int? = null,
   maxOutputPx: Int = 2048,
   failIfPdfPageMissing: Boolean = false,
+  checkboxCheckedLineStyle: CheckboxCheckedLineStyle = CheckboxCheckedLineStyle.SQUIGGLY,
 ): Bitmap? {
   val useSavedBg = preserveBackground && slot.hasSavedBackground
   val bgColor =
@@ -205,7 +208,7 @@ private fun renderSlotToBitmapInternal(
 
     visibleTextItemsForRender =
       slot.textItems.filter { item ->
-        if (item.text.isEmpty()) return@filter false
+        if (item.text.isEmpty() && !item.checkboxEveryLine) return@filter false
         val itemBounds =
           computeTextItemsWorldBounds(
             items = listOf(item),
@@ -485,6 +488,7 @@ private fun renderSlotToBitmapInternal(
               worldHeight = worldH,
               pdfDocument = pdfDoc,
               pdfPageBitmapProvider = { pageIndex -> renderedPdfPages[pageIndex] },
+              checkboxCheckedLineStyle = checkboxCheckedLineStyle,
             )
           }
         }
@@ -540,6 +544,7 @@ internal fun renderSlotToFullResPngBitmap(
   fallbackCustomFontId: String? = null,
   fallbackDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
   targetPdfPageIndex: Int? = null,
+  checkboxCheckedLineStyle: CheckboxCheckedLineStyle = CheckboxCheckedLineStyle.SQUIGGLY,
 ): Bitmap {
   val pdfDoc = FreeCanvasPdfDocument.parseFromSchemaMetadataJson(slot.schemaMetadataJson)
   if (pdfDoc == null || pdfDoc.pages.isEmpty()) {
@@ -556,6 +561,7 @@ internal fun renderSlotToFullResPngBitmap(
       fallbackCustomFontId = fallbackCustomFontId,
       fallbackDecorationType = fallbackDecorationType,
       targetPdfPageIndex = targetPdfPageIndex,
+      checkboxCheckedLineStyle = checkboxCheckedLineStyle,
     )
   }
 
@@ -590,7 +596,7 @@ internal fun renderSlotToFullResPngBitmap(
     }
   val visibleTextItemsForRender =
     slot.textItems.filter { item ->
-      if (item.text.isEmpty()) return@filter false
+      if (item.text.isEmpty() && !item.checkboxEveryLine) return@filter false
       val itemBounds =
         computeTextItemsWorldBounds(
           items = listOf(item),
@@ -772,6 +778,7 @@ internal fun renderSlotToFullResPngBitmap(
                 worldHeight = worldH,
                 pdfDocument = pdfDoc,
                 pdfPageBitmapProvider = { null },
+                checkboxCheckedLineStyle = checkboxCheckedLineStyle,
               )
             }
           }
@@ -809,6 +816,7 @@ internal fun exportFreeCanvasSlotToPng(
       fallbackCustomFontId = uiState.defaultCustomFontId,
       fallbackDecorationType = uiState.pageDecorationType,
       targetPdfPageIndex = targetPdfPageIndex,
+      checkboxCheckedLineStyle = uiState.checkboxCheckedLineStyle,
     )
 
   return try {
@@ -854,6 +862,7 @@ internal fun generatePdfDcfIconPngBytes(
         targetPdfPageIndex = 0,
         maxOutputPx = 384,
         failIfPdfPageMissing = true,
+        checkboxCheckedLineStyle = uiState.checkboxCheckedLineStyle,
       )
     }.getOrNull() ?: return null
   return try {
@@ -1177,6 +1186,7 @@ private fun renderCanvasPdfExportStripToBitmap(
   importedFonts: List<ImportedFontFamily>,
   fallbackTextFont: FreeCanvasFontOption,
   fallbackCustomFontId: String?,
+  checkboxCheckedLineStyle: CheckboxCheckedLineStyle = CheckboxCheckedLineStyle.SQUIGGLY,
 ): Bitmap {
   val bgColor = page.resolvedBackgroundColor(isDarkTheme)
   val scale = dims.scale
@@ -1261,6 +1271,7 @@ private fun renderCanvasPdfExportStripToBitmap(
             worldHeight = FREE_CANVAS_WORLD_HEIGHT,
             pdfDocument = null,
             pdfPageBitmapProvider = { null },
+            checkboxCheckedLineStyle = checkboxCheckedLineStyle,
           )
         }
       }
@@ -1347,6 +1358,7 @@ internal fun writeSlotAsPdfToStream(
             importedFonts = uiState.importedFonts,
             fallbackTextFont = uiState.defaultTextFont,
             fallbackCustomFontId = uiState.defaultCustomFontId,
+            checkboxCheckedLineStyle = uiState.checkboxCheckedLineStyle,
           )
         try {
           pdfPage.canvas.drawBitmap(stripBitmap, 0f, y.toFloat(), null)
@@ -1384,6 +1396,7 @@ internal fun writeSlotAsPdfToStream(
               importedFonts = uiState.importedFonts,
               fallbackTextFont = uiState.defaultTextFont,
               fallbackCustomFontId = uiState.defaultCustomFontId,
+              checkboxCheckedLineStyle = uiState.checkboxCheckedLineStyle,
             )
           try {
             val jpegOut = ByteArrayOutputStream()
@@ -1500,7 +1513,7 @@ internal fun writeAnnotatedPdfSlotToStream(
   val pdfDoc = FreeCanvasPdfDocument.parseFromSchemaMetadataJson(slot.schemaMetadataJson)
   require(pdfDoc != null && pdfDoc.pages.isNotEmpty()) { "Invalid PDF canvas metadata" }
 
-  val nonBlankTexts = slot.textItems.filter { it.text.isNotEmpty() }
+  val nonBlankTexts = slot.textItems.filter { it.text.isNotEmpty() || it.checkboxEveryLine }
   val pdfFile = context?.let { FreeCanvasPdfStorage.pdfFileForId(it, pdfDoc.pdfFileId) }
   val useSavedBg = uiState.preserveCanvasBackground && slot.hasSavedBackground
   val bgColor =
@@ -1611,6 +1624,7 @@ internal fun writeAnnotatedPdfSlotToStream(
               worldHeight = pdfDoc.totalHeight,
               pdfDocument = pdfDoc,
               pdfPageBitmapProvider = { null },
+              checkboxCheckedLineStyle = uiState.checkboxCheckedLineStyle,
             )
           }
         }
@@ -1752,7 +1766,7 @@ internal fun exportFreeCanvasSlotToPdf(
   ).copy(mimeType = "application/pdf", isImage = false)
 }
 
-private fun exportBytesToDestination(
+internal fun exportBytesToDestination(
   context: Context,
   uiState: FreeCanvasUiState,
   baseName: String,

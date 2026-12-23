@@ -89,6 +89,9 @@ class DrawingRepository private constructor(private val appContext: Context?) {
             prefs[KEY_OVERLAY_TRANSPARENCY]?.let { name ->
               runCatching { OverlayTransparency.valueOf(name) }.getOrNull()
             }
+          val savedDoubleClickToCollapse = prefs[KEY_DOUBLE_CLICK_TO_COLLAPSE]
+          val savedAutoCollapseOverlay = prefs[KEY_AUTO_COLLAPSE_OVERLAY]
+          val savedFastStartup = prefs[KEY_FAST_STARTUP_ENABLED]
           val savedStrokeEraser = prefs[KEY_STROKE_ERASER]
           val savedShapeAutoCorrection = prefs[KEY_SHAPE_AUTO_CORRECTION]
           val savedAlignToEightAxis = prefs[KEY_ALIGN_TO_EIGHT_AXIS]
@@ -160,6 +163,11 @@ class DrawingRepository private constructor(private val appContext: Context?) {
               horizontalLeftToRight = savedLtr ?: current.horizontalLeftToRight,
               overlaySize = savedSize ?: current.overlaySize,
               overlayTransparency = savedTransparency ?: current.overlayTransparency,
+              doubleClickToCollapseEnabled =
+                savedDoubleClickToCollapse ?: current.doubleClickToCollapseEnabled,
+              autoCollapseOverlayEnabled =
+                savedAutoCollapseOverlay ?: current.autoCollapseOverlayEnabled,
+              fastStartupEnabled = savedFastStartup ?: current.fastStartupEnabled,
               strokeEraserEnabled = savedStrokeEraser ?: current.strokeEraserEnabled,
               shapeAutoCorrectionEnabled =
                 savedShapeAutoCorrection ?: current.shapeAutoCorrectionEnabled,
@@ -346,6 +354,35 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     notifySharedSettingsChangedIfSynced()
   }
 
+  fun setDoubleClickToCollapseEnabled(enabled: Boolean) {
+    _state.update { it.copy(doubleClickToCollapseEnabled = enabled) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.drawingDataStore.edit { prefs -> prefs[KEY_DOUBLE_CLICK_TO_COLLAPSE] = enabled }
+      }
+    }
+    notifySharedSettingsChangedIfSynced()
+  }
+
+  fun setAutoCollapseOverlayEnabled(enabled: Boolean) {
+    _state.update { it.copy(autoCollapseOverlayEnabled = enabled) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.drawingDataStore.edit { prefs -> prefs[KEY_AUTO_COLLAPSE_OVERLAY] = enabled }
+      }
+    }
+    notifySharedSettingsChangedIfSynced()
+  }
+
+  fun setFastStartupEnabled(enabled: Boolean) {
+    _state.update { it.copy(fastStartupEnabled = enabled) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.drawingDataStore.edit { prefs -> prefs[KEY_FAST_STARTUP_ENABLED] = enabled }
+      }
+    }
+  }
+
   fun setStrokeEraserEnabled(enabled: Boolean) {
     _state.update { it.copy(strokeEraserEnabled = enabled) }
     appContext?.let { ctx ->
@@ -444,6 +481,8 @@ class DrawingRepository private constructor(private val appContext: Context?) {
       horizontalLeftToRight = s.horizontalLeftToRight,
       overlaySize = s.overlaySize,
       overlayTransparency = s.overlayTransparency,
+      doubleClickToCollapseEnabled = s.doubleClickToCollapseEnabled,
+      autoCollapseOverlayEnabled = s.autoCollapseOverlayEnabled,
       savedBrushThicknessPx = s.savedBrushThicknessPx,
       paletteColors = s.paletteColors,
       selectedColor = s.selectedColor,
@@ -486,6 +525,8 @@ class DrawingRepository private constructor(private val appContext: Context?) {
           horizontalLeftToRight = snapshot.horizontalLeftToRight,
           overlaySize = snapshot.overlaySize,
           overlayTransparency = snapshot.overlayTransparency,
+          doubleClickToCollapseEnabled = snapshot.doubleClickToCollapseEnabled,
+          autoCollapseOverlayEnabled = snapshot.autoCollapseOverlayEnabled,
           brushThicknessPx = clampedBrush,
           savedBrushThicknessPx = clampedBrush,
           paletteColors = resolvedPalette,
@@ -511,6 +552,8 @@ class DrawingRepository private constructor(private val appContext: Context?) {
             prefs[KEY_HORIZONTAL_LTR] = snapshot.horizontalLeftToRight
             prefs[KEY_OVERLAY_SIZE] = snapshot.overlaySize.name
             prefs[KEY_OVERLAY_TRANSPARENCY] = snapshot.overlayTransparency.name
+            prefs[KEY_DOUBLE_CLICK_TO_COLLAPSE] = snapshot.doubleClickToCollapseEnabled
+            prefs[KEY_AUTO_COLLAPSE_OVERLAY] = snapshot.autoCollapseOverlayEnabled
             prefs[KEY_BRUSH_THICKNESS] = clampedBrush
             prefs[KEY_PALETTE_COLORS] = serializedPalette
             prefs[KEY_SELECTED_COLOR] = snapshot.selectedColor.toArgb()
@@ -1301,6 +1344,10 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     private val KEY_HORIZONTAL_LTR = booleanPreferencesKey("horizontal_ltr")
     private val KEY_OVERLAY_SIZE = stringPreferencesKey("overlay_size")
     private val KEY_OVERLAY_TRANSPARENCY = stringPreferencesKey("overlay_transparency")
+    private val KEY_DOUBLE_CLICK_TO_COLLAPSE =
+      booleanPreferencesKey("double_click_to_collapse_enabled")
+    private val KEY_AUTO_COLLAPSE_OVERLAY = booleanPreferencesKey("auto_collapse_overlay_enabled")
+    private val KEY_FAST_STARTUP_ENABLED = booleanPreferencesKey("fast_startup_enabled")
     private val KEY_STROKE_ERASER = booleanPreferencesKey("stroke_eraser_enabled")
     private val KEY_SHAPE_AUTO_CORRECTION = booleanPreferencesKey("shape_auto_correction_enabled")
     private val KEY_ALIGN_TO_EIGHT_AXIS = booleanPreferencesKey("align_to_eight_axis_enabled")

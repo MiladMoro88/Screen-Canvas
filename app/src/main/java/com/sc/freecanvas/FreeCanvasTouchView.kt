@@ -240,6 +240,7 @@ internal class FreeCanvasTouchContainer(
   private var downViewPt: Offset = Offset.Zero
   private var hitTextIdOnDown: Long? = null
   private var hitTextWasSelectedOnDown: Boolean = false
+  private var hitCheckboxTargetOnDown: Pair<Long, Int>? = null
   private var suppressStrokeForTextTap: Boolean = false
   private var movedPastSlopSinceDown: Boolean = false
   private var trackingSingleTextDrag: Boolean = false
@@ -792,11 +793,39 @@ internal class FreeCanvasTouchContainer(
 
         val stateNow = repository.state.value
         val hadTextFocus = stateNow.selectedTextId != null || stateNow.editingTextId != null
+        val worldPtOnDown = stateNow.viewToCanvas(startPt)
+        val hitCheckbox =
+          if (stateNow.textItems.isNotEmpty()) {
+            hitTestTextCheckboxWorld(
+              items = stateNow.textItems,
+              worldPt = worldPtOnDown,
+              context = context,
+              zoom = stateNow.zoom,
+              importedFonts = stateNow.importedFonts,
+              fallbackFontOption = stateNow.defaultTextFont,
+              fallbackCustomFontId = stateNow.defaultCustomFontId,
+            )
+          } else {
+            null
+          }
+        if (hitCheckbox != null) {
+          hitCheckboxTargetOnDown = hitCheckbox
+          hitTextIdOnDown = null
+          hitTextWasSelectedOnDown = false
+          suppressStrokeForTextTap = true
+          trackingSingleTextDrag = false
+          triggeredTextLongPress = false
+          trackingSingleStroke = false
+          shapeCorrectedThisStroke = false
+          holdAnchorPoint = null
+          return true
+        }
+        hitCheckboxTargetOnDown = null
         val hitItem =
           if (stateNow.textItems.isNotEmpty()) {
             hitTestTextItemsWorld(
               items = stateNow.textItems,
-              worldPt = stateNow.viewToCanvas(startPt),
+              worldPt = worldPtOnDown,
               context = context,
               zoom = stateNow.zoom,
               importedFonts = stateNow.importedFonts,
@@ -1032,7 +1061,13 @@ internal class FreeCanvasTouchContainer(
           repository.endSelectedTextTransform(allowTrashDelete = true)
           return true
         }
+        val tappedCheckbox = hitCheckboxTargetOnDown
+        hitCheckboxTargetOnDown = null
         val tappedTextId = hitTextIdOnDown
+        val wasTapOnCheckbox =
+          tappedCheckbox != null &&
+            !movedPastSlopSinceDown &&
+            multiTouchTracker.maxPointerCount <= 1
         val wasTapOnText =
           tappedTextId != null &&
             !movedPastSlopSinceDown &&
@@ -1043,6 +1078,12 @@ internal class FreeCanvasTouchContainer(
         movedPastSlopSinceDown = false
         holdAnchorPoint = null
         shapeCorrectedThisStroke = false
+
+        if (wasTapOnCheckbox && tappedCheckbox != null) {
+          performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+          repository.toggleTextItemCheckboxLine(tappedCheckbox.first, tappedCheckbox.second)
+          return true
+        }
 
         if (wasTapOnText) {
           val now = SystemClock.uptimeMillis()
@@ -1081,6 +1122,7 @@ internal class FreeCanvasTouchContainer(
         return true
       }
       MotionEvent.ACTION_CANCEL -> {
+        hitCheckboxTargetOnDown = null
         cancelSingleStrokeTracking()
         resetTwoFingerNav(allowTrashDelete = false)
         suppressRemainingGestureUntilUp = false

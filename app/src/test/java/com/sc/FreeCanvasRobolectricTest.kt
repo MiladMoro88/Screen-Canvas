@@ -5452,7 +5452,7 @@ class FreeCanvasRobolectricTest {
       composeTestRule.waitForIdle()
       composeTestRule.onNodeWithTag("free_canvas_settings_group_text_header").performScrollTo().performClick()
       composeTestRule.waitForIdle()
-      composeTestRule.onNodeWithTag("text_default_color_swatch_0").assertDoesNotExist()
+      composeTestRule.onNodeWithTag("text_default_color_swatch_0").performScrollTo().assertIsDisplayed()
       composeTestRule.onNodeWithTag("text_default_color_swatch_1").performScrollTo().assertIsDisplayed()
 
       composeTestRule.onNodeWithTag("free_canvas_settings_group_saves_header").performScrollTo().performClick()

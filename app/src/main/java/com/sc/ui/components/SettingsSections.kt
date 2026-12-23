@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BackHand
 import androidx.compose.material.icons.rounded.BorderColor
+import androidx.compose.material.icons.rounded.BubbleChart
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Circle
 import androidx.compose.material.icons.rounded.CloseFullscreen
@@ -62,7 +63,10 @@ import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tonality
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -111,6 +115,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -1734,3 +1739,101 @@ internal fun ShapeAutoCorrectionSection(
     }
   }
 }
+
+@Composable
+internal fun AppearanceSubsectionHeader(
+  icon: ImageVector,
+  title: String,
+  testTag: String,
+  modifier: Modifier = Modifier,
+) {
+  Row(
+    modifier = modifier.fillMaxWidth().padding(top = 2.dp, bottom = 2.dp).testTag(testTag),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Icon(
+      imageVector = icon,
+      contentDescription = null,
+      tint = MaterialTheme.colorScheme.primary,
+      modifier = Modifier.size(17.dp),
+    )
+    Text(
+      text = title,
+      style = MaterialTheme.typography.titleSmall,
+      fontWeight = FontWeight.SemiBold,
+      color = MaterialTheme.colorScheme.primary,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+  }
+}
+
+@Composable
+internal fun DoubleClickToCollapseSection(
+  enabled: Boolean,
+  onToggle: (Boolean) -> Unit,
+  cardTag: String = "double_click_to_collapse_card",
+  switchTag: String = "double_click_to_collapse_switch",
+) {
+  SettingsToggleCard(
+    title = stringResource(R.string.double_click_to_collapse_title),
+    subtitle = stringResource(R.string.double_click_to_collapse_subtitle),
+    checked = enabled,
+    cardTag = cardTag,
+    switchTag = switchTag,
+    onToggle = onToggle,
+    iconContent = {
+      Icon(
+        imageVector = Icons.Rounded.TouchApp,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(20.dp),
+      )
+    },
+  )
+}
+
+@Composable
+internal fun AutoCollapseOverlaySection(
+  enabled: Boolean,
+  onToggle: (Boolean) -> Unit,
+  cardTag: String = "auto_collapse_overlay_card",
+  switchTag: String = "auto_collapse_overlay_switch",
+) {
+  SettingsToggleCard(
+    title = stringResource(R.string.auto_collapse_overlay_title),
+    subtitle = stringResource(R.string.auto_collapse_overlay_subtitle),
+    checked = enabled,
+    cardTag = cardTag,
+    switchTag = switchTag,
+    onToggle = onToggle,
+    iconContent = {
+      Icon(
+        imageVector = Icons.Rounded.Timer,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(20.dp),
+      )
+    },
+  )
+}
+
+@Composable
+internal fun ExpandedOverlaySubsectionHeader(testTag: String = "appearance_subsection_expanded_overlay") {
+  AppearanceSubsectionHeader(
+    icon = Icons.Rounded.ViewAgenda,
+    title = stringResource(R.string.appearance_subsection_expanded_overlay),
+    testTag = testTag,
+  )
+}
+
+@Composable
+internal fun CollapsedBubbleSubsectionHeader(testTag: String = "appearance_subsection_collapsed_bubble") {
+  AppearanceSubsectionHeader(
+    icon = Icons.Rounded.BubbleChart,
+    title = stringResource(R.string.appearance_subsection_collapsed_bubble),
+    testTag = testTag,
+  )
+}
+

@@ -54,6 +54,7 @@ import com.sc.drawing.GestureTrigger
 import com.sc.drawing.ShapeCorrector
 import com.sc.freecanvas.readAndDecodeDcfPackageUri
 import com.sc.overlay.OverlayDrawingService
+import com.sc.overlay.OverlaySessionPositionMemory
 import com.sc.ui.MainViewModel
 import com.sc.ui.ScreenCanvasScreen
 import com.sc.ui.theme.ScreenCanvasTheme
@@ -188,6 +189,7 @@ class MainActivity : ComponentActivity() {
   override fun onDestroy() {
     super.onDestroy()
     if (!isChangingConfigurations) {
+      OverlaySessionPositionMemory.freeCanvasSession.clear()
       viewModel.cleanupTemporaryPdfCaches(applicationContext)
     }
   }
@@ -266,6 +268,14 @@ class MainActivity : ComponentActivity() {
           }
           onDispose {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+          }
+        }
+
+        LaunchedEffect(uiState.fastStartupEnabled) {
+          if (uiState.fastStartupEnabled) {
+            FastStartupService.start(applicationContext)
+          } else {
+            FastStartupService.stop(applicationContext)
           }
         }
 
@@ -492,6 +502,8 @@ class MainActivity : ComponentActivity() {
           onToggleHorizontalLtr = viewModel::setHorizontalLeftToRight,
           onSelectSize = viewModel::setOverlaySize,
           onSelectTransparency = viewModel::setOverlayTransparency,
+          onToggleDoubleClickToCollapse = viewModel::setDoubleClickToCollapseEnabled,
+          onToggleAutoCollapseOverlay = viewModel::setAutoCollapseOverlayEnabled,
           onBrushSizeChange = viewModel::setAppBrushThickness,
           onHighlightSizeChange = viewModel::setAppHighlightThickness,
           onHighlightOpacityChange = viewModel::setAppHighlightOpacity,
@@ -510,6 +522,7 @@ class MainActivity : ComponentActivity() {
           onToggleRotateScreenIndependently = viewModel::setRotateScreenIndependently,
           onToggleDisableBlur = viewModel::setDisableBlur,
           onToggleEnhancedBlur = viewModel::setEnhancedBlurEnabled,
+          onToggleFastStartup = viewModel::setFastStartupEnabled,
           onSetSyncSettingsEnabled = viewModel::setSyncSettingsEnabled,
           onUnlockEasterEgg = viewModel::unlockEasterEgg,
           onToggleEasterEgg = viewModel::setEasterEggEnabled,

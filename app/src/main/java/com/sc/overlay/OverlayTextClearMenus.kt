@@ -26,6 +26,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckBox
+import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material3.Button
@@ -37,6 +39,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -79,11 +83,13 @@ internal fun FloatingTextSettingsMenu(
   fontSizeWorld: Float,
   selectedColorIndex: Int,
   paletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
+  checkboxEveryLine: Boolean = false,
   transparency: OverlayTransparency = OverlayTransparency.OPAQUE,
   backdrop: BackdropCaptureState? = null,
   blurEnabled: Boolean = false,
   onFontSizeChange: (Float) -> Unit,
   onSelectColorIndex: (Int) -> Unit,
+  onToggleCheckboxEveryLine: (Boolean) -> Unit = {},
   onDismiss: () -> Unit,
 ) {
   val effectiveBlur = blurEnabled && backdrop != null && transparency != OverlayTransparency.OPAQUE
@@ -310,6 +316,61 @@ internal fun FloatingTextSettingsMenu(
             }
           }
         }
+      }
+
+      HorizontalDivider(color = dividerColor, thickness = 1.dp)
+
+      val checkboxRowInteraction = remember { MutableInteractionSource() }
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier =
+          Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(
+              interactionSource = checkboxRowInteraction,
+              indication = LocalIndication.current,
+              role = Role.Switch,
+            ) {
+              onToggleCheckboxEveryLine(!checkboxEveryLine)
+            }
+            .padding(horizontal = 2.dp, vertical = 2.dp)
+            .testTag("overlay_text_checkbox_every_line_row"),
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier.weight(1f).padding(end = 6.dp),
+        ) {
+          Icon(
+            imageVector =
+              if (checkboxEveryLine) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
+            contentDescription = null,
+            tint =
+              if (checkboxEveryLine) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp),
+          )
+          SingleLineAutoSizeText(
+            text = stringResource(R.string.checkbox_every_line_title),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+        }
+        Switch(
+          checked = checkboxEveryLine,
+          onCheckedChange = onToggleCheckboxEveryLine,
+          colors =
+            SwitchDefaults.colors(
+              checkedTrackColor = MaterialTheme.colorScheme.primary,
+              checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+            ),
+          modifier =
+            Modifier.height(24.dp)
+              .scale(0.76f)
+              .testTag("overlay_text_checkbox_every_line_switch"),
+        )
       }
     }
   }

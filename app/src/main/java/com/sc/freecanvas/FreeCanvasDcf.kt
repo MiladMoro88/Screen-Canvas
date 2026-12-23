@@ -263,6 +263,14 @@ object FreeCanvasDcfCodec {
     if (item.isItalic) tObj.put("italic", true)
     if (item.isUnderline) tObj.put("underline", true)
     if (item.isStrikethrough) tObj.put("strikethrough", true)
+    if (item.checkboxEveryLine) tObj.put("checkboxEveryLine", true)
+    if (item.checkedLineIndices.isNotEmpty()) {
+      val checkedArr = JSONArray()
+      item.checkedLineIndices.sorted().forEach { idx ->
+        if (idx >= 0) checkedArr.put(idx)
+      }
+      tObj.put("checkedLines", checkedArr)
+    }
     if (item.zOrder > 0L) {
       tObj.put("zOrder", item.zOrder)
     }
@@ -308,6 +316,14 @@ object FreeCanvasDcfCodec {
       val isItalic = tObj.optBoolean("italic", false)
       val isUnderline = tObj.optBoolean("underline", false)
       val isStrikethrough = tObj.optBoolean("strikethrough", false)
+      val checkboxEveryLine = tObj.optBoolean("checkboxEveryLine", false)
+      val checkedLines = HashSet<Int>()
+      tObj.optJSONArray("checkedLines")?.let { arr ->
+        for (j in 0 until arr.length()) {
+          val idx = arr.optInt(j, -1)
+          if (idx >= 0) checkedLines.add(idx)
+        }
+      }
       val zOrder = tObj.optLong("zOrder", 0L).coerceAtLeast(0L)
       if (cx.isFinite() && cy.isFinite() && fontSizeWorld.isFinite()) {
         parsed.add(
@@ -326,6 +342,8 @@ object FreeCanvasDcfCodec {
             isItalic = isItalic,
             isUnderline = isUnderline,
             isStrikethrough = isStrikethrough,
+            checkboxEveryLine = checkboxEveryLine,
+            checkedLineIndices = checkedLines,
             zOrder = zOrder,
           )
         )
@@ -562,6 +580,13 @@ object FreeCanvasDcfCodec {
         if (item.isItalic) appendAttr("italic", "true")
         if (item.isUnderline) appendAttr("underline", "true")
         if (item.isStrikethrough) appendAttr("strikethrough", "true")
+        if (item.checkboxEveryLine) appendAttr("checkboxEveryLine", "true")
+        if (item.checkedLineIndices.isNotEmpty()) {
+          appendAttr(
+            "checkedLines",
+            item.checkedLineIndices.filter { it >= 0 }.sorted().joinToString(","),
+          )
+        }
         if (item.zOrder > 0L) appendAttr("zOrder", item.zOrder.toString())
         append(">")
         append(escapeXmlText(item.text))
@@ -1150,6 +1175,15 @@ object FreeCanvasDcfCodec {
                   parser.getAttributeValue(null, "underline")?.toBooleanStrictOrNull() ?: false
                 val isStrikethrough =
                   parser.getAttributeValue(null, "strikethrough")?.toBooleanStrictOrNull() ?: false
+                val checkboxEveryLine =
+                  parser.getAttributeValue(null, "checkboxEveryLine")?.toBooleanStrictOrNull()
+                    ?: false
+                val checkedLines =
+                  parser.getAttributeValue(null, "checkedLines")
+                    ?.split(',')
+                    ?.mapNotNull { token -> token.trim().toIntOrNull()?.takeIf { it >= 0 } }
+                    ?.toSet()
+                    .orEmpty()
                 val zOrder =
                   (parser.getAttributeValue(null, "zOrder")?.toLongOrNull() ?: 0L).coerceAtLeast(0L)
                 val textBody = safeReadNextText(parser)
@@ -1170,6 +1204,8 @@ object FreeCanvasDcfCodec {
                       isItalic = isItalic,
                       isUnderline = isUnderline,
                       isStrikethrough = isStrikethrough,
+                      checkboxEveryLine = checkboxEveryLine,
+                      checkedLineIndices = checkedLines,
                       zOrder = zOrder,
                     )
                   )

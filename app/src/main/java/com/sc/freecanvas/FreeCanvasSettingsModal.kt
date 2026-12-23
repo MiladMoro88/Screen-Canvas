@@ -130,10 +130,14 @@ import com.sc.drawing.GestureAction
 import com.sc.drawing.OverlayDirection
 import com.sc.drawing.OverlaySize
 import com.sc.drawing.OverlayTransparency
+import com.sc.ui.components.AutoCollapseOverlaySection
 import com.sc.ui.components.BackdropCaptureState
 import com.sc.ui.components.BrushPaletteSection
 import com.sc.ui.components.BrushSizeSection
+import com.sc.ui.components.CollapsedBubbleSubsectionHeader
+import com.sc.ui.components.DoubleClickToCollapseSection
 import com.sc.ui.components.EraserSizeSection
+import com.sc.ui.components.ExpandedOverlaySubsectionHeader
 import com.sc.ui.components.ExpressiveCollapseDpSpec
 import com.sc.ui.components.ExpressiveCollapseOffsetSpec
 import com.sc.ui.components.ExpressiveCollapseSizeSpec
@@ -192,6 +196,8 @@ internal fun FreeCanvasSettingsModal(
   onToggleHorizontalLtr: (Boolean) -> Unit,
   onSelectSize: (OverlaySize) -> Unit,
   onSelectTransparency: (OverlayTransparency) -> Unit,
+  onToggleDoubleClickToCollapse: (Boolean) -> Unit = {},
+  onToggleAutoCollapseOverlay: (Boolean) -> Unit = {},
   onBrushSizeChange: (Float) -> Unit,
   onClickBrushPaletteSlot: (Int) -> Unit,
   onLongPressBrushPaletteSlot: ((Int) -> Unit)? = null,
@@ -203,6 +209,7 @@ internal fun FreeCanvasSettingsModal(
   onClickTextPaletteSlot: (Int) -> Unit = {},
   onLongPressTextPaletteSlot: ((Int) -> Unit)? = null,
   onSelectTextFont: (FreeCanvasFontOption, String?) -> Unit = { _, _ -> },
+  onSelectCheckboxCheckedLineStyle: (CheckboxCheckedLineStyle) -> Unit = {},
   onImportFontClick: () -> Unit = {},
   onRequestDeleteImportedFont: (ImportedFontFamily) -> Unit = {},
   onEraserSizeChange: (Float) -> Unit,
@@ -520,6 +527,7 @@ internal fun FreeCanvasSettingsModal(
                     )
                   },
                 ) {
+                  ExpandedOverlaySubsectionHeader(testTag = "free_canvas_settings_overlay_expanded_header")
                   OverlayDirectionSection(
                     selectedDirection = uiState.overlayDirection,
                     horizontalLeftToRight = uiState.horizontalLeftToRight,
@@ -535,6 +543,21 @@ internal fun FreeCanvasSettingsModal(
                   OverlayTransparencySection(
                     selectedTransparency = uiState.overlayTransparency,
                     onSelectTransparency = onSelectTransparency,
+                  )
+                  SettingsDivider()
+                  CollapsedBubbleSubsectionHeader(testTag = "free_canvas_settings_overlay_collapsed_header")
+                  DoubleClickToCollapseSection(
+                    enabled = uiState.doubleClickToCollapseEnabled,
+                    onToggle = onToggleDoubleClickToCollapse,
+                    cardTag = "fc_modal_double_click_collapse_card",
+                    switchTag = "fc_modal_double_click_collapse_switch",
+                  )
+                  SettingsDivider()
+                  AutoCollapseOverlaySection(
+                    enabled = uiState.autoCollapseOverlayEnabled,
+                    onToggle = onToggleAutoCollapseOverlay,
+                    cardTag = "fc_modal_auto_collapse_card",
+                    switchTag = "fc_modal_auto_collapse_switch",
                   )
                 }
 
@@ -631,6 +654,11 @@ internal fun FreeCanvasSettingsModal(
                     onSelectFont = onSelectTextFont,
                     onImportFontClick = onImportFontClick,
                     onRequestDeleteFont = onRequestDeleteImportedFont,
+                  )
+                  SettingsDivider()
+                  CheckboxCheckedLineStyleSection(
+                    selectedStyle = uiState.checkboxCheckedLineStyle,
+                    onSelectStyle = onSelectCheckboxCheckedLineStyle,
                   )
                 }
 
@@ -834,7 +862,7 @@ internal fun TextPaletteSection(
   val isDarkTheme = isSystemInDarkTheme()
   val selectedBorderColor = if (isDarkTheme) Color.White else Color.Black
   val haptics = LocalHapticFeedback.current
-  val effectiveSelectedSlot = if (selectedColorIndex <= 0) 1 else selectedColorIndex
+  val effectiveSelectedSlot = selectedColorIndex.coerceAtLeast(0)
   Column(
     verticalArrangement = Arrangement.spacedBy(12.dp),
     modifier = Modifier.fillMaxWidth().testTag("text_default_color_card"),
@@ -868,7 +896,6 @@ internal fun TextPaletteSection(
       horizontalArrangement = Arrangement.SpaceEvenly,
     ) {
       paletteColors.forEachIndexed { slotIndex, paletteColor ->
-        if (slotIndex == 0) return@forEachIndexed
         val defaultColor = FreeCanvasTextPalette.defaultPaletteColors.getOrNull(slotIndex)
         val isModified = paletteColor?.toArgb() != defaultColor?.toArgb()
         val isSelectedSlot = slotIndex == effectiveSelectedSlot
@@ -1845,6 +1872,155 @@ private val DecorationTypeDottedIcon: ImageVector by lazy {
           curveTo(cx - r, 12f - r * 0.55f, cx - r * 0.55f, 12f - r, cx, 12f - r)
           close()
         }
+      }
+    }
+    .build()
+}
+
+@Composable
+internal fun CheckboxCheckedLineStyleSection(
+  selectedStyle: CheckboxCheckedLineStyle,
+  onSelectStyle: (CheckboxCheckedLineStyle) -> Unit,
+) {
+  Column(
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+    modifier = Modifier.fillMaxWidth().testTag("checkbox_checked_line_style_section"),
+  ) {
+    SettingTitleRow(
+      icon = CheckboxLineSquigglyIcon,
+      title = stringResource(R.string.checkbox_checked_line_style_title),
+    )
+    Row(
+      modifier = Modifier.fillMaxWidth().testTag("checkbox_checked_line_style_selector"),
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      val styles = CheckboxCheckedLineStyle.entries
+      styles.forEachIndexed { index, style ->
+        val selected = style == selectedStyle
+        val isFirst = index == 0
+        val isLast = index == styles.lastIndex
+        val startCorner by
+          animateDpAsState(
+            targetValue = if (selected || isFirst) 24.dp else 8.dp,
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f),
+            label = "cbLineStartCorner",
+          )
+        val endCorner by
+          animateDpAsState(
+            targetValue = if (selected || isLast) 24.dp else 8.dp,
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f),
+            label = "cbLineEndCorner",
+          )
+        val buttonShape =
+          RoundedCornerShape(
+            topStart = startCorner,
+            bottomStart = startCorner,
+            topEnd = endCorner,
+            bottomEnd = endCorner,
+          )
+        val containerColor by
+          animateColorAsState(
+            targetValue =
+              if (selected) MaterialTheme.colorScheme.primaryContainer
+              else MaterialTheme.colorScheme.surfaceContainerHighest,
+            animationSpec = tween(durationMillis = 170),
+            label = "cbLineBg",
+          )
+        val contentColor by
+          animateColorAsState(
+            targetValue =
+              if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+              else MaterialTheme.colorScheme.onSurfaceVariant,
+            animationSpec = tween(durationMillis = 170),
+            label = "cbLineFg",
+          )
+        val labelRes =
+          when (style) {
+            CheckboxCheckedLineStyle.SQUIGGLY -> R.string.checkbox_line_style_squiggly
+            CheckboxCheckedLineStyle.STRAIGHT -> R.string.checkbox_line_style_straight
+            CheckboxCheckedLineStyle.DASHED -> R.string.checkbox_line_style_dashed
+          }
+        val iconVec =
+          when (style) {
+            CheckboxCheckedLineStyle.SQUIGGLY -> CheckboxLineSquigglyIcon
+            CheckboxCheckedLineStyle.STRAIGHT -> DecorationTypeSolidIcon
+            CheckboxCheckedLineStyle.DASHED -> DecorationTypeDashedIcon
+          }
+        val labelText = stringResource(labelRes)
+        val interaction = remember { MutableInteractionSource() }
+        val tactile = rememberTactileMotion(interaction, pressedScale = 0.93f)
+
+        Surface(
+          onClick = {
+            tactile.triggerClickBounce()
+            onSelectStyle(style)
+          },
+          interactionSource = interaction,
+          shape = buttonShape,
+          color = containerColor,
+          contentColor = contentColor,
+          border =
+            BorderStroke(
+              width = if (selected) 1.5.dp else 1.dp,
+              color =
+                if (selected) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.outlineVariant,
+            ),
+          modifier =
+            Modifier.weight(1f)
+              .heightIn(min = 48.dp)
+              .tactileScale(tactile)
+              .semantics {
+                this.selected = selected
+                contentDescription = labelText
+              }
+              .testTag("checkbox_checked_line_style_${style.name.lowercase()}"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+          ) {
+            Icon(
+              imageVector = iconVec,
+              contentDescription = null,
+              tint = contentColor,
+              modifier = Modifier.size(18.dp),
+            )
+            SingleLineAutoSizeText(
+              text = labelText,
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+private val CheckboxLineSquigglyIcon: ImageVector by lazy {
+  ImageVector.Builder(
+    name = "CheckboxLineSquiggly",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+  )
+    .apply {
+      path(
+        fill = null,
+        stroke = SolidColor(Color.Black),
+        strokeLineWidth = 2.4f,
+        strokeLineCap = androidx.compose.ui.graphics.StrokeCap.Round,
+        strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Round,
+      ) {
+        moveTo(3f, 12f)
+        quadTo(5.25f, 8.2f, 7.5f, 12f)
+        quadTo(9.75f, 15.8f, 12f, 12f)
+        quadTo(14.25f, 8.2f, 16.5f, 12f)
+        quadTo(18.75f, 15.8f, 21f, 12f)
       }
     }
     .build()

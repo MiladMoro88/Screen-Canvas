@@ -100,8 +100,13 @@ internal object FreeCanvasSaveIndexCache {
         (if (item.isBold) 1 else 0) or
           (if (item.isItalic) 2 else 0) or
           (if (item.isUnderline) 4 else 0) or
-          (if (item.isStrikethrough) 8 else 0)
+          (if (item.isStrikethrough) 8 else 0) or
+          (if (item.checkboxEveryLine) 16 else 0)
       )
+      mixInt(item.checkedLineIndices.size)
+      for (checkedIdx in item.checkedLineIndices.sorted()) {
+        mixInt(checkedIdx)
+      }
     }
 
     mixInt(slot.bookmarks.size)

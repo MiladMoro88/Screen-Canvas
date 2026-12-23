@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.sc.drawing.DrawingStroke
 import com.sc.freecanvas.FREE_CANVAS_MIN_ZOOM
+import com.sc.freecanvas.CheckboxCheckedLineStyle
 import com.sc.freecanvas.FREE_CANVAS_WORLD_HEIGHT
 import com.sc.freecanvas.FREE_CANVAS_WORLD_WIDTH
 import com.sc.freecanvas.FreeCanvasBackgroundPresets
@@ -165,6 +166,7 @@ fun FreeCanvasStrokesCanvas(
   importedFonts: List<ImportedFontFamily> = emptyList(),
   defaultTextFont: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
   defaultCustomFontId: String? = null,
+  checkboxCheckedLineStyle: CheckboxCheckedLineStyle = CheckboxCheckedLineStyle.SQUIGGLY,
   activePdfDocument: FreeCanvasPdfDocument? = null,
   minZoom: Float = FREE_CANVAS_MIN_ZOOM,
   eraserCursorViewportPosition: Offset? = null,
@@ -240,11 +242,13 @@ fun FreeCanvasStrokesCanvas(
       val activeIsTopmost =
         activeStroke == null ||
           textItems.none {
-            it.text.isNotEmpty() && it.id != editingTextId && it.zOrder > activeStroke.zOrder
+            (it.text.isNotEmpty() || it.checkboxEveryLine) &&
+              it.id != editingTextId &&
+              it.zOrder > activeStroke.zOrder
           }
       val hasFinishedContent =
         strokes.isNotEmpty() ||
-          textItems.any { it.text.isNotEmpty() && it.id != editingTextId }
+          textItems.any { (it.text.isNotEmpty() || it.checkboxEveryLine) && it.id != editingTextId }
 
       if (activeIsTopmost) {
         if (hasFinishedContent) {
@@ -268,6 +272,7 @@ fun FreeCanvasStrokesCanvas(
               importedFonts = importedFonts,
               defaultTextFont = defaultTextFont,
               defaultCustomFontId = defaultCustomFontId,
+              checkboxCheckedLineStyle = checkboxCheckedLineStyle,
             )
           if (!matchesCache) {
             finishedContentLayer.record(size = IntSize(wPx, hPx)) {
@@ -288,6 +293,7 @@ fun FreeCanvasStrokesCanvas(
                     importedFonts = importedFonts,
                     defaultTextFont = defaultTextFont,
                     defaultCustomFontId = defaultCustomFontId,
+                    checkboxCheckedLineStyle = checkboxCheckedLineStyle,
                     pathCache = pathCache,
                     cullBounds = viewportWorldBounds,
                     worldWidth = worldW,
@@ -314,6 +320,7 @@ fun FreeCanvasStrokesCanvas(
                       importedFonts = importedFonts,
                       defaultTextFont = defaultTextFont,
                       defaultCustomFontId = defaultCustomFontId,
+                      checkboxCheckedLineStyle = checkboxCheckedLineStyle,
                       pathCache = pathCache,
                       cullBounds = viewportWorldBounds,
                       worldWidth = worldW,
@@ -338,6 +345,7 @@ fun FreeCanvasStrokesCanvas(
               importedFonts = importedFonts,
               defaultTextFont = defaultTextFont,
               defaultCustomFontId = defaultCustomFontId,
+              checkboxCheckedLineStyle = checkboxCheckedLineStyle,
             )
           }
           drawLayer(finishedContentLayer)
@@ -392,6 +400,7 @@ fun FreeCanvasStrokesCanvas(
               importedFonts = importedFonts,
               defaultTextFont = defaultTextFont,
               defaultCustomFontId = defaultCustomFontId,
+              checkboxCheckedLineStyle = checkboxCheckedLineStyle,
               pathCache = pathCache,
               activePathCache = activePathCache,
               cullBounds = viewportWorldBounds,
@@ -419,6 +428,7 @@ fun FreeCanvasStrokesCanvas(
                 importedFonts = importedFonts,
                 defaultTextFont = defaultTextFont,
                 defaultCustomFontId = defaultCustomFontId,
+                checkboxCheckedLineStyle = checkboxCheckedLineStyle,
                 pathCache = pathCache,
                 activePathCache = activePathCache,
                 cullBounds = viewportWorldBounds,
@@ -1153,6 +1163,7 @@ private class FreeCanvasFinishedContentCacheKey {
   private var importedFonts: List<ImportedFontFamily> = emptyList()
   private var defaultTextFont: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT
   private var defaultCustomFontId: String? = null
+  private var checkboxCheckedLineStyle: CheckboxCheckedLineStyle = CheckboxCheckedLineStyle.SQUIGGLY
 
   fun matches(
     strokes: List<DrawingStroke>,
@@ -1169,6 +1180,7 @@ private class FreeCanvasFinishedContentCacheKey {
     importedFonts: List<ImportedFontFamily>,
     defaultTextFont: FreeCanvasFontOption,
     defaultCustomFontId: String?,
+    checkboxCheckedLineStyle: CheckboxCheckedLineStyle,
   ): Boolean {
     return valid &&
       this.strokes === strokes &&
@@ -1184,7 +1196,8 @@ private class FreeCanvasFinishedContentCacheKey {
       this.textPaletteColors === textPaletteColors &&
       this.importedFonts === importedFonts &&
       this.defaultTextFont == defaultTextFont &&
-      this.defaultCustomFontId == defaultCustomFontId
+      this.defaultCustomFontId == defaultCustomFontId &&
+      this.checkboxCheckedLineStyle == checkboxCheckedLineStyle
   }
 
   fun update(
@@ -1202,6 +1215,7 @@ private class FreeCanvasFinishedContentCacheKey {
     importedFonts: List<ImportedFontFamily>,
     defaultTextFont: FreeCanvasFontOption,
     defaultCustomFontId: String?,
+    checkboxCheckedLineStyle: CheckboxCheckedLineStyle,
   ) {
     this.valid = true
     this.strokes = strokes
@@ -1218,6 +1232,7 @@ private class FreeCanvasFinishedContentCacheKey {
     this.importedFonts = importedFonts
     this.defaultTextFont = defaultTextFont
     this.defaultCustomFontId = defaultCustomFontId
+    this.checkboxCheckedLineStyle = checkboxCheckedLineStyle
   }
 
   fun invalidate() {
@@ -1468,6 +1483,7 @@ internal fun drawInterleavedFreeCanvasContent(
   importedFonts: List<ImportedFontFamily> = emptyList(),
   defaultTextFont: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
   defaultCustomFontId: String? = null,
+  checkboxCheckedLineStyle: CheckboxCheckedLineStyle = CheckboxCheckedLineStyle.SQUIGGLY,
   pathCache: IdentityHashMap<DrawingStroke, Path>? = null,
   activePathCache: ActiveStrokePathCache? = null,
   cullBounds: Rect? = null,
@@ -1479,7 +1495,7 @@ internal fun drawInterleavedFreeCanvasContent(
   var hasAnyVisibleText = false
   for (i in textItems.indices) {
     val t = textItems[i]
-    if (t.text.isNotEmpty() && (editingTextId == null || t.id != editingTextId)) {
+    if ((t.text.isNotEmpty() || t.checkboxEveryLine) && (editingTextId == null || t.id != editingTextId)) {
       hasAnyVisibleText = true
       break
     }
@@ -1503,7 +1519,7 @@ internal fun drawInterleavedFreeCanvasContent(
 
   val visibleTexts =
     textItems
-      .filter { it.text.isNotEmpty() && (editingTextId == null || it.id != editingTextId) }
+      .filter { (it.text.isNotEmpty() || it.checkboxEveryLine) && (editingTextId == null || it.id != editingTextId) }
       .sortedWith(compareBy<FreeCanvasTextItem> { it.zOrder }.thenBy { it.id })
 
   val combinedRaw =
@@ -1584,6 +1600,7 @@ internal fun drawInterleavedFreeCanvasContent(
           importedFonts = importedFonts,
           fallbackFontOption = defaultTextFont,
           fallbackCustomFontId = defaultCustomFontId,
+          checkboxCheckedLineStyle = checkboxCheckedLineStyle,
           pdfDocument = pdfDocument,
           pdfPageBitmapProvider = pdfPageBitmapProvider,
         )

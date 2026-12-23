@@ -1,101 +1,237 @@
-# Screen Canvas
+# 🎨 Screen Canvas
 
-Draw, annotate, highlight, and take notes anywhere on Android — right on top of any app with the floating **Overlay**, or inside **Free Canvas**, a spacious infinite workspace with PDF annotation, rich text, custom fonts, and portable `.dcf` packages.
+Draw, annotate, highlight, check off tasks, and take notes anywhere on Android — right on top of any app with the floating **Overlay**, or inside **Free Canvas**, an expansive infinite workspace with multi-page PDF annotation, rich text boxes with per-line checkboxes, custom fonts, and portable `.dcf` packages.
 
-**Latest version:** `2.2.12`  
-**Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
-**Technical docs:** Looking for architecture details, data schemas, signing certificates, or full changelog? See **[`README_Technical.md`](./README_Technical.md)**.
+> **Latest version:** `2.3.0` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
+> **Developers:** Looking for architecture details, module maps, DataStore keys, signing info, or full engineering history? See **[`README_Technical.md`](./README_Technical.md)**.
 
 ---
 
-## Highlights
+## ✨ Highlights
 
 - **Floating System-Wide Overlay** — Sketch, underline, highlight, and point over any app, video, browser, or presentation.
-- **Pass-Through Touch Mode** — Tap a button or use a gesture to interact with the app underneath while keeping your drawings visible.
-- **Free Canvas Infinite Paper** — An expansive `8000 × 8000` canvas with pinch-to-zoom (`0.25x`–`40x`), paper color presets, ruled/grid/dot decorations, and persistent saves.
-- **Multi-Page PDF Annotation** — Open and annotate PDFs directly with crisp zooming, page bookmarks, auto-hiding scrollbar, and `.pdf` export.
-- **Smart Shape Auto-Correction** — Draw a rough line, arrow, checkmark, triangle, rectangle, circle, ellipse, star, heart, or polygon and hold still briefly to snap it into a clean shape (even filled shapes!).
-- **Rich Text & Custom Fonts** — Place, move, rotate, resize, and style text boxes with bold, italic, underline, strikethrough, custom colors, and imported `.ttf` / `.otf` / `.ttc` / `.woff` fonts.
-- **Portable `.dcf` Packages & Image/PDF Export** — Share editable drawings (including embedded PDFs and custom fonts) as `.dcf` files, or export crisp PNGs and PDFs.
-- **Material You Design & Blur Controls** — Adaptive light/dark theming, animated Main Menu cards, glassmorphic blur (**Enable Blur** & optional **Enhanced Blur** live mode), and expressive spring animations.
-- **Searchable & Syncable Settings** — Find any setting instantly from the Main Menu search bar, or turn on **Sync Settings** to merge shared Overlay and Free Canvas preferences into one **General Settings** group.
+- **Pass-Through Touch Mode** — Switch seamlessly between drawing and interacting with the app underneath while keeping your notes visible.
+- **Free Canvas Infinite Paper** — A huge `8000 × 8000` workspace with smooth pinch-zoom (`0.25×`–`40×`), paper presets, ruled/grid/dot decorations, and persistent saves.
+- **Smart Checklists & Rich Text** — Place, move, rotate, resize, and format text boxes with bold, italic, underline, strikethrough, adaptive colors, custom fonts, and **per-textbox line checkboxes** (`Squiggly`, `Straight`, or `Dashed` checked styles).
+- **Multi-Page PDF Annotation** — Open, view read-only, or edit PDFs directly with sharp zooming, page bookmarks, auto-hiding scrollbar, and `.pdf` export.
+- **Smart Shape Auto-Correction** — Draw a rough line, arrow, checkmark, triangle, rectangle, circle, ellipse, star, heart, or polygon and hold still briefly to snap it into a clean (or filled!) shape.
+- **Smart Floating Toolbar & Bubble** — Starts centered on the screen, remembers where you dragged it per orientation during your session, supports **double-tap collapse**, and optionally **auto-collapses** into a compact bubble after 5 seconds of inactivity.
+- **Fast Startup** — Keeps a lightweight background service ready so Screen Canvas relaunches quickly (toggleable in **App** settings).
+- **Material You, Blur & Searchable Settings** — Adaptive light/dark themes, expressive spring animations, live or snapshot-tracked frosted-glass blur, **Sync Settings**, **XML Import/Export**, and instant settings search.
 
 ---
 
-## Getting Started
+## 🚀 Getting Started
 
-1. **Install the APK** — Download the latest release APK (`apk/Screen-Canvas-v2.2.12.apk`) and install it on Android 7.0 (API 24) or newer.
-2. **Grant Overlay Permission (for Overlay mode)** — Tap **Show Overlay** on the Main Menu and allow *Display over other apps* when prompted. Free Canvas works right away without extra permissions.
-3. **Quick Launch Options**
-   - **Quick Settings Tile:** Pull down the notification shade and add the *Screen Canvas* tile to toggle the overlay from anywhere.
-   - **App Shortcuts:** Long-press the Screen Canvas icon on your home screen to jump directly into *Show Overlay* or *Free Canvas*.
+1. **Install the APK** — Download `apk/Screen-Canvas-v2.3.0.apk` and install it on Android 7.0 (API 24) or newer.
+2. **Allow Overlay Permission (for Overlay mode)** — Tap **Show Overlay** on the Main Menu and grant *Display over other apps* when prompted. Free Canvas works right away without extra permissions.
+3. **Quick Ways to Launch**
+   - **Quick Settings Tile:** Add the *Screen Canvas* tile to your notification shade to toggle the floating overlay from anywhere.
+   - **Home-Screen Shortcuts:** Long-press the Screen Canvas icon to jump straight into *Show Overlay* or *Free Canvas*.
    - **Open With / Share:** Open or share any `.pdf` or `.dcf` file straight into Screen Canvas from your file manager or messaging app.
 
 ---
 
-## Using Screen Canvas
+## 🧭 Using Screen Canvas
 
-### 1. The Main Menu
-The redesigned Main Menu organizes everything into four clean cards:
-- **Welcome Card** — Displays the app icon, title, and a softly animated Material You gradient.
-- **Overlay Card** — Features an adaptive phone preview (matching your current orientation, pill direction, and transparency) fading smoothly behind the **Show Overlay** / **Stop Overlay** button and a live green/red status pill.
-- **Free Canvas Card** — Launches **Free Canvas** with a smooth morph animation and shows your saved canvases inside a scrollable box with a floating **New** pill at the bottom.
-- **Settings Card** — Includes a live **search pill**, collapsible **App**, **Overlay**, and **Free Canvas** groups, the **Sync Settings** switch, and **Reset Settings**.
+### 🏠 Main Menu
+The Main Menu organizes everything into four clean cards:
+- **Welcome Card** — App icon, title, and a gently shifting Material You gradient.
+- **Overlay Card** — Live miniature phone preview matching your orientation, pill direction, and transparency behind the **Show Overlay** / **Stop Overlay** button and a live green/red status pill.
+- **Free Canvas Card** — Launches **Free Canvas** with a smooth morph animation (portrait & landscape!) and lists your saved canvases in a scrollable box with a floating **New** pill. **Long-press any save** directly on the Main Menu to rename, export, delete, or open a saved PDF as view-only.
+- **Settings Card** — Instant **search pill**, collapsible **App**, **Overlay**, and **Free Canvas** groups, **Sync Settings**, **Import/Export Settings**, and **Reset Settings**.
 
-### 2. Floating Overlay
-When active, a compact floating tool pill sits along the edge of your screen:
-- **Tools:** Brush, Highlighter, Eraser, Undo, Redo, and **Touch Mode** (pass taps through to the app underneath).
-- **Customize on the Fly:** Tap an active tool again to open quick sliders for thickness, opacity, and colors. In color palettes, tap a circle to edit it or **long-press** it to make it the default color (marked with a crisp white/black selection ring).
-- **Drag & Collapse:** Drag the pill anywhere along the edge, swipe it inward to tuck it away, or **double-tap** anywhere on the pill (in both Overlay and Free Canvas) to collapse it into a compact draggable tool bubble.
+### 🖌️ Floating Overlay
+- **Tools:** Brush, Highlighter, Eraser, Undo, Redo, and **Touch Mode**.
+- **On-the-Fly Controls:** Tap an active tool again to adjust thickness, opacity, and colors. Long-press any color swatch to set it as your default (marked with a crisp outer ring).
+- **Smart Positioning & Collapse:** Opens centered on the viewport and remembers your last dragged position separately for portrait and landscape during the current session. Drag it anywhere along the edge, double-tap to collapse into a draggable tool bubble, or let it **auto-collapse** after 5 seconds without interaction. Rapid Undo/Redo taps never trigger collapse.
 
-### 3. Free Canvas & PDF Studio
-- **Paper & Decorations:** Pick from 8 curated paper presets or any custom color, and switch between *Blank*, *Close / Normal / Far Lines*, *Small / Big Grid*, *Dotted*, and *Densely Dotted* styles (with *Solid*, *Dashed*, or *Dotted* line styles).
-- **Navigation:** Use two fingers to pan and pinch-zoom smoothly. When viewing a PDF, an interactive left-edge scrollbar appears while scrolling and shows the current page number.
-- **Text Boxes:** Tap **Text (T)** to insert a text box, tap to select, double-tap to edit, drag with one finger (or pinch/twist with two fingers) to position and rotate, and drop onto the bottom trash icon to delete. **Hold** any text box to open its dedicated style menu (size, font, bold/italic/underline/strikethrough, color, and live preview).
-- **Bookmarks & Save Info:** Open the info menu in Free Canvas or PDF view to manage named page bookmarks (tap to jump straight to a page, or tap the trash icon to remove one), rename your file, or export. You can also long-press any saved PDF entry in Free Canvas's Saves list and choose **Open as View-Only** to read it without leaving edit marks.
-- **Auto Save:** When editing a saved slot, Screen Canvas automatically saves your progress every 30 seconds (configurable under **Saves**).
-- **Auto-Hide Top Bar:** Enable *Auto-Hide Top Bar* in **App** settings to tuck the toolbar (and status bar in portrait) out of the way after 3 seconds of inactivity.
+### 📄 Free Canvas & PDF Studio
+- **Paper & Patterns:** Choose from 8 paper presets or any custom color, with *Blank*, *Close / Normal / Far Lines*, *Small / Big Grid*, *Dotted*, and *Densely Dotted* styles (*Solid*, *Dashed*, or *Dotted* line types).
+- **Text Boxes & Checkboxes:** Tap **Text (T)** to create a box, tap to select, double-tap to edit, drag/pinch/twist to move, resize, or rotate, and drop on the trash circle to delete.
+  - Hold the **Text** button in the overlay pill to toggle **Checkbox every line** for new boxes.
+  - Hold any placed text box to open its dedicated style menu with **Behavior → Checkbox every line**.
+  - Tap a checkbox to check/uncheck just that line without selecting the text box — checked lines draw a toned-down **Squiggly**, **Straight**, or **Dashed** strikethrough.
+- **Touch Mode Persistence:** Switching between saves or creating a new canvas keeps Touch Mode active if you turned it on; picking a drawing tool returns to drawing.
+- **PDF View & Editing:** Choose **View the PDF** (read-only) or **Edit the PDF** when opening external PDFs. Manage named page bookmarks from the clickable top bar title, jump straight to any page, or long-press any saved PDF to open it as **View-Only**.
+- **Auto Save & Auto-Hide Top Bar:** Active saves auto-save every 30 seconds by default, and the top bar tucks away after 3 seconds of inactivity when enabled.
 
-### 4. Smart Shape Auto-Correction & Eraser Modes
-- **Hold to Snap:** Draw a rough shape in one continuous stroke and pause for a moment — lines, corners, arrows, checkmarks, triangles, rectangles, squares, rounded rectangles, diamonds, parallelograms, trapezoids, pentagons, hexagons, octagons, stars, hearts, semicircles, circles, and ellipses snap cleanly into place.
-- **Quick Fill:** Scribble inside a closed loop (or outline + scribble in one stroke) and hold to fill it with a solid shape.
-- **8-Axis Alignment:** Snap lines and shapes neatly to horizontal, vertical, and 45° angles.
-- **Stroke Eraser:** Toggle *Stroke Eraser* to delete entire strokes or filled shapes with a single swipe instead of erasing pixel by pixel.
-
-### 5. Multi-Touch Gestures
-Customize 2-, 3-, and 4-finger gestures (tap, double-tap, triple-tap, hold, tap-hold, swipe, and pinch) separately for **Overlay** and **Free Canvas** — for example, three-finger swipe left/right to undo/redo, or pinch to switch tools. Two-finger pan/zoom stays reserved in Free Canvas so navigation never conflicts with gestures.
-
-### 6. Blur & Performance Settings
-Under **Settings → App → Enable Blur**:
-- **Enable Blur (On by default):** Adds clean frosted-glass blur behind popups and bars using fast static snapshots so scrolling and animations stay responsive.
-- **Enhanced Blur (Off by default):** Upgrades popups to continuous real-time live blur that updates every frame behind moving backgrounds.
-
-### 7. Sync Settings
-Toggle **Sync Settings** in the Main Menu Settings card to merge shared **Overlay** and **Free Canvas** preferences (pill appearance, brush, highlighter, eraser, and shape correction) into a single **General Settings** group that stays synchronized in real time. Multi-touch gestures always stay separate between Overlay and Free Canvas. Turning Sync off splits the two groups back immediately.
-
-### 8. Exporting, Sharing & Custom Fonts
-- **`.dcf` (Screen Canvas Document):** Editable package format preserving vector strokes, text boxes, paper style, embedded PDFs, and custom fonts. Recipients without an installed font are prompted to install it or fall back to the default font.
-- **PNG & PDF Export:** Export the current view as a high-resolution PNG, or export single/multi-page non-PDF canvases and annotated PDFs (preserving full resolution even on long pages) directly to `Downloads/ScreenCanvas` (or any custom folder you choose).
-- **Custom Fonts:** Import `.ttf`, `.otf`, `.ttc`, or `.woff` fonts under **Text → Default Font → Import Font** to use them across Free Canvas text boxes and `.dcf` exports.
+### ✨ Smart Shapes, Gestures & Backups
+- **Hold to Snap Shapes:** Pause briefly at the end of a stroke to snap lines, arrows, checkmarks, polygons, stars, hearts, circles, and ellipses — or scribble inside a closed loop and hold to fill it.
+- **Multi-Touch Gestures:** Configure 2-, 3-, and 4-finger gestures independently for Overlay and Free Canvas (two fingers stay reserved for pan/zoom inside Free Canvas).
+- **Blur Modes:** **Enable Blur** adds frosted glass everywhere (always live on bars and overlays). **Enhanced Blur** upgrades popups to continuous live blur; when off, popups use crisp, pixel-aligned snapshot blur.
+- **Import / Export Settings:** Back up all App, Overlay, and Free Canvas settings (excluding the hidden Easter egg, saves, and custom fonts) to `Settings_[date_time].xml`, or restore with automatic per-setting validation.
 
 ---
 
-## Tips & FAQ
+## ⚙️ Complete Settings Reference
 
-**Can I use Free Canvas in dark mode without losing black ink visibility?**  
-Yes. When your system switches between light and dark theme, Screen Canvas adapts ink colors automatically (and preserves your chosen light/dark paper colors).
+Every setting in Screen Canvas is listed below. You can also find any option instantly using the **Search settings** bar on the Main Menu.
 
-**Where are my exported files saved?**  
-By default, exports go to `Downloads/ScreenCanvas`. You can pick a different folder under **Settings → Free Canvas → Saves → Export Location**.
+### 📱 App Settings (Main Menu → App)
 
-**Is there a way to start fresh without deleting my saved files?**  
-Use **Reset Canvas** inside Free Canvas to clear only the active canvas, or tap **New** inside the Free Canvas card on the Main Menu to open a blank workspace.
+| Setting | Default | What It Does |
+| :--- | :---: | :--- |
+| **Enable Blur** | On | Adds frosted-glass blur behind popups, top bars, and floating in-app overlays. Turn off for maximum clarity or lower-end devices. |
+| **Enhanced Blur** | Off | Sub-setting under *Enable Blur*. When **On**, all popups use continuous live blur. When **Off**, popups use a fast, pixel-aligned static snapshot blur while bars and overlays remain live. |
+| **Screen Always-On** | On | Prevents your screen from sleeping while Screen Canvas is open. |
+| **Auto-Hide TopBar in Free Canvas** | On | Smoothly hides the Free Canvas top bar (and portrait status bar) after 3 seconds without navigation/bar interaction; reveals on pan, zoom, scroll, or bar tap. |
+| **Rotate Screen Independently** | Off | Uses device orientation sensors to rotate Screen Canvas even when Android auto-rotate is locked (paused inside Water Canvas). |
+| **Fast Startup** | On | Keeps a lightweight background service running so Screen Canvas opens noticeably faster on relaunch. |
+| **Toggle Easter Egg** | Hidden | Appears only after unlocking the hidden Water Canvas mini-game (tap the Main Menu version pill 7 times). Turns the bottom pull-up gesture and Water Canvas launcher shortcut on or off. |
 
-**Does Screen Canvas need internet access or an account?**  
-No. All drawing, saves, PDF rendering, font imports, and exports happen 100% locally on your device.
+### 🎈 Overlay & Appearance Settings (Main Menu → Overlay, or General when synced)
+
+| Subgroup | Setting | Default | What It Does |
+| :--- | :--- | :---: | :--- |
+| **Appearance → Expanded Overlay** | **Overlay Direction** | Vertical | Arranges the floating tool pill vertically along the side edge or horizontally along the top/bottom edge. |
+| **Appearance → Expanded Overlay** | **Left to Right Arrangement** | On | Shown when direction is *Horizontal*. Controls whether tools flow left-to-right or right-to-left. |
+| **Appearance → Expanded Overlay** | **Overlay Size** | Medium | Sets the overall button size and pill scale (*Small*, *Medium*, or *Big*). |
+| **Appearance → Expanded Overlay** | **Overlay Transparency** | Semi-Transparent | Adjusts the floating toolbar background opacity (*Opaque*, *Semi-Transparent*, or *Transparent*). |
+| **Appearance → Collapsed Bubble** | **Double-Click To Collapse** | On | Lets you double-tap the floating toolbar (outside Undo/Redo) to collapse it into a compact circular tool bubble. |
+| **Appearance → Collapsed Bubble** | **Auto Collapse** | On | Automatically collapses the floating toolbar into a bubble after **5 seconds** with no interaction. |
+| **Brush** | **Brush Size** | `10px` | Default brush stroke thickness (`1px`–`50px`). |
+| **Brush** | **Brush Palette** | 10 presets | Customizable color circles shown in the brush popover. Tap to edit a color; long-press to set it as default. |
+| **Highlighter** | **Highlight Size** | `50px` | Default highlighter width (`5px`–`120px`). |
+| **Highlighter** | **Highlight Opacity** | `40%` | Transparency of highlighter ink (`10%`–`100%`). |
+| **Highlighter** | **Highlight Palette** | 4 presets | Customizable fluorescent highlighter swatches. Tap to edit; long-press to set default. |
+| **Eraser** | **Eraser Size** | `40px` | Eraser tip diameter (`5px`–`160px`). |
+| **Eraser** | **Stroke Eraser** | Off | When **On**, touching any part of a stroke or filled shape removes the whole object at once instead of erasing pixel by pixel. |
+| **Tools** | **Gestures** | Presets | Opens **Configure Gestures** to bind 2-, 3-, and 4-finger taps, holds, swipes, and pinches to tools, undo/redo, collapse, or popups. |
+| **Tools** | **Shape Auto-Correction** | On | Hold still briefly after sketching to snap rough lines, arrows, checkmarks, polygons, circles, curves, and filled loops. |
+| **Tools** | **Align to 8 Axis** | On | Sub-setting under *Shape Auto-Correction*. Snaps corrected lines, arrows, and shapes cleanly to horizontal, vertical, and 45° angles. |
+
+### 🖼️ Free Canvas Settings (Main Menu → Free Canvas, or inside Free Canvas)
+
+| Subgroup | Setting | Default | What It Does |
+| :--- | :--- | :---: | :--- |
+| **Canvas** | **Canvas Background** | White / Dark | Pick from 8 curated paper presets or any custom color. Locked automatically while viewing an imported PDF. |
+| **Canvas** | **Page Decoration** | Large Grid | Choose *Blank*, *Close / Normal / Far Lines*, *Small / Big Grid*, *Dotted*, or *Densely Dotted*. |
+| **Canvas** | **Canvas Decoration Type** | Solid | Switches lined/grid decorations between *Solid*, *Dashed*, and *Dotted* (hidden on dot grids and Blank). |
+| **Appearance** | *Same as Overlay above* | — | Shares **Expanded Overlay** (*Direction*, *LTR*, *Size*, *Transparency*) and **Collapsed Bubble** (*Double-Click To Collapse*, *Auto Collapse*). Synced live when **Sync Settings** is on. |
+| **Brush / Highlighter / Eraser** | *Same as Overlay above* | — | Brush size & palette, Highlighter size, opacity & palette, Eraser size & Stroke Eraser. Synced live when **Sync Settings** is on. |
+| **Text** | **Text Size** | `44px` | Default size for newly created text boxes (`16px`–`120px`). Placed text popups allow up to `250px` (or larger via pinch). |
+| **Text** | **Text Palette** | Adaptive + 4 | Slot 0 is **Adaptive Text Color** (automatically dark on light paper, light on dark paper; tap for info, long-press to select). Slots 1–4 are customizable; long-press any swatch to make it default. |
+| **Text** | **Checkbox Checked Line Style** | Squiggly | Controls the strikethrough line style drawn over checked lines across all text boxes: **Squiggly**, **Straight**, or **Dashed** (rendering only; never alters saved files). |
+| **Text** | **Default Font** | System Font | Pick among 7 built-in fonts or any imported `.ttf`/`.otf`/`.ttc`/`.woff` font family. Tap **Import Font** to add new fonts or the trash icon to delete custom ones. |
+| **Saves** | **Auto Save** | On | Automatically saves changes on the active save slot every 30 seconds without interrupting typing. |
+| **Saves** | **Auto-Save Manual Saves Only** | Off | Sub-setting under *Auto Save*. When **On**, skips blank initial canvases and only auto-saves slots you manually saved, loaded, or imported. |
+| **Saves** | **Save Viewpoint Location** | On | Remembers and restores your last pan and zoom position per save slot. |
+| **Saves** | **Save Export Location** | `Downloads/ScreenCanvas` | Choose a custom folder for exported PNGs, PDFs, `.dcf` files, and settings XML backups, or reset to default. |
+| **Saves** | **Preserve Canvas Background** | On | Saves each canvas with its own paper color. When **Off**, only drawings are saved and your current background is used. Disabled on PDF saves. |
+| **Tools** | **Relative Size Scaling** | On | Keeps brush, highlighter, eraser, and newly placed text looking the same physical size on screen regardless of zoom level. |
+| **Tools** | **Gestures** | 3F/4F presets | Customize 3- and 4-finger gestures for Free Canvas (2-finger gestures remain reserved for pan/zoom). Always kept separate from Overlay gestures. |
+| **Tools** | **Shape Auto-Correction / Align to 8 Axis** | On / On | Same hold-to-snap and 45° alignment controls as Overlay. Synced live when **Sync Settings** is on. |
+
+### 🔗 Global Controls (Main Menu → Settings Card)
+
+| Control | Default | What It Does |
+| :--- | :---: | :--- |
+| **Search settings** | — | Opens a morphing search popup to locate and edit any App, Overlay, or Free Canvas setting immediately. |
+| **Sync Settings** | Off | Merges shared Overlay and Free Canvas settings into a single **General** section (Free Canvas values take priority when enabling). Gestures always stay separate. |
+| **Import/Export Settings** | — | Export all settings to `Settings_[date_time].xml` or import a backup with per-entry validation and an error summary if any entry is invalid. |
+| **Reset Settings** | — | Resets App, Overlay, and Free Canvas preferences to defaults after confirmation (keeps your saved drawings and imported fonts). |
 
 ---
 
-## Building From Source
+## 💡 Tips & FAQ
 
-For full technical documentation — including architecture, package/module reference, DataStore keys, `.dcf` schema, signing notes, testing commands, and complete release history — see **[`README_Technical.md`](./README_Technical.md)**.
+- **Can I switch between dark and light mode without losing black ink?**  
+  Yes! Ink colors adapt automatically when your system theme changes while preserving your chosen light and dark paper colors.
+- **Where are my exported files saved?**  
+  By default, everything goes to `Downloads/ScreenCanvas`. You can pick any folder under **Settings → Free Canvas → Saves → Save Export Location**.
+- **Does Screen Canvas need internet access or an account?**  
+  No. All drawing, saves, PDF rendering, font imports, and backups stay 100% private on your device.
+- **What is the hidden Water Canvas game?**  
+  Tap the version pill at the bottom of the Main Menu 7 times to unlock it, then pull upward past the bottom of the Main Menu to play a relaxing water-pouring physics puzzle (portrait mode). Long-press the version pill after unlocking to reset it.
+
+---
+
+## 🗒️ Changelog
+
+### 2.3.0 (Latest)
+- ✨ **Per-textbox checkboxes:** Add checkboxes to every line of individual text boxes from the Text tool popup or a placed text box's new **Behavior** group. Tap any checkbox to check or uncheck it with a toned-down strikethrough line.
+- 〰️ **Checkbox Checked Line Style:** Choose **Squiggly** (default), **Straight**, or **Dashed** checked lines across all text boxes inside Free Canvas **Text** settings.
+- 💾 **Import/Export Settings (XML):** Save all App, Overlay, and Free Canvas settings to an XML backup or restore them with clear validation error reporting.
+- 🫧 **Appearance Subsections, Double-Click & 5s Auto Collapse:** Organized **Appearance** into **Expanded Overlay** and **Collapsed Bubble**, added toggles for **Double-Click To Collapse** and **Auto Collapse** (5 seconds), gave overlays a centered default position that remembers where you dragged them per orientation during each session, and fixed a bug where tapping the collapsed circle bubble failed to resize the overlay window back open.
+- 📂 **Main Menu Save Long-Press Menu:** Press and hold any saved canvas on the Main Menu to rename, export, delete, or open saved PDFs as view-only.
+- ⚡ **Fast Startup:** Added a default-ON **Fast Startup** toggle in **App** settings backed by a lightweight background service so the app reopens quickly.
+- ✋ **Persistent Touch Mode:** Touch Mode now stays enabled when opening, creating, or switching Free Canvas saves until you choose a drawing tool.
+- 📱 **Landscape Closing Animation Parity:** The landscape navigation rail now slides in smoothly alongside Free Canvas's closing animation, matching portrait mode.
+- 🎨 **Polish & Fixes:** Defaulted **Enhanced Blur** to off, restored the **Adaptive Text Color** slot with an info popup, fixed the text color selection ring sync, added an `X` close button to the **New** popup, and fixed a crash when swiping down the Settings search popup.
+
+### 2.2.12
+- Fixed end-of-animation flickering when closing Free Canvas across all closing variants.
+- Main Menu top bar now slides in cleanly at 100% opacity without fading in.
+
+### 2.2.11
+- Eliminated the 1-frame Main Menu flicker at the start of Free Canvas predictive back close.
+- Made the Main Menu top bar slide-in smoothly frame-paced and reversible with predictive back.
+- Added popup blur to the PDF export warning dialog.
+
+### 2.2.10
+- Fixed predictive back and standard back dismissal on the **New** dialog and other popups.
+- Improved portrait and landscape Free Canvas closing animations for buttons under the top bar or outside the viewport.
+- Ignored rapid Undo/Redo taps so they never collapse the toolbar into a bubble.
+- Made tapping **Touch Mode** while already active keep Touch Mode on.
+- Enabled **Export as PDF** on PDF canvases with a confirmation warning.
+
+### 2.2.9
+- Unified backdrop blur across all bars, overlays, and popups (bars and overlays stay live; popups follow **Enhanced Blur** with smooth pixel-aligned snapshot blur when off).
+
+### 2.2.8
+- Refined Free Canvas closing animation targeting for buttons under the top bar or off-screen, matching the primary button accent color and hiding the static button until arrival.
+- Fixed blur flicker on popups like Gesture Settings when **Enhanced Blur** is enabled.
+
+### 2.2.7
+- Added frame-by-frame predictive back keyboard dismissal across Search, Saves, and Save Info popups.
+- Added viewport-aware outside closing animations for Free Canvas.
+
+### 2.2.6
+- Added double-tap overlay collapse into a compact circular tool bubble.
+- Added long-press default color selection ring on all color palettes.
+- Added fast startup caching for Main Menu save previews and fixed light-mode modal scrim darkening.
+
+### 2.2.5
+- Added morphing **Search settings** popup with swipe-down dismissal.
+- Matched PDF close surround color and reset Water Canvas strokes on difficulty changes.
+
+### 2.2.4
+- Pixel-aligned static popup blur, always-live Free Canvas overlay blur, and save-slot morph opening animation.
+
+### 2.2.3
+- Full-resolution tiled PNG export for tall PDFs with timestamped filenames.
+- Added **Save Now** inside Save Info, scrolling screenshot support, and faster highlighter rendering.
+
+### 2.2.2
+- Added **Open as View-Only** for PDF saves, full-resolution tiled canvas-to-PDF export, and faster parallel save loading.
+
+### 2.2.1
+- Refined Main Menu Overlay preview, floating **New** pill, animated **Sync Settings** merge/split, and bouncy group expansion.
+
+### 2.2.0
+- Redesigned Main Menu into four cards (Welcome, Overlay, Free Canvas, Settings) with **Sync Settings**, **Enable Blur** + **Enhanced Blur**, bookmark deletion, and improved shape/highlighter rendering.
+
+### 2.1.4
+- Added **Rotate Screen Independently**, **Dotted** & **Densely Dotted** page decorations (default **Large Grid**), portrait status bar auto-hide sync, and dynamic Water Canvas shortcut.
+
+### 2.1.3
+- Smoother first-pixel drawing warmup and quieter Touch Mode toggle while the top bar is auto-hidden.
+
+### 2.1.2
+- Shortened Free Canvas top bar auto-hide to 3 seconds, moved Touch Mode below Eraser, and polished Save Info headers and bouncy collapses.
+
+### 2.1.1
+- Improved predictive back unsaved-changes choreography and tactile top bar title feedback.
+
+### 2.1.0
+- Introduced Free Canvas **Touch Mode** (1-finger pan/fling & double-tap zoom), **Auto-Hide TopBar**, clickable Save Info with **Bookmarks**, external **View vs Edit PDF** prompt, **Auto-Save Manual Saves Only**, and direct shortcut launch.
+
+### 2.0.2
+- Added unsaved-changes prompt when switching saves and prevented landscape status-bar pull-downs from drawing stray ink.
+
+### 2.0.1
+- Added **Screen Always-On**, improved arrow auto-correction, reversible unsaved-changes tracking, and top-edge accidental stroke cancellation.
+
+### 2.0.0
+- Official v2.0 release featuring the infinite **Free Canvas** studio, full **PDF annotation**, rich text with custom fonts, `.dcf` portable packages, smart shape auto-correction & fills, Material You design, and the hidden **Water Canvas** Easter egg.

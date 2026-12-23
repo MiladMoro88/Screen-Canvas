@@ -33,7 +33,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.DisplaySettings
+import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.FormatColorFill
+import androidx.compose.material.icons.rounded.ImportExport
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -76,6 +78,7 @@ import com.sc.drawing.DrawingUiState
 import com.sc.drawing.GestureAction
 import com.sc.freecanvas.AutoSaveSection
 import com.sc.freecanvas.CanvasBackgroundSection
+import com.sc.freecanvas.CheckboxCheckedLineStyleSection
 import com.sc.freecanvas.FreeCanvasTextPalette
 import com.sc.freecanvas.FreeCanvasUiState
 import com.sc.freecanvas.PageDecorationSection
@@ -85,9 +88,13 @@ import com.sc.freecanvas.SaveExportLocationSection
 import com.sc.freecanvas.TextDefaultFontSection
 import com.sc.freecanvas.TextPaletteSection
 import com.sc.freecanvas.TextSizeSettingsSection
+import com.sc.ui.components.AutoCollapseOverlaySection
 import com.sc.ui.components.BrushPaletteSection
 import com.sc.ui.components.BrushSizeSection
+import com.sc.ui.components.CollapsedBubbleSubsectionHeader
+import com.sc.ui.components.DoubleClickToCollapseSection
 import com.sc.ui.components.EraserSizeSection
+import com.sc.ui.components.ExpandedOverlaySubsectionHeader
 import com.sc.ui.components.ExpressiveExpandableSection
 import com.sc.ui.components.GesturesSection
 import com.sc.ui.components.HighlightOpacitySection
@@ -114,6 +121,7 @@ internal fun MainMenuSettingsCard(
   freeCanvasState: FreeCanvasUiState,
   callbacks: MenuSettingsCallbacks,
   onClickResetSettings: () -> Unit,
+  onClickImportExportSettings: () -> Unit = {},
   searchQueryPreview: String = "",
   searchPillHidden: Boolean = false,
   onOpenSearch: (pillBoundsInRoot: Rect?) -> Unit = {},
@@ -199,6 +207,23 @@ internal fun MainMenuSettingsCard(
                   )
                 }
               }
+              SettingsDivider()
+              SettingsToggleCard(
+                title = stringResource(R.string.fast_startup_title),
+                subtitle = stringResource(R.string.fast_startup_subtitle),
+                checked = uiState.fastStartupEnabled,
+                cardTag = "fast_startup_card",
+                switchTag = "fast_startup_switch",
+                onToggle = callbacks.onToggleFastStartup,
+                iconContent = {
+                  Icon(
+                    imageVector = Icons.Rounded.FlashOn,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                  )
+                },
+              )
             }
 
             // 2. Overlay + Free Canvas Settings OR merged General Settings
@@ -309,7 +334,10 @@ internal fun MainMenuSettingsCard(
               },
             )
 
-        // 4. Reset Settings
+        // 4. Import/Export Settings
+        ImportExportSettingsButton(onClickImportExportSettings = onClickImportExportSettings)
+
+        // 5. Reset Settings
         ResetSettingsButton(onClickResetSettings = onClickResetSettings)
       }
     }
@@ -396,10 +424,14 @@ private fun UnsyncedCanvasCategories(
         horizontalLeftToRight = uiState.horizontalLeftToRight,
         size = uiState.overlaySize,
         transparency = uiState.overlayTransparency,
+        doubleClickToCollapseEnabled = uiState.doubleClickToCollapseEnabled,
+        autoCollapseOverlayEnabled = uiState.autoCollapseOverlayEnabled,
         onSelectDirection = callbacks.onSelectOverlayDirection,
         onToggleHorizontalLtr = callbacks.onToggleOverlayHorizontalLtr,
         onSelectSize = callbacks.onSelectOverlaySize,
         onSelectTransparency = callbacks.onSelectOverlayTransparency,
+        onToggleDoubleClickToCollapse = callbacks.onToggleOverlayDoubleClickToCollapse,
+        onToggleAutoCollapseOverlay = callbacks.onToggleOverlayAutoCollapseOverlay,
       )
       SharedBrushSubgroup(
         testTag = "overlay_settings_group_brush",
@@ -495,10 +527,14 @@ private fun UnsyncedCanvasCategories(
         horizontalLeftToRight = freeCanvasState.horizontalLeftToRight,
         size = freeCanvasState.overlaySize,
         transparency = freeCanvasState.overlayTransparency,
+        doubleClickToCollapseEnabled = freeCanvasState.doubleClickToCollapseEnabled,
+        autoCollapseOverlayEnabled = freeCanvasState.autoCollapseOverlayEnabled,
         onSelectDirection = callbacks.onSelectFreeCanvasDirection,
         onToggleHorizontalLtr = callbacks.onToggleFreeCanvasHorizontalLtr,
         onSelectSize = callbacks.onSelectFreeCanvasSize,
         onSelectTransparency = callbacks.onSelectFreeCanvasTransparency,
+        onToggleDoubleClickToCollapse = callbacks.onToggleFreeCanvasDoubleClickToCollapse,
+        onToggleAutoCollapseOverlay = callbacks.onToggleFreeCanvasAutoCollapseOverlay,
       )
       SharedBrushSubgroup(
         testTag = "free_canvas_menu_group_brush",
@@ -624,10 +660,14 @@ private fun SyncedGeneralSettingsCategory(
       horizontalLeftToRight = uiState.horizontalLeftToRight,
       size = uiState.overlaySize,
       transparency = uiState.overlayTransparency,
+      doubleClickToCollapseEnabled = uiState.doubleClickToCollapseEnabled,
+      autoCollapseOverlayEnabled = uiState.autoCollapseOverlayEnabled,
       onSelectDirection = callbacks.onSelectOverlayDirection,
       onToggleHorizontalLtr = callbacks.onToggleOverlayHorizontalLtr,
       onSelectSize = callbacks.onSelectOverlaySize,
       onSelectTransparency = callbacks.onSelectOverlayTransparency,
+      onToggleDoubleClickToCollapse = callbacks.onToggleOverlayDoubleClickToCollapse,
+      onToggleAutoCollapseOverlay = callbacks.onToggleOverlayAutoCollapseOverlay,
     )
     SharedBrushSubgroup(
       testTag = "general_settings_group_brush",
@@ -812,10 +852,14 @@ private fun SharedOverlaySubgroup(
   horizontalLeftToRight: Boolean,
   size: com.sc.drawing.OverlaySize,
   transparency: com.sc.drawing.OverlayTransparency,
+  doubleClickToCollapseEnabled: Boolean,
+  autoCollapseOverlayEnabled: Boolean,
   onSelectDirection: (com.sc.drawing.OverlayDirection) -> Unit,
   onToggleHorizontalLtr: (Boolean) -> Unit,
   onSelectSize: (com.sc.drawing.OverlaySize) -> Unit,
   onSelectTransparency: (com.sc.drawing.OverlayTransparency) -> Unit,
+  onToggleDoubleClickToCollapse: (Boolean) -> Unit,
+  onToggleAutoCollapseOverlay: (Boolean) -> Unit,
 ) {
   SettingsGroupBox(
     title = stringResource(R.string.settings_group_appearance),
@@ -826,6 +870,7 @@ private fun SharedOverlaySubgroup(
       Icon(imageVector = Icons.Rounded.Layers, contentDescription = null, modifier = Modifier.size(20.dp))
     },
   ) {
+    ExpandedOverlaySubsectionHeader(testTag = "${testTag}_expanded_header")
     OverlayDirectionSection(
       selectedDirection = direction,
       horizontalLeftToRight = horizontalLeftToRight,
@@ -836,6 +881,21 @@ private fun SharedOverlaySubgroup(
     OverlaySizeSection(selectedSize = size, onSelectSize = onSelectSize)
     SettingsDivider()
     OverlayTransparencySection(selectedTransparency = transparency, onSelectTransparency = onSelectTransparency)
+    SettingsDivider()
+    CollapsedBubbleSubsectionHeader(testTag = "${testTag}_collapsed_header")
+    DoubleClickToCollapseSection(
+      enabled = doubleClickToCollapseEnabled,
+      onToggle = onToggleDoubleClickToCollapse,
+      cardTag = "${testTag}_double_click_collapse_card",
+      switchTag = "${testTag}_double_click_collapse_switch",
+    )
+    SettingsDivider()
+    AutoCollapseOverlaySection(
+      enabled = autoCollapseOverlayEnabled,
+      onToggle = onToggleAutoCollapseOverlay,
+      cardTag = "${testTag}_auto_collapse_card",
+      switchTag = "${testTag}_auto_collapse_switch",
+    )
   }
 }
 
@@ -1012,20 +1072,29 @@ private fun FreeCanvasTextSubgroup(
       paletteColors = freeCanvasState.textPaletteColors,
       selectedColorIndex = freeCanvasState.selectedTextColorIndex,
       onClickSlot = { slot ->
-        callbacks.onOpenPalettePicker(
-          MenuPaletteEditRequest(
-            PaletteEditTarget.TextPalette(
-              slotIndex = slot,
-              autoContrastColor =
-                FreeCanvasTextPalette.resolveContrastAutoColor(
-                  freeCanvasState.canvasBackgroundColor
-                ),
-            ),
-            MenuSettingsScope.FREE_CANVAS,
+        if (slot == 0) {
+          callbacks.onClickAdaptiveTextColorInfo()
+        } else {
+          callbacks.onOpenPalettePicker(
+            MenuPaletteEditRequest(
+              PaletteEditTarget.TextPalette(
+                slotIndex = slot,
+                autoContrastColor =
+                  FreeCanvasTextPalette.resolveContrastAutoColor(
+                    freeCanvasState.canvasBackgroundColor
+                  ),
+              ),
+              MenuSettingsScope.FREE_CANVAS,
+            )
           )
-        )
+        }
       },
       onLongPressSlot = callbacks.onSelectFreeCanvasTextSlot,
+    )
+    SettingsDivider()
+    CheckboxCheckedLineStyleSection(
+      selectedStyle = freeCanvasState.checkboxCheckedLineStyle,
+      onSelectStyle = callbacks.onSelectCheckboxCheckedLineStyle,
     )
     SettingsDivider()
     TextDefaultFontSection(
@@ -1094,6 +1163,50 @@ private fun FreeCanvasSavesSubgroup(
       hasCustomLocation = freeCanvasState.exportTreeUri != null,
       onBrowse = callbacks.onBrowseExportLocation,
       onResetToDefault = callbacks.onResetExportLocation,
+    )
+  }
+}
+
+@Composable
+private fun ImportExportSettingsButton(onClickImportExportSettings: () -> Unit) {
+  val accentBg = MaterialTheme.colorScheme.primaryContainer
+  val accentContent = MaterialTheme.colorScheme.onPrimaryContainer
+  val interaction = remember { MutableInteractionSource() }
+  val tactile = rememberTactileMotion(interaction, pressedScale = 0.965f)
+
+  Button(
+    onClick = {
+      tactile.triggerClickBounce()
+      onClickImportExportSettings()
+    },
+    interactionSource = interaction,
+    shape = RoundedCornerShape(22.dp),
+    colors =
+      ButtonDefaults.buttonColors(
+        containerColor = accentBg,
+        contentColor = accentContent,
+      ),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+    modifier =
+      Modifier.fillMaxWidth()
+        .heightIn(min = 50.dp)
+        .tactileScale(tactile)
+        .testTag("import_export_settings_button"),
+  ) {
+    Icon(
+      imageVector = Icons.Rounded.ImportExport,
+      contentDescription = null,
+      modifier = Modifier.size(20.dp),
+    )
+    Spacer(modifier = Modifier.width(8.dp))
+    SingleLineAutoSizeText(
+      text = stringResource(R.string.import_export_settings_button),
+      style = MaterialTheme.typography.titleSmall,
+      fontWeight = FontWeight.Bold,
+      textAlign = TextAlign.Center,
+      modifier = Modifier.weight(1f, fill = false),
     )
   }
 }

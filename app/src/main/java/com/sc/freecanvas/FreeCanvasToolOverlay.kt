@@ -105,7 +105,10 @@ import com.sc.overlay.OverlayGestureColorPickerPopup
 import com.sc.overlay.OverlayGestureSizePickerPopup
 import com.sc.overlay.OverlayGestureSliderPopup
 import com.sc.overlay.OverlayGestureTransparencyPickerPopup
+import com.sc.overlay.OVERLAY_AUTO_COLLAPSE_TIMEOUT_MS
 import com.sc.overlay.OverlayPopover
+import com.sc.overlay.OverlaySessionPlacement
+import com.sc.overlay.OverlaySessionPositionMemory
 import com.sc.overlay.OverlaySizeSpec
 import com.sc.overlay.OverlaySliderKind
 import com.sc.overlay.PillCollapseButton
@@ -114,6 +117,7 @@ import com.sc.overlay.PillRedoButton
 import com.sc.overlay.PillUndoButton
 import com.sc.overlay.computeEdgeSnapTarget
 import com.sc.overlay.detectOverlayDoubleTap
+import com.sc.overlay.observeOverlayInteraction
 import com.sc.overlay.overlayBubbleDiameterFor
 import com.sc.overlay.overlaySizeSpec
 import com.sc.overlay.pillSwipeToCollapse
@@ -123,6 +127,7 @@ import com.sc.ui.components.BackdropCaptureState
 import com.sc.ui.components.POPUP_BLUR_ACTIVE_ALPHA
 import com.sc.ui.components.liveBackdropBlur
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val FREE_PILL_ANIM_MS = 180
@@ -160,6 +165,7 @@ internal fun FreeCanvasToolOverlay(
   onSelectHighlightColor: (Color) -> Unit,
   onTextFontSizeChange: (Float) -> Unit = {},
   onSelectTextColorIndex: (Int) -> Unit = {},
+  onToggleTextCheckboxEveryLine: (Boolean) -> Unit = {},
   onEraserThicknessChange: (Float) -> Unit,
   onUpdateBrushPaletteColor: (Int, Color) -> Unit,
   onResetBrushPaletteColor: (Int) -> Unit,
@@ -194,6 +200,11 @@ internal fun FreeCanvasToolOverlay(
     var initializedPlacement by remember { mutableStateOf(false) }
     var isDragging by remember { mutableStateOf(false) }
     var isBubbleCollapsed by remember { mutableStateOf(false) }
+    var interactionTick by remember { mutableIntStateOf(0) }
+    val isLandscapeNow = parentW > parentH
+    var lastPlacementKey by remember {
+      mutableStateOf(Pair(isLandscapeNow, uiState.overlayDirection))
+    }
 
     val pillOffsetX = remember { Animatable(0f) }
     val pillOffsetY = remember { Animatable(0f) }
@@ -221,15 +232,74 @@ internal fun FreeCanvasToolOverlay(
       }
     }
 
-    LaunchedEffect(pillSize, isHorizontal, parentW, parentH, safeTopPx, minXPx) {
+    fun resolveSessionOrDefaultPosition(
+      landscape: Boolean,
+      direction: OverlayDirection,
+      w: Int,
+      h: Int,
+    ): Pair<Offset, Boolean> {
+      val maxX = (parentW - w - marginPx).coerceAtLeast(minXPx)
+      val maxY = (parentH - h - marginPx).coerceAtLeast(safeTopPx)
+      val saved = OverlaySessionPositionMemory.freeCanvasSession.get(landscape, direction)
+      if (saved == null) {
+        return defaultPositionFor(direction, w, h) to true
+      }
+      val rangeX = (maxX - minXPx).coerceAtLeast(0)
+      val rangeY = (maxY - safeTopPx).coerceAtLeast(0)
+      val x =
+        if (direction == OverlayDirection.VERTICAL) {
+          if (saved.anchoredRight) maxX else minXPx
+        } else {
+          (minXPx + (rangeX * saved.xFraction.coerceIn(0f, 1f))).roundToInt().coerceIn(minXPx, maxX)
+        }
+      val y =
+        if (direction == OverlayDirection.HORIZONTAL) {
+          if (saved.anchoredBottom) maxY else safeTopPx
+        } else {
+          (safeTopPx + (rangeY * saved.yFraction.coerceIn(0f, 1f)))
+            .roundToInt()
+            .coerceIn(safeTopPx, maxY)
+        }
+      return Offset(x.toFloat(), y.toFloat()) to saved.anchoredRight
+    }
+
+    LaunchedEffect(
+      uiState.autoCollapseOverlayEnabled,
+      isBubbleCollapsed,
+      isDragging,
+      openPopover,
+      chromeVisible,
+      interactionTick,
+    ) {
+      if (
+        uiState.autoCollapseOverlayEnabled &&
+          chromeVisible &&
+          !isBubbleCollapsed &&
+          !isDragging &&
+          openPopover == OverlayPopover.NONE
+      ) {
+        delay(OVERLAY_AUTO_COLLAPSE_TIMEOUT_MS)
+        isBubbleCollapsed = true
+      }
+    }
+
+    LaunchedEffect(pillSize, isHorizontal, isLandscapeNow, parentW, parentH, safeTopPx, minXPx) {
       if (pillSize.width <= 0 || pillSize.height <= 0) return@LaunchedEffect
       val maxX = (parentW - pillSize.width - marginPx).coerceAtLeast(minXPx).toFloat()
       val maxY = (parentH - pillSize.height - marginPx).coerceAtLeast(safeTopPx).toFloat()
-      if (!initializedPlacement) {
-        val initial = defaultPositionFor(uiState.overlayDirection, pillSize.width, pillSize.height)
-        pillOffsetX.snapTo(initial.x)
-        pillOffsetY.snapTo(initial.y)
-        anchoredRight = true
+      val currentKey = Pair(isLandscapeNow, uiState.overlayDirection)
+      if (!initializedPlacement || currentKey != lastPlacementKey) {
+        val (targetPos, targetRight) =
+          resolveSessionOrDefaultPosition(
+            landscape = isLandscapeNow,
+            direction = uiState.overlayDirection,
+            w = pillSize.width,
+            h = pillSize.height,
+          )
+        pillOffsetX.snapTo(targetPos.x)
+        pillOffsetY.snapTo(targetPos.y)
+        anchoredRight = targetRight
+        lastPlacementKey = currentKey
         initializedPlacement = true
       } else if (!isDragging) {
         if (!isHorizontal) {
@@ -248,8 +318,15 @@ internal fun FreeCanvasToolOverlay(
       if (pillSize.width > 0 && pillSize.height > 0) {
         val w = if (isHorizontal) maxOf(pillSize.width, fallbackW) else minOf(pillSize.width, fallbackW)
         val h = if (isHorizontal) minOf(pillSize.height, fallbackH) else maxOf(pillSize.height, fallbackH)
-        val target = defaultPositionFor(uiState.overlayDirection, w, h)
-        anchoredRight = true
+        val (target, targetRight) =
+          resolveSessionOrDefaultPosition(
+            landscape = isLandscapeNow,
+            direction = uiState.overlayDirection,
+            w = w,
+            h = h,
+          )
+        anchoredRight = targetRight
+        lastPlacementKey = Pair(isLandscapeNow, uiState.overlayDirection)
         pillOffsetX.animateTo(target.x, tween(220, easing = FreeCollapseEasing))
         pillOffsetY.animateTo(target.y, tween(220, easing = FreeCollapseEasing))
       }
@@ -435,16 +512,26 @@ internal fun FreeCanvasToolOverlay(
             resetToDefaultEdge = false,
           )
         anchoredRight = snap.anchoredRight
-        val targetX =
-          (snap.x + safeLeftPx).coerceIn(
-            minXPx,
-            (parentW - measuredW - marginPx).coerceAtLeast(minXPx),
-          )
-        val targetY =
-          (snap.y + safeTopPx).coerceIn(
-            safeTopPx,
-            (parentH - measuredH - marginPx).coerceAtLeast(safeTopPx),
-          )
+        val maxX = (parentW - measuredW - marginPx).coerceAtLeast(minXPx)
+        val maxY = (parentH - measuredH - marginPx).coerceAtLeast(safeTopPx)
+        val targetX = (snap.x + safeLeftPx).coerceIn(minXPx, maxX)
+        val targetY = (snap.y + safeTopPx).coerceIn(safeTopPx, maxY)
+        val rangeX = (maxX - minXPx).coerceAtLeast(1)
+        val rangeY = (maxY - safeTopPx).coerceAtLeast(1)
+        OverlaySessionPositionMemory.freeCanvasSession.put(
+          isLandscape = isLandscapeNow,
+          direction = uiState.overlayDirection,
+          placement =
+            OverlaySessionPlacement(
+              xFraction = ((targetX - minXPx).toFloat() / rangeX).coerceIn(0f, 1f),
+              yFraction = ((targetY - safeTopPx).toFloat() / rangeY).coerceIn(0f, 1f),
+              anchoredRight = snap.anchoredRight,
+              anchoredBottom =
+                uiState.overlayDirection == OverlayDirection.HORIZONTAL &&
+                  targetY + measuredH / 2 > (safeTopPx + parentH) / 2,
+            ),
+        )
+        interactionTick++
         scope.launch {
           launch {
             pillOffsetX.animateTo(targetX.toFloat(), tween(260, easing = FreeCollapseEasing))
@@ -487,7 +574,12 @@ internal fun FreeCanvasToolOverlay(
               Modifier.size(bubbleDiameter)
                 .scale(bubbleScale)
                 .pointerInput(Unit) {
-                  detectTapGestures(onTap = { isBubbleCollapsed = false })
+                  detectTapGestures(
+                    onTap = {
+                      isBubbleCollapsed = false
+                      interactionTick++
+                    }
+                  )
                 }
                 .pointerInput(parentW, parentH, minXPx, safeTopPx, measuredW, measuredH) {
                   detectDragGestures(
@@ -565,6 +657,7 @@ internal fun FreeCanvasToolOverlay(
               }
             },
             onDragEnd = onBubbleDragEnd,
+            onOverlayInteraction = { interactionTick++ },
           )
         }
       }
@@ -687,6 +780,7 @@ internal fun FreeCanvasToolOverlay(
                   fontSizeWorld = uiState.textFontSizeWorld,
                   selectedColorIndex = uiState.selectedTextColorIndex,
                   paletteColors = uiState.textPaletteColors,
+                  checkboxEveryLine = uiState.newTextCheckboxEveryLine,
                   transparency = uiState.overlayTransparency,
                   backdrop = backdrop,
                   blurEnabled = blurEnabled,
@@ -695,6 +789,7 @@ internal fun FreeCanvasToolOverlay(
                     onSelectTextColorIndex(colorIndex)
                     onDismissPopover()
                   },
+                  onToggleCheckboxEveryLine = onToggleTextCheckboxEveryLine,
                   onDismiss = onDismissPopover,
                 )
               OverlayPopover.CLEAR_CONFIRM ->
@@ -885,6 +980,7 @@ private fun FreeCanvasPillSurface(
   onDragStart: () -> Unit,
   onDragBy: (Float, Float) -> Unit,
   onDragEnd: () -> Unit,
+  onOverlayInteraction: () -> Unit = {},
 ) {
   val dragScale by
     animateFloatAsState(
@@ -937,7 +1033,11 @@ private fun FreeCanvasPillSurface(
       Modifier.scale(dragScale)
         .widthIn(max = maxAllowedWidth)
         .heightIn(max = maxAllowedHeight)
-        .detectOverlayDoubleTap(onDoubleTap = onDoubleTapToBubble)
+        .observeOverlayInteraction(onInteraction = onOverlayInteraction)
+        .detectOverlayDoubleTap(
+          enabled = uiState.doubleClickToCollapseEnabled,
+          onDoubleTap = onDoubleTapToBubble,
+        )
         .pillSwipeToCollapse(
           isHorizontal = isHorizontal,
           horizontalLeftToRight = ltr,

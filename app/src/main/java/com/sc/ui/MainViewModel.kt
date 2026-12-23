@@ -66,6 +66,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun setOverlayTransparency(transparency: OverlayTransparency) =
     repository.setOverlayTransparency(transparency)
 
+  fun setDoubleClickToCollapseEnabled(enabled: Boolean) =
+    repository.setDoubleClickToCollapseEnabled(enabled)
+
+  fun setAutoCollapseOverlayEnabled(enabled: Boolean) =
+    repository.setAutoCollapseOverlayEnabled(enabled)
+
+  fun setFastStartupEnabled(enabled: Boolean) = repository.setFastStartupEnabled(enabled)
+
   fun setAppBrushThickness(thicknessPx: Float) = repository.setAppBrushThickness(thicknessPx)
 
   fun setAppHighlightThickness(thicknessPx: Float) =

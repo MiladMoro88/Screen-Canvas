@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imeNestedScroll
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -205,12 +204,21 @@ internal fun MainMenuSearchPopupOverlay(
       callbacks = callbacks,
     )
 
-  fun requestAnimatedDismiss() {
+  fun requestAnimatedDismiss(snapshotProgress: Float? = null) {
     if (isDismissing) return
     isDismissing = true
     focusManager.clearFocus(force = true)
     keyboardController?.hide()
-    onDismiss()
+    if (snapshotProgress != null && snapshotProgress.isFinite()) {
+      scope.launch {
+        runCatching { morphProgress.snapTo(snapshotProgress.coerceIn(0f, 1f)) }
+        swipeDragPx = 0f
+        runCatching { swipeSettleAnim.snapTo(0f) }
+        onDismiss()
+      }
+    } else {
+      onDismiss()
+    }
   }
 
   LaunchedEffect(visible) {
@@ -322,15 +330,18 @@ internal fun MainMenuSearchPopupOverlay(
     val effectiveProgress = (morphProgress.value * (1f - dragProgress)).coerceIn(0f, 1f)
 
     val pillHeightPx = with(density) { 52.dp.toPx() }
-    val popupBottom = (fullH - bottomInsetPx - bottomMarginPx).coerceAtLeast(popupTop + pillHeightPx + with(density) { 120.dp.toPx() })
+    val handleBandPx = with(density) { 26.dp.toPx() }
+    val minPopupBottom = popupTop + handleBandPx + pillHeightPx + with(density) { 12.dp.toPx() }
+    val maxPopupBottom = (fullH - with(density) { 8.dp.toPx() }).coerceAtLeast(minPopupBottom)
+    val popupBottom =
+      (fullH - bottomInsetPx - bottomMarginPx).coerceIn(minPopupBottom, maxPopupBottom)
     val targetPopupRect =
       Rect(
         left = popupLeft,
         top = popupTop,
-        right = popupLeft + popupW,
-        bottom = popupBottom.coerceAtMost(fullH - with(density) { 8.dp.toPx() }),
+        right = (popupLeft + popupW).coerceAtLeast(popupLeft + 1f),
+        bottom = popupBottom.coerceAtLeast(popupTop + 1f),
       )
-    val handleBandPx = with(density) { 26.dp.toPx() }
     val targetPillRect =
       Rect(
         left = targetPopupRect.left + innerPadPx,
@@ -365,23 +376,25 @@ internal fun MainMenuSearchPopupOverlay(
     val dismissThresholdPx = with(density) { 104.dp.toPx() }
 
     val finishDrag: (Float) -> Unit = { velocityY ->
-      val currentDrag = swipeDragPx
-      val flickDismiss = velocityY > 750f && currentDrag >= dismissThresholdPx * 0.25f
-      if (currentDrag >= dismissThresholdPx || dragProgress >= 0.24f || flickDismiss) {
-        scope.launch {
-          morphProgress.snapTo(effectiveProgress)
-          swipeDragPx = 0f
-          swipeSettleAnim.snapTo(0f)
-          requestAnimatedDismiss()
-        }
+      if (isDismissing) {
+        // Already dismissing; ignore duplicate drag-end / fling callback
       } else {
-        scope.launch {
-          swipeSettleAnim.snapTo(currentDrag)
-          swipeDragPx = 0f
-          swipeSettleAnim.animateTo(
-            targetValue = 0f,
-            animationSpec = tween(durationMillis = 190, easing = SearchMorphOpenEasing),
-          )
+        val currentDrag = swipeDragPx.takeIf { it.isFinite() }?.coerceAtLeast(0f) ?: 0f
+        val safeVelY = if (velocityY.isFinite()) velocityY else 0f
+        val flickDismiss = safeVelY > 750f && currentDrag >= dismissThresholdPx * 0.25f
+        if (currentDrag >= dismissThresholdPx || dragProgress >= 0.24f || flickDismiss) {
+          requestAnimatedDismiss(snapshotProgress = effectiveProgress)
+        } else {
+          scope.launch {
+            runCatching { swipeSettleAnim.snapTo(currentDrag) }
+            swipeDragPx = 0f
+            runCatching {
+              swipeSettleAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 190, easing = SearchMorphOpenEasing),
+              )
+            }
+          }
         }
       }
     }
@@ -390,9 +403,10 @@ internal fun MainMenuSearchPopupOverlay(
       remember(resultsScrollState) {
         object : NestedScrollConnection {
           override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-            if (available.y < 0f && swipeDragPx > 0f) {
+            if (isDismissing) return Offset.Zero
+            if (available.y.isFinite() && available.y < 0f && swipeDragPx > 0f) {
               val consumed = (-available.y).coerceAtMost(swipeDragPx)
-              swipeDragPx -= consumed
+              swipeDragPx = (swipeDragPx - consumed).coerceAtLeast(0f)
               return Offset(0f, -consumed)
             }
             return Offset.Zero
@@ -403,8 +417,10 @@ internal fun MainMenuSearchPopupOverlay(
             available: Offset,
             source: NestedScrollSource,
           ): Offset {
+            if (isDismissing) return Offset.Zero
             if (
               source == NestedScrollSource.UserInput &&
+                available.y.isFinite() &&
                 available.y > 0f &&
                 resultsScrollState.value <= 0
             ) {
@@ -415,14 +431,13 @@ internal fun MainMenuSearchPopupOverlay(
           }
 
           override suspend fun onPreFling(available: Velocity): Velocity {
+            if (isDismissing) return Velocity.Zero
             if (swipeDragPx > 0f) {
-              if (swipeDragPx >= dismissThresholdPx || available.y > 900f) {
-                morphProgress.snapTo(effectiveProgress)
-                swipeDragPx = 0f
-                swipeSettleAnim.snapTo(0f)
-                requestAnimatedDismiss()
+              val safeVelY = if (available.y.isFinite()) available.y else 0f
+              if (swipeDragPx >= dismissThresholdPx || safeVelY > 900f) {
+                requestAnimatedDismiss(snapshotProgress = effectiveProgress)
               } else {
-                finishDrag(available.y)
+                finishDrag(safeVelY)
               }
               return available
             }
@@ -451,7 +466,14 @@ internal fun MainMenuSearchPopupOverlay(
     val popupBgAlpha = gesturePopupBackgroundAlpha(disableBlur)
     val popupTint = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = popupBgAlpha)
 
-    if (frame.popupAlpha > 0.004f) {
+    val safePopupW = frame.popupWidthPx.takeIf { it.isFinite() }?.coerceAtLeast(1f) ?: 1f
+    val safePopupH = frame.popupHeightPx.takeIf { it.isFinite() }?.coerceAtLeast(1f) ?: 1f
+    val safePopupLeft = frame.popupLeftPx.takeIf { it.isFinite() } ?: 0f
+    val safePopupTop = frame.popupTopPx.takeIf { it.isFinite() } ?: 0f
+    val keepSurfaceMounted =
+      frame.popupAlpha > 0.004f || swipeDragPx > 0f || isDismissing || visible
+
+    if (keepSurfaceMounted) {
       Surface(
         shape = popupShape,
         color = Color.Transparent,
@@ -465,11 +487,11 @@ internal fun MainMenuSearchPopupOverlay(
         shadowElevation = if (blurEnabled) 0.dp else 12.dp,
         modifier =
           Modifier.offset {
-            IntOffset(frame.popupLeftPx.roundToInt(), frame.popupTopPx.roundToInt())
+            IntOffset(safePopupLeft.roundToInt(), safePopupTop.roundToInt())
           }
             .size(
-              width = with(density) { frame.popupWidthPx.toDp() },
-              height = with(density) { frame.popupHeightPx.toDp() },
+              width = with(density) { safePopupW.toDp() },
+              height = with(density) { safePopupH.toDp() },
             )
             .graphicsLayer { alpha = frame.popupAlpha }
             .nestedScroll(nestedScrollConnection)
@@ -478,13 +500,16 @@ internal fun MainMenuSearchPopupOverlay(
               detectVerticalDragGestures(
                 onDragStart = { velocityTracker.resetTracking() },
                 onVerticalDrag = { change, dragAmount ->
-                  if (dragAmount > 0f || swipeDragPx > 0f) {
+                  if (!isDismissing && dragAmount.isFinite() && (dragAmount > 0f || swipeDragPx > 0f)) {
                     velocityTracker.addPosition(change.uptimeMillis, change.position)
                     swipeDragPx = (swipeDragPx + dragAmount).coerceAtLeast(0f)
                     change.consume()
                   }
                 },
-                onDragEnd = { finishDrag(velocityTracker.calculateVelocity().y) },
+                onDragEnd = {
+                  val vy = runCatching { velocityTracker.calculateVelocity().y }.getOrDefault(0f)
+                  finishDrag(vy)
+                },
                 onDragCancel = { finishDrag(0f) },
               )
             }
@@ -518,13 +543,17 @@ internal fun MainMenuSearchPopupOverlay(
                     detectVerticalDragGestures(
                       onDragStart = { velocityTracker.resetTracking() },
                       onVerticalDrag = { change, dragAmount ->
-                        if (dragAmount > 0f || swipeDragPx > 0f) {
+                        if (!isDismissing && dragAmount.isFinite() && (dragAmount > 0f || swipeDragPx > 0f)) {
                           velocityTracker.addPosition(change.uptimeMillis, change.position)
                           swipeDragPx = (swipeDragPx + dragAmount).coerceAtLeast(0f)
                           change.consume()
                         }
                       },
-                      onDragEnd = { finishDrag(velocityTracker.calculateVelocity().y) },
+                      onDragEnd = {
+                        val vy =
+                          runCatching { velocityTracker.calculateVelocity().y }.getOrDefault(0f)
+                        finishDrag(vy)
+                      },
                       onDragCancel = { finishDrag(0f) },
                     )
                   }
@@ -553,12 +582,10 @@ internal fun MainMenuSearchPopupOverlay(
                 modifier = Modifier.padding(horizontal = 14.dp),
               )
 
-              @OptIn(ExperimentalLayoutApi::class)
               Column(
                 modifier =
                   Modifier.fillMaxWidth()
                     .weight(1f)
-                    .imeNestedScroll()
                     .verticalScroll(resultsScrollState)
                     .padding(horizontal = 12.dp, vertical = 12.dp)
                     .testTag("settings_search_results"),

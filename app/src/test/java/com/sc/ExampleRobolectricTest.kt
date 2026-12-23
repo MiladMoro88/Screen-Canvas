@@ -110,7 +110,7 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertEquals("Screen Canvas", appName)
-    assertEquals("2.2.12", BuildConfig.VERSION_NAME)
+    assertEquals("2.3.0", BuildConfig.VERSION_NAME)
     assertEquals("com.miladmoro88.screencanvas", context.packageName)
   }
 
@@ -3720,7 +3720,7 @@ class ExampleRobolectricTest {
         anchoredRight = true,
         initialPlacement = true,
       )
-    assertEquals(1080 - 760 - 8, hLaunchBounds.x)
+    assertEquals((1080 - 760) / 2, hLaunchBounds.x)
     assertEquals(8, hLaunchBounds.y)
   }
 
@@ -5559,7 +5559,7 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("main_menu_hud_toast").assertDoesNotExist()
 
     // Once already settled at the bottom, attempting to overscroll upward triggers the warning toast cleanly
-    composeTestRule.onNodeWithTag("settings_group_overlay_header").performTouchInput {
+    composeTestRule.onNodeWithTag("app_version_text").performTouchInput {
       down(center)
       moveBy(Offset(0f, -180.dp.toPx()))
       up()

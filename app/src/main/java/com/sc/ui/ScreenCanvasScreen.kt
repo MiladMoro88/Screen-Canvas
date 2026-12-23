@@ -162,6 +162,8 @@ fun ScreenCanvasScreen(
   onToggleHorizontalLtr: (Boolean) -> Unit,
   onSelectSize: (OverlaySize) -> Unit,
   onSelectTransparency: (OverlayTransparency) -> Unit,
+  onToggleDoubleClickToCollapse: (Boolean) -> Unit = {},
+  onToggleAutoCollapseOverlay: (Boolean) -> Unit = {},
   onBrushSizeChange: (Float) -> Unit,
   onHighlightSizeChange: (Float) -> Unit,
   onHighlightOpacityChange: (Int) -> Unit,
@@ -181,6 +183,7 @@ fun ScreenCanvasScreen(
   onToggleRotateScreenIndependently: (Boolean) -> Unit = {},
   onToggleDisableBlur: (Boolean) -> Unit = {},
   onToggleEnhancedBlur: (Boolean) -> Unit = {},
+  onToggleFastStartup: (Boolean) -> Unit = {},
   onSetSyncSettingsEnabled: (Boolean) -> Unit = {},
   onUnlockEasterEgg: () -> Unit = {},
   onToggleEasterEgg: (Boolean) -> Unit = {},
@@ -211,6 +214,16 @@ fun ScreenCanvasScreen(
   var showSyncConfirm by remember { mutableStateOf(false) }
   var showForgetEasterEggConfirm by remember { mutableStateOf(false) }
   var showFreeCanvasNewDialog by remember { mutableStateOf(false) }
+  var mainMenuActionSlotIndex by remember { mutableStateOf<Int?>(null) }
+  var mainMenuSaveActionsActive by remember { mutableStateOf(false) }
+  var mainMenuSaveActionsTransitioning by remember { mutableStateOf(false) }
+  var showImportExportDialog by remember { mutableStateOf(false) }
+  var showAdaptiveTextColorInfo by remember { mutableStateOf(false) }
+  var pendingSettingsImportErrors by remember { mutableStateOf<List<SettingsImportError>?>(null) }
+  var lastSettingsImportErrors by remember { mutableStateOf<List<SettingsImportError>>(emptyList()) }
+  if (pendingSettingsImportErrors != null) {
+    lastSettingsImportErrors = pendingSettingsImportErrors!!
+  }
   var showSearchPopup by remember { mutableStateOf(false) }
   var searchPopupActive by remember { mutableStateOf(false) }
   var searchPopupTransitioning by remember { mutableStateOf(false) }
@@ -228,6 +241,9 @@ fun ScreenCanvasScreen(
   val syncConfirmVisibleState = remember { MutableTransitionState(false) }
   val forgetConfirmVisibleState = remember { MutableTransitionState(false) }
   val freeCanvasNewVisibleState = remember { MutableTransitionState(false) }
+  val importExportVisibleState = remember { MutableTransitionState(false) }
+  val settingsImportErrorsVisibleState = remember { MutableTransitionState(false) }
+  val adaptiveTextColorInfoVisibleState = remember { MutableTransitionState(false) }
   val deleteFontVisibleState = remember { MutableTransitionState(false) }
   val externalPdfChoiceVisibleState = remember { MutableTransitionState(false) }
   var lastPendingExternalPdfSummary by remember { mutableStateOf("") }
@@ -240,6 +256,9 @@ fun ScreenCanvasScreen(
   syncConfirmVisibleState.targetState = showSyncConfirm
   forgetConfirmVisibleState.targetState = showForgetEasterEggConfirm
   freeCanvasNewVisibleState.targetState = showFreeCanvasNewDialog
+  importExportVisibleState.targetState = showImportExportDialog
+  settingsImportErrorsVisibleState.targetState = pendingSettingsImportErrors != null
+  adaptiveTextColorInfoVisibleState.targetState = showAdaptiveTextColorInfo
   deleteFontVisibleState.targetState = pendingDeleteFont != null
   externalPdfChoiceVisibleState.targetState = pendingExternalPdfChoice != null
 
@@ -279,12 +298,16 @@ fun ScreenCanvasScreen(
               old.horizontalLeftToRight == new.horizontalLeftToRight &&
               old.overlaySize == new.overlaySize &&
               old.overlayTransparency == new.overlayTransparency &&
+              old.doubleClickToCollapseEnabled == new.doubleClickToCollapseEnabled &&
+              old.autoCollapseOverlayEnabled == new.autoCollapseOverlayEnabled &&
               old.savedBrushThicknessPx == new.savedBrushThicknessPx &&
               old.paletteColors == new.paletteColors &&
               old.savedHighlightThicknessPx == new.savedHighlightThicknessPx &&
               old.highlightOpacityPercent == new.highlightOpacityPercent &&
               old.highlightPaletteColors == new.highlightPaletteColors &&
               old.textFontSizeWorld == new.textFontSizeWorld &&
+              old.selectedTextColorIndex == new.selectedTextColorIndex &&
+              old.checkboxCheckedLineStyle == new.checkboxCheckedLineStyle &&
               old.textPaletteColors == new.textPaletteColors &&
               old.defaultTextFont == new.defaultTextFont &&
               old.defaultCustomFontId == new.defaultCustomFontId &&
@@ -511,7 +534,7 @@ fun ScreenCanvasScreen(
       mainScrollState.value.toFloat() >= threshold
     }
   }
-  val isFramePacedCloseBar = freeCanvasCloseDrivingTopBar && !isLandscape && showStickyTopBar
+  val isFramePacedCloseBar = freeCanvasCloseDrivingTopBar && showStickyTopBar
   val stickyTopBarAnim = remember { Animatable(0f) }
   var wasFramePacedCloseBar by remember { mutableStateOf(false) }
   val immediateSuppressForClose =
@@ -582,10 +605,21 @@ fun ScreenCanvasScreen(
         (syncConfirmVisibleState.currentState != syncConfirmVisibleState.targetState) ||
         (forgetConfirmVisibleState.currentState != forgetConfirmVisibleState.targetState) ||
         (freeCanvasNewVisibleState.currentState != freeCanvasNewVisibleState.targetState) ||
+        (importExportVisibleState.currentState != importExportVisibleState.targetState) ||
+        (settingsImportErrorsVisibleState.currentState != settingsImportErrorsVisibleState.targetState) ||
+        (adaptiveTextColorInfoVisibleState.currentState != adaptiveTextColorInfoVisibleState.targetState) ||
         (deleteFontVisibleState.currentState != deleteFontVisibleState.targetState) ||
         (externalPdfChoiceVisibleState.currentState != externalPdfChoiceVisibleState.targetState) ||
+        mainMenuSaveActionsTransitioning ||
         stickyTopBarAnim.isRunning ||
         searchPopupTransitioning)
+
+  val importExportDialogActive =
+    importExportVisibleState.currentState || importExportVisibleState.targetState
+  val settingsImportErrorsActive =
+    settingsImportErrorsVisibleState.currentState || settingsImportErrorsVisibleState.targetState
+  val adaptiveTextColorInfoActive =
+    adaptiveTextColorInfoVisibleState.currentState || adaptiveTextColorInfoVisibleState.targetState
 
   var freeCanvasUnsavedBackdropActive by remember { mutableStateOf(false) }
   val captureScreenForOverlayChrome =
@@ -596,8 +630,12 @@ fun ScreenCanvasScreen(
         syncConfirmActive ||
         forgetConfirmActive ||
         freeCanvasNewActive ||
+        importExportDialogActive ||
+        settingsImportErrorsActive ||
+        adaptiveTextColorInfoActive ||
         deleteFontActive ||
         externalPdfChoiceActive ||
+        mainMenuSaveActionsActive ||
         freeCanvasUnsavedBackdropActive ||
         searchPopupActive ||
         stickyTopBarActive ||
@@ -790,11 +828,14 @@ fun ScreenCanvasScreen(
       onToggleRotateScreenIndependently,
       onToggleDisableBlur,
       onToggleEnhancedBlur,
+      onToggleFastStartup,
       onToggleEasterEgg,
       onSelectDirection,
       onToggleHorizontalLtr,
       onSelectSize,
       onSelectTransparency,
+      onToggleDoubleClickToCollapse,
+      onToggleAutoCollapseOverlay,
       onBrushSizeChange,
       onHighlightSizeChange,
       onHighlightOpacityChange,
@@ -810,11 +851,14 @@ fun ScreenCanvasScreen(
         onToggleRotateScreenIndependently = onToggleRotateScreenIndependently,
         onToggleDisableBlur = onToggleDisableBlur,
         onToggleEnhancedBlur = onToggleEnhancedBlur,
+        onToggleFastStartup = onToggleFastStartup,
         onToggleEasterEgg = onToggleEasterEgg,
         onSelectOverlayDirection = onSelectDirection,
         onToggleOverlayHorizontalLtr = onToggleHorizontalLtr,
         onSelectOverlaySize = onSelectSize,
         onSelectOverlayTransparency = onSelectTransparency,
+        onToggleOverlayDoubleClickToCollapse = onToggleDoubleClickToCollapse,
+        onToggleOverlayAutoCollapseOverlay = onToggleAutoCollapseOverlay,
         onOverlayBrushSizeChange = onBrushSizeChange,
         onOverlayHighlightSizeChange = onHighlightSizeChange,
         onOverlayHighlightOpacityChange = onHighlightOpacityChange,
@@ -846,6 +890,10 @@ fun ScreenCanvasScreen(
         onToggleFreeCanvasHorizontalLtr = effectiveFreeCanvasRepo::setHorizontalLeftToRight,
         onSelectFreeCanvasSize = effectiveFreeCanvasRepo::setOverlaySize,
         onSelectFreeCanvasTransparency = effectiveFreeCanvasRepo::setOverlayTransparency,
+        onToggleFreeCanvasDoubleClickToCollapse =
+          effectiveFreeCanvasRepo::setDoubleClickToCollapseEnabled,
+        onToggleFreeCanvasAutoCollapseOverlay =
+          effectiveFreeCanvasRepo::setAutoCollapseOverlayEnabled,
         onFreeCanvasBrushSizeChange = effectiveFreeCanvasRepo::setAppBrushThickness,
         onFreeCanvasHighlightSizeChange = effectiveFreeCanvasRepo::setAppHighlightThickness,
         onFreeCanvasHighlightOpacityChange = effectiveFreeCanvasRepo::setAppHighlightOpacity,
@@ -899,7 +947,57 @@ fun ScreenCanvasScreen(
         onSelectFreeCanvasTextSlot = { slot ->
           effectiveFreeCanvasRepo.setTextColorIndex(slot)
         },
+        onSelectCheckboxCheckedLineStyle = effectiveFreeCanvasRepo::setCheckboxCheckedLineStyle,
+        onClickAdaptiveTextColorInfo = { showAdaptiveTextColorInfo = true },
       )
+    }
+  val settingsImportXmlLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+      if (uri != null) {
+        menuScope.launch {
+          val xmlText =
+            withContext(Dispatchers.IO) {
+              runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                  it.readText()
+                }
+              }.getOrNull()
+            }
+          if (xmlText == null) {
+            pendingSettingsImportErrors =
+              listOf(SettingsImportError("file", uri.toString(), "Could not read XML file"))
+          } else {
+            val result = withContext(Dispatchers.IO) { parseAndValidateSettingsXml(xmlText) }
+            if (result.appliedCount > 0) {
+              applyValidatedSettingsImport(
+                result = result,
+                callbacks = menuSettingsCallbacks,
+                onSetSyncSettingsEnabled = onSetSyncSettingsEnabled,
+                onSelectOverlayColor = onSelectOverlayColor,
+                onSelectOverlayHighlightColor = onSelectOverlayHighlightColor,
+                onUpdateOverlayPaletteColor = onUpdatePaletteColor,
+                onUpdateOverlayHighlightPaletteColor = onUpdateHighlightPaletteColor,
+                onSaveOverlayGestureBindings = onSaveGestureBindings,
+                currentOverlayGestures = uiState.gestureBindings,
+                freeCanvasRepo = effectiveFreeCanvasRepo,
+              )
+            }
+            if (result.errors.isNotEmpty()) {
+              pendingSettingsImportErrors = result.errors
+            } else {
+              Toast.makeText(
+                  context,
+                  context.getString(R.string.settings_import_success, result.appliedCount),
+                  Toast.LENGTH_SHORT,
+                )
+                .show()
+            }
+          }
+          showImportExportDialog = false
+        }
+      }
     }
   var rootWidthPx by remember { mutableIntStateOf(0) }
   var rootHeightPx by remember { mutableIntStateOf(0) }
@@ -1474,14 +1572,15 @@ fun ScreenCanvasScreen(
                 .nestedScroll(easterEggNestedScroll)
                 .verticalScroll(mainScrollState, enabled = !overscrollMotion.isTransitionChromeActive && !waterCanvasInteractive),
           ) {
+            val landscapeRailTargetDp =
+              if (isLandscape && (stickyTopBarActive || (showStickyTopBar && immediateSuppressForClose))) {
+                with(density) { stickyTopBarLeftWidthPx.toDp() }
+              } else {
+                0.dp
+              }
             val landscapeRailClearanceDp by
               animateDpAsState(
-                targetValue =
-                  if (isLandscape && stickyTopBarActive) {
-                    with(density) { stickyTopBarLeftWidthPx.toDp() }
-                  } else {
-                    0.dp
-                  },
+                targetValue = landscapeRailTargetDp,
                 animationSpec = tween(durationMillis = 140, easing = StickyBarDecelerateEasing),
                 label = "mainMenuLandscapeRailClearance",
               )
@@ -1562,6 +1661,7 @@ fun ScreenCanvasScreen(
                     freeCanvasVisible = true
                   },
                   onClickNew = { showFreeCanvasNewDialog = true },
+                  onLongPressSaveSlot = { slotIndex -> mainMenuActionSlotIndex = slotIndex },
                   onFreeCanvasBoundsChanged = { freeCanvasButtonBounds = it },
                 )
 
@@ -1570,6 +1670,7 @@ fun ScreenCanvasScreen(
                   freeCanvasState = mainMenuFreeCanvasState,
                   callbacks = menuSettingsCallbacks,
                   onClickResetSettings = { showResetConfirm = true },
+                  onClickImportExportSettings = { showImportExportDialog = true },
                   searchQueryPreview = searchPopupQuery,
                   searchPillHidden = searchPopupActive,
                   onOpenSearch = { bounds ->
@@ -1651,8 +1752,9 @@ fun ScreenCanvasScreen(
             disableBlur = uiState.disableBlur,
             autoHideTopBarEnabled = uiState.autoHideTopBarInFreeCanvas,
             openDirectlyToken = freeCanvasOpenDirectToken,
-            stickyTopBarActive = !isLandscape && showStickyTopBar,
+            stickyTopBarActive = showStickyTopBar,
             stickyTopBarBottomPx = stickyTopBarBottomPx,
+            isLandscape = isLandscape,
             onHostZIndexChanged = { freeCanvasHostZIndex = it },
             onHostActiveChanged = { freeCanvasHostActive = it },
             onOutsideCloseChromeChanged = { suppress, liveSlide, slideProgress, closeDriving ->
@@ -1718,9 +1820,11 @@ fun ScreenCanvasScreen(
                 .graphicsLayer {
                   val p = effectiveStickyTopBarProgress.coerceIn(0f, 1f)
                   if (isLandscape) {
-                    translationX = if (size.width > 0f) -size.width * (1f - p) else -10000f
+                    val easedSlide =
+                      if (isFramePacedCloseBar) StickyBarDecelerateEasing.transform(p) else p
+                    translationX = if (size.width > 0f) -size.width * (1f - easedSlide) else -10000f
                     translationY = 0f
-                    alpha = LinearOutSlowInEasing.transform((p / 0.85f).coerceIn(0f, 1f))
+                    alpha = 1f
                   } else {
                     val easedSlide =
                       if (isFramePacedCloseBar) StickyBarDecelerateEasing.transform(p) else p
@@ -2061,6 +2165,291 @@ fun ScreenCanvasScreen(
         }
       }
 
+      if (importExportDialogActive) {
+        val importExportBackProgress = remember { Animatable(0f) }
+        LaunchedEffect(importExportDialogActive) {
+          if (!importExportDialogActive) importExportBackProgress.snapTo(0f)
+        }
+        if (hasBackDispatcher) {
+          PredictiveBackHandler(enabled = showImportExportDialog) { progress ->
+            try {
+              progress.collect { backEvent ->
+                importExportBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+                screenBackdrop?.invalidateConsumers()
+              }
+              menuScope.launch {
+                importExportBackProgress.animateTo(
+                  targetValue = 1f,
+                  animationSpec = tween(durationMillis = 115, easing = StickyBarAccelerateEasing),
+                )
+              }
+              showImportExportDialog = false
+            } catch (e: CancellationException) {
+              menuScope.launch {
+                importExportBackProgress.animateTo(
+                  targetValue = 0f,
+                  animationSpec = tween(durationMillis = 150, easing = StickyBarDecelerateEasing),
+                )
+              }
+              throw e
+            }
+          }
+        } else {
+          BackHandler(enabled = showImportExportDialog) { showImportExportDialog = false }
+        }
+        AnimatedVisibility(
+          visibleState = importExportVisibleState,
+          enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+          exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
+        ) {
+          val backVal = importExportBackProgress.value.coerceIn(0f, 1f)
+          Box(
+            modifier =
+              Modifier.fillMaxSize()
+                .background(
+                  Color.Black.copy(alpha = (0.38f * (1f - 0.72f * backVal)).coerceIn(0f, 0.38f))
+                )
+                .clickable(
+                  interactionSource = remember { MutableInteractionSource() },
+                  indication = null,
+                  onClick = { showImportExportDialog = false },
+                )
+          )
+        }
+        AnimatedVisibility(
+          visibleState = importExportVisibleState,
+          enter =
+            slideInVertically(
+              initialOffsetY = { it },
+              animationSpec =
+                spring(
+                  dampingRatio = Spring.DampingRatioNoBouncy,
+                  stiffness = 410f,
+                  visibilityThreshold = IntOffset.VisibilityThreshold,
+                ),
+            ),
+          exit =
+            slideOutVertically(
+              targetOffsetY = { it },
+              animationSpec = tween(180, easing = FastOutSlowInEasing),
+            ),
+          modifier = Modifier.fillMaxSize(),
+        ) {
+          ImportExportSettingsDialog(
+            resetKey = importExportDialogActive,
+            disableBlur = uiState.disableBlur,
+            backdrop = screenBackdrop,
+            backProgress = importExportBackProgress.value.coerceIn(0f, 1f),
+            onDismiss = { showImportExportDialog = false },
+            onImportSettings = {
+              runCatching {
+                settingsImportXmlLauncher.launch(arrayOf("text/xml", "application/xml", "*/*"))
+              }
+            },
+            onExportAllSettings = {
+              menuScope.launch {
+                val result =
+                  withContext(Dispatchers.IO) {
+                    exportAllSettingsToXml(
+                      context = context,
+                      drawingState = uiState,
+                      freeCanvasState = effectiveFreeCanvasRepo.state.value,
+                    )
+                  }
+                showImportExportDialog = false
+                if (result.success) {
+                  Toast.makeText(
+                      context,
+                      context.getString(
+                        R.string.settings_export_success,
+                        result.displayName ?: "Settings.xml",
+                        result.destinationDisplay ?: "Downloads/ScreenCanvas",
+                      ),
+                      Toast.LENGTH_LONG,
+                    )
+                    .show()
+                } else {
+                  Toast.makeText(
+                      context,
+                      context.getString(
+                        R.string.settings_export_failed,
+                        result.errorMessage ?: "Unknown error",
+                      ),
+                      Toast.LENGTH_LONG,
+                    )
+                    .show()
+                }
+              }
+            },
+          )
+        }
+      }
+
+      if (settingsImportErrorsActive) {
+        val importErrorsBackProgress = remember { Animatable(0f) }
+        LaunchedEffect(settingsImportErrorsActive) {
+          if (!settingsImportErrorsActive) importErrorsBackProgress.snapTo(0f)
+        }
+        if (hasBackDispatcher) {
+          PredictiveBackHandler(enabled = pendingSettingsImportErrors != null) { progress ->
+            try {
+              progress.collect { backEvent ->
+                importErrorsBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+                screenBackdrop?.invalidateConsumers()
+              }
+              menuScope.launch {
+                importErrorsBackProgress.animateTo(
+                  targetValue = 1f,
+                  animationSpec = tween(durationMillis = 115, easing = StickyBarAccelerateEasing),
+                )
+              }
+              pendingSettingsImportErrors = null
+            } catch (e: CancellationException) {
+              menuScope.launch {
+                importErrorsBackProgress.animateTo(
+                  targetValue = 0f,
+                  animationSpec = tween(durationMillis = 150, easing = StickyBarDecelerateEasing),
+                )
+              }
+              throw e
+            }
+          }
+        } else {
+          BackHandler(enabled = pendingSettingsImportErrors != null) {
+            pendingSettingsImportErrors = null
+          }
+        }
+        AnimatedVisibility(
+          visibleState = settingsImportErrorsVisibleState,
+          enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+          exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
+        ) {
+          val backVal = importErrorsBackProgress.value.coerceIn(0f, 1f)
+          Box(
+            modifier =
+              Modifier.fillMaxSize()
+                .background(
+                  Color.Black.copy(alpha = (0.38f * (1f - 0.72f * backVal)).coerceIn(0f, 0.38f))
+                )
+                .clickable(
+                  interactionSource = remember { MutableInteractionSource() },
+                  indication = null,
+                  onClick = { pendingSettingsImportErrors = null },
+                )
+          )
+        }
+        AnimatedVisibility(
+          visibleState = settingsImportErrorsVisibleState,
+          enter =
+            slideInVertically(
+              initialOffsetY = { it },
+              animationSpec =
+                spring(
+                  dampingRatio = Spring.DampingRatioNoBouncy,
+                  stiffness = 410f,
+                  visibilityThreshold = IntOffset.VisibilityThreshold,
+                ),
+            ),
+          exit =
+            slideOutVertically(
+              targetOffsetY = { it },
+              animationSpec = tween(180, easing = FastOutSlowInEasing),
+            ),
+          modifier = Modifier.fillMaxSize(),
+        ) {
+          SettingsImportErrorsDialog(
+            resetKey = settingsImportErrorsActive,
+            errors = pendingSettingsImportErrors ?: lastSettingsImportErrors,
+            disableBlur = uiState.disableBlur,
+            backdrop = screenBackdrop,
+            backProgress = importErrorsBackProgress.value.coerceIn(0f, 1f),
+            onDismiss = { pendingSettingsImportErrors = null },
+          )
+        }
+      }
+
+      if (adaptiveTextColorInfoActive) {
+        val adaptiveInfoBackProgress = remember { Animatable(0f) }
+        LaunchedEffect(adaptiveTextColorInfoActive) {
+          if (!adaptiveTextColorInfoActive) adaptiveInfoBackProgress.snapTo(0f)
+        }
+        if (hasBackDispatcher) {
+          PredictiveBackHandler(enabled = showAdaptiveTextColorInfo) { progress ->
+            try {
+              progress.collect { backEvent ->
+                adaptiveInfoBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+                screenBackdrop?.invalidateConsumers()
+              }
+              menuScope.launch {
+                adaptiveInfoBackProgress.animateTo(
+                  targetValue = 1f,
+                  animationSpec = tween(durationMillis = 115, easing = StickyBarAccelerateEasing),
+                )
+              }
+              showAdaptiveTextColorInfo = false
+            } catch (e: CancellationException) {
+              menuScope.launch {
+                adaptiveInfoBackProgress.animateTo(
+                  targetValue = 0f,
+                  animationSpec = tween(durationMillis = 150, easing = StickyBarDecelerateEasing),
+                )
+              }
+              throw e
+            }
+          }
+        } else {
+          BackHandler(enabled = showAdaptiveTextColorInfo) {
+            showAdaptiveTextColorInfo = false
+          }
+        }
+        AnimatedVisibility(
+          visibleState = adaptiveTextColorInfoVisibleState,
+          enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+          exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
+        ) {
+          val backVal = adaptiveInfoBackProgress.value.coerceIn(0f, 1f)
+          Box(
+            modifier =
+              Modifier.fillMaxSize()
+                .background(
+                  Color.Black.copy(alpha = (0.38f * (1f - 0.72f * backVal)).coerceIn(0f, 0.38f))
+                )
+                .clickable(
+                  interactionSource = remember { MutableInteractionSource() },
+                  indication = null,
+                  onClick = { showAdaptiveTextColorInfo = false },
+                )
+          )
+        }
+        AnimatedVisibility(
+          visibleState = adaptiveTextColorInfoVisibleState,
+          enter =
+            slideInVertically(
+              initialOffsetY = { it },
+              animationSpec =
+                spring(
+                  dampingRatio = Spring.DampingRatioNoBouncy,
+                  stiffness = 410f,
+                  visibilityThreshold = IntOffset.VisibilityThreshold,
+                ),
+            ),
+          exit =
+            slideOutVertically(
+              targetOffsetY = { it },
+              animationSpec = tween(180, easing = FastOutSlowInEasing),
+            ),
+          modifier = Modifier.fillMaxSize(),
+        ) {
+          AdaptiveTextColorInfoDialog(
+            resetKey = adaptiveTextColorInfoActive,
+            disableBlur = uiState.disableBlur,
+            backdrop = screenBackdrop,
+            backProgress = adaptiveInfoBackProgress.value.coerceIn(0f, 1f),
+            onDismiss = { showAdaptiveTextColorInfo = false },
+          )
+        }
+      }
+
       if (deleteFontActive) {
         val targetFont = pendingDeleteFont ?: lastPendingDeleteFont
         if (targetFont != null) {
@@ -2179,7 +2568,24 @@ fun ScreenCanvasScreen(
       }
       }
 
-
+      MainMenuSaveSlotActionsOverlay(
+        actionSlotIndex = mainMenuActionSlotIndex,
+        onActionSlotIndexChanged = { mainMenuActionSlotIndex = it },
+        freeCanvasState = mainMenuFreeCanvasState,
+        freeCanvasRepository = effectiveFreeCanvasRepo,
+        disableBlur = uiState.disableBlur,
+        screenBackdrop = screenBackdrop,
+        onOpenPdfAsViewOnly = { slotId ->
+          effectiveFreeCanvasRepo.expediteInitialLoad()
+          effectiveFreeCanvasRepo.openSavedPdfSlotInViewMode(slotId)
+          freeCanvasOpenOriginSlot = null
+          freeCanvasOpenOriginBounds = freeCanvasButtonBounds
+          onStopActiveOverlay()
+          freeCanvasVisible = true
+        },
+        onAnyDialogActiveChanged = { mainMenuSaveActionsActive = it },
+        onAnyTransitioningChanged = { mainMenuSaveActionsTransitioning = it },
+      )
 
       if (externalPdfChoiceActive) {
         Box(modifier = Modifier.fillMaxSize().zIndex(20f)) {

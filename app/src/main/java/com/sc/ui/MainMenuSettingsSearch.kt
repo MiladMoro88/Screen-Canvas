@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.HorizontalDivider
@@ -37,6 +38,8 @@ import com.sc.drawing.OverlaySize
 import com.sc.drawing.OverlayTransparency
 import com.sc.freecanvas.AutoSaveSection
 import com.sc.freecanvas.CanvasBackgroundSection
+import com.sc.freecanvas.CheckboxCheckedLineStyle
+import com.sc.freecanvas.CheckboxCheckedLineStyleSection
 import com.sc.freecanvas.FreeCanvasFontOption
 import com.sc.freecanvas.FreeCanvasPageDecoration
 import com.sc.freecanvas.FreeCanvasPageDecorationType
@@ -50,8 +53,10 @@ import com.sc.freecanvas.SaveExportLocationSection
 import com.sc.freecanvas.TextDefaultFontSection
 import com.sc.freecanvas.TextPaletteSection
 import com.sc.freecanvas.TextSizeSettingsSection
+import com.sc.ui.components.AutoCollapseOverlaySection
 import com.sc.ui.components.BrushPaletteSection
 import com.sc.ui.components.BrushSizeSection
+import com.sc.ui.components.DoubleClickToCollapseSection
 import com.sc.ui.components.EraserSizeSection
 import com.sc.ui.components.GesturesSection
 import com.sc.ui.components.HighlightOpacitySection
@@ -81,11 +86,14 @@ internal data class MenuSettingsCallbacks(
   val onToggleRotateScreenIndependently: (Boolean) -> Unit,
   val onToggleDisableBlur: (Boolean) -> Unit,
   val onToggleEnhancedBlur: (Boolean) -> Unit,
+  val onToggleFastStartup: (Boolean) -> Unit = {},
   val onToggleEasterEgg: (Boolean) -> Unit,
   val onSelectOverlayDirection: (OverlayDirection) -> Unit,
   val onToggleOverlayHorizontalLtr: (Boolean) -> Unit,
   val onSelectOverlaySize: (OverlaySize) -> Unit,
   val onSelectOverlayTransparency: (OverlayTransparency) -> Unit,
+  val onToggleOverlayDoubleClickToCollapse: (Boolean) -> Unit = {},
+  val onToggleOverlayAutoCollapseOverlay: (Boolean) -> Unit = {},
   val onOverlayBrushSizeChange: (Float) -> Unit,
   val onOverlayHighlightSizeChange: (Float) -> Unit,
   val onOverlayHighlightOpacityChange: (Int) -> Unit,
@@ -102,6 +110,8 @@ internal data class MenuSettingsCallbacks(
   val onToggleFreeCanvasHorizontalLtr: (Boolean) -> Unit,
   val onSelectFreeCanvasSize: (OverlaySize) -> Unit,
   val onSelectFreeCanvasTransparency: (OverlayTransparency) -> Unit,
+  val onToggleFreeCanvasDoubleClickToCollapse: (Boolean) -> Unit = {},
+  val onToggleFreeCanvasAutoCollapseOverlay: (Boolean) -> Unit = {},
   val onFreeCanvasBrushSizeChange: (Float) -> Unit,
   val onFreeCanvasHighlightSizeChange: (Float) -> Unit,
   val onFreeCanvasHighlightOpacityChange: (Int) -> Unit,
@@ -128,6 +138,8 @@ internal data class MenuSettingsCallbacks(
   val onSelectFreeCanvasBrushSlot: (Int) -> Unit = {},
   val onSelectFreeCanvasHighlightSlot: (Int) -> Unit = {},
   val onSelectFreeCanvasTextSlot: (Int) -> Unit = {},
+  val onSelectCheckboxCheckedLineStyle: (CheckboxCheckedLineStyle) -> Unit = {},
+  val onClickAdaptiveTextColorInfo: () -> Unit = {},
 )
 
 internal data class MainMenuSettingSearchItem(
@@ -208,11 +220,19 @@ internal fun rememberFilteredMainMenuSettings(
   val appBlurSub = stringResource(R.string.disable_blur_subtitle)
   val appEnhancedBlurTitle = stringResource(R.string.enhanced_blur_title)
   val appEnhancedBlurSub = stringResource(R.string.enhanced_blur_subtitle)
+  val appFastStartupTitle = stringResource(R.string.fast_startup_title)
+  val appFastStartupSub = stringResource(R.string.fast_startup_subtitle)
 
+  val subExpanded = stringResource(R.string.appearance_subsection_expanded_overlay)
+  val subCollapsed = stringResource(R.string.appearance_subsection_collapsed_bubble)
   val dirTitle = stringResource(R.string.overlay_direction_title)
   val ltrTitle = stringResource(R.string.horizontal_ltr_title)
   val sizeTitle = stringResource(R.string.overlay_size_title)
   val transpTitle = stringResource(R.string.overlay_transparency_title)
+  val doubleClickCollapseTitle = stringResource(R.string.double_click_to_collapse_title)
+  val doubleClickCollapseSub = stringResource(R.string.double_click_to_collapse_subtitle)
+  val autoCollapseTitle = stringResource(R.string.auto_collapse_overlay_title)
+  val autoCollapseSub = stringResource(R.string.auto_collapse_overlay_subtitle)
   val brushSizeTitle = stringResource(R.string.brush_thickness_label)
   val brushPalTitle = stringResource(R.string.brush_palette_title)
   val brushPalSub = stringResource(R.string.brush_palette_subtitle)
@@ -316,15 +336,41 @@ internal fun rememberFilteredMainMenuSettings(
           )
         }
       )
+      add(
+        MainMenuSettingSearchItem(
+          id = "app_fast_startup",
+          breadcrumb = appBreadcrumb,
+          title = appFastStartupTitle,
+          subtitle = appFastStartupSub,
+          keywords = "fast startup background service launch speed warm memory",
+        ) {
+          com.sc.ui.components.SettingsToggleCard(
+            title = appFastStartupTitle,
+            subtitle = appFastStartupSub,
+            checked = uiState.fastStartupEnabled,
+            cardTag = "search_fast_startup_card",
+            switchTag = "search_fast_startup_switch",
+            onToggle = callbacks.onToggleFastStartup,
+            iconContent = {
+              androidx.compose.material3.Icon(
+                imageVector = Icons.Rounded.FlashOn,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+              )
+            },
+          )
+        }
+      )
 
       // Overlay (or Shared General) Settings
       add(
         MainMenuSettingSearchItem(
           id = "overlay_direction",
-          breadcrumb = "$overlaySharedPrefix > $grpOverlay",
+          breadcrumb = "$overlaySharedPrefix > $grpOverlay > $subExpanded",
           title = dirTitle,
           subtitle = "$ltrTitle • Vertical • Horizontal",
-          keywords = "overlay direction vertical horizontal left to right pill",
+          keywords = "overlay direction vertical horizontal left to right pill expanded",
         ) {
           OverlayDirectionSection(
             selectedDirection = uiState.overlayDirection,
@@ -337,10 +383,10 @@ internal fun rememberFilteredMainMenuSettings(
       add(
         MainMenuSettingSearchItem(
           id = "overlay_size",
-          breadcrumb = "$overlaySharedPrefix > $grpOverlay",
+          breadcrumb = "$overlaySharedPrefix > $grpOverlay > $subExpanded",
           title = sizeTitle,
           subtitle = "Small • Medium • Big",
-          keywords = "overlay size small medium big pill",
+          keywords = "overlay size small medium big pill expanded",
         ) {
           OverlaySizeSection(
             selectedSize = uiState.overlaySize,
@@ -351,14 +397,46 @@ internal fun rememberFilteredMainMenuSettings(
       add(
         MainMenuSettingSearchItem(
           id = "overlay_transparency",
-          breadcrumb = "$overlaySharedPrefix > $grpOverlay",
+          breadcrumb = "$overlaySharedPrefix > $grpOverlay > $subExpanded",
           title = transpTitle,
           subtitle = "Opaque • Semi-Transparent • Transparent",
-          keywords = "overlay transparency opaque semi transparent glass pill",
+          keywords = "overlay transparency opaque semi transparent glass pill expanded",
         ) {
           OverlayTransparencySection(
             selectedTransparency = uiState.overlayTransparency,
             onSelectTransparency = callbacks.onSelectOverlayTransparency,
+          )
+        }
+      )
+      add(
+        MainMenuSettingSearchItem(
+          id = "overlay_double_click_collapse",
+          breadcrumb = "$overlaySharedPrefix > $grpOverlay > $subCollapsed",
+          title = doubleClickCollapseTitle,
+          subtitle = doubleClickCollapseSub,
+          keywords = "double click tap collapse bubble overlay minimize",
+        ) {
+          DoubleClickToCollapseSection(
+            enabled = uiState.doubleClickToCollapseEnabled,
+            onToggle = callbacks.onToggleOverlayDoubleClickToCollapse,
+            cardTag = "search_overlay_double_click_collapse_card",
+            switchTag = "search_overlay_double_click_collapse_switch",
+          )
+        }
+      )
+      add(
+        MainMenuSettingSearchItem(
+          id = "overlay_auto_collapse",
+          breadcrumb = "$overlaySharedPrefix > $grpOverlay > $subCollapsed",
+          title = autoCollapseTitle,
+          subtitle = autoCollapseSub,
+          keywords = "auto collapse bubble timer 5 seconds inactivity overlay",
+        ) {
+          AutoCollapseOverlaySection(
+            enabled = uiState.autoCollapseOverlayEnabled,
+            onToggle = callbacks.onToggleOverlayAutoCollapseOverlay,
+            cardTag = "search_overlay_auto_collapse_card",
+            switchTag = "search_overlay_auto_collapse_switch",
           )
         }
       )
@@ -547,10 +625,10 @@ internal fun rememberFilteredMainMenuSettings(
         add(
           MainMenuSettingSearchItem(
             id = "fc_overlay_direction",
-            breadcrumb = "$freeCanvasBreadcrumbPrefix > $grpOverlay",
+            breadcrumb = "$freeCanvasBreadcrumbPrefix > $grpOverlay > $subExpanded",
             title = dirTitle,
             subtitle = "$ltrTitle • Vertical • Horizontal",
-            keywords = "free canvas overlay direction vertical horizontal left right",
+            keywords = "free canvas overlay direction vertical horizontal left right expanded",
           ) {
             OverlayDirectionSection(
               selectedDirection = freeCanvasState.overlayDirection,
@@ -563,10 +641,10 @@ internal fun rememberFilteredMainMenuSettings(
         add(
           MainMenuSettingSearchItem(
             id = "fc_overlay_size",
-            breadcrumb = "$freeCanvasBreadcrumbPrefix > $grpOverlay",
+            breadcrumb = "$freeCanvasBreadcrumbPrefix > $grpOverlay > $subExpanded",
             title = sizeTitle,
             subtitle = "Small • Medium • Big",
-            keywords = "free canvas overlay size small medium big",
+            keywords = "free canvas overlay size small medium big expanded",
           ) {
             OverlaySizeSection(
               selectedSize = freeCanvasState.overlaySize,
@@ -577,14 +655,46 @@ internal fun rememberFilteredMainMenuSettings(
         add(
           MainMenuSettingSearchItem(
             id = "fc_overlay_transparency",
-            breadcrumb = "$freeCanvasBreadcrumbPrefix > $grpOverlay",
+            breadcrumb = "$freeCanvasBreadcrumbPrefix > $grpOverlay > $subExpanded",
             title = transpTitle,
             subtitle = "Opaque • Semi-Transparent • Transparent",
-            keywords = "free canvas overlay transparency opaque semi transparent",
+            keywords = "free canvas overlay transparency opaque semi transparent expanded",
           ) {
             OverlayTransparencySection(
               selectedTransparency = freeCanvasState.overlayTransparency,
               onSelectTransparency = callbacks.onSelectFreeCanvasTransparency,
+            )
+          }
+        )
+        add(
+          MainMenuSettingSearchItem(
+            id = "fc_double_click_collapse",
+            breadcrumb = "$freeCanvasBreadcrumbPrefix > $grpOverlay > $subCollapsed",
+            title = doubleClickCollapseTitle,
+            subtitle = doubleClickCollapseSub,
+            keywords = "free canvas double click tap collapse bubble overlay minimize",
+          ) {
+            DoubleClickToCollapseSection(
+              enabled = freeCanvasState.doubleClickToCollapseEnabled,
+              onToggle = callbacks.onToggleFreeCanvasDoubleClickToCollapse,
+              cardTag = "search_fc_double_click_collapse_card",
+              switchTag = "search_fc_double_click_collapse_switch",
+            )
+          }
+        )
+        add(
+          MainMenuSettingSearchItem(
+            id = "fc_auto_collapse",
+            breadcrumb = "$freeCanvasBreadcrumbPrefix > $grpOverlay > $subCollapsed",
+            title = autoCollapseTitle,
+            subtitle = autoCollapseSub,
+            keywords = "free canvas auto collapse bubble timer 5 seconds inactivity overlay",
+          ) {
+            AutoCollapseOverlaySection(
+              enabled = freeCanvasState.autoCollapseOverlayEnabled,
+              onToggle = callbacks.onToggleFreeCanvasAutoCollapseOverlay,
+              cardTag = "search_fc_auto_collapse_card",
+              switchTag = "search_fc_auto_collapse_switch",
             )
           }
         )
@@ -709,20 +819,43 @@ internal fun rememberFilteredMainMenuSettings(
             paletteColors = freeCanvasState.textPaletteColors,
             selectedColorIndex = freeCanvasState.selectedTextColorIndex,
             onClickSlot = { slot ->
-              callbacks.onOpenPalettePicker(
-                MenuPaletteEditRequest(
-                  PaletteEditTarget.TextPalette(
-                    slotIndex = slot,
-                    autoContrastColor =
-                      FreeCanvasTextPalette.resolveContrastAutoColor(
-                        freeCanvasState.canvasBackgroundColor
-                      ),
-                  ),
-                  MenuSettingsScope.FREE_CANVAS,
+              if (slot == 0) {
+                callbacks.onClickAdaptiveTextColorInfo()
+              } else {
+                callbacks.onOpenPalettePicker(
+                  MenuPaletteEditRequest(
+                    PaletteEditTarget.TextPalette(
+                      slotIndex = slot,
+                      autoContrastColor =
+                        FreeCanvasTextPalette.resolveContrastAutoColor(
+                          freeCanvasState.canvasBackgroundColor
+                        ),
+                    ),
+                    MenuSettingsScope.FREE_CANVAS,
+                  )
                 )
-              )
+              }
             },
             onLongPressSlot = callbacks.onSelectFreeCanvasTextSlot,
+          )
+        }
+      )
+      add(
+        MainMenuSettingSearchItem(
+          id = "fc_checkbox_checked_line_style",
+          breadcrumb = "$freeCanvasBreadcrumbPrefix > $grpText",
+          title = "Checkbox Checked Line Style",
+          subtitle =
+            when (freeCanvasState.checkboxCheckedLineStyle) {
+              CheckboxCheckedLineStyle.SQUIGGLY -> "Squiggly"
+              CheckboxCheckedLineStyle.STRAIGHT -> "Straight"
+              CheckboxCheckedLineStyle.DASHED -> "Dashed"
+            },
+          keywords = "checkbox checked line style squiggly straight dashed strikethrough text",
+        ) {
+          CheckboxCheckedLineStyleSection(
+            selectedStyle = freeCanvasState.checkboxCheckedLineStyle,
+            onSelectStyle = callbacks.onSelectCheckboxCheckedLineStyle,
           )
         }
       )

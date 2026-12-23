@@ -168,6 +168,7 @@ import com.sc.drawing.GestureAction
 import com.sc.drawing.GestureFeedbackKind
 import com.sc.overlay.OverlayPopover
 import com.sc.overlay.drawFingerGestureFeedback
+import com.sc.ui.AdaptiveTextColorInfoDialog
 import com.sc.overlay.hudToastContainerAlpha
 import com.sc.overlay.hudToastShadowElevation
 import com.sc.ui.MainMenuFreeCanvasSaveSlotContent
@@ -508,6 +509,7 @@ internal fun FreeCanvasHost(
   openDirectlyToken: Int = 0,
   stickyTopBarActive: Boolean = false,
   stickyTopBarBottomPx: Float = 0f,
+  isLandscape: Boolean = false,
   onHostZIndexChanged: (Float) -> Unit = {},
   onHostActiveChanged: (Boolean) -> Unit = {},
   onOutsideCloseChromeChanged: (
@@ -1144,7 +1146,7 @@ internal fun FreeCanvasHost(
         fullWidthPx = fullW,
         fullHeightPx = fullH,
         defaultHeightPx = with(density) { 54.dp.toPx() },
-        stickyTopBarActive = stickyTopBarActive,
+        stickyTopBarActive = stickyTopBarActive && !isLandscape,
         stickyTopBarBottomPx = stickyTopBarBottomPx,
         isClosing = isClosingOrShrinking,
       )
@@ -1190,7 +1192,7 @@ internal fun FreeCanvasHost(
         fullWidthPx = fullW,
         fullHeightPx = fullH,
         defaultHeightPx = with(density) { 54.dp.toPx() },
-        stickyTopBarActive = stickyTopBarActive,
+        stickyTopBarActive = stickyTopBarActive && !isLandscape,
         stickyTopBarBottomPx = stickyTopBarBottomPx,
         viewportBottomInsetPx = navBottomInsetPx,
         anchorMarginPx = with(density) { 14.dp.toPx() },
@@ -1768,6 +1770,7 @@ private fun FreeCanvasWorkspace(
   var openPopover by remember { mutableStateOf(OverlayPopover.NONE) }
   var showSettingsModal by remember { mutableStateOf(false) }
   var showGestureConfigurator by remember { mutableStateOf(false) }
+  var showAdaptiveTextColorInfo by remember { mutableStateOf(false) }
   var editingPaletteTarget by remember { mutableStateOf<PaletteEditTarget?>(null) }
   var pendingDeleteFont by remember { mutableStateOf<ImportedFontFamily?>(null) }
   var lastPendingDeleteFont by remember { mutableStateOf<ImportedFontFamily?>(null) }
@@ -1952,6 +1955,8 @@ private fun FreeCanvasWorkspace(
   openPdfViewOnlyUnsavedVisibleState.targetState = pendingOpenPdfViewOnlySlotId != null
   val pdfExportConfirmVisibleState = remember { MutableTransitionState(false) }
   pdfExportConfirmVisibleState.targetState = pendingPdfExportConfirm != null
+  val adaptiveTextColorInfoVisibleState = remember { MutableTransitionState(false) }
+  adaptiveTextColorInfoVisibleState.targetState = showAdaptiveTextColorInfo
 
   val settingsModalActive =
     settingsVisibleState.currentState || settingsVisibleState.targetState
@@ -1974,6 +1979,8 @@ private fun FreeCanvasWorkspace(
       openPdfViewOnlyUnsavedVisibleState.targetState
   val pdfExportConfirmModalActive =
     pdfExportConfirmVisibleState.currentState || pdfExportConfirmVisibleState.targetState
+  val adaptiveTextColorInfoActive =
+    adaptiveTextColorInfoVisibleState.currentState || adaptiveTextColorInfoVisibleState.targetState
 
   val hasInnerOverlay =
     showSettingsModal ||
@@ -1982,6 +1989,7 @@ private fun FreeCanvasWorkspace(
       pendingShareResult != null ||
       pendingPdfExportConfirm != null ||
       showGestureConfigurator ||
+      showAdaptiveTextColorInfo ||
       editingPaletteTarget != null ||
       pendingDeleteFont != null ||
       editingPlacedTextId != null ||
@@ -2005,6 +2013,7 @@ private fun FreeCanvasWorkspace(
       pendingShareResult != null ||
       pendingPdfExportConfirm != null ||
       showGestureConfigurator ||
+      showAdaptiveTextColorInfo ||
       editingPaletteTarget != null ||
       pendingDeleteFont != null
 
@@ -2096,7 +2105,8 @@ private fun FreeCanvasWorkspace(
     enabled =
       editingPlacedTextId != null &&
         editingPaletteTarget == null &&
-        !showGestureConfigurator
+        !showGestureConfigurator &&
+        !showAdaptiveTextColorInfo
   ) {
     repository.commitPlacedTextSliderEdit()
     editingPlacedTextId = null
@@ -2129,6 +2139,12 @@ private fun FreeCanvasWorkspace(
   LaunchedEffect(pdfExportConfirmModalActive) {
     if (!pdfExportConfirmModalActive) {
       pdfExportConfirmBackProgress.snapTo(0f)
+    }
+  }
+  val adaptiveTextColorInfoBackProgress = remember { Animatable(0f) }
+  LaunchedEffect(adaptiveTextColorInfoActive) {
+    if (!adaptiveTextColorInfoActive) {
+      adaptiveTextColorInfoBackProgress.snapTo(0f)
     }
   }
   if (LocalOnBackPressedDispatcherOwner.current != null) {
@@ -2224,7 +2240,33 @@ private fun FreeCanvasWorkspace(
         throw e
       }
     }
+    PredictiveBackHandler(enabled = showAdaptiveTextColorInfo) { progress ->
+      try {
+        progress.collect { backEvent ->
+          adaptiveTextColorInfoBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+          topModalBackdrop?.invalidateConsumers()
+        }
+        coroutineScope.launch {
+          adaptiveTextColorInfoBackProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+          )
+        }
+        showAdaptiveTextColorInfo = false
+      } catch (e: CancellationException) {
+        coroutineScope.launch {
+          adaptiveTextColorInfoBackProgress.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 150, easing = TopBarDecelerateEasing),
+          )
+        }
+        throw e
+      }
+    }
   } else {
+    BackHandler(enabled = showAdaptiveTextColorInfo) {
+      showAdaptiveTextColorInfo = false
+    }
     BackHandler(enabled = pendingShareResult != null) {
       pendingShareResult = null
     }
@@ -2469,6 +2511,7 @@ private fun FreeCanvasWorkspace(
             eraserCursorViewportDiameterPx = 0f,
             activePdfDocument = uiState.activePdfDocument,
             minZoom = uiState.minZoom,
+            checkboxCheckedLineStyle = uiState.checkboxCheckedLineStyle,
           )
 
           FreeCanvasTextLayer(
@@ -2491,6 +2534,8 @@ private fun FreeCanvasWorkspace(
             renderCommittedText = false,
             panOffset = uiState.panOffset,
             zoom = uiState.zoom,
+            checkboxCheckedLineStyle = uiState.checkboxCheckedLineStyle,
+            onToggleCheckboxLine = repository::toggleTextItemCheckboxLine,
             onUpdateEditingText = repository::updateEditingText,
             onCommitEditingText = repository::commitOrClearTextFocus,
             onDeletingTextFinished = repository::clearDeletingText,
@@ -2763,6 +2808,7 @@ private fun FreeCanvasWorkspace(
             onSelectHighlightColor = { repository.selectHighlightColor(it) },
             onTextFontSizeChange = repository::setTextFontSize,
             onSelectTextColorIndex = repository::setTextColorIndex,
+            onToggleTextCheckboxEveryLine = repository::setNewTextCheckboxEveryLine,
             onEraserThicknessChange = { repository.setAppEraserThickness(it) },
             onUpdateBrushPaletteColor = { idx, color -> repository.setPaletteColor(idx, color) },
             onResetBrushPaletteColor = { idx -> repository.resetPaletteColor(idx) },
@@ -3021,7 +3067,10 @@ private fun FreeCanvasWorkspace(
           disableBlur = disableBlur,
           canvasBackdrop = settingsBackdrop,
           isChildModalOpen =
-            pendingDeleteFont != null || showGestureConfigurator || editingPaletteTarget != null,
+            pendingDeleteFont != null ||
+              showGestureConfigurator ||
+              showAdaptiveTextColorInfo ||
+              editingPaletteTarget != null,
           onDismiss = { showSettingsModal = false },
           onSelectCanvasBackground = repository::selectPresetBackgroundColor,
           onOpenCustomBackgroundPicker = {
@@ -3040,6 +3089,8 @@ private fun FreeCanvasWorkspace(
           onToggleHorizontalLtr = repository::setHorizontalLeftToRight,
           onSelectSize = repository::setOverlaySize,
           onSelectTransparency = repository::setOverlayTransparency,
+          onToggleDoubleClickToCollapse = repository::setDoubleClickToCollapseEnabled,
+          onToggleAutoCollapseOverlay = repository::setAutoCollapseOverlayEnabled,
           onBrushSizeChange = repository::setAppBrushThickness,
           onClickBrushPaletteSlot = { slotIndex ->
             editingPaletteTarget = PaletteEditTarget.Brush(slotIndex)
@@ -3057,14 +3108,19 @@ private fun FreeCanvasWorkspace(
           },
           onTextFontSizeChange = repository::setTextFontSize,
           onClickTextPaletteSlot = { slotIndex ->
-            editingPaletteTarget =
-              PaletteEditTarget.TextPalette(
-                slotIndex = slotIndex,
-                autoContrastColor =
-                  FreeCanvasTextPalette.resolveContrastAutoColor(uiState.canvasBackgroundColor),
-              )
+            if (slotIndex == 0) {
+              showAdaptiveTextColorInfo = true
+            } else {
+              editingPaletteTarget =
+                PaletteEditTarget.TextPalette(
+                  slotIndex = slotIndex,
+                  autoContrastColor =
+                    FreeCanvasTextPalette.resolveContrastAutoColor(uiState.canvasBackgroundColor),
+                )
+            }
           },
           onLongPressTextPaletteSlot = repository::setTextColorIndex,
+          onSelectCheckboxCheckedLineStyle = repository::setCheckboxCheckedLineStyle,
           onSelectTextFont = repository::setDefaultFontSelection,
           onImportFontClick = { importFontsLauncher.launch(arrayOf("*/*")) },
           onRequestDeleteImportedFont = { font -> pendingDeleteFont = font },
@@ -3098,6 +3154,7 @@ private fun FreeCanvasWorkspace(
           importedFonts = uiState.importedFonts,
           defaultTextFont = uiState.defaultTextFont,
           defaultCustomFontId = uiState.defaultCustomFontId,
+          checkboxCheckedLineStyle = uiState.checkboxCheckedLineStyle,
           disableBlur = disableBlur,
           canvasBackdrop = settingsBackdrop,
           onDismiss = {
@@ -3112,6 +3169,7 @@ private fun FreeCanvasWorkspace(
           onToggleItalic = repository::togglePlacedTextItalic,
           onToggleUnderline = repository::togglePlacedTextUnderline,
           onToggleStrikethrough = repository::togglePlacedTextStrikethrough,
+          onToggleCheckboxEveryLine = repository::togglePlacedTextCheckboxEveryLine,
           onUnavailableStyleClick = repository::showHudMessage,
           onSelectPaletteColor = repository::updatePlacedTextPaletteColor,
           onOpenCustomColorPicker = { item ->
@@ -3736,6 +3794,52 @@ private fun FreeCanvasWorkspace(
         onDismiss = { showGestureConfigurator = false },
         onSave = repository::setGestureBindings,
       )
+    }
+    if (adaptiveTextColorInfoActive) {
+      AnimatedVisibility(
+        visibleState = adaptiveTextColorInfoVisibleState,
+        enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+        exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
+      ) {
+        val backVal = adaptiveTextColorInfoBackProgress.value.coerceIn(0f, 1f)
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .background(
+                Color.Black.copy(alpha = (0.40f * (1f - 0.72f * backVal)).coerceIn(0f, 0.40f))
+              )
+              .pointerInput(Unit) {
+                detectTapGestures { showAdaptiveTextColorInfo = false }
+              }
+        )
+      }
+      AnimatedVisibility(
+        visibleState = adaptiveTextColorInfoVisibleState,
+        enter =
+          slideInVertically(
+            initialOffsetY = { it },
+            animationSpec =
+              spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = 400f,
+                visibilityThreshold = IntOffset.VisibilityThreshold,
+              ),
+          ),
+        exit =
+          slideOutVertically(
+            targetOffsetY = { it },
+            animationSpec = tween(180, easing = FastOutSlowInEasing),
+          ),
+        modifier = Modifier.fillMaxSize(),
+      ) {
+        AdaptiveTextColorInfoDialog(
+          resetKey = adaptiveTextColorInfoActive,
+          disableBlur = disableBlur,
+          backdrop = topModalBackdrop,
+          backProgress = adaptiveTextColorInfoBackProgress.value.coerceIn(0f, 1f),
+          onDismiss = { showAdaptiveTextColorInfo = false },
+        )
+      }
     }
     // Separate Delete Font confirm modal blurs FreeCanvasSettingsModal underneath it
     if (deleteFontActive) {

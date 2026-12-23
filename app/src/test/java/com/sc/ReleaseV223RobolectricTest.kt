@@ -67,9 +67,9 @@ class ReleaseV223RobolectricTest {
   }
 
   @Test
-  fun `enhanced blur defaults to enabled and Appearance subgroup string is defined`() {
+  fun `enhanced blur defaults to disabled and Appearance subgroup string is defined`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
-    assertTrue(DrawingUiState().enhancedBlurEnabled)
+    assertFalse(DrawingUiState().enhancedBlurEnabled)
     assertEquals("Appearance", context.getString(R.string.settings_group_appearance))
     assertEquals("Save Now", context.getString(R.string.free_canvas_save_now))
   }

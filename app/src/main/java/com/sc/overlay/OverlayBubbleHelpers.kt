@@ -248,3 +248,64 @@ fun OverlayBubbleIcon(
       )
   }
 }
+
+const val OVERLAY_AUTO_COLLAPSE_TIMEOUT_MS = 5_000L
+
+data class OverlayPositionKey(
+  val isLandscape: Boolean,
+  val direction: com.sc.drawing.OverlayDirection,
+)
+
+data class OverlaySessionPlacement(
+  val xFraction: Float,
+  val yFraction: Float,
+  val anchoredRight: Boolean,
+  val anchoredBottom: Boolean = false,
+)
+
+/**
+ * Temporary in-memory store remembering user-dragged overlay positions per orientation
+ * and direction during the current app/overlay session. Never persisted to DataStore.
+ */
+class OverlaySessionPositionMemory {
+  private val positions = HashMap<OverlayPositionKey, OverlaySessionPlacement>()
+
+  fun get(isLandscape: Boolean, direction: com.sc.drawing.OverlayDirection): OverlaySessionPlacement? =
+    positions[OverlayPositionKey(isLandscape, direction)]
+
+  fun put(
+    isLandscape: Boolean,
+    direction: com.sc.drawing.OverlayDirection,
+    placement: OverlaySessionPlacement,
+  ) {
+    positions[OverlayPositionKey(isLandscape, direction)] = placement
+  }
+
+  fun clear() {
+    positions.clear()
+  }
+
+  companion object {
+    val freeCanvasSession = OverlaySessionPositionMemory()
+  }
+}
+
+/**
+ * Observes any pointer down/move/up inside the overlay subtree without consuming events,
+ * so the 5-second inactivity auto-collapse timer resets whenever the user interacts with it.
+ */
+fun Modifier.observeOverlayInteraction(
+  enabled: Boolean = true,
+  onInteraction: () -> Unit,
+): Modifier = composed {
+  if (!enabled) return@composed this
+  pointerInput(enabled, onInteraction) {
+    awaitPointerEventScope {
+      while (true) {
+        awaitPointerEvent(PointerEventPass.Initial)
+        onInteraction()
+      }
+    }
+  }
+}
+

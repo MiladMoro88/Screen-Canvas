@@ -138,6 +138,10 @@
             android:exported="false" />
 
         <service
+            android:name=".FastStartupService"
+            android:exported="false" />
+
+        <service
             android:name=".overlay.ScreenCanvasTileService"
             android:exported="true"
             android:icon="@drawable/ic_qs_brush"

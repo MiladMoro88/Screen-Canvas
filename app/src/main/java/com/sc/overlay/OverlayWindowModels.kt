@@ -58,6 +58,7 @@ internal fun computePillWindowBounds(
   direction: OverlayDirection,
   anchoredRight: Boolean,
   initialPlacement: Boolean,
+  sessionPlacement: OverlaySessionPlacement? = null,
 ): PillWindowBounds {
   val maxUsableW = (usableW - EDGE_SNAP_MARGIN_PX * 2).coerceAtLeast(1)
   val maxUsableH = (usableH - EDGE_SNAP_MARGIN_PX * 2).coerceAtLeast(1)
@@ -69,18 +70,41 @@ internal fun computePillWindowBounds(
   val heightParam = effectiveH
   val maxX = (usableW - effectiveW - EDGE_SNAP_MARGIN_PX).coerceAtLeast(EDGE_SNAP_MARGIN_PX)
   val maxY = (usableH - effectiveH - EDGE_SNAP_MARGIN_PX).coerceAtLeast(EDGE_SNAP_MARGIN_PX)
+  val rangeX = (maxX - EDGE_SNAP_MARGIN_PX).coerceAtLeast(0)
+  val rangeY = (maxY - EDGE_SNAP_MARGIN_PX).coerceAtLeast(0)
 
   val nextX =
     when {
       overflowsW -> EDGE_SNAP_MARGIN_PX
-      initialPlacement -> maxX
+      sessionPlacement != null ->
+        if (direction == OverlayDirection.VERTICAL) {
+          if (sessionPlacement.anchoredRight) maxX else EDGE_SNAP_MARGIN_PX
+        } else {
+          (EDGE_SNAP_MARGIN_PX + (rangeX * sessionPlacement.xFraction.coerceIn(0f, 1f)))
+            .toInt()
+            .coerceIn(EDGE_SNAP_MARGIN_PX, maxX)
+        }
+      initialPlacement ->
+        if (direction == OverlayDirection.HORIZONTAL) {
+          ((usableW - effectiveW) / 2).coerceIn(EDGE_SNAP_MARGIN_PX, maxX)
+        } else {
+          maxX
+        }
       direction == OverlayDirection.VERTICAL -> if (anchoredRight) maxX else EDGE_SNAP_MARGIN_PX
-      else -> if (anchoredRight) maxX else currentX.coerceIn(EDGE_SNAP_MARGIN_PX, maxX)
+      else -> currentX.coerceIn(EDGE_SNAP_MARGIN_PX, maxX)
     }
 
   val nextY =
     when {
       overflowsH -> EDGE_SNAP_MARGIN_PX
+      sessionPlacement != null ->
+        if (direction == OverlayDirection.HORIZONTAL) {
+          if (sessionPlacement.anchoredBottom) maxY else EDGE_SNAP_MARGIN_PX
+        } else {
+          (EDGE_SNAP_MARGIN_PX + (rangeY * sessionPlacement.yFraction.coerceIn(0f, 1f)))
+            .toInt()
+            .coerceIn(EDGE_SNAP_MARGIN_PX, maxY)
+        }
       initialPlacement ->
         if (direction == OverlayDirection.HORIZONTAL) EDGE_SNAP_MARGIN_PX
         else ((usableH - effectiveH) / 2).coerceIn(EDGE_SNAP_MARGIN_PX, maxY)

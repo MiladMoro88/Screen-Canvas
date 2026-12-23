@@ -44,6 +44,12 @@ enum class FreeCanvasPageDecorationType {
   DOTTED,
 }
 
+enum class CheckboxCheckedLineStyle {
+  SQUIGGLY,
+  STRAIGHT,
+  DASHED,
+}
+
 data class FreeCanvasHistorySnapshot(
   val strokes: List<DrawingStroke>,
   val textItems: List<FreeCanvasTextItem> = emptyList(),
@@ -170,6 +176,8 @@ data class FreeCanvasUiState(
   val deletingText: FreeCanvasDeletingText? = null,
   val textFontSizeWorld: Float = FreeCanvasTextPalette.DEFAULT_FONT_SIZE_WORLD,
   val selectedTextColorIndex: Int = 0,
+  val newTextCheckboxEveryLine: Boolean = false,
+  val checkboxCheckedLineStyle: CheckboxCheckedLineStyle = CheckboxCheckedLineStyle.SQUIGGLY,
   val textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
   val defaultTextFont: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT,
   val defaultCustomFontId: String? = null,
@@ -210,6 +218,8 @@ data class FreeCanvasUiState(
   val horizontalLeftToRight: Boolean = false,
   val overlaySize: OverlaySize = OverlaySize.MEDIUM,
   val overlayTransparency: OverlayTransparency = OverlayTransparency.SEMI_TRANSPARENT,
+  val doubleClickToCollapseEnabled: Boolean = true,
+  val autoCollapseOverlayEnabled: Boolean = true,
   val strokeEraserEnabled: Boolean = true,
   val shapeAutoCorrectionEnabled: Boolean = true,
   val alignToEightAxisEnabled: Boolean = true,

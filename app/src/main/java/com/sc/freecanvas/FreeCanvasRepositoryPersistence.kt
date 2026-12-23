@@ -44,6 +44,9 @@ internal object FreeCanvasPrefKeys {
   val HORIZONTAL_LTR = booleanPreferencesKey("free_canvas_horizontal_ltr")
   val OVERLAY_SIZE = stringPreferencesKey("free_canvas_overlay_size")
   val OVERLAY_TRANSPARENCY = stringPreferencesKey("free_canvas_overlay_transparency")
+  val DOUBLE_CLICK_TO_COLLAPSE =
+    booleanPreferencesKey("free_canvas_double_click_to_collapse_enabled")
+  val AUTO_COLLAPSE_OVERLAY = booleanPreferencesKey("free_canvas_auto_collapse_overlay_enabled")
   val STROKE_ERASER = booleanPreferencesKey("free_canvas_stroke_eraser_enabled")
   val SHAPE_AUTO_CORRECTION = booleanPreferencesKey("free_canvas_shape_auto_correction_enabled")
   val GESTURE_BINDINGS = stringPreferencesKey("free_canvas_gesture_bindings_v1")
@@ -62,6 +65,8 @@ internal object FreeCanvasPrefKeys {
   val TEXT_PALETTE_COLORS = stringPreferencesKey("free_canvas_text_palette_colors_argb")
   val TEXT_FONT_OPTION = stringPreferencesKey("free_canvas_text_font_option")
   val TEXT_CUSTOM_FONT_ID = stringPreferencesKey("free_canvas_text_custom_font_id")
+  val CHECKBOX_CHECKED_LINE_STYLE =
+    stringPreferencesKey("free_canvas_checkbox_checked_line_style")
   val IMPORTED_FONTS_JSON = stringPreferencesKey("free_canvas_imported_fonts_v1")
   val AUTO_SAVE_ENABLED = booleanPreferencesKey("free_canvas_auto_save_enabled")
   val AUTO_SAVE_MANUAL_SAVES_ONLY =

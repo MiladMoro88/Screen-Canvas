@@ -152,7 +152,7 @@ class ReleaseV226RobolectricTest {
 
     composeTestRule.onNodeWithTag("app_palette_circle_0").assertIsSelected()
     composeTestRule.onNodeWithTag("app_highlight_palette_circle_2").assertIsSelected()
-    composeTestRule.onNodeWithTag("text_default_color_swatch_1").assertIsSelected()
+    composeTestRule.onNodeWithTag("text_default_color_swatch_0").assertIsSelected()
 
     composeTestRule.onNodeWithTag("app_palette_circle_2").performTouchInput { longClick() }
     composeTestRule.onNodeWithTag("app_highlight_palette_circle_1").performTouchInput { longClick() }

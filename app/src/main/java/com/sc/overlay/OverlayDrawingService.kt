@@ -1,5 +1,7 @@
 package com.sc.overlay
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.Service
 import android.content.Context
@@ -138,7 +140,13 @@ class OverlayDrawingService : Service() {
     }
   private var edgeSnapAnimator: ValueAnimator? = null
   private var desiredPillContentSize = IntSize.Zero
+  private var lastExpandedPillContentSize = IntSize.Zero
+  private var pendingPillBoundsSync = false
+  private var expandFromBubbleCenterPending = false
   private var initializedPillPlacement = false
+  private var pendingSessionPlacementRestore = false
+  private val sessionPositionMemory = OverlaySessionPositionMemory()
+  private val autoCollapseInteractionTickState = mutableStateOf(0)
   private var lastMeasuredPillW = 0
   private var lastMeasuredPillH = 0
   private var brushTopOffsetInPillPx: Int? = null
@@ -212,8 +220,11 @@ class OverlayDrawingService : Service() {
     isPortraitState.value = newPortrait
 
     val direction = repository.state.value.overlayDirection
-    if (portraitChanged && direction == OverlayDirection.HORIZONTAL) {
-      pillCollapsedState.value = newPortrait
+    if (portraitChanged) {
+      pendingSessionPlacementRestore = true
+      if (direction == OverlayDirection.HORIZONTAL) {
+        pillCollapsedState.value = newPortrait
+      }
     }
     pillView?.post {
       syncPillWindowBounds()
@@ -355,6 +366,9 @@ class OverlayDrawingService : Service() {
     pillBubbleCollapsedState.value = false
     pillDraggingState.value = false
     desiredPillContentSize = IntSize.Zero
+    lastExpandedPillContentSize = IntSize.Zero
+    pendingPillBoundsSync = false
+    expandFromBubbleCenterPending = false
     initializedPillPlacement = false
     lastMeasuredPillW = 0
     lastMeasuredPillH = 0
@@ -406,6 +420,29 @@ class OverlayDrawingService : Service() {
             }
 
             val isRightAligned by anchoredRightState
+            val openPopoverNow by openPopoverState
+            val interactionTick by autoCollapseInteractionTickState
+            LaunchedEffect(
+              uiState.autoCollapseOverlayEnabled,
+              isBubbleCollapsed,
+              isDragging,
+              openPopoverNow,
+              readyToReveal,
+              interactionTick,
+            ) {
+              if (
+                uiState.autoCollapseOverlayEnabled &&
+                  readyToReveal &&
+                  !isBubbleCollapsed &&
+                  !isDragging &&
+                  openPopoverNow == OverlayPopover.NONE
+              ) {
+                delay(OVERLAY_AUTO_COLLAPSE_TIMEOUT_MS)
+                if (!pillBubbleCollapsedState.value && openPopoverState.value == OverlayPopover.NONE) {
+                  collapsePillToBubble()
+                }
+              }
+            }
             Box(
               contentAlignment =
                 if (isRightAligned) Alignment.TopEnd else Alignment.TopStart,
@@ -452,12 +489,17 @@ class OverlayDrawingService : Service() {
                   onHighlightTopYChanged = { topPx -> highlightTopOffsetInPillPx = topPx },
                   onEraserTopYChanged = { topPx -> eraserTopOffsetInPillPx = topPx },
                   onDesiredContentSizeChanged = { contentSize ->
-                    if (contentSize.width > 0 && contentSize.height > 0 && contentSize != desiredPillContentSize) {
-                      desiredPillContentSize = contentSize
-                      if (!initializedPillPlacement) {
-                        syncPillWindowBounds()
-                      } else {
-                        this@apply.post { syncPillWindowBounds() }
+                    if (contentSize.width > 0 && contentSize.height > 0) {
+                      if (!pillBubbleCollapsedState.value) {
+                        lastExpandedPillContentSize = contentSize
+                      }
+                      if (contentSize != desiredPillContentSize) {
+                        desiredPillContentSize = contentSize
+                        if (!initializedPillPlacement) {
+                          syncPillWindowBounds()
+                        } else {
+                          this@apply.post { syncPillWindowBounds() }
+                        }
                       }
                     }
                   },
@@ -483,21 +525,34 @@ class OverlayDrawingService : Service() {
                   onToggleCollapse = { pillCollapsedState.value = !isCollapsed },
                   onDoubleTapToBubble = {
                     closePopover()
-                    pillBubbleCollapsedState.value = true
+                    collapsePillToBubble()
                   },
                   onExpandFromBubble = {
-                    pillBubbleCollapsedState.value = false
+                    expandPillFromBubble()
                   },
                   onDragStart = {
                     edgeSnapAnimator?.cancel()
                     pillDraggingState.value = true
+                    autoCollapseInteractionTickState.value++
                   },
-                  onDragByRaw = { dx, dy -> movePillBy(dx, dy) },
+                  onDragByRaw = { dx, dy ->
+                    movePillBy(dx, dy)
+                    autoCollapseInteractionTickState.value++
+                  },
                   onDragEnd = {
                     pillDraggingState.value = false
                     snapPillToNearestEdge(repository.state.value.overlayDirection)
+                    autoCollapseInteractionTickState.value++
                   },
                   onCloseOverlay = { stopOverlayGracefully() },
+                  onOverlayInteraction = { autoCollapseInteractionTickState.value++ },
+                  bubbleContentAlignment =
+                    when {
+                      uiState.overlayDirection == OverlayDirection.HORIZONTAL ->
+                        if (isRightAligned) Alignment.TopEnd else Alignment.TopStart
+                      isRightAligned -> Alignment.TopEnd
+                      else -> Alignment.TopStart
+                    },
                 )
               }
             }
@@ -570,27 +625,13 @@ class OverlayDrawingService : Service() {
             edgeSnapAnimator?.cancel()
             edgeSnapAnimator = null
             if (directionChanged) {
+              pendingSessionPlacementRestore = true
               pillCollapsedState.value =
                 shouldHorizontalOverlayStartCollapsed(key.direction, isPortraitState.value)
-              val prevH =
-                desiredPillContentSize.height.takeIf { it > 0 }
-                  ?: pParams.height.takeIf { it > 0 }
-                  ?: pView.height
-              if (
-                previousDirection == OverlayDirection.VERTICAL &&
-                  key.direction == OverlayDirection.HORIZONTAL &&
-                  prevH > 0
-              ) {
-                val (usableW, usableH) = getUsableScreenSize()
-                usableScreenSizeState.value = usableW to usableH
-                pParams.y =
-                  if (pParams.y + prevH / 2 > usableH / 2) {
-                    (usableH - EDGE_SNAP_MARGIN_PX).coerceAtLeast(EDGE_SNAP_MARGIN_PX)
-                  } else {
-                    EDGE_SNAP_MARGIN_PX
-                  }
-              }
               desiredPillContentSize = IntSize.Zero
+              lastExpandedPillContentSize = IntSize.Zero
+              pendingPillBoundsSync = false
+              expandFromBubbleCenterPending = false
               lastMeasuredPillW = 0
               lastMeasuredPillH = 0
               pParams.width = WindowManager.LayoutParams.WRAP_CONTENT
@@ -614,9 +655,14 @@ class OverlayDrawingService : Service() {
     val (curUsableW, curUsableH) = getUsableScreenSize()
     usableScreenSizeState.value = curUsableW to curUsableH
 
+    val isLandscapeNow = curUsableW > curUsableH
+    val currentDirection = repository.state.value.overlayDirection
+    val savedPlacement = sessionPositionMemory.get(isLandscapeNow, currentDirection)
+
     if (!initializedPillPlacement) {
       initializedPillPlacement = true
-      anchoredRight = true
+      pendingSessionPlacementRestore = false
+      anchoredRight = savedPlacement?.anchoredRight ?: true
       val bounds =
         computePillWindowBounds(
           desiredW = desiredW,
@@ -625,9 +671,10 @@ class OverlayDrawingService : Service() {
           usableH = curUsableH,
           currentX = pParams.x,
           currentY = pParams.y,
-          direction = repository.state.value.overlayDirection,
-          anchoredRight = true,
-          initialPlacement = true,
+          direction = currentDirection,
+          anchoredRight = anchoredRight,
+          initialPlacement = savedPlacement == null,
+          sessionPlacement = savedPlacement,
         )
       pParams.width = bounds.widthParam
       pParams.height = bounds.heightParam
@@ -642,19 +689,43 @@ class OverlayDrawingService : Service() {
       return
     }
 
-    if (pillDraggingState.value || edgeSnapAnimator?.isRunning == true) return
+    if (pillDraggingState.value || edgeSnapAnimator?.isRunning == true) {
+      pendingPillBoundsSync = true
+      return
+    }
+    pendingPillBoundsSync = false
 
+    val shouldRestoreOrCenter = pendingSessionPlacementRestore
+    pendingSessionPlacementRestore = false
+    if (shouldRestoreOrCenter) {
+      anchoredRight = savedPlacement?.anchoredRight ?: true
+    }
+    val expandCenter = expandFromBubbleCenterPending
+    expandFromBubbleCenterPending = false
+    val baseCurrentX =
+      if (expandCenter && currentDirection == OverlayDirection.HORIZONTAL && pParams.width > 0) {
+        pParams.x + (pParams.width - desiredW) / 2
+      } else {
+        pParams.x
+      }
+    val baseCurrentY =
+      if (expandCenter && currentDirection == OverlayDirection.VERTICAL && pParams.height > 0) {
+        pParams.y + (pParams.height - desiredH) / 2
+      } else {
+        pParams.y
+      }
     val bounds =
       computePillWindowBounds(
         desiredW = desiredW,
         desiredH = desiredH,
         usableW = curUsableW,
         usableH = curUsableH,
-        currentX = pParams.x,
-        currentY = pParams.y,
-        direction = repository.state.value.overlayDirection,
+        currentX = baseCurrentX,
+        currentY = baseCurrentY,
+        direction = currentDirection,
         anchoredRight = anchoredRight,
-        initialPlacement = false,
+        initialPlacement = shouldRestoreOrCenter && savedPlacement == null,
+        sessionPlacement = if (shouldRestoreOrCenter) savedPlacement else null,
       )
     if (
       pParams.width != bounds.widthParam ||
@@ -675,6 +746,31 @@ class OverlayDrawingService : Service() {
     if (!pillReadyToRevealState.value) {
       pillReadyToRevealState.value = true
     }
+  }
+
+  private fun collapsePillToBubble() {
+    if (pillBubbleCollapsedState.value) return
+    if (desiredPillContentSize.width > 0 && desiredPillContentSize.height > 0) {
+      lastExpandedPillContentSize = desiredPillContentSize
+    }
+    pillBubbleCollapsedState.value = true
+  }
+
+  private fun expandPillFromBubble() {
+    edgeSnapAnimator?.cancel()
+    edgeSnapAnimator = null
+    pillDraggingState.value = false
+    pendingPillBoundsSync = false
+    expandFromBubbleCenterPending = true
+    if (lastExpandedPillContentSize.width > 0 && lastExpandedPillContentSize.height > 0) {
+      desiredPillContentSize = lastExpandedPillContentSize
+    }
+    pillBubbleCollapsedState.value = false
+    autoCollapseInteractionTickState.value++
+    // Immediately resize the WindowManager window to full pill size before the expand morph renders
+    // so the pill is never trapped or clipped inside the tiny bubble window bounds.
+    syncPillWindowBounds()
+    pillView?.post { syncPillWindowBounds() }
   }
 
   private fun togglePopover(owner: OverlayLifecycleOwner, target: OverlayPopover) {
@@ -1220,6 +1316,22 @@ class OverlayDrawingService : Service() {
     val targetX = snap.x
     val targetY = snap.y
     anchoredRight = snap.anchoredRight
+    val maxX = (usableW - w - EDGE_SNAP_MARGIN_PX).coerceAtLeast(EDGE_SNAP_MARGIN_PX)
+    val maxY = (usableH - h - EDGE_SNAP_MARGIN_PX).coerceAtLeast(EDGE_SNAP_MARGIN_PX)
+    val rangeX = (maxX - EDGE_SNAP_MARGIN_PX).coerceAtLeast(1)
+    val rangeY = (maxY - EDGE_SNAP_MARGIN_PX).coerceAtLeast(1)
+    sessionPositionMemory.put(
+      isLandscape = usableW > usableH,
+      direction = direction,
+      placement =
+        OverlaySessionPlacement(
+          xFraction = ((targetX - EDGE_SNAP_MARGIN_PX).toFloat() / rangeX).coerceIn(0f, 1f),
+          yFraction = ((targetY - EDGE_SNAP_MARGIN_PX).toFloat() / rangeY).coerceIn(0f, 1f),
+          anchoredRight = snap.anchoredRight,
+          anchoredBottom =
+            direction == OverlayDirection.HORIZONTAL && targetY + h / 2 > usableH / 2,
+        ),
+    )
 
     if (startX == targetX && startY == targetY) return
 
@@ -1228,6 +1340,7 @@ class OverlayDrawingService : Service() {
       ValueAnimator.ofFloat(0f, 1f).apply {
         duration = 280L
         interpolator = BUTTERY_EASE_OUT
+        var wasCanceled = false
         addUpdateListener { animator ->
           val fraction = animator.animatedFraction
           params.x = (startX + (targetX - startX) * fraction).roundToInt()
@@ -1237,6 +1350,21 @@ class OverlayDrawingService : Service() {
           }
           repositionPopover()
         }
+        addListener(
+          object : AnimatorListenerAdapter() {
+            override fun onAnimationCancel(animation: Animator) {
+              wasCanceled = true
+            }
+
+            override fun onAnimationEnd(animation: Animator) {
+              edgeSnapAnimator = null
+              if (!wasCanceled && pendingPillBoundsSync) {
+                pendingPillBoundsSync = false
+                syncPillWindowBounds()
+              }
+            }
+          }
+        )
         start()
       }
   }
@@ -1348,6 +1476,7 @@ class OverlayDrawingService : Service() {
   override fun onDestroy() {
     super.onDestroy()
     edgeSnapAnimator?.cancel()
+    sessionPositionMemory.clear()
     repository.resetOverlaySession()
     val appCtx = applicationContext
     CoroutineScope(Dispatchers.Default).launch {
