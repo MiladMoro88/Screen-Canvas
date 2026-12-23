@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.3.1` |
-| **Version Code** | `83` |
+| **Version Name** | `2.3.2` |
+| **Version Code** | `84` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.3.1.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.3.2.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -485,11 +485,18 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - **`ReleaseV2212RobolectricTest.kt`**: Verifies portrait Main Menu sticky top bar slides in at full opacity (`alpha = 1f`) without fade-in and cleanly hands off after Free Canvas closes while keeping `free_canvas_button` visible.
 - **`ReleaseV230RobolectricTest.kt`**: Covers Part A & Part B of `2.3.0`: default `enhancedBlurEnabled = false` and `checkboxCheckedLineStyle = SQUIGGLY`, per-textbox checkbox toggling and edit line remapping, checkbox hit-testing, `.dcf`/JSON round-trip without line style, settings XML export/import strict validation, new/import-export/errors/adaptive dialogs, search swipe crash regression, collapse & `fastStartupEnabled` defaults (`autoCollapseOverlayEnabled` updated to `false` in `2.3.1`) + XML round-trip, Touch Mode persistence across `resetToEmptyCanvas`/`loadFromSlot`, landscape close top-bar slide parity, and overlay initial centering + `OverlaySessionPositionMemory` per-orientation storage.
 - **`ReleaseV231RobolectricTest.kt`**: Covers `2.3.1`: `autoCollapseOverlayEnabled = false` defaults, tighter `overlayBubbleDiameterFor` scaling strictly above pill outer width, boosted translucent `tonedDownCheckedLineColorArgb` alpha, isolated bubble session memory across portrait→landscape→portrait rotations, top-center square `RGB_565` `cropBitmapToTopSquare`, and monotonic progress reporting in PNG/PDF export helpers.
+- **`ReleaseV232RobolectricTest.kt`**: Covers `2.3.2`: `resolveBubbleIconOutlineColor` contrast border thresholds for Brush/Highlighter across dark & light themes, `FreeCanvasPdfIncrementalExporter.tryExportIncremental` byte-for-byte passthrough on unmodified PDFs and single-page overlay append with untouched original prefix + monotonic progress, and `FreeCanvasCard` saves box animation smoke test.
 
 ---
 
-## 8. 🗂️ Version History Summary (2.3.1 → 2.0.0-beta6)
+## 8. 🗂️ Version History Summary (2.3.2 → 2.0.0-beta6)
 
+- **2.3.2** (`versionCode = 84`):
+  - **Settings Search Popup Blur Includes Top Bar (`ScreenCanvasScreen.kt`)**: Added dedicated `searchPopupBackdrop` wrapping both the content stage (`topBarSlideBackdrop`) and `ScrolledTopAppBar` inside `zIndex(maxOf(contentStageZIndex, 3f))`, active only while `searchPopupActive && !uiState.disableBlur`, preserving popup blur categorization (live with Enhanced Blur ON, snapshot-tracked when OFF) without cyclic capture.
+  - **Main Menu Saves Box Bouncy Expand/Retract & New Save Entrance (`MainMenuCards.kt`)**: Added `ExpressiveExpandSizeSpring` `.animateContentSize(...)` on `main_menu_free_canvas_saves_box`, tracked existing vs newly added slot IDs so already-present saves render immediately while newly added saves (including temporary `Save 1`) play `fadeIn + scaleIn + expandVertically` (and exit smoothly on delete), and animated the empty-saves state with `AnimatedVisibility`.
+  - **Collapsed Bubble Icon Contrast Outline (`OverlayBubbleHelpers.kt`, `OverlayPillCard.kt`, `FreeCanvasToolOverlay.kt`)**: Added `resolveBubbleIconOutlineColor(...)` returning white (`0.85f`) for dark Brush/Highlighter (`lum <= 0.12f`) in dark mode and black (`0.75f`) for light Brush/Highlighter (`lum >= 0.86f`) in light mode (leaving default yellow highlighter `0xFFFFEA00` unbordered), rendered via 8-direction silhouette outline offsets behind the icon.
+  - **Expanded `FastStartupService` Warm-Up (`FastStartupService.kt`)**: Added background `Dispatchers.IO` pre-warming for `ScreenCanvasThemeCache`, bundled `FreeCanvasFontOption` typefaces (normal & bold), up to 16 imported fonts, an `8×8` offscreen `CanvasDrawScope` pass running `drawInterleavedFreeCanvasContent` + `ShapeCorrector.refine(...)`, and `computeTextItemsWorldBounds` alongside PDF thumbnail pre-warming.
+  - **Zero-Dependency Incremental PDF Passthrough Exporter (`FreeCanvasPdfIncrementalExporter.kt`, `FreeCanvasExport.kt`)**: Added `RandomAccessFile`-backed ISO 32000-1 incremental exporter supporting classic ASCII `xref` and PDF 1.5+ `/Type /XRef` / `/ObjStm` (with FlateDecode + PNG predictors 10–15). Streams unmodified PDFs straight through in 64KB chunks; for partially edited large PDFs, pre-validates `/Encrypt` absence, snapshots modified page dicts, indirect `/Resources`/`/XObject`, and indirect `/Contents` arrays before writing any bytes, preserves original pages untouched, and appends compact Flate+SMask overlays only for modified pages (omitting leading `Q` on empty original pages). Wired ahead of the rasterizing fallback inside `writeAnnotatedPdfSlotToStream`.
 - **2.3.1** (`versionCode = 83`):
   - **Placed Textbox Behavior Section & Checklist Icons (`FreeCanvasTextOptionsModal.kt`, `OverlayTextClearMenus.kt`)**: Replaced the nested `SettingsGroupBox` around `Behavior` with an inline `Column` + `SettingTitleRow(Icons.Rounded.Tune)` matching sibling categories, and switched the checkbox toggle icon to `Icons.Rounded.Checklist` in both the Text tool hold popup and the placed text box modal.
   - **Checked Strikethrough Opacity (`FreeCanvasText.kt`)**: Raised `tonedDownCheckedLineColorArgb` alpha multiplier from `0.56f` to `0.80f` so checked lines are clearer while remaining slightly translucent.

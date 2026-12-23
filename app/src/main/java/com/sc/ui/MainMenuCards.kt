@@ -2,10 +2,13 @@ package com.sc.ui
 
 import android.content.res.Configuration
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -15,8 +18,12 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -60,7 +67,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -107,6 +116,7 @@ import com.sc.drawing.OverlayTransparency
 import com.sc.freecanvas.FreeCanvasSaveSlot
 import com.sc.freecanvas.FreeCanvasSlotPreview
 import com.sc.freecanvas.FreeCanvasUiState
+import com.sc.ui.components.ExpressiveExpandSizeSpring
 import com.sc.ui.components.SingleLineAutoSizeText
 import com.sc.ui.components.openTopDrawerBorder
 import com.sc.ui.components.rememberTactileMotion
@@ -729,6 +739,17 @@ internal fun FreeCanvasCard(
         )
       }
 
+      // Track initially visible save IDs so existing saves render immediately while newly added
+      // saves (including the temporary Save 1 on a fresh Free Canvas launch) fade & scale in.
+      val initialSlotIds = remember { freeCanvasState.saveSlots.map { it.id }.toSet() }
+      var seenSlotIds by remember { mutableStateOf(initialSlotIds) }
+      val currentSlotIds = remember(freeCanvasState.saveSlots) { freeCanvasState.saveSlots.map { it.id }.toSet() }
+      LaunchedEffect(currentSlotIds) {
+        if (currentSlotIds != seenSlotIds) {
+          seenSlotIds = currentSlotIds
+        }
+      }
+
       // Part 2: Rounded container box listing Free Canvas saves with floating New pill at bottom
       Surface(
         shape = RoundedCornerShape(22.dp),
@@ -737,24 +758,32 @@ internal fun FreeCanvasCard(
         modifier =
           Modifier.fillMaxWidth()
             .heightIn(min = 168.dp, max = 276.dp)
+            .animateContentSize(animationSpec = ExpressiveExpandSizeSpring)
             .testTag("main_menu_free_canvas_saves_box"),
       ) {
         Box(modifier = Modifier.fillMaxWidth()) {
           if (freeCanvasState.saveSlots.isEmpty()) {
-            Box(
-              contentAlignment = Alignment.Center,
-              modifier =
-                Modifier.fillMaxWidth()
-                  .heightIn(min = 168.dp)
-                  .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 72.dp)
-                  .testTag("main_menu_free_canvas_empty_saves"),
+            val emptyVisibleState = remember { MutableTransitionState(initialSlotIds.isEmpty()) }.apply { targetState = true }
+            androidx.compose.animation.AnimatedVisibility(
+              visibleState = emptyVisibleState,
+              enter = fadeIn(tween(220, easing = FastOutSlowInEasing)),
+              exit = fadeOut(tween(150, easing = FastOutSlowInEasing)),
             ) {
-              Text(
-                text = stringResource(R.string.free_canvas_no_saves_message),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-              )
+              Box(
+                contentAlignment = Alignment.Center,
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .heightIn(min = 168.dp)
+                    .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 72.dp)
+                    .testTag("main_menu_free_canvas_empty_saves"),
+              ) {
+                Text(
+                  text = stringResource(R.string.free_canvas_no_saves_message),
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  textAlign = TextAlign.Center,
+                )
+              }
             }
           } else {
             Box(
@@ -768,13 +797,35 @@ internal fun FreeCanvasCard(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
               ) {
                 freeCanvasState.saveSlots.forEachIndexed { index, slot ->
-                  MainMenuFreeCanvasSaveRow(
-                    index = index,
-                    slot = slot,
-                    freeCanvasState = freeCanvasState,
-                    onClick = { bounds -> onOpenSaveSlot(index, bounds) },
-                    onLongPress = { onLongPressSaveSlot(index) },
-                  )
+                  key(slot.id) {
+                    val wasAlreadyPresent = remember(slot.id) { slot.id in seenSlotIds }
+                    val rowVisibleState =
+                      remember(slot.id) { MutableTransitionState(wasAlreadyPresent) }.apply {
+                        targetState = true
+                      }
+                    AnimatedVisibility(
+                      visibleState = rowVisibleState,
+                      enter =
+                        fadeIn(tween(260, easing = FastOutSlowInEasing)) +
+                          scaleIn(
+                            initialScale = 0.86f,
+                            animationSpec = spring(dampingRatio = 0.56f, stiffness = 360f),
+                          ) +
+                          expandVertically(animationSpec = ExpressiveExpandSizeSpring),
+                      exit =
+                        fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                          scaleOut(targetScale = 0.90f, animationSpec = tween(180)) +
+                          shrinkVertically(animationSpec = ExpressiveExpandSizeSpring),
+                    ) {
+                      MainMenuFreeCanvasSaveRow(
+                        index = index,
+                        slot = slot,
+                        freeCanvasState = freeCanvasState,
+                        onClick = { bounds -> onOpenSaveSlot(index, bounds) },
+                        onLongPress = { onLongPressSaveSlot(index) },
+                      )
+                    }
+                  }
                 }
               }
             }

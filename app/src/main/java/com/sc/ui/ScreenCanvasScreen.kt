@@ -645,6 +645,8 @@ fun ScreenCanvasScreen(
     if (!uiState.disableBlur) rememberBackdropCaptureState() else null
   val topBarSlideBackdrop =
     if (!uiState.disableBlur) rememberBackdropCaptureState() else null
+  val searchPopupBackdrop =
+    if (!uiState.disableBlur) rememberBackdropCaptureState() else null
   LaunchedEffect(freeCanvasLiveTopBarSlideBlur, topBarSlideBackdrop) {
     if (freeCanvasLiveTopBarSlideBlur && topBarSlideBackdrop != null) {
       while (true) {
@@ -663,10 +665,22 @@ fun ScreenCanvasScreen(
     }
   }
 
-  LaunchedEffect(modalConsumerRefreshRunning, screenBackdrop) {
-    if (modalConsumerRefreshRunning && screenBackdrop != null) {
+  LaunchedEffect(searchPopupActive, searchPopupBackdrop) {
+    if (searchPopupActive && searchPopupBackdrop != null) {
+      withFrameNanos { searchPopupBackdrop.invalidate() }
+      withFrameNanos { searchPopupBackdrop.invalidateConsumers() }
+    }
+  }
+
+  LaunchedEffect(modalConsumerRefreshRunning, screenBackdrop, searchPopupBackdrop, searchPopupActive) {
+    if (modalConsumerRefreshRunning && (screenBackdrop != null || searchPopupBackdrop != null)) {
       while (true) {
-        withFrameNanos { screenBackdrop.invalidateConsumers() }
+        withFrameNanos {
+          screenBackdrop?.invalidateConsumers()
+          if (searchPopupActive) {
+            searchPopupBackdrop?.invalidateConsumers()
+          }
+        }
       }
     }
   }
@@ -1417,6 +1431,17 @@ fun ScreenCanvasScreen(
           freeCanvasLiveTopBarSlideBlur || freeCanvasHostZIndex < 3f -> 2f
           else -> freeCanvasHostZIndex
         }
+      // Capture both main stage and ScrolledTopAppBar for the Settings Search popup without cyclic capture.
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .zIndex(maxOf(contentStageZIndex, 3f))
+            .captureBackdrop(
+              state = searchPopupBackdrop,
+              active = searchPopupActive && !uiState.disableBlur,
+              scrollOffsetProvider = null,
+            ),
+      ) {
       Box(
         modifier =
           Modifier.fillMaxSize()
@@ -1858,6 +1883,7 @@ fun ScreenCanvasScreen(
           }
         }
       }
+      }
 
       AnimatedVisibility(
         visible = showLandscapeBlockedToast && isLandscape,
@@ -1921,7 +1947,7 @@ fun ScreenCanvasScreen(
             freeCanvasState = mainMenuFreeCanvasState,
             callbacks = menuSettingsCallbacks,
             disableBlur = uiState.disableBlur,
-            screenBackdrop = screenBackdrop,
+            screenBackdrop = searchPopupBackdrop,
             onTransitioningChanged = { searchPopupTransitioning = it },
             onDismiss = { showSearchPopup = false },
             onFullyClosed = {

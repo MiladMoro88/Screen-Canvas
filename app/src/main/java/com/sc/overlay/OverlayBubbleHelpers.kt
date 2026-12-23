@@ -1,25 +1,31 @@
 package com.sc.overlay
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -203,13 +209,92 @@ fun Modifier.detectOverlayDoubleTap(
     }
 }
 
+/**
+ * Returns an opposite-colored thin outline tint when a Brush or Highlighter icon is too dark in
+ * dark mode or too light in light mode to stay legible inside the collapsed overlay bubble.
+ */
+fun resolveBubbleIconOutlineColor(
+  toolKind: OverlayActiveToolKind,
+  iconColor: Color,
+  isDarkTheme: Boolean,
+): Color? {
+  if (toolKind != OverlayActiveToolKind.BRUSH && toolKind != OverlayActiveToolKind.HIGHLIGHTER) {
+    return null
+  }
+  val lum = iconColor.luminance()
+  return when {
+    isDarkTheme && lum <= 0.12f -> Color.White.copy(alpha = 0.85f)
+    !isDarkTheme && lum >= 0.86f -> Color.Black.copy(alpha = 0.75f)
+    else -> null
+  }
+}
+
+private val BUBBLE_ICON_OUTLINE_OFFSETS =
+  arrayOf(
+    1.dp to 0.dp,
+    (-1).dp to 0.dp,
+    0.dp to 1.dp,
+    0.dp to (-1).dp,
+    0.72.dp to 0.72.dp,
+    (-0.72).dp to 0.72.dp,
+    0.72.dp to (-0.72).dp,
+    (-0.72).dp to (-0.72).dp,
+  )
+
 @Composable
 fun OverlayBubbleIcon(
   toolKind: OverlayActiveToolKind,
   tint: Color,
   iconSize: Dp,
   modifier: Modifier = Modifier,
+  isDarkTheme: Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f,
 ) {
+  val outlineColor = resolveBubbleIconOutlineColor(toolKind, tint, isDarkTheme)
+  if (outlineColor != null) {
+    Box(
+      contentAlignment = Alignment.Center,
+      modifier = modifier.testTag("overlay_bubble_icon_outlined"),
+    ) {
+      for ((dx, dy) in BUBBLE_ICON_OUTLINE_OFFSETS) {
+        when (toolKind) {
+          OverlayActiveToolKind.BRUSH ->
+            Icon(
+              imageVector = Icons.Rounded.Brush,
+              contentDescription = null,
+              tint = outlineColor,
+              modifier = Modifier.offset(x = dx, y = dy).size(iconSize),
+            )
+          OverlayActiveToolKind.HIGHLIGHTER ->
+            Icon(
+              painter = painterResource(id = R.drawable.ic_highlighter_tool),
+              contentDescription = null,
+              tint = outlineColor,
+              modifier = Modifier.offset(x = dx, y = dy).size(iconSize),
+            )
+          else -> Unit
+        }
+      }
+      when (toolKind) {
+        OverlayActiveToolKind.BRUSH ->
+          Icon(
+            imageVector = Icons.Rounded.Brush,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(iconSize),
+          )
+        OverlayActiveToolKind.HIGHLIGHTER ->
+          Icon(
+            painter = painterResource(id = R.drawable.ic_highlighter_tool),
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(iconSize),
+          )
+        else -> Unit
+      }
+    }
+    return
+  }
+
   when (toolKind) {
     OverlayActiveToolKind.BRUSH ->
       Icon(

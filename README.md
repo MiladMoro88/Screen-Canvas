@@ -2,7 +2,7 @@
 
 Draw, annotate, highlight, check off tasks, and take notes anywhere on Android — right on top of any app with the floating **Overlay**, or inside **Free Canvas**, an expansive infinite workspace with multi-page PDF annotation, rich text boxes with per-line checkboxes, custom fonts, and portable `.dcf` packages.
 
-> **Latest version:** `2.3.1` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
+> **Latest version:** `2.3.2` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
 > **Developers:** Looking for architecture details, module maps, DataStore keys, signing info, or full engineering history? See **[`README_Technical.md`](./README_Technical.md)**.
 
 ---
@@ -23,7 +23,7 @@ Draw, annotate, highlight, check off tasks, and take notes anywhere on Android �
 
 ## 🚀 Getting Started
 
-1. **Install the APK** — Download `apk/Screen-Canvas-v2.3.1.apk` and install it on Android 7.0 (API 24) or newer.
+1. **Install the APK** — Download `apk/Screen-Canvas-v2.3.2.apk` and install it on Android 7.0 (API 24) or newer.
 2. **Allow Overlay Permission (for Overlay mode)** — Tap **Show Overlay** on the Main Menu and grant *Display over other apps* when prompted. Free Canvas works right away without extra permissions.
 3. **Quick Ways to Launch**
    - **Quick Settings Tile:** Add the *Screen Canvas* tile to your notification shade to toggle the floating overlay from anywhere.
@@ -149,7 +149,14 @@ Every setting in Screen Canvas is listed below. You can also find any option ins
 
 ## 🗒️ Changelog
 
-### 2.3.1 (Latest)
+### 2.3.2 (Latest)
+- 🔍 **Search Popup Top Bar Blur:** The Settings search popup now blurs the Main Menu top bar underneath it as well, while keeping the standard popup blur rules (live with **Enhanced Blur** on, snapshot-tracked when off).
+- ✨ **Smooth Main Menu Saves Box Animations:** Newly added saves (including the temporary **Save 1** created when opening a fresh Free Canvas) now smoothly fade and scale in, and the saves box itself expands and retracts with a bouncy spring whenever saves are added or deleted.
+- 🫧 **High-Contrast Collapsed Bubble Icons:** When the overlay is collapsed into a bubble with a very dark Brush/Highlighter in dark mode or a very light Brush/Highlighter in light mode, the icon now renders with a thin opposite-colored border so it stays easy to see.
+- ⚡ **Broader Fast Startup Warm-Up:** **Fast Startup** now also pre-warms theme resources, built-in and imported fonts, shape refinement, text bounds measurement, and drawing pipelines in the background to reduce first-launch stutter inside Free Canvas.
+- 📄 **Much Faster Large PDF Exports:** Exporting annotated PDFs to `.pdf` now streams unmodified pages through untouched without re-rendering them, appending compact transparent overlays only on pages you actually drew or typed on.
+
+### 2.3.1
 - ✅ **Cleaner Textbox Behavior & Icons:** Styled the **Behavior** section inside the placed text box popup to match other category headers, updated the checkbox toggle icon to a checklist icon in both the Text tool popup and placed text box popup, and increased checked strikethrough line opacity so it stays easy to read while remaining softly translucent.
 - 🫧 **Bubble Refinements & Rotation Fix:** Defaulted **Auto Collapse** to **off**, trimmed the collapsed bubble size slightly (still wider than the expanded toolbar and scaling with Small/Medium/Big), and fixed a bug where rotating the device while collapsed as a bubble and rotating back could shift the overlay downward.
 - 📊 **Progress Bars for Every Export:** Exporting a **PNG image**, **PDF**, or **.dcf file** now shows the **Exporting...** progress bar for both Free Canvas and PDF canvases—whether started from inside Free Canvas or the Main Menu long-press menu.

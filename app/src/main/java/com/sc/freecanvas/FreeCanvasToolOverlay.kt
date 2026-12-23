@@ -622,6 +622,7 @@ internal fun FreeCanvasToolOverlay(
                 toolKind = activeToolKind,
                 tint = bubbleIconTint,
                 iconSize = spec.toolIconSize + 4.dp,
+                isDarkTheme = uiState.isDarkTheme,
               )
             }
           }

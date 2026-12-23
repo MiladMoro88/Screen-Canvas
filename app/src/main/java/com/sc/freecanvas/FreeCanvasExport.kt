@@ -1705,6 +1705,23 @@ internal fun writeAnnotatedPdfSlotToStream(
     }
   onProgress?.invoke(0.08f)
 
+  if (pdfFile != null && pdfFile.isFile) {
+    val incrementalOk =
+      runCatching {
+        FreeCanvasPdfIncrementalExporter.tryExportIncremental(
+          pdfFile = pdfFile,
+          outputStream = outputStream,
+          pdfDoc = pdfDoc,
+          perPageContent = perPageContent,
+          bgColor = bgColor,
+          context = context,
+          uiState = uiState,
+          onProgress = onProgress,
+        )
+      }.getOrDefault(false)
+    if (incrementalOk) return
+  }
+
   val outPdf = PdfDocument()
   var useFallbackWriter = false
   try {

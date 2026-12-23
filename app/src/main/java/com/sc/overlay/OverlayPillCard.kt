@@ -63,6 +63,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -488,6 +489,7 @@ internal fun OverlayPillCard(
             toolKind = activeToolKind,
             tint = bubbleIconTint,
             iconSize = (spec.toolIconSize + 4.dp),
+            isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f,
           )
         }
       }
