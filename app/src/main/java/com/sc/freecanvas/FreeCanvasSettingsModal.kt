@@ -91,6 +91,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -112,6 +113,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -1148,16 +1150,25 @@ internal fun SaveExportLocationSection(
       border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
       modifier = Modifier.fillMaxWidth(),
     ) {
-      Text(
-        text = exportLocationDisplay,
-        style = MaterialTheme.typography.bodyMedium,
-        fontWeight = FontWeight.Medium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier =
-          Modifier.fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp)
-            .testTag("save_export_location_path"),
-      )
+      val pathDirection = com.sc.ui.theme.detectTextLayoutDirection(exportLocationDisplay)
+      CompositionLocalProvider(LocalLayoutDirection provides pathDirection) {
+        Text(
+          text = exportLocationDisplay,
+          style =
+            MaterialTheme.typography.bodyMedium.copy(
+              textDirection =
+                if (pathDirection == androidx.compose.ui.unit.LayoutDirection.Rtl)
+                  androidx.compose.ui.text.style.TextDirection.Rtl
+                else androidx.compose.ui.text.style.TextDirection.Ltr
+            ),
+          fontWeight = FontWeight.Medium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier =
+            Modifier.fillMaxWidth()
+              .padding(horizontal = 12.dp, vertical = 10.dp)
+              .testTag("save_export_location_path"),
+        )
+      }
     }
 
     Row(

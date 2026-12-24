@@ -1751,8 +1751,8 @@ internal fun FreeCanvasExportShareDialog(
           text =
             stringResource(
               R.string.free_canvas_share_file_subtitle,
-              fileName,
-              destinationDisplay,
+              com.sc.ui.theme.wrapWithStrongBidiIsolate(fileName),
+              com.sc.ui.theme.wrapWithStrongBidiIsolate(destinationDisplay),
             ),
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,

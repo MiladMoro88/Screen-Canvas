@@ -2,7 +2,7 @@
 
 Draw, annotate, highlight, check off tasks, and take notes anywhere on Android — right on top of any app with the floating **Overlay**, or inside **Free Canvas**, an expansive infinite workspace with multi-page PDF annotation, rich text boxes with per-line checkboxes, custom fonts, and portable `.dcf` packages.
 
-> **Latest version:** `2.3.5` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
+> **Latest version:** `2.3.6` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
 > **Developers:** Looking for architecture details, module maps, DataStore keys, signing info, or full engineering history? See **[`README_Technical.md`](./README_Technical.md)**.
 
 ---
@@ -23,7 +23,7 @@ Draw, annotate, highlight, check off tasks, and take notes anywhere on Android �
 
 ## 🚀 Getting Started
 
-1. **Install the APK** — Download `apk/Screen-Canvas-v2.3.5.apk` and install it on Android 7.0 (API 24) or newer.
+1. **Install the APK** — Download `apk/Screen-Canvas-v2.3.6.apk` and install it on Android 7.0 (API 24) or newer.
 2. **Allow Overlay Permission (for Overlay mode)** — Tap **Show Overlay** on the Main Menu and grant *Display over other apps* when prompted. Free Canvas works right away without extra permissions.
 3. **Quick Ways to Launch**
    - **Quick Settings Tile:** Add the *Screen Canvas* tile to your notification shade to toggle the floating overlay from anywhere.
@@ -149,7 +149,14 @@ Every setting in Screen Canvas is listed below. You can also find any option ins
 
 ## 🗒️ Changelog
 
-### 2.3.5 (Latest)
+### 2.3.6 (Latest)
+- 🌐 **Cleaner Language Selector & Auto-Detect on First Install:** Removed the extra title above the `English` / `فارسی` buttons inside the **App** settings dropdown. Clean installs now automatically start in **فارسی** when the device's system language is Persian, without overwriting your choice on later launches.
+- 🔤 **Lighter Rubik Typography:** Switched Persian UI text and Free Canvas's built-in **Rubik** font to **Rubik Light** for regular text and **Rubik Regular** for bold text so Persian copy looks lighter and cleaner.
+- 👉 **Consistent Overlay Position & Water Canvas Bar Order:** Fixed Free Canvas's default floating toolbar appearing on the left in Persian RTL so both overlays default to the **right** side, and kept the **Water Canvas** floating bar button order fixed in RTL mode.
+- ✋ **Persian Gesture Settings, Quick Panel & Shortcuts:** Translated all gesture situations, finger tabs, and gesture actions in **Configure Gestures**, plus Quick Settings tile text and system shortcuts (Android 13+ per-app locale sync and localized dynamic shortcuts).
+- 📁 **Smart Path Direction:** Export folder and saved-file path labels now pick LTR or RTL from their first strong character so English file paths stay properly readable inside Persian layouts.
+
+### 2.3.5
 - 🌐 **English & Persian (فارسی) Language Support:** Added a two-button **App Settings** selector at the end of the **App** settings group (styled like the M3E checkbox line style selector) to switch live between **English** and **فارسی**.
 - ↩️ **Full RTL Layout & Complete Persian Translation:** Selecting **فارسی** switches the entire app interface into RTL layout direction with full Persian translations across every screen, dialog, setting, and toast, while keeping your explicit **Overlay Direction** arrangement unchanged.
 - 🔤 **Rubik Font (GUI & Free Canvas):** Bundled **Rubik** (with full Persian/Arabic and Latin support) for Persian GUI typography and added **Rubik** as a built-in default font option inside Free Canvas text boxes.

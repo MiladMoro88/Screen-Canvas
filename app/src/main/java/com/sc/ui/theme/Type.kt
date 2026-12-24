@@ -118,10 +118,10 @@ val ExpressiveTypography =
   )
 
 val RubikFontFamily = FontFamily(
-  Font(R.font.rubik, FontWeight.Normal),
-  Font(R.font.rubik_medium, FontWeight.Medium),
-  Font(R.font.rubik_semibold, FontWeight.SemiBold),
-  Font(R.font.rubik_bold, FontWeight.Bold),
+  Font(R.font.rubik_light, FontWeight.Normal),
+  Font(R.font.rubik_light, FontWeight.Medium),
+  Font(R.font.rubik, FontWeight.SemiBold),
+  Font(R.font.rubik, FontWeight.Bold),
 )
 
 val PersianRubikTypography =

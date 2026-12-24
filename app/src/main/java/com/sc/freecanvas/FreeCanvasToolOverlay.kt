@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
@@ -446,7 +447,7 @@ internal fun FreeCanvasToolOverlay(
     // Floating toolbar pill (liveBackdropBlur when blur is active + Semi-Transparent)
     Box(
       modifier =
-        Modifier.offset {
+        Modifier.absoluteOffset {
           IntOffset(
             x = (resolvedX + slideOffsetX).roundToInt(),
             y = (resolvedY + slideOffsetY).roundToInt(),
@@ -737,7 +738,7 @@ internal fun FreeCanvasToolOverlay(
           }
         }
 
-      Box(modifier = Modifier.offset { IntOffset(anchorX, anchorY) }) {
+      Box(modifier = Modifier.absoluteOffset { IntOffset(anchorX, anchorY) }) {
         AnimatedVisibility(
           visibleState = anchoredVisibleState,
           enter =

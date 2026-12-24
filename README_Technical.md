@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.3.5` |
-| **Version Code** | `87` |
+| **Version Name** | `2.3.6` |
+| **Version Code** | `88` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.3.5.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.3.6.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -489,11 +489,19 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - **`ReleaseV233RobolectricTest.kt`**: Covers `2.3.3`: default Free Canvas centered viewport math (`renderScale > 1f`) across `updateViewportSize`/`resetToEmptyCanvas`/`createNewEmptyCanvasSlot`, and `FreeCanvasTextLayer` multiline `ImeAction.Default` + newline input.
 - **`ReleaseV234RobolectricTest.kt`**: Covers `2.3.4`: re-baselined zoom (`FREE_CANVAS_DEFAULT_ZOOM = 1.0f`, `FREE_CANVAS_BASE_WORLD_SCALE = 1.5f`, `maxZoom = 40f` → `renderScale = 60f`, double-tap `1.0f → 2.25f`), `LARGE_DOTTED` & `DENSELY_LARGE_DOTTED` enum/spacing/dot-diameter scaling, `computeTextEditorWorldBoxMetrics` parity, `computeVisibleTextPlacementCenter` safe-area math, and zero-drift `computeCenteredBubbleOrigin` / `computeExpandedPillOriginFromBubble` round-trip.
 - **`ReleaseV235RobolectricTest.kt`**: Covers `2.3.5`: `AppLanguage` persistence default (`ENGLISH`), DataStore/XML round-trip & strict validation, `FreeCanvasFontOption.RUBIK` resource wiring, `ScreenCanvasTheme` live RTL/locale/`PersianRubikTypography` vs English LTR/`ExpressiveTypography`, `AppLanguageSection` selector interactions, and 100% key/format-placeholder parity across `values/strings.xml` and `values-fa/strings.xml`.
+- **`ReleaseV236RobolectricTest.kt`**: Covers `2.3.6`: title-free `AppLanguageSection`, `FreeCanvasFontOption.RUBIK` light-as-normal / regular-as-bold mapping, `detectTextLayoutDirection` / `wrapWithStrongBidiIsolate` first-strong-character bidi rules, `detectSystemDefaultLanguage` Persian detection, localized gesture finger groups/triggers/actions, and Persian Quick Settings tile / shortcut strings.
 
 ---
 
-## 8. 🗂️ Version History Summary (2.3.5 → 2.0.0-beta6)
+## 8. 🗂️ Version History Summary (2.3.6 → 2.0.0-beta6)
 
+- **2.3.6** (`versionCode = 88`):
+  - **Title-Free App Language Selector (`MainMenuSettingsCard.kt`, `res/values*/strings.xml`)**: Removed the redundant `"App Settings"` `SettingTitleRow` header above the two-button `English` / `فارسی` selector at the end of `settings_group_app`, preserving distinct `app_language_section` and `app_language_selector` testTags.
+  - **First-Install Persian Auto-Detection (`AppLocalization.kt`, `DrawingRepository.kt`)**: Added `detectSystemDefaultLanguage()` and `KEY_APP_LANGUAGE_INITIALIZED`; on a clean install (`KEY_APP_LANGUAGE` missing and not initialized), initializes app language to `PERSIAN` when the device locale is Persian (`fa`/`fas`/`per`) and persists both keys so subsequent launches never overwrite user choice.
+  - **Rubik Light Weight Mapping (`res/font/rubik_light*.ttf`, `Type.kt`, `FreeCanvasText.kt`)**: Bundled Arabic+Latin static `rubik_light.ttf` (`300`) and `rubik_light_italic.ttf` (`300i`), mapping `Normal`/`Medium` → Light and `SemiBold`/`Bold` → Regular (`400`) in both `RubikFontFamily` and `FreeCanvasFontOption.RUBIK`.
+  - **Physical Right-Side Free Canvas Overlay & Fixed Water Canvas Bar (`FreeCanvasToolOverlay.kt`, `WaterCanvasHost.kt`)**: Replaced RTL-mirroring `.offset` with `.absoluteOffset` on the Free Canvas pill and anchored popover boxes so both overlays default to the physical right side in Persian RTL. Wrapped Water Canvas's floating pill `Row` in `LayoutDirection.Ltr` so button order never flips.
+  - **Localized Gesture Settings, Tile & Shortcuts (`GestureConfiguratorModal.kt`, `ScreenCanvasTileService.kt`, `DrawingRepository.kt`, `AppLocalization.kt`, `res/values*/strings.xml`)**: Added 35 string resources covering all `GestureTrigger` situations and `GestureAction` items with `localizedLabel()` helpers. Localized `ScreenCanvasTileService` via `createLocalizedContext` while observing `appLanguage`, localized dynamic `open_water_canvas` shortcut creation, and added API 33+ `LocaleManager.setApplicationLocales` sync (`applySystemAppLocale`) so static shortcuts and Quick Settings tile labels follow in-app language changes.
+  - **First-Character Path Bidi Direction (`AppLocalization.kt`, `FreeCanvasSettingsModal.kt`, `FreeCanvasSlotDialogs.kt`, `ScreenCanvasScreen.kt`)**: Added `detectTextLayoutDirection(text)` and `wrapWithStrongBidiIsolate(text)` using the first strong Unicode directional character, applying them to `SaveExportLocationSection`, share subtitles, and settings export confirmation toasts.
 - **2.3.5** (`versionCode = 87`):
   - **Runtime Language & Full Persian RTL Localization (`DrawingModels.kt`, `DrawingRepository.kt`, `AppLocalization.kt`, `Theme.kt`, `MainActivity.kt`, `OverlayDrawingService.kt`, `SettingsImportExport.kt`, `res/values-fa/strings.xml`)**: Added `AppLanguage` (`ENGLISH("en")`, `PERSIAN("fa")`), persisted via DataStore (`app_language`) and XML export/import (`appLanguage`). Added Activity-safe `LocalizedContextWrapper` so `ScreenCanvasTheme` switches `LocalContext`, `LocalConfiguration` (locale + layout direction), `LocalLayoutDirection` (`Rtl` for Persian, `Ltr` for English), and `PersianRubikTypography` live with zero restart. Hoisted `uiState` collection above `ScreenCanvasTheme` in `MainActivity` and all three `OverlayDrawingService` Compose roots. Translated all 409 app strings into Persian with matching format placeholders.
   - **Overlay Direction Preservation in RTL (`OverlayPillCard.kt`, `FreeCanvasToolOverlay.kt`)**: Wrapped both overlay pill tool layouts in `CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr)` so explicit `OverlayDirection` / `horizontalLeftToRight` settings never flip when Persian RTL mode is active.

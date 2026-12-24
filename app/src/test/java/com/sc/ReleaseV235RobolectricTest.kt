@@ -130,7 +130,7 @@ class ReleaseV235RobolectricTest {
     }
 
     composeTestRule.onNodeWithTag("app_language_section").assertIsDisplayed()
-    composeTestRule.onNodeWithText("App Settings").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("app_language_selector").assertIsDisplayed()
     composeTestRule.onNodeWithText("English").assertIsDisplayed()
     composeTestRule.onNodeWithText("فارسی").assertIsDisplayed()
 

@@ -858,13 +858,13 @@ private fun GestureBindingRow(
 
       Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
-          text = trigger.label,
+          text = trigger.localizedLabel(),
           style = MaterialTheme.typography.titleSmall,
           fontWeight = FontWeight.Bold,
           color = MaterialTheme.colorScheme.onSurface,
         )
         Text(
-          text = assignedAction.label,
+          text = assignedAction.localizedLabel(),
           style = MaterialTheme.typography.bodySmall,
           fontWeight = if (isAssigned) FontWeight.SemiBold else FontWeight.Normal,
           color =
@@ -996,7 +996,7 @@ private fun GestureActionPickerPopup(
             )
             Column(modifier = Modifier.weight(1f)) {
               Text(
-                text = "${trigger.group.label} • ${trigger.label}",
+                text = "${trigger.group.localizedLabel()} • ${trigger.localizedLabel()}",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -1071,7 +1071,7 @@ private fun GestureActionPickerPopup(
                     modifier = Modifier.size(18.dp),
                   )
                   Text(
-                    text = action.label,
+                    text = action.localizedLabel(),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     color =
@@ -1177,3 +1177,85 @@ internal fun iconForGestureAction(action: GestureAction): ImageVector =
     GestureAction.OPEN_ERASER_SIZE_SLIDER -> Icons.Rounded.LineWeight
     GestureAction.OPEN_GESTURE_SETTINGS -> Icons.Rounded.BackHand
   }
+
+@Composable
+internal fun GestureFingerGroup.localizedLabel(): String =
+  stringResource(
+    when (this) {
+      GestureFingerGroup.TWO_FINGERS -> R.string.gesture_tab_two_fingers
+      GestureFingerGroup.THREE_FINGERS -> R.string.gesture_tab_three_fingers
+      GestureFingerGroup.FOUR_FINGERS -> R.string.gesture_tab_four_fingers
+    }
+  )
+
+@Composable
+internal fun GestureTrigger.localizedLabel(): String =
+  stringResource(
+    when (this) {
+      GestureTrigger.TWO_FINGER_PINCH_IN -> R.string.gesture_trigger_pinch_in
+      GestureTrigger.TWO_FINGER_PINCH_OUT -> R.string.gesture_trigger_pinch_out
+      GestureTrigger.TWO_FINGER_TAP,
+      GestureTrigger.THREE_FINGER_TAP,
+      GestureTrigger.FOUR_FINGER_TAP -> R.string.gesture_trigger_tap
+      GestureTrigger.TWO_FINGER_DOUBLE_TAP,
+      GestureTrigger.THREE_FINGER_DOUBLE_TAP,
+      GestureTrigger.FOUR_FINGER_DOUBLE_TAP -> R.string.gesture_trigger_double_tap
+      GestureTrigger.TWO_FINGER_TRIPLE_TAP,
+      GestureTrigger.THREE_FINGER_TRIPLE_TAP,
+      GestureTrigger.FOUR_FINGER_TRIPLE_TAP -> R.string.gesture_trigger_triple_tap
+      GestureTrigger.TWO_FINGER_HOLD,
+      GestureTrigger.THREE_FINGER_HOLD,
+      GestureTrigger.FOUR_FINGER_HOLD -> R.string.gesture_trigger_hold
+      GestureTrigger.TWO_FINGER_DOUBLE_TAP_HOLD,
+      GestureTrigger.THREE_FINGER_DOUBLE_TAP_HOLD,
+      GestureTrigger.FOUR_FINGER_DOUBLE_TAP_HOLD -> R.string.gesture_trigger_double_tap_hold
+      GestureTrigger.TWO_FINGER_TRIPLE_TAP_HOLD,
+      GestureTrigger.THREE_FINGER_TRIPLE_TAP_HOLD,
+      GestureTrigger.FOUR_FINGER_TRIPLE_TAP_HOLD -> R.string.gesture_trigger_triple_tap_hold
+      GestureTrigger.TWO_FINGER_SWIPE_UP,
+      GestureTrigger.THREE_FINGER_SWIPE_UP,
+      GestureTrigger.FOUR_FINGER_SWIPE_UP -> R.string.gesture_trigger_swipe_up
+      GestureTrigger.TWO_FINGER_SWIPE_DOWN,
+      GestureTrigger.THREE_FINGER_SWIPE_DOWN,
+      GestureTrigger.FOUR_FINGER_SWIPE_DOWN -> R.string.gesture_trigger_swipe_down
+      GestureTrigger.TWO_FINGER_SWIPE_LEFT,
+      GestureTrigger.THREE_FINGER_SWIPE_LEFT,
+      GestureTrigger.FOUR_FINGER_SWIPE_LEFT -> R.string.gesture_trigger_swipe_left
+      GestureTrigger.TWO_FINGER_SWIPE_RIGHT,
+      GestureTrigger.THREE_FINGER_SWIPE_RIGHT,
+      GestureTrigger.FOUR_FINGER_SWIPE_RIGHT -> R.string.gesture_trigger_swipe_right
+    }
+  )
+
+@Composable
+internal fun GestureAction.localizedLabel(): String =
+  stringResource(
+    when (this) {
+      GestureAction.NONE -> R.string.gesture_action_none
+      GestureAction.SELECT_BRUSH -> R.string.gesture_action_select_brush
+      GestureAction.SELECT_HIGHLIGHTER -> R.string.gesture_action_select_highlighter
+      GestureAction.SELECT_ERASER -> R.string.gesture_action_select_eraser
+      GestureAction.TOGGLE_TOUCH_MODE -> R.string.gesture_action_toggle_touch_mode
+      GestureAction.UNDO -> R.string.gesture_action_undo
+      GestureAction.REDO -> R.string.gesture_action_redo
+      GestureAction.CLEAR_CANVAS -> R.string.gesture_action_clear_canvas
+      GestureAction.TOGGLE_OVERLAY_COLLAPSE -> R.string.gesture_action_toggle_overlay_collapse
+      GestureAction.CLOSE_OVERLAY -> R.string.gesture_action_close_overlay
+      GestureAction.TOGGLE_OVERLAY_DIRECTION -> R.string.gesture_action_toggle_overlay_direction
+      GestureAction.TOGGLE_HORIZONTAL_LTR -> R.string.gesture_action_toggle_horizontal_ltr
+      GestureAction.OPEN_OVERLAY_SIZE_PICKER -> R.string.gesture_action_open_overlay_size_picker
+      GestureAction.OPEN_OVERLAY_TRANSPARENCY_PICKER ->
+        R.string.gesture_action_open_overlay_transparency_picker
+      GestureAction.OPEN_BRUSH_SIZE_SLIDER -> R.string.gesture_action_open_brush_size_slider
+      GestureAction.OPEN_BRUSH_COLOR_PICKER -> R.string.gesture_action_open_brush_color_picker
+      GestureAction.OPEN_HIGHLIGHT_SIZE_SLIDER -> R.string.gesture_action_open_highlight_size_slider
+      GestureAction.OPEN_HIGHLIGHT_OPACITY_SLIDER ->
+        R.string.gesture_action_open_highlight_opacity_slider
+      GestureAction.OPEN_HIGHLIGHT_COLOR_PICKER -> R.string.gesture_action_open_highlight_color_picker
+      GestureAction.OPEN_ERASER_SIZE_SLIDER -> R.string.gesture_action_open_eraser_size_slider
+      GestureAction.TOGGLE_STROKE_ERASER -> R.string.gesture_action_toggle_stroke_eraser
+      GestureAction.OPEN_GESTURE_SETTINGS -> R.string.gesture_action_open_gesture_settings
+      GestureAction.TOGGLE_SHAPE_AUTO_CORRECTION ->
+        R.string.gesture_action_toggle_shape_auto_correction
+    }
+  )

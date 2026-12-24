@@ -12,7 +12,9 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import androidx.core.net.toUri
 import com.sc.R
+import com.sc.drawing.AppLanguage
 import com.sc.drawing.DrawingRepository
+import com.sc.ui.theme.createLocalizedContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,10 +37,13 @@ class ScreenCanvasTileService : TileService() {
     stateJob =
       tileScope.launch {
         repo.state
-          .map { it.isOverlayActive }
+          .map { it.isOverlayActive to it.appLanguage }
           .distinctUntilChanged()
-          .collect { active ->
-            updateTileVisuals(active = Settings.canDrawOverlays(this@ScreenCanvasTileService) && active)
+          .collect { (active, language) ->
+            updateTileVisuals(
+              active = Settings.canDrawOverlays(this@ScreenCanvasTileService) && active,
+              language = language,
+            )
           }
       }
   }
@@ -98,20 +103,25 @@ class ScreenCanvasTileService : TileService() {
 
   internal fun syncTileState() {
     val repo = DrawingRepository.getInstance(applicationContext)
-    val isActive = Settings.canDrawOverlays(this) && repo.state.value.isOverlayActive
-    updateTileVisuals(active = isActive)
+    val state = repo.state.value
+    val isActive = Settings.canDrawOverlays(this) && state.isOverlayActive
+    updateTileVisuals(active = isActive, language = state.appLanguage)
   }
 
-  private fun updateTileVisuals(active: Boolean) {
+  private fun updateTileVisuals(
+    active: Boolean,
+    language: AppLanguage = DrawingRepository.getInstance(applicationContext).state.value.appLanguage,
+  ) {
     val tile = qsTile ?: return
-    val appTitle = getString(R.string.app_name)
+    val localizedCtx = createLocalizedContext(this, language)
+    val appTitle = localizedCtx.getString(R.string.app_name)
     tile.label = appTitle
     tile.contentDescription = appTitle
     tile.icon = Icon.createWithResource(this, R.drawable.ic_qs_brush)
     tile.state = if (active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       tile.subtitle =
-        getString(if (active) R.string.qs_tile_active else R.string.qs_tile_inactive)
+        localizedCtx.getString(if (active) R.string.qs_tile_active else R.string.qs_tile_inactive)
     }
     tile.updateTile()
   }

@@ -93,6 +93,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -2785,6 +2786,7 @@ private fun WaterCanvasBottomControls(
           disabledContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
           disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f),
         )
+      CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
       Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -2920,6 +2922,7 @@ private fun WaterCanvasBottomControls(
             textAlign = TextAlign.Center,
           )
         }
+      }
       }
     }
   }

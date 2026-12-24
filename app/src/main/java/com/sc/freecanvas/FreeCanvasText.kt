@@ -145,10 +145,10 @@ enum class FreeCanvasFontOption(
   RUBIK(
     "rubik",
     "Rubik",
+    R.font.rubik_light,
     R.font.rubik,
-    R.font.rubik_bold,
+    R.font.rubik_light_italic,
     R.font.rubik_italic,
-    R.font.rubik_bold_italic,
   );
 
   fun composeFontFamily(): FontFamily {

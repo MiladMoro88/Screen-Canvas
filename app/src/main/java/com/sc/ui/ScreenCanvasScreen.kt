@@ -2291,8 +2291,12 @@ fun ScreenCanvasScreen(
                       context,
                       context.getString(
                         R.string.settings_export_success,
-                        result.displayName ?: "Settings.xml",
-                        result.destinationDisplay ?: "Downloads/ScreenCanvas",
+                        com.sc.ui.theme.wrapWithStrongBidiIsolate(
+                          result.displayName ?: "Settings.xml"
+                        ),
+                        com.sc.ui.theme.wrapWithStrongBidiIsolate(
+                          result.destinationDisplay ?: "Downloads/ScreenCanvas"
+                        ),
                       ),
                       Toast.LENGTH_LONG,
                     )
