@@ -1418,38 +1418,77 @@ class DrawingRepository private constructor(private val appContext: Context?) {
         }
     }
 
+    internal const val LAUNCH_OVERLAY_SHORTCUT_ID = "launch_overlay"
+    internal const val FREE_CANVAS_SHORTCUT_ID = "open_free_canvas"
     internal const val WATER_CANVAS_SHORTCUT_ID = "open_water_canvas"
+    internal const val ACTION_LAUNCH_OVERLAY_SHORTCUT =
+      "com.sc.ACTION_LAUNCH_OVERLAY_SHORTCUT"
+    internal const val ACTION_OPEN_FREE_CANVAS_SHORTCUT =
+      "com.sc.ACTION_OPEN_FREE_CANVAS_SHORTCUT"
     internal const val ACTION_OPEN_WATER_CANVAS_SHORTCUT =
       "com.sc.ACTION_OPEN_WATER_CANVAS_SHORTCUT"
 
-    internal fun syncWaterCanvasSystemShortcut(
+    internal fun syncSystemShortcuts(
       context: Context,
-      enabled: Boolean,
+      waterCanvasEnabled: Boolean,
       language: AppLanguage = getInstance(context).state.value.appLanguage,
     ) {
       runCatching {
         val localizedCtx = com.sc.ui.theme.createLocalizedContext(context, language)
-        if (enabled) {
-          val shortcutIntent =
-            Intent(ACTION_OPEN_WATER_CANVAS_SHORTCUT).apply {
-              setClassName(context, "com.sc.MainActivity")
-            }
-          val shortcut =
+        val launchOverlayShortcut =
+          ShortcutInfoCompat.Builder(context, LAUNCH_OVERLAY_SHORTCUT_ID)
+            .setShortLabel(localizedCtx.getString(R.string.launch_overlay))
+            .setLongLabel(localizedCtx.getString(R.string.launch_overlay))
+            .setIcon(
+              IconCompat.createWithResource(context, R.drawable.ic_shortcut_launch_overlay)
+            )
+            .setRank(0)
+            .setIntent(
+              Intent(ACTION_LAUNCH_OVERLAY_SHORTCUT).apply {
+                setClassName(context, "com.sc.overlay.QuickTileLaunchActivity")
+              }
+            )
+            .build()
+
+        val freeCanvasShortcut =
+          ShortcutInfoCompat.Builder(context, FREE_CANVAS_SHORTCUT_ID)
+            .setShortLabel(localizedCtx.getString(R.string.free_canvas_button))
+            .setLongLabel(localizedCtx.getString(R.string.free_canvas_button))
+            .setIcon(
+              IconCompat.createWithResource(context, R.drawable.ic_shortcut_free_canvas)
+            )
+            .setRank(1)
+            .setIntent(
+              Intent(ACTION_OPEN_FREE_CANVAS_SHORTCUT).apply {
+                setClassName(context, "com.sc.MainActivity")
+              }
+            )
+            .build()
+
+        val shortcuts = mutableListOf(launchOverlayShortcut, freeCanvasShortcut)
+        if (waterCanvasEnabled) {
+          val waterCanvasShortcut =
             ShortcutInfoCompat.Builder(context, WATER_CANVAS_SHORTCUT_ID)
               .setShortLabel(localizedCtx.getString(R.string.water_canvas_title))
               .setLongLabel(localizedCtx.getString(R.string.water_canvas_title))
               .setIcon(
                 IconCompat.createWithResource(context, R.drawable.ic_shortcut_water_canvas)
               )
-              .setIntent(shortcutIntent)
+              .setRank(2)
+              .setIntent(
+                Intent(ACTION_OPEN_WATER_CANVAS_SHORTCUT).apply {
+                  setClassName(context, "com.sc.MainActivity")
+                }
+              )
               .build()
-          ShortcutManagerCompat.enableShortcuts(context, listOf(shortcut))
-          ShortcutManagerCompat.pushDynamicShortcut(context, shortcut)
-        } else {
-          ShortcutManagerCompat.removeDynamicShortcuts(
-            context,
-            listOf(WATER_CANVAS_SHORTCUT_ID),
-          )
+          shortcuts.add(waterCanvasShortcut)
+        }
+
+        ShortcutManagerCompat.setDynamicShortcuts(context, shortcuts)
+        ShortcutManagerCompat.enableShortcuts(context, shortcuts)
+        runCatching { ShortcutManagerCompat.updateShortcuts(context, shortcuts) }
+
+        if (!waterCanvasEnabled) {
           ShortcutManagerCompat.disableShortcuts(
             context,
             listOf(WATER_CANVAS_SHORTCUT_ID),
@@ -1457,6 +1496,14 @@ class DrawingRepository private constructor(private val appContext: Context?) {
           )
         }
       }
+    }
+
+    internal fun syncWaterCanvasSystemShortcut(
+      context: Context,
+      enabled: Boolean,
+      language: AppLanguage = getInstance(context).state.value.appLanguage,
+    ) {
+      syncSystemShortcuts(context = context, waterCanvasEnabled = enabled, language = language)
     }
 
     fun createForTesting(): DrawingRepository = DrawingRepository(null)

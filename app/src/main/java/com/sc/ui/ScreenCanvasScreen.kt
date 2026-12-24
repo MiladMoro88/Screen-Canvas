@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -79,6 +80,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -1627,9 +1629,9 @@ fun ScreenCanvasScreen(
                   .statusBarsPadding()
                   .navigationBarsPadding()
                   .then(if (isLandscape) Modifier.displayCutoutPadding() else Modifier)
-                  .padding(
-                    start = 18.dp + landscapeRailClearanceDp,
-                    end = 18.dp,
+                  .absolutePadding(
+                    left = 18.dp + landscapeRailClearanceDp,
+                    right = 18.dp,
                     top = 18.dp,
                     bottom = 18.dp,
                   ),
@@ -1836,7 +1838,7 @@ fun ScreenCanvasScreen(
         ) {
           Box(
             modifier =
-              Modifier.align(if (isLandscape) Alignment.CenterStart else Alignment.TopCenter)
+              Modifier.align(if (isLandscape) AbsoluteAlignment.CenterLeft else Alignment.TopCenter)
                 .zIndex(3f)
                 .onGloballyPositioned { coords ->
                   if (!isLandscape) {
