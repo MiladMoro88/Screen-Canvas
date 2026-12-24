@@ -151,6 +151,7 @@ internal fun fontOptionDisplayLabel(context: Context, fontOption: FreeCanvasFont
     FreeCanvasFontOption.PLAYFAIR_DISPLAY -> context.getString(R.string.font_playfair)
     FreeCanvasFontOption.ROBOTO_MONO -> context.getString(R.string.font_roboto_mono)
     FreeCanvasFontOption.LOBSTER_TWO -> context.getString(R.string.font_lobster_two)
+    FreeCanvasFontOption.RUBIK -> context.getString(R.string.font_rubik)
   }
 
 @Composable

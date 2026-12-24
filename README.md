@@ -2,7 +2,7 @@
 
 Draw, annotate, highlight, check off tasks, and take notes anywhere on Android — right on top of any app with the floating **Overlay**, or inside **Free Canvas**, an expansive infinite workspace with multi-page PDF annotation, rich text boxes with per-line checkboxes, custom fonts, and portable `.dcf` packages.
 
-> **Latest version:** `2.3.4` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
+> **Latest version:** `2.3.5` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
 > **Developers:** Looking for architecture details, module maps, DataStore keys, signing info, or full engineering history? See **[`README_Technical.md`](./README_Technical.md)**.
 
 ---
@@ -23,7 +23,7 @@ Draw, annotate, highlight, check off tasks, and take notes anywhere on Android �
 
 ## 🚀 Getting Started
 
-1. **Install the APK** — Download `apk/Screen-Canvas-v2.3.4.apk` and install it on Android 7.0 (API 24) or newer.
+1. **Install the APK** — Download `apk/Screen-Canvas-v2.3.5.apk` and install it on Android 7.0 (API 24) or newer.
 2. **Allow Overlay Permission (for Overlay mode)** — Tap **Show Overlay** on the Main Menu and grant *Display over other apps* when prompted. Free Canvas works right away without extra permissions.
 3. **Quick Ways to Launch**
    - **Quick Settings Tile:** Add the *Screen Canvas* tile to your notification shade to toggle the floating overlay from anywhere.
@@ -149,7 +149,12 @@ Every setting in Screen Canvas is listed below. You can also find any option ins
 
 ## 🗒️ Changelog
 
-### 2.3.4 (Latest)
+### 2.3.5 (Latest)
+- 🌐 **English & Persian (فارسی) Language Support:** Added a two-button **App Settings** selector at the end of the **App** settings group (styled like the M3E checkbox line style selector) to switch live between **English** and **فارسی**.
+- ↩️ **Full RTL Layout & Complete Persian Translation:** Selecting **فارسی** switches the entire app interface into RTL layout direction with full Persian translations across every screen, dialog, setting, and toast, while keeping your explicit **Overlay Direction** arrangement unchanged.
+- 🔤 **Rubik Font (GUI & Free Canvas):** Bundled **Rubik** (with full Persian/Arabic and Latin support) for Persian GUI typography and added **Rubik** as a built-in default font option inside Free Canvas text boxes.
+
+### 2.3.4
 - 🔍 **Re-Baselined Zoom (`1.0×`):** The comfortable v2.3.3 default view (`1.5×`) is now treated as **`1.0×`**, keeping the `0.25×`–`40×` range unchanged so you get **1.5× more zoom-in headroom** on Free Canvas.
 - ✍️ **Seamless Text Box Editing & Smooth Typing:** Selecting a text box to edit no longer jumps wider or shorter — the editor matches placed text box dimensions and smoothly expands as you type.
 - 🎯 **Centered Initial Text Placement:** Newly placed text boxes now center inside the unobstructed canvas area, accounting for both the top bar and the expanded floating overlay pill.

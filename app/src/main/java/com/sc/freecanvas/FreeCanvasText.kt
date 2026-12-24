@@ -141,6 +141,14 @@ enum class FreeCanvasFontOption(
     R.font.lobster_two_bold,
     R.font.lobster_two_italic,
     R.font.lobster_two_bold_italic,
+  ),
+  RUBIK(
+    "rubik",
+    "Rubik",
+    R.font.rubik,
+    R.font.rubik_bold,
+    R.font.rubik_italic,
+    R.font.rubik_bold_italic,
   );
 
   fun composeFontFamily(): FontFamily {

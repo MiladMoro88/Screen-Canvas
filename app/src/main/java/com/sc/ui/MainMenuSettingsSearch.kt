@@ -87,6 +87,7 @@ internal data class MenuSettingsCallbacks(
   val onToggleDisableBlur: (Boolean) -> Unit,
   val onToggleEnhancedBlur: (Boolean) -> Unit,
   val onToggleFastStartup: (Boolean) -> Unit = {},
+  val onSelectAppLanguage: (com.sc.drawing.AppLanguage) -> Unit = {},
   val onToggleEasterEgg: (Boolean) -> Unit,
   val onSelectOverlayDirection: (OverlayDirection) -> Unit,
   val onToggleOverlayHorizontalLtr: (Boolean) -> Unit,
@@ -222,6 +223,9 @@ internal fun rememberFilteredMainMenuSettings(
   val appEnhancedBlurSub = stringResource(R.string.enhanced_blur_subtitle)
   val appFastStartupTitle = stringResource(R.string.fast_startup_title)
   val appFastStartupSub = stringResource(R.string.fast_startup_subtitle)
+  val appLanguageTitle = stringResource(R.string.app_language_title)
+  val appLanguageEnglish = stringResource(R.string.app_language_english)
+  val appLanguagePersian = stringResource(R.string.app_language_persian)
 
   val subExpanded = stringResource(R.string.appearance_subsection_expanded_overlay)
   val subCollapsed = stringResource(R.string.appearance_subsection_collapsed_bubble)
@@ -359,6 +363,20 @@ internal fun rememberFilteredMainMenuSettings(
                 modifier = Modifier.size(20.dp),
               )
             },
+          )
+        }
+      )
+      add(
+        MainMenuSettingSearchItem(
+          id = "app_language",
+          breadcrumb = appBreadcrumb,
+          title = appLanguageTitle,
+          subtitle = "$appLanguageEnglish • $appLanguagePersian",
+          keywords = "app settings language english persian farsi rtl زبان فارسی انگلیسی",
+        ) {
+          AppLanguageSection(
+            selectedLanguage = uiState.appLanguage,
+            onSelectLanguage = callbacks.onSelectAppLanguage,
           )
         }
       )

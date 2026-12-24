@@ -2,9 +2,11 @@ package com.sc.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.rounded.DisplaySettings
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.FormatColorFill
 import androidx.compose.material.icons.rounded.ImportExport
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -69,11 +72,15 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sc.R
+import com.sc.drawing.AppLanguage
 import com.sc.drawing.DrawingUiState
 import com.sc.drawing.GestureAction
 import com.sc.freecanvas.AutoSaveSection
@@ -104,6 +111,7 @@ import com.sc.ui.components.OverlayDirectionSection
 import com.sc.ui.components.OverlaySizeSection
 import com.sc.ui.components.OverlayTransparencySection
 import com.sc.ui.components.PaletteEditTarget
+import com.sc.ui.components.SettingTitleRow
 import com.sc.ui.components.SettingsDivider
 import com.sc.ui.components.SettingsGroupBox
 import com.sc.ui.components.SettingsGroupIconAnim
@@ -113,6 +121,8 @@ import com.sc.ui.components.SingleLineAutoSizeText
 import com.sc.ui.components.StrokeEraserSection
 import com.sc.ui.components.rememberTactileMotion
 import com.sc.ui.components.tactileScale
+import com.sc.ui.theme.PlusJakartaSansFontFamily
+import com.sc.ui.theme.RubikFontFamily
 import kotlinx.coroutines.launch
 
 @Composable
@@ -223,6 +233,11 @@ internal fun MainMenuSettingsCard(
                     modifier = Modifier.size(20.dp),
                   )
                 },
+              )
+              SettingsDivider()
+              AppLanguageSection(
+                selectedLanguage = uiState.appLanguage,
+                onSelectLanguage = callbacks.onSelectAppLanguage,
               )
             }
 
@@ -1259,5 +1274,120 @@ private fun ResetSettingsButton(onClickResetSettings: () -> Unit) {
       textAlign = TextAlign.Center,
       modifier = Modifier.weight(1f, fill = false),
     )
+  }
+}
+
+@Composable
+internal fun AppLanguageSection(
+  selectedLanguage: AppLanguage,
+  onSelectLanguage: (AppLanguage) -> Unit,
+) {
+  Column(
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+    modifier = Modifier.fillMaxWidth().testTag("app_language_section"),
+  ) {
+    SettingTitleRow(
+      icon = Icons.Rounded.Language,
+      title = stringResource(R.string.app_language_title),
+    )
+    Row(
+      modifier = Modifier.fillMaxWidth().testTag("app_language_selector"),
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      val languages = AppLanguage.entries
+      languages.forEachIndexed { index, language ->
+        val selected = language == selectedLanguage
+        val isFirst = index == 0
+        val isLast = index == languages.lastIndex
+        val startCorner by
+          animateDpAsState(
+            targetValue = if (selected || isFirst) 24.dp else 8.dp,
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f),
+            label = "appLangStartCorner",
+          )
+        val endCorner by
+          animateDpAsState(
+            targetValue = if (selected || isLast) 24.dp else 8.dp,
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f),
+            label = "appLangEndCorner",
+          )
+        val buttonShape =
+          RoundedCornerShape(
+            topStart = startCorner,
+            bottomStart = startCorner,
+            topEnd = endCorner,
+            bottomEnd = endCorner,
+          )
+        val containerColor by
+          animateColorAsState(
+            targetValue =
+              if (selected) MaterialTheme.colorScheme.primaryContainer
+              else MaterialTheme.colorScheme.surfaceContainerHighest,
+            animationSpec = tween(durationMillis = 170),
+            label = "appLangBg",
+          )
+        val contentColor by
+          animateColorAsState(
+            targetValue =
+              if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+              else MaterialTheme.colorScheme.onSurfaceVariant,
+            animationSpec = tween(durationMillis = 170),
+            label = "appLangFg",
+          )
+        val labelRes =
+          when (language) {
+            AppLanguage.ENGLISH -> R.string.app_language_english
+            AppLanguage.PERSIAN -> R.string.app_language_persian
+          }
+        val labelText = stringResource(labelRes)
+        val labelFontFamily =
+          when (language) {
+            AppLanguage.ENGLISH -> PlusJakartaSansFontFamily
+            AppLanguage.PERSIAN -> RubikFontFamily
+          }
+        val interaction = remember { MutableInteractionSource() }
+        val tactile = rememberTactileMotion(interaction, pressedScale = 0.93f)
+
+        Surface(
+          onClick = {
+            tactile.triggerClickBounce()
+            onSelectLanguage(language)
+          },
+          interactionSource = interaction,
+          shape = buttonShape,
+          color = containerColor,
+          contentColor = contentColor,
+          border =
+            BorderStroke(
+              width = if (selected) 1.5.dp else 1.dp,
+              color =
+                if (selected) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.outlineVariant,
+            ),
+          modifier =
+            Modifier.weight(1f)
+              .heightIn(min = 48.dp)
+              .tactileScale(tactile)
+              .semantics {
+                this.selected = selected
+                contentDescription = labelText
+              }
+              .testTag("app_language_${language.name.lowercase()}"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+          ) {
+            SingleLineAutoSizeText(
+              text = labelText,
+              style = MaterialTheme.typography.labelLarge.copy(fontFamily = labelFontFamily),
+              fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            )
+          }
+        }
+      }
+    }
   }
 }

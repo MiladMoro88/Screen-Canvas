@@ -201,7 +201,8 @@ class MainActivity : ComponentActivity() {
     }
     enableEdgeToEdge()
     setContent {
-      ScreenCanvasTheme {
+      val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+      ScreenCanvasTheme(appLanguage = uiState.appLanguage) {
         val context = LocalContext.current
         val rootView = LocalView.current
         val isLandscape =
@@ -256,7 +257,6 @@ class MainActivity : ComponentActivity() {
           }
         }
         val lifecycleOwner = LocalLifecycleOwner.current
-        val uiState by viewModel.uiState.collectAsStateWithLifecycle()
         val pendingExternalPdfChoice by
           viewModel.pendingExternalPdfChoice.collectAsStateWithLifecycle()
 
@@ -523,6 +523,7 @@ class MainActivity : ComponentActivity() {
           onToggleDisableBlur = viewModel::setDisableBlur,
           onToggleEnhancedBlur = viewModel::setEnhancedBlurEnabled,
           onToggleFastStartup = viewModel::setFastStartupEnabled,
+          onSelectAppLanguage = viewModel::setAppLanguage,
           onSetSyncSettingsEnabled = viewModel::setSyncSettingsEnabled,
           onUnlockEasterEgg = viewModel::unlockEasterEgg,
           onToggleEasterEgg = viewModel::setEasterEggEnabled,

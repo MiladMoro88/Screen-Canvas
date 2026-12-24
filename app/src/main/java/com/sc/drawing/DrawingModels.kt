@@ -254,6 +254,22 @@ data class ShapeCorrectionSparkle(
   val timestampMs: Long,
 )
 
+enum class AppLanguage(val code: String) {
+  ENGLISH("en"),
+  PERSIAN("fa");
+
+  val isRtl: Boolean
+    get() = this == PERSIAN
+
+  companion object {
+    fun fromCode(raw: String?): AppLanguage =
+      when (raw?.trim()?.lowercase()) {
+        "fa", "persian", "farsi" -> PERSIAN
+        else -> ENGLISH
+      }
+  }
+}
+
 data class DrawingUiState(
   val strokes: List<DrawingStroke> = emptyList(),
   val undoHistory: List<List<DrawingStroke>> = emptyList(),
@@ -285,6 +301,7 @@ data class DrawingUiState(
   val doubleClickToCollapseEnabled: Boolean = true,
   val autoCollapseOverlayEnabled: Boolean = false,
   val fastStartupEnabled: Boolean = true,
+  val appLanguage: AppLanguage = AppLanguage.ENGLISH,
   val strokeEraserEnabled: Boolean = true,
   val shapeAutoCorrectionEnabled: Boolean = true,
   val alignToEightAxisEnabled: Boolean = true,

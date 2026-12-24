@@ -43,6 +43,7 @@ internal data class ValidatedSettingsPatch(
   val disableBlur: Boolean? = null,
   val enhancedBlurEnabled: Boolean? = null,
   val fastStartupEnabled: Boolean? = null,
+  val appLanguage: com.sc.drawing.AppLanguage? = null,
   val syncSettingsEnabled: Boolean? = null,
   // Overlay
   val overlayDirection: OverlayDirection? = null,
@@ -178,6 +179,7 @@ internal fun buildSettingsExportXml(
     appendSetting("    ", "disableBlur", drawingState.disableBlur.toString())
     appendSetting("    ", "enhancedBlurEnabled", drawingState.enhancedBlurEnabled.toString())
     appendSetting("    ", "fastStartupEnabled", drawingState.fastStartupEnabled.toString())
+    appendSetting("    ", "appLanguage", drawingState.appLanguage.code)
     appendSetting("    ", "syncSettingsEnabled", drawingState.syncSettingsEnabled.toString())
     append("  </app>\n")
 
@@ -544,6 +546,23 @@ internal fun parseAndValidateSettingsXml(xmlContent: String): SettingsImportResu
                           patch = patch.copy(fastStartupEnabled = it)
                           appliedCount++
                         }
+                      "appLanguage" -> {
+                        val normalized = rawValue.trim().lowercase()
+                        when (normalized) {
+                          "en", "english" -> {
+                            patch = patch.copy(appLanguage = com.sc.drawing.AppLanguage.ENGLISH)
+                            appliedCount++
+                          }
+                          "fa", "persian", "farsi" -> {
+                            patch = patch.copy(appLanguage = com.sc.drawing.AppLanguage.PERSIAN)
+                            appliedCount++
+                          }
+                          else ->
+                            errors.add(
+                              SettingsImportError(fullKey, rawValue, "Expected 'en' or 'fa'")
+                            )
+                        }
+                      }
                       "syncSettingsEnabled" ->
                         parseBooleanStrict(rawValue, fullKey)?.let {
                           patch = patch.copy(syncSettingsEnabled = it)
@@ -979,6 +998,7 @@ internal fun applyValidatedSettingsImport(
   p.disableBlur?.let(callbacks.onToggleDisableBlur)
   p.enhancedBlurEnabled?.let(callbacks.onToggleEnhancedBlur)
   p.fastStartupEnabled?.let(callbacks.onToggleFastStartup)
+  p.appLanguage?.let(callbacks.onSelectAppLanguage)
 
   // Disable sync temporarily while applying Overlay + Free Canvas fields independently
   // so imported Overlay values aren't overwritten by Free Canvas values when sync is on.

@@ -74,6 +74,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun setFastStartupEnabled(enabled: Boolean) = repository.setFastStartupEnabled(enabled)
 
+  fun setAppLanguage(language: com.sc.drawing.AppLanguage) = repository.setAppLanguage(language)
+
   fun setAppBrushThickness(thicknessPx: Float) = repository.setAppBrushThickness(thicknessPx)
 
   fun setAppHighlightThickness(thicknessPx: Float) =

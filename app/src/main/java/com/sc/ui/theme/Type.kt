@@ -116,3 +116,98 @@ val ExpressiveTypography =
         letterSpacing = 0.4.sp,
       ),
   )
+
+val RubikFontFamily = FontFamily(
+  Font(R.font.rubik, FontWeight.Normal),
+  Font(R.font.rubik_medium, FontWeight.Medium),
+  Font(R.font.rubik_semibold, FontWeight.SemiBold),
+  Font(R.font.rubik_bold, FontWeight.Bold),
+)
+
+val PersianRubikTypography =
+  Typography(
+    displaySmall =
+      TextStyle(
+        fontFamily = RubikFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 36.sp,
+        lineHeight = 44.sp,
+      ),
+    headlineMedium =
+      TextStyle(
+        fontFamily = RubikFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 28.sp,
+        lineHeight = 36.sp,
+      ),
+    headlineSmall =
+      TextStyle(
+        fontFamily = RubikFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 24.sp,
+        lineHeight = 32.sp,
+      ),
+    titleLarge =
+      TextStyle(
+        fontFamily = RubikFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 22.sp,
+        lineHeight = 30.sp,
+      ),
+    titleMedium =
+      TextStyle(
+        fontFamily = RubikFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 16.sp,
+        lineHeight = 24.sp,
+      ),
+    titleSmall =
+      TextStyle(
+        fontFamily = RubikFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+      ),
+    bodyLarge =
+      TextStyle(
+        fontFamily = RubikFontFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 16.sp,
+        lineHeight = 24.sp,
+      ),
+    bodyMedium =
+      TextStyle(
+        fontFamily = RubikFontFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+      ),
+    bodySmall =
+      TextStyle(
+        fontFamily = RubikFontFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 12.sp,
+        lineHeight = 18.sp,
+      ),
+    labelLarge =
+      TextStyle(
+        fontFamily = RubikFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+      ),
+    labelMedium =
+      TextStyle(
+        fontFamily = RubikFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+      ),
+    labelSmall =
+      TextStyle(
+        fontFamily = RubikFontFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 11.sp,
+        lineHeight = 16.sp,
+      ),
+  )

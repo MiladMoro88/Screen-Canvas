@@ -92,6 +92,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
           val savedDoubleClickToCollapse = prefs[KEY_DOUBLE_CLICK_TO_COLLAPSE]
           val savedAutoCollapseOverlay = prefs[KEY_AUTO_COLLAPSE_OVERLAY]
           val savedFastStartup = prefs[KEY_FAST_STARTUP_ENABLED]
+          val savedAppLanguage = prefs[KEY_APP_LANGUAGE]?.let { AppLanguage.fromCode(it) }
           val savedStrokeEraser = prefs[KEY_STROKE_ERASER]
           val savedShapeAutoCorrection = prefs[KEY_SHAPE_AUTO_CORRECTION]
           val savedAlignToEightAxis = prefs[KEY_ALIGN_TO_EIGHT_AXIS]
@@ -168,6 +169,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
               autoCollapseOverlayEnabled =
                 savedAutoCollapseOverlay ?: current.autoCollapseOverlayEnabled,
               fastStartupEnabled = savedFastStartup ?: current.fastStartupEnabled,
+              appLanguage = savedAppLanguage ?: current.appLanguage,
               strokeEraserEnabled = savedStrokeEraser ?: current.strokeEraserEnabled,
               shapeAutoCorrectionEnabled =
                 savedShapeAutoCorrection ?: current.shapeAutoCorrectionEnabled,
@@ -379,6 +381,15 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     appContext?.let { ctx ->
       scope.launch {
         ctx.drawingDataStore.edit { prefs -> prefs[KEY_FAST_STARTUP_ENABLED] = enabled }
+      }
+    }
+  }
+
+  fun setAppLanguage(language: AppLanguage) {
+    _state.update { it.copy(appLanguage = language) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.drawingDataStore.edit { prefs -> prefs[KEY_APP_LANGUAGE] = language.code }
       }
     }
   }
@@ -1348,6 +1359,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
       booleanPreferencesKey("double_click_to_collapse_enabled")
     private val KEY_AUTO_COLLAPSE_OVERLAY = booleanPreferencesKey("auto_collapse_overlay_enabled")
     private val KEY_FAST_STARTUP_ENABLED = booleanPreferencesKey("fast_startup_enabled")
+    private val KEY_APP_LANGUAGE = stringPreferencesKey("app_language")
     private val KEY_STROKE_ERASER = booleanPreferencesKey("stroke_eraser_enabled")
     private val KEY_SHAPE_AUTO_CORRECTION = booleanPreferencesKey("shape_auto_correction_enabled")
     private val KEY_ALIGN_TO_EIGHT_AXIS = booleanPreferencesKey("align_to_eight_axis_enabled")

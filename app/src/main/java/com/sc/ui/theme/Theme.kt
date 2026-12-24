@@ -11,10 +11,14 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.sc.drawing.AppLanguage
 
 val ExpressiveShapes =
   Shapes(
@@ -77,17 +81,18 @@ object ScreenCanvasThemeCache {
 fun ScreenCanvasTheme(
   darkTheme: Boolean = isSystemInDarkTheme(),
   dynamicColor: Boolean = true,
+  appLanguage: AppLanguage = AppLanguage.ENGLISH,
   content: @Composable () -> Unit,
 ) {
-  val context = LocalContext.current
-  val configuration = LocalConfiguration.current
-  val nightMask = configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+  val baseContext = LocalContext.current
+  val baseConfiguration = LocalConfiguration.current
+  val nightMask = baseConfiguration.uiMode and Configuration.UI_MODE_NIGHT_MASK
   val colorScheme =
     remember(darkTheme, dynamicColor, nightMask) {
       when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
           ScreenCanvasThemeCache.resolveDynamicScheme(
-            context = context.applicationContext ?: context,
+            context = baseContext.applicationContext ?: baseContext,
             darkTheme = darkTheme,
             nightMask = nightMask,
           )
@@ -96,10 +101,28 @@ fun ScreenCanvasTheme(
       }
     }
 
-  MaterialTheme(
-    colorScheme = colorScheme,
-    typography = ExpressiveTypography,
-    shapes = ExpressiveShapes,
-    content = content,
-  )
+  val localizedContext =
+    remember(baseContext, appLanguage, baseConfiguration) {
+      createLocalizedContext(baseContext, appLanguage)
+    }
+  val localizedConfiguration =
+    remember(baseConfiguration, appLanguage) {
+      buildLocalizedConfiguration(baseConfiguration, appLanguage)
+    }
+  val layoutDirection = if (appLanguage.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+  val typography =
+    if (appLanguage == AppLanguage.PERSIAN) PersianRubikTypography else ExpressiveTypography
+
+  CompositionLocalProvider(
+    LocalContext provides localizedContext,
+    LocalConfiguration provides localizedConfiguration,
+    LocalLayoutDirection provides layoutDirection,
+  ) {
+    MaterialTheme(
+      colorScheme = colorScheme,
+      typography = typography,
+      shapes = ExpressiveShapes,
+      content = content,
+    )
+  }
 }

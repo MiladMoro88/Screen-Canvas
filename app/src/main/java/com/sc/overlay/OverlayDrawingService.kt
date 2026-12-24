@@ -335,8 +335,8 @@ class OverlayDrawingService : Service() {
         setViewTreeViewModelStoreOwner(owner)
         setViewTreeSavedStateRegistryOwner(owner)
         setContent {
-          ScreenCanvasTheme {
-            val uiState by repository.state.collectAsStateWithLifecycle()
+          val uiState by repository.state.collectAsStateWithLifecycle()
+          ScreenCanvasTheme(appLanguage = uiState.appLanguage) {
             OverlayCanvasLayer(uiState = uiState)
           }
         }
@@ -402,15 +402,15 @@ class OverlayDrawingService : Service() {
         setViewTreeViewModelStoreOwner(owner)
         setViewTreeSavedStateRegistryOwner(owner)
         setContent {
-          ScreenCanvasTheme {
-            val chromeFlow =
-              remember(repository) {
-                repository.state.map { it.forOverlayChrome() }.distinctUntilChanged()
-              }
-            val uiState by
-              chromeFlow.collectAsStateWithLifecycle(
-                initialValue = repository.state.value.forOverlayChrome()
-              )
+          val chromeFlow =
+            remember(repository) {
+              repository.state.map { it.forOverlayChrome() }.distinctUntilChanged()
+            }
+          val uiState by
+            chromeFlow.collectAsStateWithLifecycle(
+              initialValue = repository.state.value.forOverlayChrome()
+            )
+          ScreenCanvasTheme(appLanguage = uiState.appLanguage) {
             val visible by pillVisibleState
             val readyToReveal by pillReadyToRevealState
             val isCollapsed by pillCollapsedState
@@ -1004,15 +1004,15 @@ class OverlayDrawingService : Service() {
         setViewTreeViewModelStoreOwner(owner)
         setViewTreeSavedStateRegistryOwner(owner)
         setContent {
-          ScreenCanvasTheme {
-            val chromeFlow =
-              remember(repository) {
-                repository.state.map { it.forOverlayChrome() }.distinctUntilChanged()
-              }
-            val uiState by
-              chromeFlow.collectAsStateWithLifecycle(
-                initialValue = repository.state.value.forOverlayChrome()
-              )
+          val chromeFlow =
+            remember(repository) {
+              repository.state.map { it.forOverlayChrome() }.distinctUntilChanged()
+            }
+          val uiState by
+            chromeFlow.collectAsStateWithLifecycle(
+              initialValue = repository.state.value.forOverlayChrome()
+            )
+          ScreenCanvasTheme(appLanguage = uiState.appLanguage) {
             val visible by popoverVisibleState
             val activePopover by openPopoverState
             var lastActivePopover by remember { mutableStateOf(OverlayPopover.NONE) }

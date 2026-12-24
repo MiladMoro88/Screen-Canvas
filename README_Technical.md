@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.3.4` |
-| **Version Code** | `86` |
+| **Version Name** | `2.3.5` |
+| **Version Code** | `87` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.3.4.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.3.5.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -488,11 +488,17 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - **`ReleaseV232RobolectricTest.kt`**: Covers `2.3.2`: `resolveBubbleIconOutlineColor` contrast border thresholds for Brush/Highlighter across dark & light themes, `FreeCanvasPdfIncrementalExporter.tryExportIncremental` byte-for-byte passthrough on unmodified PDFs and single-page overlay append with untouched original prefix + monotonic progress, and `FreeCanvasCard` saves box animation smoke test.
 - **`ReleaseV233RobolectricTest.kt`**: Covers `2.3.3`: default Free Canvas centered viewport math (`renderScale > 1f`) across `updateViewportSize`/`resetToEmptyCanvas`/`createNewEmptyCanvasSlot`, and `FreeCanvasTextLayer` multiline `ImeAction.Default` + newline input.
 - **`ReleaseV234RobolectricTest.kt`**: Covers `2.3.4`: re-baselined zoom (`FREE_CANVAS_DEFAULT_ZOOM = 1.0f`, `FREE_CANVAS_BASE_WORLD_SCALE = 1.5f`, `maxZoom = 40f` → `renderScale = 60f`, double-tap `1.0f → 2.25f`), `LARGE_DOTTED` & `DENSELY_LARGE_DOTTED` enum/spacing/dot-diameter scaling, `computeTextEditorWorldBoxMetrics` parity, `computeVisibleTextPlacementCenter` safe-area math, and zero-drift `computeCenteredBubbleOrigin` / `computeExpandedPillOriginFromBubble` round-trip.
+- **`ReleaseV235RobolectricTest.kt`**: Covers `2.3.5`: `AppLanguage` persistence default (`ENGLISH`), DataStore/XML round-trip & strict validation, `FreeCanvasFontOption.RUBIK` resource wiring, `ScreenCanvasTheme` live RTL/locale/`PersianRubikTypography` vs English LTR/`ExpressiveTypography`, `AppLanguageSection` selector interactions, and 100% key/format-placeholder parity across `values/strings.xml` and `values-fa/strings.xml`.
 
 ---
 
-## 8. 🗂️ Version History Summary (2.3.4 → 2.0.0-beta6)
+## 8. 🗂️ Version History Summary (2.3.5 → 2.0.0-beta6)
 
+- **2.3.5** (`versionCode = 87`):
+  - **Runtime Language & Full Persian RTL Localization (`DrawingModels.kt`, `DrawingRepository.kt`, `AppLocalization.kt`, `Theme.kt`, `MainActivity.kt`, `OverlayDrawingService.kt`, `SettingsImportExport.kt`, `res/values-fa/strings.xml`)**: Added `AppLanguage` (`ENGLISH("en")`, `PERSIAN("fa")`), persisted via DataStore (`app_language`) and XML export/import (`appLanguage`). Added Activity-safe `LocalizedContextWrapper` so `ScreenCanvasTheme` switches `LocalContext`, `LocalConfiguration` (locale + layout direction), `LocalLayoutDirection` (`Rtl` for Persian, `Ltr` for English), and `PersianRubikTypography` live with zero restart. Hoisted `uiState` collection above `ScreenCanvasTheme` in `MainActivity` and all three `OverlayDrawingService` Compose roots. Translated all 409 app strings into Persian with matching format placeholders.
+  - **Overlay Direction Preservation in RTL (`OverlayPillCard.kt`, `FreeCanvasToolOverlay.kt`)**: Wrapped both overlay pill tool layouts in `CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr)` so explicit `OverlayDirection` / `horizontalLeftToRight` settings never flip when Persian RTL mode is active.
+  - **App Settings Two-Button Language Selector (`MainMenuSettingsCard.kt`, `MainMenuSettingsSearch.kt`, `MainViewModel.kt`, `ScreenCanvasScreen.kt`)**: Added M3E connected two-button `AppLanguageSection` (matching `CheckboxCheckedLineStyleSection` geometry/spring animations, titled **App Settings** / **تنظیمات برنامه**, with `English` and `فارسی` always rendered in their native script fonts) at the end of the **App** settings group and indexed it in Settings search.
+  - **Bundled Arabic+Latin Rubik Font (`res/font/rubik*.ttf`, `Type.kt`, `FreeCanvasText.kt`, `FreeCanvasTextOptionsModal.kt`)**: Installed static Rubik TTFs (`rubik`, `rubik_medium`, `rubik_semibold`, `rubik_bold`, `rubik_italic`, `rubik_bold_italic`) containing full Arabic/Persian OpenType shaping tables and Latin glyphs. Defined `RubikFontFamily` / `PersianRubikTypography` for Persian UI and added `FreeCanvasFontOption.RUBIK` as a built-in Free Canvas font option.
 - **2.3.4** (`versionCode = 86`):
   - **Re-Baselined Free Canvas Zoom (`FreeCanvasModels.kt`, `FreeCanvasRepository.kt`, `FreeCanvasHost.kt`, `FreeCanvasTouchView.kt`)**: Introduced `FREE_CANVAS_BASE_WORLD_SCALE = 1.5f`, set `FREE_CANVAS_DEFAULT_ZOOM = 1.0f`, kept `FREE_CANVAS_MIN_ZOOM = 0.25f` and `FREE_CANVAS_MAX_ZOOM = 40.0f`, and added `FreeCanvasUiState.worldBaseScale` / `renderScale` (`zoom * worldBaseScale`, `1f` for PDFs). Routed world↔view math, canvas/text/eraser/scrollbar rendering, hit testing, and pan clamping through `renderScale` so `1.0×` displays identically to v2.3.3's `1.5×` while unlocking `60×` effective zoom-in headroom without migrating saved stroke coordinates.
   - **Textbox Editor Size Parity & Smooth Typing Expansion (`FreeCanvasText.kt`)**: Added `computeTextEditorWorldBoxMetrics(...)` matching `measureTextItemWorldBox` / `buildCheckboxTextLayout` padding and min/max bounds in world units (converted via `density`), set `PlatformTextStyle(includeFontPadding = false)` on editing and placeholder `TextStyle`s to match `StaticLayout`, and added `.animateContentSize(spring(dampingRatio = 0.85f, stiffness = 420f))` on the editing `Box`.

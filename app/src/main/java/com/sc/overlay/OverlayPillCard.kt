@@ -73,10 +73,12 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.sc.R
@@ -567,6 +569,7 @@ internal fun OverlayPillCard(
       latestOnDesiredContentSizeChanged(desired)
     }
 
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
     if (!isHorizontal) {
       val verticalScrollState = rememberScrollState()
       Column(
@@ -959,6 +962,7 @@ internal fun OverlayPillCard(
           )
         }
       }
+    }
     }
   }
   }

@@ -80,12 +80,14 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.sc.R
 import com.sc.drawing.DrawingTool
@@ -1080,6 +1082,7 @@ private fun FreeCanvasPillSurface(
         )
           .background(containerColor)
     ) {
+      CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
       if (!isHorizontal) {
         val scrollState = rememberScrollState()
         Column(
@@ -1323,6 +1326,7 @@ private fun FreeCanvasPillSurface(
             )
           }
         }
+      }
       }
     }
   }
