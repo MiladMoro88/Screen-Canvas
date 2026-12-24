@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.3.8` |
-| **Version Code** | `90` |
+| **Version Name** | `2.3.7` |
+| **Version Code** | `89` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.3.8.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.3.7.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -491,17 +491,11 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - **`ReleaseV235RobolectricTest.kt`**: Covers `2.3.5`: `AppLanguage` persistence default (`ENGLISH`), DataStore/XML round-trip & strict validation, `FreeCanvasFontOption.RUBIK` resource wiring, `ScreenCanvasTheme` live RTL/locale/`PersianRubikTypography` vs English LTR/`ExpressiveTypography`, `AppLanguageSection` selector interactions, and 100% key/format-placeholder parity across `values/strings.xml` and `values-fa/strings.xml`.
 - **`ReleaseV236RobolectricTest.kt`**: Covers `2.3.6`: title-free `AppLanguageSection`, `FreeCanvasFontOption.RUBIK` light-as-normal / regular-as-bold mapping, `detectTextLayoutDirection` / `wrapWithStrongBidiIsolate` first-strong-character bidi rules, `detectSystemDefaultLanguage` Persian detection, localized gesture finger groups/triggers/actions, and Persian Quick Settings tile / shortcut strings.
 - **`ReleaseV237RobolectricTest.kt`**: Covers `2.3.7`: localized `gestures_active_count` badge rendering in Persian (`GesturesSection`) and `MainActivity` handling `CONFIG_LOCALE` / `CONFIG_LAYOUT_DIRECTION` to avoid recreation flash on language switch.
-- **`ReleaseV238RobolectricTest.kt`**: Covers `2.3.8`: dynamic translation of all system shortcuts (`launch_overlay`, `open_free_canvas`, `open_water_canvas`), `resolveOrientationFromDisplay` + landscape hysteresis stability, and `App Language` / `زبان برنامه` title inside `AppLanguageSection`.
 
 ---
 
-## 8. 🗂️ Version History Summary (2.3.8 → 2.0.0-beta6)
+## 8. 🗂️ Version History Summary (2.3.7 → 2.0.0-beta6)
 
-- **2.3.8** (`versionCode = 90`):
-  - **All System Shortcuts Dynamically Localized (`DrawingRepository.kt`, `res/xml/shortcuts.xml`)**: Moved `launch_overlay` and `open_free_canvas` out of static XML into `DrawingRepository.syncSystemShortcuts(...)` alongside `open_water_canvas` so all app shortcuts (and pinned shortcuts via `updateShortcuts`) translate immediately with the in-app language on all Android versions.
-  - **Stabilized Sensor Auto-Rotation (`MainActivity.kt`)**: Added `DisplayManager` rotation lookup (`resolveOrientationFromDisplay`), EMA low-pass filtering, `350ms` hold debounce, `850ms` post-rotation cooldown, tighter portrait/landscape hysteresis, and `isFinishing`/`isDestroyed` + `runCatching` guards around `requestedOrientation`.
-  - **Physical Left Landscape Top Bars in RTL (`ScreenCanvasScreen.kt`, `MainMenuSections.kt`, `FreeCanvasHost.kt`, `FreeCanvasPdfScrollbar.kt`, `WaterCanvasHost.kt`)**: Switched landscape top bar alignment to `AbsoluteAlignment.CenterLeft`, rounded rail corners to `AbsoluteRoundedCornerShape(topRight = 24.dp, bottomRight = 24.dp)`, and rail clearance / PDF scrollbar padding to `absolutePadding(left = ...)`.
-  - **App Language Title (`MainMenuSettingsCard.kt`, `res/values*/strings.xml`)**: Added `SettingTitleRow(Icons.Rounded.Language, R.string.app_language_title)` (`App Language` / `زبان برنامه`) above the two-button language selector.
 - **2.3.7** (`versionCode = 89`):
   - **Localized Gesture Active Count Pill (`SettingsSections.kt`, `res/values*/strings.xml`)**: Replaced hardcoded `"$activeGestureCount active"` in `GesturesSection` with `stringResource(R.string.gestures_active_count, activeGestureCount)` (`%1$d active` / `%1$d فعال`).
   - **Flash-Free Language Switching (`AndroidManifest.xml`)**: Added `locale|layoutDirection` to `MainActivity`'s `android:configChanges` so API 33+ `LocaleManager.setApplicationLocales` updates OS-managed per-app locale without destroying/recreating `MainActivity` or flashing the screen.

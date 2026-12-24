@@ -45,7 +45,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -149,7 +148,7 @@ internal fun ScrolledTopAppBar(
 ) {
   val blurEnabled = !disableBlur
   val barShape =
-    if (isLandscape) AbsoluteRoundedCornerShape(topRight = 24.dp, bottomRight = 24.dp)
+    if (isLandscape) RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)
     else RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
   val barTint =
     MaterialTheme.colorScheme.surfaceContainerHigh.copy(

@@ -67,7 +67,6 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -120,7 +119,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -2872,7 +2870,7 @@ private fun FreeCanvasWorkspace(
         Box(
           modifier =
             Modifier.align(
-              if (renderedTopBarLandscape) AbsoluteAlignment.CenterLeft else Alignment.TopCenter
+              if (renderedTopBarLandscape) Alignment.CenterStart else Alignment.TopCenter
             )
               .offset {
                 val p = topBarEnterProgress.value
@@ -4042,7 +4040,7 @@ private fun FreeCanvasTopBar(
 ) {
   val blurEnabled = !disableBlur && backdrop != null
   val barShape =
-    if (isLandscape) AbsoluteRoundedCornerShape(topRight = 24.dp, bottomRight = 24.dp)
+    if (isLandscape) RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)
     else RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
   val barTint =
     MaterialTheme.colorScheme.surfaceContainerHigh.copy(

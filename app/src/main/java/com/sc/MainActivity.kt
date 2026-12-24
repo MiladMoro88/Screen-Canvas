@@ -8,7 +8,6 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -16,8 +15,6 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.provider.Settings
-import android.view.Display
-import android.view.Surface
 import android.view.View
 import android.view.WindowManager
 import android.widget.Toast
@@ -298,11 +295,6 @@ class MainActivity : ComponentActivity() {
             var currentTarget: Int? = null
             var pendingTarget: Int? = null
             var pendingSinceMs = 0L
-            var lastRotationChangeMs = 0L
-            var hasFilteredSample = false
-            var filteredX = 0f
-            var filteredY = 0f
-            var filteredZ = 0f
             var isSensorRegistered = false
             var isResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
             var systemAutoRotateOn =
@@ -314,37 +306,20 @@ class MainActivity : ComponentActivity() {
                 ) == 1
               }.getOrDefault(false)
 
-            val filterAlpha =
-              if (rotationSensor?.type == Sensor.TYPE_GRAVITY) 0.28f else 0.18f
-
             val listener =
               object : SensorEventListener {
                 override fun onSensorChanged(event: SensorEvent?) {
-                  if (systemAutoRotateOn || isFinishing || isDestroyed) return
+                  if (systemAutoRotateOn) return
                   val values = event?.values ?: return
                   if (values.size < 3) return
-                  if (!hasFilteredSample) {
-                    filteredX = values[0]
-                    filteredY = values[1]
-                    filteredZ = values[2]
-                    hasFilteredSample = true
-                  } else {
-                    filteredX += (values[0] - filteredX) * filterAlpha
-                    filteredY += (values[1] - filteredY) * filterAlpha
-                    filteredZ += (values[2] - filteredZ) * filterAlpha
-                  }
                   val nextTarget =
                     classifySensorOrientation(
-                      x = filteredX,
-                      y = filteredY,
-                      z = filteredZ,
+                      x = values[0],
+                      y = values[1],
+                      z = values[2],
                       currentOrientation = currentTarget,
                     ) ?: return
                   val now = SystemClock.elapsedRealtime()
-                  if (now - lastRotationChangeMs < 850L) {
-                    pendingTarget = null
-                    return
-                  }
                   if (nextTarget == currentTarget) {
                     pendingTarget = null
                     return
@@ -352,12 +327,11 @@ class MainActivity : ComponentActivity() {
                   if (pendingTarget != nextTarget) {
                     pendingTarget = nextTarget
                     pendingSinceMs = now
-                  } else if (now - pendingSinceMs >= 350L) {
+                  } else if (now - pendingSinceMs >= 160L) {
                     currentTarget = nextTarget
                     pendingTarget = null
-                    lastRotationChangeMs = now
-                    if (!isFinishing && !isDestroyed && requestedOrientation != nextTarget) {
-                      runCatching { requestedOrientation = nextTarget }
+                    if (requestedOrientation != nextTarget) {
+                      requestedOrientation = nextTarget
                     }
                   }
                 }
@@ -366,21 +340,14 @@ class MainActivity : ComponentActivity() {
               }
 
             fun resetTargetsFromConfig() {
-              val displayRotation =
-                runCatching {
-                  context
-                    .getSystemService(DisplayManager::class.java)
-                    ?.getDisplay(Display.DEFAULT_DISPLAY)
-                    ?.rotation
-                }.getOrNull()
               currentTarget =
-                resolveOrientationFromDisplay(
-                  displayRotation = displayRotation,
-                  configOrientation = resources.configuration.orientation,
-                )
+                if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                  ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                } else {
+                  ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                }
               pendingTarget = null
               pendingSinceMs = 0L
-              hasFilteredSample = false
             }
 
             fun syncSensorBinding() {
@@ -624,23 +591,6 @@ class MainActivity : ComponentActivity() {
     const val ACTION_OPEN_FREE_CANVAS_SHORTCUT = "com.sc.ACTION_OPEN_FREE_CANVAS_SHORTCUT"
     const val ACTION_OPEN_WATER_CANVAS_SHORTCUT = "com.sc.ACTION_OPEN_WATER_CANVAS_SHORTCUT"
 
-    internal fun resolveOrientationFromDisplay(
-      displayRotation: Int?,
-      configOrientation: Int,
-    ): Int =
-      when (displayRotation) {
-        Surface.ROTATION_90 -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-        Surface.ROTATION_270 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
-        Surface.ROTATION_0,
-        Surface.ROTATION_180 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        else ->
-          if (configOrientation == Configuration.ORIENTATION_LANDSCAPE) {
-            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-          } else {
-            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-          }
-      }
-
     internal fun classifySensorOrientation(
       x: Float,
       y: Float,
@@ -662,7 +612,7 @@ class MainActivity : ComponentActivity() {
 
       return when {
         isPortraitNow -> {
-          if (absX > absY * 1.45f && absX > 4.5f) {
+          if (absX > absY * 1.45f && absX > 3.5f) {
             if (x > 0f) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             else ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
           } else {
@@ -671,8 +621,8 @@ class MainActivity : ComponentActivity() {
         }
         isLandscapeNow -> {
           when {
-            y > 5.0f && absY > absX * 1.55f -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            absX > 5.5f && absX > absY * 1.45f ->
+            y > 3.0f && absY > absX * 1.45f -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            absX > 5.5f && absX > absY * 1.25f ->
               if (x > 0f) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
               else ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
             else -> currentOrientation

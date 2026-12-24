@@ -15,7 +15,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -34,7 +33,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -137,9 +135,9 @@ internal fun FreeCanvasPdfScrollbar(
     modifier =
       modifier
         .fillMaxSize()
-        .absolutePadding(top = topMarginDp, bottom = bottomMarginDp, left = startMarginDp)
+        .padding(top = topMarginDp, bottom = bottomMarginDp, start = startMarginDp)
         .alpha(barAlpha),
-    contentAlignment = AbsoluteAlignment.TopLeft,
+    contentAlignment = Alignment.TopStart,
   ) {
     val trackHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(120f) }
     val thumbHeightDp = 52.dp

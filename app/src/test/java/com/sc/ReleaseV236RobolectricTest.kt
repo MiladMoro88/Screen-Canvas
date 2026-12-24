@@ -51,7 +51,7 @@ class ReleaseV236RobolectricTest {
     composeTestRule.onNodeWithTag("app_language_section").assertIsDisplayed()
     composeTestRule.onNodeWithTag("app_language_selector").assertIsDisplayed()
     composeTestRule.onNodeWithText("App Settings").assertDoesNotExist()
-    composeTestRule.onNodeWithText("App Language").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Language").assertDoesNotExist()
     composeTestRule.onNodeWithText("English").assertIsDisplayed()
     composeTestRule.onNodeWithText("فارسی").assertIsDisplayed()
     composeTestRule.onNodeWithTag("app_language_persian").performClick()

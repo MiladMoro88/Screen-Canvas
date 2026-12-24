@@ -2,7 +2,7 @@
 
 Draw, annotate, highlight, check off tasks, and take notes anywhere on Android — right on top of any app with the floating **Overlay**, or inside **Free Canvas**, an expansive infinite workspace with multi-page PDF annotation, rich text boxes with per-line checkboxes, custom fonts, and portable `.dcf` packages.
 
-> **Latest version:** `2.3.8` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
+> **Latest version:** `2.3.7` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
 > **Developers:** Looking for architecture details, module maps, DataStore keys, signing info, or full engineering history? See **[`README_Technical.md`](./README_Technical.md)**.
 
 ---
@@ -23,7 +23,7 @@ Draw, annotate, highlight, check off tasks, and take notes anywhere on Android �
 
 ## 🚀 Getting Started
 
-1. **Install the APK** — Download `apk/Screen-Canvas-v2.3.8.apk` and install it on Android 7.0 (API 24) or newer.
+1. **Install the APK** — Download `apk/Screen-Canvas-v2.3.7.apk` and install it on Android 7.0 (API 24) or newer.
 2. **Allow Overlay Permission (for Overlay mode)** — Tap **Show Overlay** on the Main Menu and grant *Display over other apps* when prompted. Free Canvas works right away without extra permissions.
 3. **Quick Ways to Launch**
    - **Quick Settings Tile:** Add the *Screen Canvas* tile to your notification shade to toggle the floating overlay from anywhere.
@@ -149,13 +149,7 @@ Every setting in Screen Canvas is listed below. You can also find any option ins
 
 ## 🗒️ Changelog
 
-### 2.3.8 (Latest)
-- 🔗 **All System Shortcuts Translated:** **Show Overlay**, **Free Canvas**, and **Water Canvas** system shortcuts now all update dynamically into **فارسی** or **English** when you change the app language.
-- 🔄 **Stable Auto-Rotation:** Fixed independent sensor rotation oscillating between portrait and landscape (and risking mid-rotation crashes) with low-pass smoothing, rotation cooldown, display-rotation tracking, and stronger hysteresis.
-- ⬅️ **Fixed Left-Side Top Bars in Persian:** Kept the landscape top bar rail (plus rail clearance, curved border corners, and the PDF scrollbar) anchored on the **left** side in **Free Canvas**, **Main Menu**, and **Water Canvas** even in Persian RTL mode.
-- 🌐 **App Language Title:** Added an **App Language** header with a globe icon directly above the `English` / `فارسی` selector.
-
-### 2.3.7
+### 2.3.7 (Latest)
 - ✋ **Persian Active Gesture Count Pill:** The **`X active`** badge in **Gestures** settings now translates cleanly into Persian when **فارسی** is selected.
 - ⚡ **No Flash When Switching Language:** Switching between **English** and **فارسی** now updates in place without flashing or recreating the screen.
 

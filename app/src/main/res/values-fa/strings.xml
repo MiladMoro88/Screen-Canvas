@@ -406,7 +406,7 @@
     <string name="auto_collapse_overlay_subtitle">جمع‌شدن خودکار ابزار شناور به شکل حباب پس از ۵ ثانیه بدون تعامل</string>
     <string name="fast_startup_title">اجرای سریع</string>
     <string name="fast_startup_subtitle">فعال نگه داشتن یک سرویس سبک پس‌زمینه برای باز شدن سریع‌تر برنامه</string>
-    <string name="app_language_title">زبان برنامه</string>
+    <string name="app_language_title">زبان</string>
     <string name="app_language_english">English</string>
     <string name="app_language_persian">فارسی</string>
     <string name="gesture_trigger_pinch_in">نیشگون به داخل</string>
