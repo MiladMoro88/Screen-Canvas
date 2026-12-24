@@ -22,6 +22,7 @@ const val FREE_CANVAS_WORLD_WIDTH = 8000f
 const val FREE_CANVAS_WORLD_HEIGHT = 8000f
 const val FREE_CANVAS_MIN_ZOOM = 0.25f
 const val FREE_CANVAS_MAX_ZOOM = 40.0f
+const val FREE_CANVAS_DEFAULT_ZOOM = 1.5f
 const val DEFAULT_EXPORT_LOCATION_DISPLAY = "Downloads/ScreenCanvas"
 
 enum class FreeCanvasPageDecoration {
@@ -81,7 +82,7 @@ data class FreeCanvasSaveSlot(
   val hasSavedViewport: Boolean = false,
   val viewportPanX: Float = 0f,
   val viewportPanY: Float = 0f,
-  val viewportZoom: Float = 1f,
+  val viewportZoom: Float = FREE_CANVAS_DEFAULT_ZOOM,
   val updatedAtMs: Long = 0L,
   val schemaMetadataJson: String? = null,
   val bookmarks: List<FreeCanvasBookmark> = emptyList(),
@@ -225,7 +226,7 @@ data class FreeCanvasUiState(
   val alignToEightAxisEnabled: Boolean = true,
   val gestureBindings: Map<GestureTrigger, GestureAction> = FreeCanvasGestureDefaults.defaultBindings,
   val panOffset: Offset = Offset.Zero,
-  val zoom: Float = 1f,
+  val zoom: Float = FREE_CANVAS_DEFAULT_ZOOM,
   val viewportSize: IntSize = IntSize.Zero,
   val viewportCentered: Boolean = false,
   val pendingRestoreViewport: PendingFreeCanvasViewportRestore? = null,
@@ -472,3 +473,18 @@ internal fun clampFreeCanvasPan(
     y = safePanY.coerceIn(minOf(minY, maxY), maxOf(minY, maxY)),
   )
 }
+
+internal fun computeFreeCanvasCenteredPan(
+  viewportSize: IntSize,
+  zoom: Float = FREE_CANVAS_DEFAULT_ZOOM,
+  canvasWidth: Float = FREE_CANVAS_WORLD_WIDTH,
+  canvasHeight: Float = FREE_CANVAS_WORLD_HEIGHT,
+): Offset =
+  if (viewportSize.width > 0 && viewportSize.height > 0) {
+    Offset(
+      x = viewportSize.width / 2f - (canvasWidth / 2f) * zoom,
+      y = viewportSize.height / 2f - (canvasHeight / 2f) * zoom,
+    )
+  } else {
+    Offset.Zero
+  }

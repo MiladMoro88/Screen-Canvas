@@ -66,6 +66,7 @@ import com.sc.freecanvas.DCF_FILE_EXTENSION
 import com.sc.freecanvas.DCF_FORMAT_ID
 import com.sc.freecanvas.DCF_MIME_TYPE
 import com.sc.freecanvas.DEFAULT_EXPORT_LOCATION_DISPLAY
+import com.sc.freecanvas.FREE_CANVAS_DEFAULT_ZOOM
 import com.sc.freecanvas.FREE_CANVAS_MAX_ZOOM
 import com.sc.freecanvas.FREE_CANVAS_MIN_ZOOM
 import com.sc.freecanvas.FREE_CANVAS_WORLD_HEIGHT
@@ -396,9 +397,9 @@ class FreeCanvasRobolectricTest {
     repo.updateViewportSize(IntSize(1080, 1920))
 
     val initialPan = repo.state.value.panOffset
-    assertEquals(1f, repo.state.value.zoom, 0.0001f)
-    assertEquals(1080f / 2f - FREE_CANVAS_WORLD_WIDTH / 2f, initialPan.x, 1f)
-    assertEquals(1920f / 2f - FREE_CANVAS_WORLD_HEIGHT / 2f, initialPan.y, 1f)
+    assertEquals(FREE_CANVAS_DEFAULT_ZOOM, repo.state.value.zoom, 0.0001f)
+    assertEquals(1080f / 2f - (FREE_CANVAS_WORLD_WIDTH / 2f) * FREE_CANVAS_DEFAULT_ZOOM, initialPan.x, 1f)
+    assertEquals(1920f / 2f - (FREE_CANVAS_WORLD_HEIGHT / 2f) * FREE_CANVAS_DEFAULT_ZOOM, initialPan.y, 1f)
 
     repo.setGestureBindings(
       FreeCanvasGestureDefaults.defaultBindings + (GestureTrigger.THREE_FINGER_TAP to GestureAction.UNDO)
@@ -1040,9 +1041,10 @@ class FreeCanvasRobolectricTest {
       zoomFactor = 4f,
       focalViewPoint = Offset(540f, 960f),
     )
-    assertEquals(4f, freeRepo.state.value.zoom, 0.01f)
+    val expectedZoom = FREE_CANVAS_DEFAULT_ZOOM * 4f
+    assertEquals(expectedZoom, freeRepo.state.value.zoom, 0.01f)
     assertEquals(20f, freeRepo.state.value.savedBrushThicknessPx, 0.01f)
-    assertEquals(5f, freeRepo.state.value.effectiveToolWorldThicknessPx(DrawingTool.BRUSH), 0.05f)
+    assertEquals(20f / expectedZoom, freeRepo.state.value.effectiveToolWorldThicknessPx(DrawingTool.BRUSH), 0.05f)
 
     freeRepo.setRelativeSizeScaling(false)
     assertFalse(freeRepo.state.value.relativeSizeScaling)
@@ -1737,7 +1739,8 @@ class FreeCanvasRobolectricTest {
     freeRepo.commitOrClearTextFocus()
     assertEquals(1, freeRepo.state.value.textItems.size)
     assertEquals("Beta 7", freeRepo.state.value.textItems.first().text)
-    assertEquals(54f, freeRepo.state.value.textItems.first().fontSizeWorld, 0.01f)
+    val expectedFontSizeWorld = 54f / FREE_CANVAS_DEFAULT_ZOOM
+    assertEquals(expectedFontSizeWorld, freeRepo.state.value.textItems.first().fontSizeWorld, 0.05f)
     assertEquals(2, freeRepo.state.value.textItems.first().colorIndex)
     assertEquals(FreeCanvasFontOption.MONTSERRAT, freeRepo.state.value.textItems.first().fontOption)
 
@@ -1747,7 +1750,7 @@ class FreeCanvasRobolectricTest {
     freeRepo.transformSelectedText(panDeltaView = Offset(40f, -20f), scaleFactor = 1.25f, rotationDeltaDeg = 88f)
     freeRepo.endSelectedTextTransform()
     assertEquals(90f, freeRepo.state.value.textItems.first().rotationDegrees, 0.01f)
-    assertEquals(54f * 1.25f, freeRepo.state.value.textItems.first().fontSizeWorld, 0.2f)
+    assertEquals(expectedFontSizeWorld * 1.25f, freeRepo.state.value.textItems.first().fontSizeWorld, 0.2f)
 
     // Undo reverts transform cleanly
     freeRepo.undo()
@@ -2198,8 +2201,8 @@ class FreeCanvasRobolectricTest {
     assertTrue("1-finger swipe must activate text drag", freeRepo.state.value.isDraggingText)
     assertFalse("Moving sideways should not yet hover trash", freeRepo.state.value.isTextOverTrash)
     assertTrue(
-      "Text center X should shift right by ~140px",
-      freeRepo.state.value.textItems.single().centerX > initialItem.centerX + 100f,
+      "Text center X should shift right by ~${140f / FREE_CANVAS_DEFAULT_ZOOM} world units",
+      freeRepo.state.value.textItems.single().centerX > initialItem.centerX + (140f / FREE_CANVAS_DEFAULT_ZOOM) - 20f,
     )
 
     // 2. Continue dragging onto trash center (540, 1780) -> isTextOverTrash turns true
@@ -2616,8 +2619,8 @@ class FreeCanvasRobolectricTest {
     freeRepo.commitOrClearTextFocus()
     freeRepo.selectText(largeId)
     freeRepo.beginSelectedTextTransform()
-    // 44 * 12 = 528px (> 450px old cap)
-    freeRepo.transformSelectedText(panDeltaView = Offset.Zero, scaleFactor = 12f, rotationDeltaDeg = 0f)
+    // (44 / 1.5) * 18 = 528px (> 450px old cap)
+    freeRepo.transformSelectedText(panDeltaView = Offset.Zero, scaleFactor = 18f, rotationDeltaDeg = 0f)
     freeRepo.endSelectedTextTransform()
 
     val pinchedLarge = freeRepo.state.value.textItems.first { it.id == largeId }
@@ -4361,10 +4364,10 @@ class FreeCanvasRobolectricTest {
       assertEquals(FREE_CANVAS_WORLD_HEIGHT, st.worldHeight, 0.01f)
       assertTrue(st.strokes.isEmpty())
       assertTrue(st.textItems.isEmpty())
-      assertEquals(1f, st.zoom, 0.001f)
+      assertEquals(FREE_CANVAS_DEFAULT_ZOOM, st.zoom, 0.001f)
       assertTrue(st.viewportCentered)
-      assertEquals(1080f / 2f - FREE_CANVAS_WORLD_WIDTH / 2f, st.panOffset.x, 1f)
-      assertEquals(1920f / 2f - FREE_CANVAS_WORLD_HEIGHT / 2f, st.panOffset.y, 1f)
+      assertEquals(1080f / 2f - (FREE_CANVAS_WORLD_WIDTH / 2f) * FREE_CANVAS_DEFAULT_ZOOM, st.panOffset.x, 1f)
+      assertEquals(1920f / 2f - (FREE_CANVAS_WORLD_HEIGHT / 2f) * FREE_CANVAS_DEFAULT_ZOOM, st.panOffset.y, 1f)
     } finally {
       kotlinx.coroutines.runBlocking {
         context.freeCanvasDataStore.edit { it.clear() }
@@ -5400,7 +5403,7 @@ class FreeCanvasRobolectricTest {
 
       // Reset zoom/pan and reload slot -> restores exact pan/zoom when enabled
       repo.resetToEmptyCanvas()
-      assertEquals(1f, repo.state.value.zoom, 0.01f)
+      assertEquals(FREE_CANVAS_DEFAULT_ZOOM, repo.state.value.zoom, 0.01f)
       repo.importSaveSlots(listOf(decodedPayload), openFirst = true)
       assertEquals(savedZoom, repo.state.value.zoom, 0.02f)
 

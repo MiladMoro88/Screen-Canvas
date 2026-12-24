@@ -1474,12 +1474,14 @@ internal fun FreeCanvasTextLayer(
               textAlign = if (editingItem.checkboxEveryLine) TextAlign.Start else TextAlign.Center,
             ),
           cursorBrush = SolidColor(textColor),
+          singleLine = false,
+          maxLines = Int.MAX_VALUE,
           keyboardOptions =
             KeyboardOptions(
               capitalization = KeyboardCapitalization.Sentences,
-              imeAction = ImeAction.Done,
+              imeAction = ImeAction.Default,
             ),
-          keyboardActions = KeyboardActions(onDone = { onCommitEditingText() }),
+          keyboardActions = KeyboardActions.Default,
           decorationBox = { innerTextField ->
             if (!editingItem.checkboxEveryLine) {
               Box(contentAlignment = Alignment.Center) {

@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.3.2` |
-| **Version Code** | `84` |
+| **Version Name** | `2.3.3` |
+| **Version Code** | `85` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.3.2.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.3.3.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -486,11 +486,15 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - **`ReleaseV230RobolectricTest.kt`**: Covers Part A & Part B of `2.3.0`: default `enhancedBlurEnabled = false` and `checkboxCheckedLineStyle = SQUIGGLY`, per-textbox checkbox toggling and edit line remapping, checkbox hit-testing, `.dcf`/JSON round-trip without line style, settings XML export/import strict validation, new/import-export/errors/adaptive dialogs, search swipe crash regression, collapse & `fastStartupEnabled` defaults (`autoCollapseOverlayEnabled` updated to `false` in `2.3.1`) + XML round-trip, Touch Mode persistence across `resetToEmptyCanvas`/`loadFromSlot`, landscape close top-bar slide parity, and overlay initial centering + `OverlaySessionPositionMemory` per-orientation storage.
 - **`ReleaseV231RobolectricTest.kt`**: Covers `2.3.1`: `autoCollapseOverlayEnabled = false` defaults, tighter `overlayBubbleDiameterFor` scaling strictly above pill outer width, boosted translucent `tonedDownCheckedLineColorArgb` alpha, isolated bubble session memory across portrait→landscape→portrait rotations, top-center square `RGB_565` `cropBitmapToTopSquare`, and monotonic progress reporting in PNG/PDF export helpers.
 - **`ReleaseV232RobolectricTest.kt`**: Covers `2.3.2`: `resolveBubbleIconOutlineColor` contrast border thresholds for Brush/Highlighter across dark & light themes, `FreeCanvasPdfIncrementalExporter.tryExportIncremental` byte-for-byte passthrough on unmodified PDFs and single-page overlay append with untouched original prefix + monotonic progress, and `FreeCanvasCard` saves box animation smoke test.
+- **`ReleaseV233RobolectricTest.kt`**: Covers `2.3.3`: `FREE_CANVAS_DEFAULT_ZOOM` (`1.5f`) centered viewport math across `updateViewportSize`/`resetToEmptyCanvas`/`createNewEmptyCanvasSlot`, and `FreeCanvasTextLayer` multiline `ImeAction.Default` + newline input.
 
 ---
 
-## 8. 🗂️ Version History Summary (2.3.2 → 2.0.0-beta6)
+## 8. 🗂️ Version History Summary (2.3.3 → 2.0.0-beta6)
 
+- **2.3.3** (`versionCode = 85`):
+  - **Higher Default Free Canvas Zoom (`FreeCanvasModels.kt`, `FreeCanvasRepository.kt`)**: Added `FREE_CANVAS_DEFAULT_ZOOM = 1.5f` and shared `computeFreeCanvasCenteredPan(viewportSize, zoom, canvasWidth, canvasHeight)` helper scaling the centered pan offset properly by `zoom`. Applied across initial viewport centering, `resetAllSettings`, `createNewEmptyCanvasSlot`, `resetToEmptyCanvas`, `loadFromSlot` (when no saved viewport is restored and non-PDF), `deleteSaveSlot` PDF exit, `exitPdfViewMode`, and `computeTouchDoubleTapTargetZoom` normal-canvas baseline so double-tap zooms in from `1.5×`.
+  - **Multiline Text Box Enter Key Fix (`FreeCanvasText.kt`)**: Set `singleLine = false`, `maxLines = Int.MAX_VALUE`, `imeAction = ImeAction.Default`, and `keyboardActions = KeyboardActions.Default` on the active Free Canvas `BasicTextField` so Android software keyboards display the Enter/newline key instead of `Done` and allow adding additional lines for `checkboxEveryLine` text boxes.
 - **2.3.2** (`versionCode = 84`):
   - **Settings Search Popup Blur Includes Top Bar (`ScreenCanvasScreen.kt`)**: Added dedicated `searchPopupBackdrop` wrapping both the content stage (`topBarSlideBackdrop`) and `ScrolledTopAppBar` inside `zIndex(maxOf(contentStageZIndex, 3f))`, active only while `searchPopupActive && !uiState.disableBlur`, preserving popup blur categorization (live with Enhanced Blur ON, snapshot-tracked when OFF) without cyclic capture.
   - **Main Menu Saves Box Bouncy Expand/Retract & New Save Entrance (`MainMenuCards.kt`)**: Added `ExpressiveExpandSizeSpring` `.animateContentSize(...)` on `main_menu_free_canvas_saves_box`, tracked existing vs newly added slot IDs so already-present saves render immediately while newly added saves (including temporary `Save 1`) play `fadeIn + scaleIn + expandVertically` (and exit smoothly on delete), and animated the empty-saves state with `AnimatedVisibility`.

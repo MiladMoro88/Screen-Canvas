@@ -719,14 +719,16 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           )
         } else {
           val centeredPan =
-            Offset(
-              x = size.width / 2f - current.worldWidth / 2f,
-              y = size.height / 2f - current.worldHeight / 2f,
+            computeFreeCanvasCenteredPan(
+              viewportSize = size,
+              zoom = FREE_CANVAS_DEFAULT_ZOOM,
+              canvasWidth = current.worldWidth,
+              canvasHeight = current.worldHeight,
             )
           current.copy(
             viewportSize = size,
             panOffset = centeredPan,
-            zoom = 1f,
+            zoom = FREE_CANVAS_DEFAULT_ZOOM,
             viewportCentered = true,
             panZoomRevision = current.panZoomRevision + 1,
           )
@@ -917,7 +919,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         ((current.viewportSize.width.toFloat() * 0.94f) / pdfDoc.totalWidth.coerceAtLeast(1f))
           .coerceIn(current.minZoom, current.maxZoom)
       } else {
-        1f.coerceIn(current.minZoom, current.maxZoom)
+        FREE_CANVAS_DEFAULT_ZOOM.coerceIn(current.minZoom, current.maxZoom)
       }
     val expanded = (baseline * 2.25f).coerceIn(current.minZoom, current.maxZoom)
     return if (current.zoom >= baseline * 1.35f) baseline else expanded
@@ -3008,7 +3010,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         brushThicknessPx = it.savedBrushThicknessPx,
         highlightThicknessPx = it.savedHighlightThicknessPx,
         panOffset = Offset.Zero,
-        zoom = 1f,
+        zoom = FREE_CANVAS_DEFAULT_ZOOM,
         viewportSize = IntSize.Zero,
         viewportCentered = false,
         pendingRestoreViewport = null,
@@ -3221,15 +3223,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       updatedSlotsSnapshot = targetList.toList()
       currentDarkTheme = current.isDarkTheme
       val hasViewport = current.viewportSize.width > 0 && current.viewportSize.height > 0
-      val centeredPan =
-        if (hasViewport) {
-          Offset(
-            x = current.viewportSize.width / 2f - FREE_CANVAS_WORLD_WIDTH / 2f,
-            y = current.viewportSize.height / 2f - FREE_CANVAS_WORLD_HEIGHT / 2f,
-          )
-        } else {
-          Offset.Zero
-        }
+      val centeredPan = computeFreeCanvasCenteredPan(current.viewportSize, FREE_CANVAS_DEFAULT_ZOOM)
       current.copy(
         saveSlots = updatedSlotsSnapshot,
         strokes = emptyList(),
@@ -3249,7 +3243,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         selectedTool = DrawingTool.BRUSH,
         isTouchMode = current.isTouchMode,
         panOffset = centeredPan,
-        zoom = 1f,
+        zoom = FREE_CANVAS_DEFAULT_ZOOM,
         viewportCentered = hasViewport,
         pendingRestoreViewport = null,
         panZoomRevision = current.panZoomRevision + 1,
@@ -3288,15 +3282,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         }
       }
       val hasViewport = current.viewportSize.width > 0 && current.viewportSize.height > 0
-      val centeredPan =
-        if (hasViewport) {
-          Offset(
-            x = current.viewportSize.width / 2f - FREE_CANVAS_WORLD_WIDTH / 2f,
-            y = current.viewportSize.height / 2f - FREE_CANVAS_WORLD_HEIGHT / 2f,
-          )
-        } else {
-          Offset.Zero
-        }
+      val centeredPan = computeFreeCanvasCenteredPan(current.viewportSize, FREE_CANVAS_DEFAULT_ZOOM)
       current.copy(
         saveSlots = nextSlots,
         strokes = emptyList(),
@@ -3320,7 +3306,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         selectedTool = DrawingTool.BRUSH,
         isTouchMode = current.isTouchMode,
         panOffset = centeredPan,
-        zoom = 1f,
+        zoom = FREE_CANVAS_DEFAULT_ZOOM,
         viewportCentered = hasViewport,
         pendingRestoreViewport = null,
         panZoomRevision = current.panZoomRevision + 1,
@@ -3953,16 +3939,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             Offset.Zero to 1f
           }
         } else {
-          val centeredPan =
-            if (hasViewport) {
-              Offset(
-                x = current.viewportSize.width / 2f - FREE_CANVAS_WORLD_WIDTH / 2f,
-                y = current.viewportSize.height / 2f - FREE_CANVAS_WORLD_HEIGHT / 2f,
-              )
-            } else {
-              Offset.Zero
-            }
-          centeredPan to 1f
+          val centeredPan = computeFreeCanvasCenteredPan(current.viewportSize, FREE_CANVAS_DEFAULT_ZOOM)
+          centeredPan to FREE_CANVAS_DEFAULT_ZOOM
         }
       current.copy(
         saveSlots = nextSaveSlots,
@@ -4049,15 +4027,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       if (exitingPdfMode) {
         exitedPdfMode = true
         val hasViewport = current.viewportSize.width > 0 && current.viewportSize.height > 0
-        val centeredPan =
-          if (hasViewport) {
-            Offset(
-              x = current.viewportSize.width / 2f - FREE_CANVAS_WORLD_WIDTH / 2f,
-              y = current.viewportSize.height / 2f - FREE_CANVAS_WORLD_HEIGHT / 2f,
-            )
-          } else {
-            Offset.Zero
-          }
+        val centeredPan = computeFreeCanvasCenteredPan(current.viewportSize, FREE_CANVAS_DEFAULT_ZOOM)
         current.copy(
           saveSlots = nextSlots,
           activeSaveSlotId = null,
@@ -4077,7 +4047,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           eraserCursorCanvasPosition = null,
           shapeCorrectionSparkle = null,
           panOffset = centeredPan,
-          zoom = 1f,
+          zoom = FREE_CANVAS_DEFAULT_ZOOM,
           viewportCentered = hasViewport,
           pendingRestoreViewport = null,
           panZoomRevision = current.panZoomRevision + 1,
@@ -4603,15 +4573,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         return@update current
       }
       val hasViewport = current.viewportSize.width > 0 && current.viewportSize.height > 0
-      val centeredPan =
-        if (hasViewport) {
-          Offset(
-            x = current.viewportSize.width / 2f - FREE_CANVAS_WORLD_WIDTH / 2f,
-            y = current.viewportSize.height / 2f - FREE_CANVAS_WORLD_HEIGHT / 2f,
-          )
-        } else {
-          Offset.Zero
-        }
+      val centeredPan = computeFreeCanvasCenteredPan(current.viewportSize, FREE_CANVAS_DEFAULT_ZOOM)
       current.copy(
         strokes = emptyList(),
         textItems = emptyList(),
@@ -4635,7 +4597,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         eraserCursorCanvasPosition = null,
         shapeCorrectionSparkle = null,
         panOffset = centeredPan,
-        zoom = 1f,
+        zoom = FREE_CANVAS_DEFAULT_ZOOM,
         viewportCentered = hasViewport,
         pendingRestoreViewport = null,
         panZoomRevision = current.panZoomRevision + 1,
