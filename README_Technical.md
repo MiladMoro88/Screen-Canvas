@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.3.6` |
-| **Version Code** | `88` |
+| **Version Name** | `2.3.7` |
+| **Version Code** | `89` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.3.6.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.3.7.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -490,11 +490,15 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - **`ReleaseV234RobolectricTest.kt`**: Covers `2.3.4`: re-baselined zoom (`FREE_CANVAS_DEFAULT_ZOOM = 1.0f`, `FREE_CANVAS_BASE_WORLD_SCALE = 1.5f`, `maxZoom = 40f` → `renderScale = 60f`, double-tap `1.0f → 2.25f`), `LARGE_DOTTED` & `DENSELY_LARGE_DOTTED` enum/spacing/dot-diameter scaling, `computeTextEditorWorldBoxMetrics` parity, `computeVisibleTextPlacementCenter` safe-area math, and zero-drift `computeCenteredBubbleOrigin` / `computeExpandedPillOriginFromBubble` round-trip.
 - **`ReleaseV235RobolectricTest.kt`**: Covers `2.3.5`: `AppLanguage` persistence default (`ENGLISH`), DataStore/XML round-trip & strict validation, `FreeCanvasFontOption.RUBIK` resource wiring, `ScreenCanvasTheme` live RTL/locale/`PersianRubikTypography` vs English LTR/`ExpressiveTypography`, `AppLanguageSection` selector interactions, and 100% key/format-placeholder parity across `values/strings.xml` and `values-fa/strings.xml`.
 - **`ReleaseV236RobolectricTest.kt`**: Covers `2.3.6`: title-free `AppLanguageSection`, `FreeCanvasFontOption.RUBIK` light-as-normal / regular-as-bold mapping, `detectTextLayoutDirection` / `wrapWithStrongBidiIsolate` first-strong-character bidi rules, `detectSystemDefaultLanguage` Persian detection, localized gesture finger groups/triggers/actions, and Persian Quick Settings tile / shortcut strings.
+- **`ReleaseV237RobolectricTest.kt`**: Covers `2.3.7`: localized `gestures_active_count` badge rendering in Persian (`GesturesSection`) and `MainActivity` handling `CONFIG_LOCALE` / `CONFIG_LAYOUT_DIRECTION` to avoid recreation flash on language switch.
 
 ---
 
-## 8. 🗂️ Version History Summary (2.3.6 → 2.0.0-beta6)
+## 8. 🗂️ Version History Summary (2.3.7 → 2.0.0-beta6)
 
+- **2.3.7** (`versionCode = 89`):
+  - **Localized Gesture Active Count Pill (`SettingsSections.kt`, `res/values*/strings.xml`)**: Replaced hardcoded `"$activeGestureCount active"` in `GesturesSection` with `stringResource(R.string.gestures_active_count, activeGestureCount)` (`%1$d active` / `%1$d فعال`).
+  - **Flash-Free Language Switching (`AndroidManifest.xml`)**: Added `locale|layoutDirection` to `MainActivity`'s `android:configChanges` so API 33+ `LocaleManager.setApplicationLocales` updates OS-managed per-app locale without destroying/recreating `MainActivity` or flashing the screen.
 - **2.3.6** (`versionCode = 88`):
   - **Title-Free App Language Selector (`MainMenuSettingsCard.kt`, `res/values*/strings.xml`)**: Removed the redundant `"App Settings"` `SettingTitleRow` header above the two-button `English` / `فارسی` selector at the end of `settings_group_app`, preserving distinct `app_language_section` and `app_language_selector` testTags.
   - **First-Install Persian Auto-Detection (`AppLocalization.kt`, `DrawingRepository.kt`)**: Added `detectSystemDefaultLanguage()` and `KEY_APP_LANGUAGE_INITIALIZED`; on a clean install (`KEY_APP_LANGUAGE` missing and not initialized), initializes app language to `PERSIAN` when the device locale is Persian (`fa`/`fas`/`per`) and persists both keys so subsequent launches never overwrite user choice.

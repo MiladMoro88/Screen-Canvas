@@ -100,6 +100,7 @@
     <string name="settings_group_tools">Tools</string>
     <string name="gestures_title">Gestures</string>
     <string name="gestures_subtitle">Customize 2, 3, and 4-finger multi-touch overlay actions</string>
+    <string name="gestures_active_count">%1$d active</string>
     <string name="configure_gestures_button">Configure Gestures</string>
     <string name="configure_gestures_popup_title">Configure Gestures</string>
     <string name="gesture_tab_two_fingers">2 Fingers</string>

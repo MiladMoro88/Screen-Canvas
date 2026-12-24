@@ -100,6 +100,7 @@
     <string name="settings_group_tools">ابزارها</string>
     <string name="gestures_title">ژست‌های حرکتی</string>
     <string name="gestures_subtitle">شخصی‌سازی ژست‌های چندلمسی ۲، ۳ و ۴ انگشتی ابزار شناور</string>
+    <string name="gestures_active_count">%1$d فعال</string>
     <string name="configure_gestures_button">پیکربندی ژست‌ها</string>
     <string name="configure_gestures_popup_title">پیکربندی ژست‌ها</string>
     <string name="gesture_tab_two_fingers">۲ انگشت</string>

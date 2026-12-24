@@ -1541,7 +1541,7 @@ internal fun GesturesSection(
           contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
         ) {
           Text(
-            text = "$activeGestureCount active",
+            text = stringResource(R.string.gestures_active_count, activeGestureCount),
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
