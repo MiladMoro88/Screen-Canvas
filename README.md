@@ -2,7 +2,7 @@
 
 Draw, annotate, highlight, check off tasks, and take notes anywhere on Android — right on top of any app with the floating **Overlay**, or inside **Free Canvas**, an expansive infinite workspace with multi-page PDF annotation, rich text boxes with per-line checkboxes, custom fonts, and portable `.dcf` packages.
 
-> **Latest version:** `2.3.3` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
+> **Latest version:** `2.3.4` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
 > **Developers:** Looking for architecture details, module maps, DataStore keys, signing info, or full engineering history? See **[`README_Technical.md`](./README_Technical.md)**.
 
 ---
@@ -23,7 +23,7 @@ Draw, annotate, highlight, check off tasks, and take notes anywhere on Android �
 
 ## 🚀 Getting Started
 
-1. **Install the APK** — Download `apk/Screen-Canvas-v2.3.3.apk` and install it on Android 7.0 (API 24) or newer.
+1. **Install the APK** — Download `apk/Screen-Canvas-v2.3.4.apk` and install it on Android 7.0 (API 24) or newer.
 2. **Allow Overlay Permission (for Overlay mode)** — Tap **Show Overlay** on the Main Menu and grant *Display over other apps* when prompted. Free Canvas works right away without extra permissions.
 3. **Quick Ways to Launch**
    - **Quick Settings Tile:** Add the *Screen Canvas* tile to your notification shade to toggle the floating overlay from anywhere.
@@ -47,7 +47,7 @@ The Main Menu organizes everything into four clean cards:
 - **Smart Positioning & Collapse:** Opens centered on the viewport and remembers your last dragged position separately for portrait and landscape during the current session. Drag it anywhere along the edge, double-tap to collapse into a draggable tool bubble, or let it **auto-collapse** after 5 seconds without interaction. Rapid Undo/Redo taps never trigger collapse.
 
 ### 📄 Free Canvas & PDF Studio
-- **Paper & Patterns:** Choose from 8 paper presets or any custom color, with *Blank*, *Close / Normal / Far Lines*, *Small / Big Grid*, *Dotted*, and *Densely Dotted* styles (*Solid*, *Dashed*, or *Dotted* line types).
+- **Paper & Patterns:** Choose from 8 paper presets or any custom color, with *Blank*, *Close / Normal / Far Lines*, *Small / Big Grid*, *Dotted*, *Densely Dotted*, *Large Dots*, and *Densely Spaced Large Dots* styles (*Solid*, *Dashed*, or *Dotted* line types).
 - **Text Boxes & Checkboxes:** Tap **Text (T)** to create a box, tap to select, double-tap to edit, drag/pinch/twist to move, resize, or rotate, and drop on the trash circle to delete.
   - Hold the **Text** button in the overlay pill to toggle **Checkbox every line** for new boxes.
   - Hold any placed text box to open its dedicated style menu with **Behavior → Checkbox every line**.
@@ -149,7 +149,14 @@ Every setting in Screen Canvas is listed below. You can also find any option ins
 
 ## 🗒️ Changelog
 
-### 2.3.3 (Latest)
+### 2.3.4 (Latest)
+- 🔍 **Re-Baselined Zoom (`1.0×`):** The comfortable v2.3.3 default view (`1.5×`) is now treated as **`1.0×`**, keeping the `0.25×`–`40×` range unchanged so you get **1.5× more zoom-in headroom** on Free Canvas.
+- ✍️ **Seamless Text Box Editing & Smooth Typing:** Selecting a text box to edit no longer jumps wider or shorter — the editor matches placed text box dimensions and smoothly expands as you type.
+- 🎯 **Centered Initial Text Placement:** Newly placed text boxes now center inside the unobstructed canvas area, accounting for both the top bar and the expanded floating overlay pill.
+- 🔘 **Two New Dot Grid Templates:** Added **Large Dots** and **Densely Spaced Large Dots** alongside the existing dot templates in Canvas Settings and save previews.
+- 🫧 **Zero-Drift Bubble Collapse & Expand:** Fixed a bug where collapsing and re-expanding the overlay bubble on the top half of the screen shifted the overlay upward.
+
+### 2.3.3
 - 🔍 **Comfortable Default Zoom:** Opening or resetting a standard **Free Canvas** now starts slightly more zoomed in (`1.5×`), giving you more room to write and draw right away.
 - ⌨️ **Enter Key in Text Boxes:** Fixed an issue where editing a Free Canvas text box showed a **Done** button instead of an **Enter** key, so you can now insert new lines (and extra checkbox items) directly from the keyboard.
 

@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.3.3` |
-| **Version Code** | `85` |
+| **Version Name** | `2.3.4` |
+| **Version Code** | `86` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.3.3.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.3.4.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -486,12 +486,19 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - **`ReleaseV230RobolectricTest.kt`**: Covers Part A & Part B of `2.3.0`: default `enhancedBlurEnabled = false` and `checkboxCheckedLineStyle = SQUIGGLY`, per-textbox checkbox toggling and edit line remapping, checkbox hit-testing, `.dcf`/JSON round-trip without line style, settings XML export/import strict validation, new/import-export/errors/adaptive dialogs, search swipe crash regression, collapse & `fastStartupEnabled` defaults (`autoCollapseOverlayEnabled` updated to `false` in `2.3.1`) + XML round-trip, Touch Mode persistence across `resetToEmptyCanvas`/`loadFromSlot`, landscape close top-bar slide parity, and overlay initial centering + `OverlaySessionPositionMemory` per-orientation storage.
 - **`ReleaseV231RobolectricTest.kt`**: Covers `2.3.1`: `autoCollapseOverlayEnabled = false` defaults, tighter `overlayBubbleDiameterFor` scaling strictly above pill outer width, boosted translucent `tonedDownCheckedLineColorArgb` alpha, isolated bubble session memory across portrait→landscape→portrait rotations, top-center square `RGB_565` `cropBitmapToTopSquare`, and monotonic progress reporting in PNG/PDF export helpers.
 - **`ReleaseV232RobolectricTest.kt`**: Covers `2.3.2`: `resolveBubbleIconOutlineColor` contrast border thresholds for Brush/Highlighter across dark & light themes, `FreeCanvasPdfIncrementalExporter.tryExportIncremental` byte-for-byte passthrough on unmodified PDFs and single-page overlay append with untouched original prefix + monotonic progress, and `FreeCanvasCard` saves box animation smoke test.
-- **`ReleaseV233RobolectricTest.kt`**: Covers `2.3.3`: `FREE_CANVAS_DEFAULT_ZOOM` (`1.5f`) centered viewport math across `updateViewportSize`/`resetToEmptyCanvas`/`createNewEmptyCanvasSlot`, and `FreeCanvasTextLayer` multiline `ImeAction.Default` + newline input.
+- **`ReleaseV233RobolectricTest.kt`**: Covers `2.3.3`: default Free Canvas centered viewport math (`renderScale > 1f`) across `updateViewportSize`/`resetToEmptyCanvas`/`createNewEmptyCanvasSlot`, and `FreeCanvasTextLayer` multiline `ImeAction.Default` + newline input.
+- **`ReleaseV234RobolectricTest.kt`**: Covers `2.3.4`: re-baselined zoom (`FREE_CANVAS_DEFAULT_ZOOM = 1.0f`, `FREE_CANVAS_BASE_WORLD_SCALE = 1.5f`, `maxZoom = 40f` → `renderScale = 60f`, double-tap `1.0f → 2.25f`), `LARGE_DOTTED` & `DENSELY_LARGE_DOTTED` enum/spacing/dot-diameter scaling, `computeTextEditorWorldBoxMetrics` parity, `computeVisibleTextPlacementCenter` safe-area math, and zero-drift `computeCenteredBubbleOrigin` / `computeExpandedPillOriginFromBubble` round-trip.
 
 ---
 
-## 8. 🗂️ Version History Summary (2.3.3 → 2.0.0-beta6)
+## 8. 🗂️ Version History Summary (2.3.4 → 2.0.0-beta6)
 
+- **2.3.4** (`versionCode = 86`):
+  - **Re-Baselined Free Canvas Zoom (`FreeCanvasModels.kt`, `FreeCanvasRepository.kt`, `FreeCanvasHost.kt`, `FreeCanvasTouchView.kt`)**: Introduced `FREE_CANVAS_BASE_WORLD_SCALE = 1.5f`, set `FREE_CANVAS_DEFAULT_ZOOM = 1.0f`, kept `FREE_CANVAS_MIN_ZOOM = 0.25f` and `FREE_CANVAS_MAX_ZOOM = 40.0f`, and added `FreeCanvasUiState.worldBaseScale` / `renderScale` (`zoom * worldBaseScale`, `1f` for PDFs). Routed world↔view math, canvas/text/eraser/scrollbar rendering, hit testing, and pan clamping through `renderScale` so `1.0×` displays identically to v2.3.3's `1.5×` while unlocking `60×` effective zoom-in headroom without migrating saved stroke coordinates.
+  - **Textbox Editor Size Parity & Smooth Typing Expansion (`FreeCanvasText.kt`)**: Added `computeTextEditorWorldBoxMetrics(...)` matching `measureTextItemWorldBox` / `buildCheckboxTextLayout` padding and min/max bounds in world units (converted via `density`), set `PlatformTextStyle(includeFontPadding = false)` on editing and placeholder `TextStyle`s to match `StaticLayout`, and added `.animateContentSize(spring(dampingRatio = 0.85f, stiffness = 420f))` on the editing `Box`.
+  - **Safe-Area Initial Text Placement (`FreeCanvasText.kt`, `FreeCanvasToolOverlay.kt`, `FreeCanvasHost.kt`, `FreeCanvasRepository.kt`)**: Added `onPillBoundsChanged` reporting from `FreeCanvasToolOverlay`, `computeVisibleTextPlacementCenter(...)` excluding `topBarBottomPx`/`topBarLeftPx` and expanded pill bounds, and optional `safeViewCenter` parameter on `placeNewTextAtViewportCenter(...)`.
+  - **Large Dot Decoration Templates (`FreeCanvasModels.kt`, `DrawingCanvasView.kt`, `FreeCanvasSettingsModal.kt`, `FreeCanvasSlotDialogs.kt`, `res/values/strings.xml`)**: Added `LARGE_DOTTED` (`108f` spacing) and `DENSELY_LARGE_DOTTED` (`52f` spacing) to `FreeCanvasPageDecoration.isDotGrid`, added `freeCanvasDotDiameter(...)` (`4.4×` stroke width vs `2.15×`), and added accessibility strings and larger preview dot radii in settings and save thumbnails.
+  - **Zero-Drift Bubble Collapse & Expand (`OverlayWindowModels.kt`, `OverlayDrawingService.kt`)**: Added `computeCenteredBubbleOrigin(...)` and `computeExpandedPillOriginFromBubble(...)`; `collapsePillToBubble()` now records `preCollapsePillX/Y/W/H`, centers the bubble window around the pill center, and saves the centered bubble placement; `movePillBy` flags `bubbleDraggedSinceCollapse`; expanding without dragging restores exact pre-collapse coordinates (0px shift even on the top half), while expanding after a drag centers on the dragged bubble.
 - **2.3.3** (`versionCode = 85`):
   - **Higher Default Free Canvas Zoom (`FreeCanvasModels.kt`, `FreeCanvasRepository.kt`)**: Added `FREE_CANVAS_DEFAULT_ZOOM = 1.5f` and shared `computeFreeCanvasCenteredPan(viewportSize, zoom, canvasWidth, canvasHeight)` helper scaling the centered pan offset properly by `zoom`. Applied across initial viewport centering, `resetAllSettings`, `createNewEmptyCanvasSlot`, `resetToEmptyCanvas`, `loadFromSlot` (when no saved viewport is restored and non-PDF), `deleteSaveSlot` PDF exit, `exitPdfViewMode`, and `computeTouchDoubleTapTargetZoom` normal-canvas baseline so double-tap zooms in from `1.5×`.
   - **Multiline Text Box Enter Key Fix (`FreeCanvasText.kt`)**: Set `singleLine = false`, `maxLines = Int.MAX_VALUE`, `imeAction = ImeAction.Default`, and `keyboardActions = KeyboardActions.Default` on the active Free Canvas `BasicTextField` so Android software keyboards display the Enter/newline key instead of `Done` and allow adding additional lines for `checkboxEveryLine` text boxes.

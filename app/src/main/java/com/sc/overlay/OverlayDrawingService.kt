@@ -143,6 +143,12 @@ class OverlayDrawingService : Service() {
   private var lastExpandedPillContentSize = IntSize.Zero
   private var pendingPillBoundsSync = false
   private var expandFromBubbleCenterPending = false
+  private var collapseToBubbleCenterPending = false
+  private var preCollapsePillX = 0
+  private var preCollapsePillY = 0
+  private var preCollapsePillW = 0
+  private var preCollapsePillH = 0
+  private var bubbleDraggedSinceCollapse = false
   private var initializedPillPlacement = false
   private var pendingSessionPlacementRestore = false
   private val sessionPositionMemory = OverlaySessionPositionMemory()
@@ -233,6 +239,10 @@ class OverlayDrawingService : Service() {
 
     if (portraitChanged) {
       pendingSessionPlacementRestore = true
+      collapseToBubbleCenterPending = false
+      preCollapsePillW = 0
+      preCollapsePillH = 0
+      bubbleDraggedSinceCollapse = true
       if (direction == OverlayDirection.HORIZONTAL) {
         pillCollapsedState.value = newPortrait
       }
@@ -643,6 +653,10 @@ class OverlayDrawingService : Service() {
               lastExpandedPillContentSize = IntSize.Zero
               pendingPillBoundsSync = false
               expandFromBubbleCenterPending = false
+              collapseToBubbleCenterPending = false
+              preCollapsePillW = 0
+              preCollapsePillH = 0
+              bubbleDraggedSinceCollapse = false
               lastMeasuredPillW = 0
               lastMeasuredPillH = 0
               pParams.width = WindowManager.LayoutParams.WRAP_CONTENT
@@ -717,19 +731,50 @@ class OverlayDrawingService : Service() {
     if (shouldRestoreOrCenter) {
       anchoredRight = savedPlacement?.anchoredRight ?: true
     }
+    val bubblePxNow = currentBubbleDiameterPx()
     val expandCenter = expandFromBubbleCenterPending
     expandFromBubbleCenterPending = false
-    val baseCurrentX =
-      if (expandCenter && currentDirection == OverlayDirection.HORIZONTAL && pParams.width > 0) {
-        pParams.x + (pParams.width - desiredW) / 2
-      } else {
-        pParams.x
-      }
-    val baseCurrentY =
-      if (expandCenter && currentDirection == OverlayDirection.VERTICAL && pParams.height > 0) {
-        pParams.y + (pParams.height - desiredH) / 2
-      } else {
-        pParams.y
+    val shouldCenterCollapse =
+      collapseToBubbleCenterPending &&
+        pillBubbleCollapsedState.value &&
+        desiredW <= (bubblePxNow * 1.35f).roundToInt() &&
+        desiredH <= (bubblePxNow * 1.35f).roundToInt()
+    val (baseCurrentX, baseCurrentY) =
+      when {
+        expandCenter -> {
+          val origin =
+            computeExpandedPillOriginFromBubble(
+              preCollapsePillX = preCollapsePillX,
+              preCollapsePillY = preCollapsePillY,
+              preCollapsePillW = preCollapsePillW,
+              preCollapsePillH = preCollapsePillH,
+              bubbleX = pParams.x,
+              bubbleY = pParams.y,
+              bubbleW = pParams.width,
+              bubbleH = pParams.height,
+              targetPillW = desiredW,
+              targetPillH = desiredH,
+              direction = currentDirection,
+              bubbleDraggedSinceCollapse = bubbleDraggedSinceCollapse,
+            )
+          preCollapsePillW = 0
+          preCollapsePillH = 0
+          bubbleDraggedSinceCollapse = false
+          origin
+        }
+        shouldCenterCollapse -> {
+          collapseToBubbleCenterPending = false
+          computeCenteredBubbleOrigin(
+            pillX = preCollapsePillX,
+            pillY = preCollapsePillY,
+            pillW = preCollapsePillW,
+            pillH = preCollapsePillH,
+            bubbleW = desiredW,
+            bubbleH = desiredH,
+            direction = currentDirection,
+          )
+        }
+        else -> pParams.x to pParams.y
       }
     val bounds =
       computePillWindowBounds(
@@ -799,15 +844,54 @@ class OverlayDrawingService : Service() {
 
   private fun collapsePillToBubble() {
     if (pillBubbleCollapsedState.value) return
+    val pParams = pillParams
+    val pView = pillView
+    val direction = repository.state.value.overlayDirection
     if (desiredPillContentSize.width > 0 && desiredPillContentSize.height > 0) {
       lastExpandedPillContentSize = desiredPillContentSize
     }
-    val (curUsableW, curUsableH) = getUsableScreenSize()
-    saveCurrentBubblePlacement(
-      isLandscape = curUsableW > curUsableH,
-      direction = repository.state.value.overlayDirection,
-      knownUsableSize = curUsableW to curUsableH,
-    )
+    if (pParams != null) {
+      preCollapsePillX = pParams.x
+      preCollapsePillY = pParams.y
+      preCollapsePillW =
+        pParams.width.takeIf { it > 0 }
+          ?: pView?.width?.takeIf { it > 0 }
+          ?: lastExpandedPillContentSize.width
+      preCollapsePillH =
+        pParams.height.takeIf { it > 0 }
+          ?: pView?.height?.takeIf { it > 0 }
+          ?: lastExpandedPillContentSize.height
+      bubbleDraggedSinceCollapse = false
+      collapseToBubbleCenterPending = true
+      val (curUsableW, curUsableH) = getUsableScreenSize()
+      val bubblePx = currentBubbleDiameterPx()
+      val (centeredBubbleX, centeredBubbleY) =
+        computeCenteredBubbleOrigin(
+          pillX = preCollapsePillX,
+          pillY = preCollapsePillY,
+          pillW = preCollapsePillW,
+          pillH = preCollapsePillH,
+          bubbleW = bubblePx,
+          bubbleH = bubblePx,
+          direction = direction,
+        )
+      val placement =
+        computeBubbleSessionPlacement(
+          x = centeredBubbleX,
+          y = centeredBubbleY,
+          bubbleW = bubblePx,
+          bubbleH = bubblePx,
+          usableW = curUsableW,
+          usableH = curUsableH,
+          direction = direction,
+          anchoredRight = anchoredRight,
+        )
+      sessionPositionMemory.putBubble(
+        isLandscape = curUsableW > curUsableH,
+        direction = direction,
+        placement = placement,
+      )
+    }
     pillBubbleCollapsedState.value = true
   }
 
@@ -816,6 +900,7 @@ class OverlayDrawingService : Service() {
     edgeSnapAnimator = null
     pillDraggingState.value = false
     pendingPillBoundsSync = false
+    collapseToBubbleCenterPending = false
     expandFromBubbleCenterPending = true
     if (lastExpandedPillContentSize.width > 0 && lastExpandedPillContentSize.height > 0) {
       desiredPillContentSize = lastExpandedPillContentSize
@@ -1311,6 +1396,9 @@ class OverlayDrawingService : Service() {
   private fun movePillBy(dx: Float, dy: Float) {
     val pView = pillView ?: return
     val params = pillParams ?: return
+    if (pillBubbleCollapsedState.value) {
+      bubbleDraggedSinceCollapse = true
+    }
     val (usableW, usableH) = getUsableScreenSize()
     val maxUsableW = (usableW - EDGE_SNAP_MARGIN_PX * 2).coerceAtLeast(1)
     val maxUsableH = (usableH - EDGE_SNAP_MARGIN_PX * 2).coerceAtLeast(1)

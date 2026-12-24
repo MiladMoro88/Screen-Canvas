@@ -20,9 +20,10 @@ import com.sc.drawing.SwatchColor
 
 const val FREE_CANVAS_WORLD_WIDTH = 8000f
 const val FREE_CANVAS_WORLD_HEIGHT = 8000f
+const val FREE_CANVAS_BASE_WORLD_SCALE = 1.5f
 const val FREE_CANVAS_MIN_ZOOM = 0.25f
 const val FREE_CANVAS_MAX_ZOOM = 40.0f
-const val FREE_CANVAS_DEFAULT_ZOOM = 1.5f
+const val FREE_CANVAS_DEFAULT_ZOOM = 1.0f
 const val DEFAULT_EXPORT_LOCATION_DISPLAY = "Downloads/ScreenCanvas"
 
 enum class FreeCanvasPageDecoration {
@@ -33,10 +34,16 @@ enum class FreeCanvasPageDecoration {
   SMALL_GRID,
   BIG_GRID,
   DOTTED,
-  DENSELY_DOTTED;
+  DENSELY_DOTTED,
+  LARGE_DOTTED,
+  DENSELY_LARGE_DOTTED;
 
   val isDotGrid: Boolean
-    get() = this == DOTTED || this == DENSELY_DOTTED
+    get() =
+      this == DOTTED ||
+        this == DENSELY_DOTTED ||
+        this == LARGE_DOTTED ||
+        this == DENSELY_LARGE_DOTTED
 }
 
 enum class FreeCanvasPageDecorationType {
@@ -267,6 +274,15 @@ data class FreeCanvasUiState(
   val isViewingPdf: Boolean
     get() = activePdfDocument != null
 
+  val worldBaseScale: Float
+    get() = if (isViewingPdf) 1f else FREE_CANVAS_BASE_WORLD_SCALE
+
+  val renderScale: Float
+    get() {
+      val safeZoom = if (zoom.isFinite()) zoom.coerceIn(minZoom, maxZoom) else 1f
+      return safeZoom * worldBaseScale
+    }
+
   val worldWidth: Float
     get() = activePdfDocument?.totalWidth ?: FREE_CANVAS_WORLD_WIDTH
 
@@ -303,15 +319,13 @@ data class FreeCanvasUiState(
         DrawingTool.ERASER -> eraserThicknessPx
       }
     if (!isRelativeScalingEnabled(tool)) return base
-    val safeZoom =
-      if (zoom.isFinite()) zoom.coerceIn(minZoom, maxZoom) else 1f
-    return (base / safeZoom).coerceAtLeast(0.35f)
+    return (base / renderScale).coerceAtLeast(0.35f)
   }
 
   val eraserCursorViewportPosition: Offset?
     get() =
       eraserCursorCanvasPosition?.let { pt ->
-        Offset(pt.x * zoom + panOffset.x, pt.y * zoom + panOffset.y)
+        Offset(pt.x * renderScale + panOffset.x, pt.y * renderScale + panOffset.y)
       }
 
   val canUndo: Boolean
@@ -332,19 +346,17 @@ data class FreeCanvasUiState(
     if (!viewPoint.x.isFinite() || !viewPoint.y.isFinite()) {
       return Offset(w * 0.5f, h * 0.5f)
     }
-    val safeZoom =
-      if (zoom.isFinite()) zoom.coerceIn(minZoom, maxZoom)
-      else minZoom
+    val safeScale = renderScale
     val safePanX = if (panOffset.x.isFinite()) panOffset.x else 0f
     val safePanY = if (panOffset.y.isFinite()) panOffset.y else 0f
-    val rawX = (viewPoint.x - safePanX) / safeZoom
-    val rawY = (viewPoint.y - safePanY) / safeZoom
+    val rawX = (viewPoint.x - safePanX) / safeScale
+    val rawY = (viewPoint.y - safePanY) / safeScale
     if (isViewingPdf) {
       if (viewportSize.width > 0 && viewportSize.height > 0) {
-        val visMinX = minOf(0f, (-safePanX) / safeZoom)
-        val visMaxX = maxOf(w, (viewportSize.width.toFloat() - safePanX) / safeZoom)
-        val visMinY = minOf(0f, (-safePanY) / safeZoom)
-        val visMaxY = maxOf(h, (viewportSize.height.toFloat() - safePanY) / safeZoom)
+        val visMinX = minOf(0f, (-safePanX) / safeScale)
+        val visMaxX = maxOf(w, (viewportSize.width.toFloat() - safePanX) / safeScale)
+        val visMinY = minOf(0f, (-safePanY) / safeScale)
+        val visMaxY = maxOf(h, (viewportSize.height.toFloat() - safePanY) / safeScale)
         return Offset(
           x = rawX.coerceIn(visMinX, visMaxX),
           y = rawY.coerceIn(visMinY, visMaxY),
@@ -434,6 +446,7 @@ internal fun clampFreeCanvasPan(
   minZoom: Float = FREE_CANVAS_MIN_ZOOM,
   maxZoom: Float = FREE_CANVAS_MAX_ZOOM,
   isPdf: Boolean = false,
+  baseScale: Float = if (isPdf) 1f else FREE_CANVAS_BASE_WORLD_SCALE,
 ): Offset {
   val safePanX = if (pan.x.isFinite()) pan.x else 0f
   val safePanY = if (pan.y.isFinite()) pan.y else 0f
@@ -445,8 +458,9 @@ internal fun clampFreeCanvasPan(
   }
   val vw = viewportSize.width.toFloat()
   val vh = viewportSize.height.toFloat()
-  val scaledW = canvasWidth * safeZoom
-  val scaledH = canvasHeight * safeZoom
+  val effectiveScale = safeZoom * baseScale
+  val scaledW = canvasWidth * effectiveScale
+  val scaledH = canvasHeight * effectiveScale
   val clampedX =
     if (isPdf) {
       if (scaledW <= vw) {
@@ -479,11 +493,13 @@ internal fun computeFreeCanvasCenteredPan(
   zoom: Float = FREE_CANVAS_DEFAULT_ZOOM,
   canvasWidth: Float = FREE_CANVAS_WORLD_WIDTH,
   canvasHeight: Float = FREE_CANVAS_WORLD_HEIGHT,
+  baseScale: Float = FREE_CANVAS_BASE_WORLD_SCALE,
 ): Offset =
   if (viewportSize.width > 0 && viewportSize.height > 0) {
+    val effectiveScale = zoom * baseScale
     Offset(
-      x = viewportSize.width / 2f - (canvasWidth / 2f) * zoom,
-      y = viewportSize.height / 2f - (canvasHeight / 2f) * zoom,
+      x = viewportSize.width / 2f - (canvasWidth / 2f) * effectiveScale,
+      y = viewportSize.height / 2f - (canvasHeight / 2f) * effectiveScale,
     )
   } else {
     Offset.Zero

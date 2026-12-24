@@ -403,6 +403,36 @@ internal fun FreeCanvasSlotPreview(
               }
             }
           }
+          FreeCanvasPageDecoration.LARGE_DOTTED -> {
+            val count = 3
+            val radius = 2.1.dp.toPx()
+            for (iy in 1..count) {
+              val y = h * iy / (count + 1)
+              for (ix in 1..count) {
+                val x = w * ix / (count + 1)
+                drawCircle(
+                  color = patternColor,
+                  radius = radius,
+                  center = Offset(x, y),
+                )
+              }
+            }
+          }
+          FreeCanvasPageDecoration.DENSELY_LARGE_DOTTED -> {
+            val count = 5
+            val radius = 1.7.dp.toPx()
+            for (iy in 1..count) {
+              val y = h * iy / (count + 1)
+              for (ix in 1..count) {
+                val x = w * ix / (count + 1)
+                drawCircle(
+                  color = patternColor,
+                  radius = radius,
+                  center = Offset(x, y),
+                )
+              }
+            }
+          }
         }
       }
     }

@@ -10,13 +10,16 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.annotation.FontRes
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -38,6 +41,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
@@ -55,6 +59,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -756,6 +761,83 @@ private fun buildCheckboxTextLayout(
   )
 }
 
+internal data class TextEditorWorldBoxMetrics(
+  val padXWorld: Float,
+  val padYWorld: Float,
+  val minWidthWorld: Float,
+  val maxWidthWorld: Float,
+  val minHeightWorld: Float,
+)
+
+internal fun computeTextEditorWorldBoxMetrics(
+  fontSizeWorld: Float,
+  checkboxEveryLine: Boolean,
+): TextEditorWorldBoxMetrics {
+  val padX = max(16f, fontSizeWorld * 0.40f)
+  val padY = max(12f, fontSizeWorld * 0.28f)
+  return if (checkboxEveryLine) {
+    val cbSize = max(10f, fontSizeWorld * 0.78f)
+    val cbGap = max(6f, fontSizeWorld * 0.34f)
+    val gutterW = cbSize + cbGap
+    val maxTextWidth = max(480, (fontSizeWorld * 14f).roundToInt()).toFloat()
+    TextEditorWorldBoxMetrics(
+      padXWorld = padX,
+      padYWorld = padY,
+      minWidthWorld = gutterW + fontSizeWorld * 1.2f,
+      maxWidthWorld = gutterW + maxTextWidth,
+      minHeightWorld = fontSizeWorld * 1.15f,
+    )
+  } else {
+    TextEditorWorldBoxMetrics(
+      padXWorld = padX,
+      padYWorld = padY,
+      minWidthWorld = fontSizeWorld * 1.4f,
+      maxWidthWorld = max(600, (fontSizeWorld * 14f).roundToInt()).toFloat(),
+      minHeightWorld = fontSizeWorld * 1.15f,
+    )
+  }
+}
+
+internal fun computeVisibleTextPlacementCenter(
+  viewportSize: IntSize,
+  topBarBottomPx: Int,
+  topBarLeftPx: Int,
+  pillBounds: Rect?,
+): Offset {
+  if (viewportSize.width <= 0 || viewportSize.height <= 0) return Offset.Zero
+  val vw = viewportSize.width.toFloat()
+  val vh = viewportSize.height.toFloat()
+  var safeLeft = topBarLeftPx.toFloat().coerceIn(0f, vw * 0.4f)
+  var safeRight = vw
+  var safeTop = topBarBottomPx.toFloat().coerceIn(0f, vh * 0.4f)
+  var safeBottom = vh
+
+  if (pillBounds != null && pillBounds.width > 0f && pillBounds.height > 0f) {
+    val isHorizontalPill = pillBounds.width >= pillBounds.height
+    if (isHorizontalPill) {
+      val pillCenterY = (pillBounds.top + pillBounds.bottom) * 0.5f
+      if (pillCenterY < vh * 0.5f) {
+        safeTop = max(safeTop, pillBounds.bottom.coerceIn(0f, vh * 0.45f))
+      } else {
+        safeBottom = minOf(safeBottom, pillBounds.top.coerceIn(vh * 0.55f, vh))
+      }
+    } else {
+      val pillCenterX = (pillBounds.left + pillBounds.right) * 0.5f
+      if (pillCenterX < vw * 0.5f) {
+        safeLeft = max(safeLeft, pillBounds.right.coerceIn(0f, vw * 0.45f))
+      } else {
+        safeRight = minOf(safeRight, pillBounds.left.coerceIn(vw * 0.55f, vw))
+      }
+    }
+  }
+
+  val centerX =
+    if (safeRight > safeLeft + 1f) (safeLeft + safeRight) * 0.5f else vw * 0.5f
+  val centerY =
+    if (safeBottom > safeTop + 1f) (safeTop + safeBottom) * 0.5f else vh * 0.5f
+  return Offset(centerX, centerY)
+}
+
 internal fun measureTextItemWorldBox(
   item: FreeCanvasTextItem,
   context: Context?,
@@ -1414,6 +1496,20 @@ internal fun FreeCanvasTextLayer(
           else -> TextDecoration.None
         }
 
+      val editorMetrics =
+        remember(editingItem.fontSizeWorld, editingItem.checkboxEveryLine) {
+          computeTextEditorWorldBoxMetrics(
+            fontSizeWorld = editingItem.fontSizeWorld,
+            checkboxEveryLine = editingItem.checkboxEveryLine,
+          )
+        }
+      val editorPadXDp = with(density) { editorMetrics.padXWorld.toDp() }
+      val editorPadYDp = with(density) { editorMetrics.padYWorld.toDp() }
+      val editorMinWidthDp = with(density) { editorMetrics.minWidthWorld.toDp() }
+      val editorMaxWidthDp = with(density) { editorMetrics.maxWidthWorld.toDp() }
+      val editorMinHeightDp = with(density) { editorMetrics.minHeightWorld.toDp() }
+      val noFontPadStyle =
+        remember { PlatformTextStyle(includeFontPadding = false) }
       val cbEditorSizeDp = with(density) { (editingItem.fontSizeWorld * 0.78f).coerceAtLeast(10f).toDp() }
       val cbEditorGapDp = with(density) { (editingItem.fontSizeWorld * 0.34f).coerceAtLeast(6f).toDp() }
       var editorTextLayoutResult by remember(editingItem.id) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
@@ -1452,8 +1548,16 @@ internal fun FreeCanvasTextLayer(
                   ),
               )
             }
-            .padding(horizontal = 14.dp, vertical = 10.dp)
-            .widthIn(min = 120.dp, max = 560.dp),
+            .animateContentSize(
+              animationSpec =
+                spring(
+                  dampingRatio = 0.85f,
+                  stiffness = 420f,
+                ),
+            )
+            .padding(horizontal = editorPadXDp, vertical = editorPadYDp)
+            .widthIn(min = editorMinWidthDp, max = editorMaxWidthDp)
+            .heightIn(min = editorMinHeightDp),
       ) {
         val checkedLineColor = tonedDownCheckedLineColorArgb(textColor.toArgb())
         BasicTextField(
@@ -1472,6 +1576,7 @@ internal fun FreeCanvasTextLayer(
               fontStyle = effectiveStyle,
               textDecoration = effectiveDecoration,
               textAlign = if (editingItem.checkboxEveryLine) TextAlign.Start else TextAlign.Center,
+              platformStyle = noFontPadStyle,
             ),
           cursorBrush = SolidColor(textColor),
           singleLine = false,
@@ -1495,6 +1600,7 @@ internal fun FreeCanvasTextLayer(
                     fontStyle = effectiveStyle,
                     textDecoration = effectiveDecoration,
                     textAlign = TextAlign.Center,
+                    style = TextStyle(platformStyle = noFontPadStyle),
                   )
                 }
                 innerTextField()
@@ -1605,6 +1711,7 @@ internal fun FreeCanvasTextLayer(
                     fontStyle = effectiveStyle,
                     textDecoration = effectiveDecoration,
                     textAlign = TextAlign.Start,
+                    style = TextStyle(platformStyle = noFontPadStyle),
                   )
                 }
                 innerTextField()

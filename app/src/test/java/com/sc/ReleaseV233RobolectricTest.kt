@@ -31,12 +31,12 @@ class ReleaseV233RobolectricTest {
 
   @Test
   fun `default free canvas zoom is zoomed in past 1x and centers the world across resets`() {
-    assertTrue(FREE_CANVAS_DEFAULT_ZOOM > 1f)
     val repo = FreeCanvasRepository.createForTesting()
     val viewport = IntSize(1080, 2400)
     repo.updateViewportSize(viewport)
 
     assertEquals(FREE_CANVAS_DEFAULT_ZOOM, repo.state.value.zoom, 0.0001f)
+    assertTrue(repo.state.value.renderScale > 1f)
     val centerWorld = repo.state.value.viewToCanvas(Offset(viewport.width / 2f, viewport.height / 2f))
     assertEquals(FREE_CANVAS_WORLD_WIDTH / 2f, centerWorld.x, 1f)
     assertEquals(FREE_CANVAS_WORLD_HEIGHT / 2f, centerWorld.y, 1f)

@@ -804,6 +804,19 @@ internal fun freeCanvasPageDecorationSpacing(decoration: FreeCanvasPageDecoratio
     FreeCanvasPageDecoration.BIG_GRID -> 116f
     FreeCanvasPageDecoration.DOTTED -> 108f
     FreeCanvasPageDecoration.DENSELY_DOTTED -> 52f
+    FreeCanvasPageDecoration.LARGE_DOTTED -> 108f
+    FreeCanvasPageDecoration.DENSELY_LARGE_DOTTED -> 52f
+  }
+
+internal fun freeCanvasDotDiameter(
+  decoration: FreeCanvasPageDecoration,
+  patternStrokeWidth: Float,
+): Float =
+  when (decoration) {
+    FreeCanvasPageDecoration.LARGE_DOTTED,
+    FreeCanvasPageDecoration.DENSELY_LARGE_DOTTED ->
+      (patternStrokeWidth * 4.4f).coerceAtLeast(4.5f)
+    else -> (patternStrokeWidth * 2.15f).coerceAtLeast(2.2f)
   }
 
 internal data class DecorationStrokeStyle(
@@ -874,7 +887,7 @@ internal fun DrawScope.drawWorldRegionPageDecoration(
     val firstYIdx =
       ceil(visTop / spacing).toInt().let { idx -> if (clampToFreeCanvasSheet) idx.coerceAtLeast(1) else idx }
     val lastYIdx = floor(visBottom / spacing).toInt()
-    val dotDiameter = (patternStrokeWidth * 2.15f).coerceAtLeast(2.2f)
+    val dotDiameter = freeCanvasDotDiameter(decoration, patternStrokeWidth)
     val batchSize = 4096
     val points = ArrayList<Offset>(batchSize)
     for (iy in firstYIdx..lastYIdx) {

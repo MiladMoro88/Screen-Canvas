@@ -385,3 +385,59 @@ internal fun vibrateWithFallback(
     }
   }
 }
+
+internal fun computeCenteredBubbleOrigin(
+  pillX: Int,
+  pillY: Int,
+  pillW: Int,
+  pillH: Int,
+  bubbleW: Int,
+  bubbleH: Int,
+  direction: OverlayDirection,
+): Pair<Int, Int> {
+  val x =
+    if (direction == OverlayDirection.HORIZONTAL && pillW > 0) {
+      pillX + (pillW - bubbleW) / 2
+    } else {
+      pillX
+    }
+  val y =
+    if (direction == OverlayDirection.VERTICAL && pillH > 0) {
+      pillY + (pillH - bubbleH) / 2
+    } else {
+      pillY
+    }
+  return x to y
+}
+
+internal fun computeExpandedPillOriginFromBubble(
+  preCollapsePillX: Int,
+  preCollapsePillY: Int,
+  preCollapsePillW: Int,
+  preCollapsePillH: Int,
+  bubbleX: Int,
+  bubbleY: Int,
+  bubbleW: Int,
+  bubbleH: Int,
+  targetPillW: Int,
+  targetPillH: Int,
+  direction: OverlayDirection,
+  bubbleDraggedSinceCollapse: Boolean,
+): Pair<Int, Int> {
+  if (!bubbleDraggedSinceCollapse && preCollapsePillW > 0 && preCollapsePillH > 0) {
+    return preCollapsePillX to preCollapsePillY
+  }
+  val x =
+    if (direction == OverlayDirection.HORIZONTAL && bubbleW > 0) {
+      bubbleX + (bubbleW - targetPillW) / 2
+    } else {
+      bubbleX
+    }
+  val y =
+    if (direction == OverlayDirection.VERTICAL && bubbleH > 0) {
+      bubbleY + (bubbleH - targetPillH) / 2
+    } else {
+      bubbleY
+    }
+  return x to y
+}

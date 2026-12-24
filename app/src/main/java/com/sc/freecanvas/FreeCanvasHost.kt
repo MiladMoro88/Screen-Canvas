@@ -2449,6 +2449,7 @@ private fun FreeCanvasWorkspace(
   }
 
   var workspaceRootPosInRoot by remember { mutableStateOf(Offset.Zero) }
+  var overlayPillBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
 
   Box(
     modifier =
@@ -2515,7 +2516,7 @@ private fun FreeCanvasWorkspace(
             strokes = uiState.strokes,
             activeStroke = uiState.activeStroke,
             panOffset = uiState.panOffset,
-            zoom = uiState.zoom,
+            zoom = uiState.renderScale,
             textItems = uiState.textItems,
             editingTextId = uiState.editingTextId,
             textPaletteColors = uiState.textPaletteColors,
@@ -2525,7 +2526,7 @@ private fun FreeCanvasWorkspace(
             eraserCursorViewportPosition = null,
             eraserCursorViewportDiameterPx = 0f,
             activePdfDocument = uiState.activePdfDocument,
-            minZoom = uiState.minZoom,
+            minZoom = uiState.minZoom * uiState.worldBaseScale,
             checkboxCheckedLineStyle = uiState.checkboxCheckedLineStyle,
           )
 
@@ -2548,7 +2549,7 @@ private fun FreeCanvasWorkspace(
             },
             renderCommittedText = false,
             panOffset = uiState.panOffset,
-            zoom = uiState.zoom,
+            zoom = uiState.renderScale,
             checkboxCheckedLineStyle = uiState.checkboxCheckedLineStyle,
             onToggleCheckboxLine = repository::toggleTextItemCheckboxLine,
             onUpdateEditingText = repository::updateEditingText,
@@ -2711,7 +2712,7 @@ private fun FreeCanvasWorkspace(
           FreeCanvasEraserCursorOverlay(
             eraserCursorCanvasFlow = repository.liveEraserCursorCanvasPosition,
             panOffset = uiState.panOffset,
-            zoom = uiState.zoom,
+            zoom = uiState.renderScale,
             eraserWorldThicknessPx = uiState.effectiveToolWorldThicknessPx(DrawingTool.ERASER),
           )
         }
@@ -2719,7 +2720,7 @@ private fun FreeCanvasWorkspace(
         // Unclickable canvas scrollbar indicators (appear on pan/zoom and fade smoothly)
         FreeCanvasScrollbars(
           panOffset = uiState.panOffset,
-          zoom = uiState.zoom,
+          zoom = uiState.renderScale,
           viewportSize = uiState.viewportSize,
           viewportCentered = uiState.viewportCentered,
           panZoomRevision = uiState.panZoomRevision,
@@ -2772,9 +2773,17 @@ private fun FreeCanvasWorkspace(
               openPopover = OverlayPopover.NONE
               repository.selectTool(tool)
             },
+            onPillBoundsChanged = { overlayPillBounds = it },
             onClickTextTool = {
               openPopover = OverlayPopover.NONE
-              repository.placeNewTextAtViewportCenter()
+              val safeCenter =
+                computeVisibleTextPlacementCenter(
+                  viewportSize = uiState.viewportSize,
+                  topBarBottomPx = activeTopBarBottomPx,
+                  topBarLeftPx = activeTopBarLeftPx,
+                  pillBounds = overlayPillBounds,
+                )
+              repository.placeNewTextAtViewportCenter(safeViewCenter = safeCenter)
             },
             onToggleTouchMode = {
               openPopover = OverlayPopover.NONE

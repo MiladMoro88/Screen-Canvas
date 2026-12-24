@@ -25,6 +25,8 @@
     <string name="cd_page_deco_big_grid">Large grid</string>
     <string name="cd_page_deco_dotted">Dotted grid</string>
     <string name="cd_page_deco_densely_dotted">Densely dotted grid</string>
+    <string name="cd_page_deco_large_dotted">Large dotted grid</string>
+    <string name="cd_page_deco_densely_large_dotted">Densely spaced large dotted grid</string>
     <string name="free_canvas_gestures_subtitle">Customize 3 and 4-finger multi-touch canvas actions</string>
     <string name="cd_canvas_close">Close Free Canvas</string>
     <string name="cd_canvas_settings">Free Canvas settings</string>

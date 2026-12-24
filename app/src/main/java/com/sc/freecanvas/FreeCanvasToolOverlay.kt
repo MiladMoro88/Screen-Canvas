@@ -158,6 +158,7 @@ internal fun FreeCanvasToolOverlay(
   onRedo: () -> Unit,
   onToggleCollapse: () -> Unit,
   onClearCanvas: () -> Unit,
+  onPillBoundsChanged: (androidx.compose.ui.geometry.Rect?) -> Unit = {},
   onBrushThicknessChange: (Float) -> Unit,
   onSelectColor: (Color) -> Unit,
   onHighlightThicknessChange: (Float) -> Unit,
@@ -458,6 +459,20 @@ internal fun FreeCanvasToolOverlay(
           }
           .onSizeChanged { pillSize = it }
     ) {
+      LaunchedEffect(isBubbleCollapsed, resolvedX, resolvedY, measuredW, measuredH, initializedPlacement) {
+        if (!initializedPlacement || isBubbleCollapsed || measuredW <= 0 || measuredH <= 0) {
+          onPillBoundsChanged(null)
+        } else {
+          onPillBoundsChanged(
+            androidx.compose.ui.geometry.Rect(
+              left = resolvedX,
+              top = resolvedY,
+              right = resolvedX + measuredW.toFloat(),
+              bottom = resolvedY + measuredH.toFloat(),
+            )
+          )
+        }
+      }
       val bubbleDiameter = overlayBubbleDiameterFor(spec)
       val activeToolKind =
         resolveOverlayActiveToolKind(

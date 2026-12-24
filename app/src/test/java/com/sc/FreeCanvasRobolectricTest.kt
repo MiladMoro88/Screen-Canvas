@@ -66,6 +66,7 @@ import com.sc.freecanvas.DCF_FILE_EXTENSION
 import com.sc.freecanvas.DCF_FORMAT_ID
 import com.sc.freecanvas.DCF_MIME_TYPE
 import com.sc.freecanvas.DEFAULT_EXPORT_LOCATION_DISPLAY
+import com.sc.freecanvas.FREE_CANVAS_BASE_WORLD_SCALE
 import com.sc.freecanvas.FREE_CANVAS_DEFAULT_ZOOM
 import com.sc.freecanvas.FREE_CANVAS_MAX_ZOOM
 import com.sc.freecanvas.FREE_CANVAS_MIN_ZOOM
@@ -398,8 +399,8 @@ class FreeCanvasRobolectricTest {
 
     val initialPan = repo.state.value.panOffset
     assertEquals(FREE_CANVAS_DEFAULT_ZOOM, repo.state.value.zoom, 0.0001f)
-    assertEquals(1080f / 2f - (FREE_CANVAS_WORLD_WIDTH / 2f) * FREE_CANVAS_DEFAULT_ZOOM, initialPan.x, 1f)
-    assertEquals(1920f / 2f - (FREE_CANVAS_WORLD_HEIGHT / 2f) * FREE_CANVAS_DEFAULT_ZOOM, initialPan.y, 1f)
+    assertEquals(1080f / 2f - (FREE_CANVAS_WORLD_WIDTH / 2f) * (FREE_CANVAS_DEFAULT_ZOOM * FREE_CANVAS_BASE_WORLD_SCALE), initialPan.x, 1f)
+    assertEquals(1920f / 2f - (FREE_CANVAS_WORLD_HEIGHT / 2f) * (FREE_CANVAS_DEFAULT_ZOOM * FREE_CANVAS_BASE_WORLD_SCALE), initialPan.y, 1f)
 
     repo.setGestureBindings(
       FreeCanvasGestureDefaults.defaultBindings + (GestureTrigger.THREE_FINGER_TAP to GestureAction.UNDO)
@@ -1044,7 +1045,11 @@ class FreeCanvasRobolectricTest {
     val expectedZoom = FREE_CANVAS_DEFAULT_ZOOM * 4f
     assertEquals(expectedZoom, freeRepo.state.value.zoom, 0.01f)
     assertEquals(20f, freeRepo.state.value.savedBrushThicknessPx, 0.01f)
-    assertEquals(20f / expectedZoom, freeRepo.state.value.effectiveToolWorldThicknessPx(DrawingTool.BRUSH), 0.05f)
+    assertEquals(
+      20f / (expectedZoom * FREE_CANVAS_BASE_WORLD_SCALE),
+      freeRepo.state.value.effectiveToolWorldThicknessPx(DrawingTool.BRUSH),
+      0.05f,
+    )
 
     freeRepo.setRelativeSizeScaling(false)
     assertFalse(freeRepo.state.value.relativeSizeScaling)
@@ -1739,7 +1744,7 @@ class FreeCanvasRobolectricTest {
     freeRepo.commitOrClearTextFocus()
     assertEquals(1, freeRepo.state.value.textItems.size)
     assertEquals("Beta 7", freeRepo.state.value.textItems.first().text)
-    val expectedFontSizeWorld = 54f / FREE_CANVAS_DEFAULT_ZOOM
+    val expectedFontSizeWorld = 54f / (FREE_CANVAS_DEFAULT_ZOOM * FREE_CANVAS_BASE_WORLD_SCALE)
     assertEquals(expectedFontSizeWorld, freeRepo.state.value.textItems.first().fontSizeWorld, 0.05f)
     assertEquals(2, freeRepo.state.value.textItems.first().colorIndex)
     assertEquals(FreeCanvasFontOption.MONTSERRAT, freeRepo.state.value.textItems.first().fontOption)
@@ -2201,8 +2206,9 @@ class FreeCanvasRobolectricTest {
     assertTrue("1-finger swipe must activate text drag", freeRepo.state.value.isDraggingText)
     assertFalse("Moving sideways should not yet hover trash", freeRepo.state.value.isTextOverTrash)
     assertTrue(
-      "Text center X should shift right by ~${140f / FREE_CANVAS_DEFAULT_ZOOM} world units",
-      freeRepo.state.value.textItems.single().centerX > initialItem.centerX + (140f / FREE_CANVAS_DEFAULT_ZOOM) - 20f,
+      "Text center X should shift right by ~${140f / (FREE_CANVAS_DEFAULT_ZOOM * FREE_CANVAS_BASE_WORLD_SCALE)} world units",
+      freeRepo.state.value.textItems.single().centerX >
+        initialItem.centerX + (140f / (FREE_CANVAS_DEFAULT_ZOOM * FREE_CANVAS_BASE_WORLD_SCALE)) - 20f,
     )
 
     // 2. Continue dragging onto trash center (540, 1780) -> isTextOverTrash turns true
@@ -3292,8 +3298,8 @@ class FreeCanvasRobolectricTest {
     val beforeY = freeRepo.state.value.textItems.first().centerY
     val screenBefore =
       Offset(
-        beforeX * freeRepo.state.value.zoom + freeRepo.state.value.panOffset.x,
-        beforeY * freeRepo.state.value.zoom + freeRepo.state.value.panOffset.y,
+        beforeX * freeRepo.state.value.renderScale + freeRepo.state.value.panOffset.x,
+        beforeY * freeRepo.state.value.renderScale + freeRepo.state.value.panOffset.y,
       )
 
     var longPressedId: Long? = null
@@ -3341,8 +3347,8 @@ class FreeCanvasRobolectricTest {
     val updated = freeRepo.state.value.textItems.first()
     val updatedScreen =
       Offset(
-        updated.centerX * freeRepo.state.value.zoom + freeRepo.state.value.panOffset.x,
-        updated.centerY * freeRepo.state.value.zoom + freeRepo.state.value.panOffset.y,
+        updated.centerX * freeRepo.state.value.renderScale + freeRepo.state.value.panOffset.x,
+        updated.centerY * freeRepo.state.value.renderScale + freeRepo.state.value.panOffset.y,
       )
     val holdD = obtainPointerEvent(MotionEvent.ACTION_DOWN, floatArrayOf(updatedScreen.x), floatArrayOf(updatedScreen.y), 700L, 700L)
     container.dispatchTouchEvent(holdD)
@@ -4366,8 +4372,8 @@ class FreeCanvasRobolectricTest {
       assertTrue(st.textItems.isEmpty())
       assertEquals(FREE_CANVAS_DEFAULT_ZOOM, st.zoom, 0.001f)
       assertTrue(st.viewportCentered)
-      assertEquals(1080f / 2f - (FREE_CANVAS_WORLD_WIDTH / 2f) * FREE_CANVAS_DEFAULT_ZOOM, st.panOffset.x, 1f)
-      assertEquals(1920f / 2f - (FREE_CANVAS_WORLD_HEIGHT / 2f) * FREE_CANVAS_DEFAULT_ZOOM, st.panOffset.y, 1f)
+      assertEquals(1080f / 2f - (FREE_CANVAS_WORLD_WIDTH / 2f) * (FREE_CANVAS_DEFAULT_ZOOM * FREE_CANVAS_BASE_WORLD_SCALE), st.panOffset.x, 1f)
+      assertEquals(1920f / 2f - (FREE_CANVAS_WORLD_HEIGHT / 2f) * (FREE_CANVAS_DEFAULT_ZOOM * FREE_CANVAS_BASE_WORLD_SCALE), st.panOffset.y, 1f)
     } finally {
       kotlinx.coroutines.runBlocking {
         context.freeCanvasDataStore.edit { it.clear() }
@@ -7373,6 +7379,8 @@ class FreeCanvasRobolectricTest {
       )
 
       // 4. Two-finger pan/zoom outside Touch Mode MUST wake TopBar
+      repo.selectText(null)
+      composeTestRule.waitForIdle()
       val twoDown = SystemClock.uptimeMillis()
       val props = arrayOf(
         MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER },
@@ -7826,7 +7834,7 @@ class FreeCanvasRobolectricTest {
       repo.applyFocalZoomTo(targetZoom = 2.0f, focalViewPoint = Offset.Zero)
       repo.placeNewTextAtViewportCenter()
       val scaledText = repo.state.value.textItems.last()
-      assertEquals(22f, scaledText.fontSizeWorld, 0.05f)
+      assertEquals(44f / repo.state.value.renderScale, scaledText.fontSizeWorld, 0.05f)
 
       repo.setRelativeSizeScaling(false)
       repo.placeNewTextAtViewportCenter()

@@ -1518,6 +1518,8 @@ internal fun PageDecorationSection(
             FreeCanvasPageDecoration.BIG_GRID -> R.string.cd_page_deco_big_grid
             FreeCanvasPageDecoration.DOTTED -> R.string.cd_page_deco_dotted
             FreeCanvasPageDecoration.DENSELY_DOTTED -> R.string.cd_page_deco_densely_dotted
+            FreeCanvasPageDecoration.LARGE_DOTTED -> R.string.cd_page_deco_large_dotted
+            FreeCanvasPageDecoration.DENSELY_LARGE_DOTTED -> R.string.cd_page_deco_densely_large_dotted
           }
         val contentDesc = stringResource(cdRes)
 
@@ -1659,6 +1661,36 @@ internal fun PageDecorationSection(
               FreeCanvasPageDecoration.DENSELY_DOTTED -> {
                 val count = 4
                 val radius = 1.1.dp.toPx()
+                for (iy in 1..count) {
+                  val y = h * iy / (count + 1)
+                  for (ix in 1..count) {
+                    val x = w * ix / (count + 1)
+                    drawCircle(
+                      color = previewPatternColor,
+                      radius = radius,
+                      center = Offset(x, y),
+                    )
+                  }
+                }
+              }
+              FreeCanvasPageDecoration.LARGE_DOTTED -> {
+                val count = 3
+                val radius = 2.4.dp.toPx()
+                for (iy in 1..count) {
+                  val y = h * iy / (count + 1)
+                  for (ix in 1..count) {
+                    val x = w * ix / (count + 1)
+                    drawCircle(
+                      color = previewPatternColor,
+                      radius = radius,
+                      center = Offset(x, y),
+                    )
+                  }
+                }
+              }
+              FreeCanvasPageDecoration.DENSELY_LARGE_DOTTED -> {
+                val count = 4
+                val radius = 2.0.dp.toPx()
                 for (iy in 1..count) {
                   val y = h * iy / (count + 1)
                   for (ix in 1..count) {

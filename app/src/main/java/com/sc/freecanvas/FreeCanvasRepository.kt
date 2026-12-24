@@ -1979,13 +1979,24 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     }
   }
 
-  fun placeNewTextAtViewportCenter() {
+  fun placeNewTextAtViewportCenter(safeViewCenter: Offset? = null) {
     commitOrClearTextFocus()
     clearEraseTracking()
     preTransformTextSnapshot = null
     _state.update { current ->
       val viewCenter =
-        if (current.viewportSize.width > 0 && current.viewportSize.height > 0) {
+        if (
+          safeViewCenter != null &&
+            safeViewCenter.x.isFinite() &&
+            safeViewCenter.y.isFinite() &&
+            current.viewportSize.width > 0 &&
+            current.viewportSize.height > 0
+        ) {
+          Offset(
+            x = safeViewCenter.x.coerceIn(0f, current.viewportSize.width.toFloat()),
+            y = safeViewCenter.y.coerceIn(0f, current.viewportSize.height.toFloat()),
+          )
+        } else if (current.viewportSize.width > 0 && current.viewportSize.height > 0) {
           Offset(current.viewportSize.width * 0.5f, current.viewportSize.height * 0.5f)
         } else {
           Offset.Zero
@@ -1999,12 +2010,10 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       preEditTextSnapshot = current.textItems.toList()
       val newId = nextTextId++
       val assignedZOrder = allocateNextZOrderLocked(current.strokes, current.textItems)
-      val safeZoom =
-        if (current.zoom.isFinite()) current.zoom.coerceIn(current.minZoom, current.maxZoom)
-        else 1f
+      val safeScale = current.renderScale
       val placedFontSizeWorld =
         if (current.relativeSizeScaling) {
-          (current.textFontSizeWorld / safeZoom).coerceIn(
+          (current.textFontSizeWorld / safeScale).coerceIn(
             FreeCanvasTextPalette.MIN_PINCH_FONT_SIZE_WORLD,
             FreeCanvasTextPalette.MAX_PINCH_FONT_SIZE_WORLD,
           )
@@ -2218,9 +2227,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     pointerView: Offset?,
   ): Boolean {
     val (trashCenter, trashRadius) = resolveTrashZone(current) ?: return false
-    val safeZoom =
-      if (current.zoom.isFinite()) current.zoom.coerceIn(current.minZoom, current.maxZoom)
-      else 1f
+    val safeZoom = current.renderScale
     val textCenterView =
       Offset(
         x = item.centerX * safeZoom + current.panOffset.x,
@@ -2327,9 +2334,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     }
     _state.update { current ->
       val targetId = current.selectedTextId ?: return@update current
-      val safeZoom =
-        if (current.zoom.isFinite()) current.zoom.coerceIn(current.minZoom, current.maxZoom)
-        else 1f
+      val safeZoom = current.renderScale
       rawSelectedTextRotationDeg += safeRotDelta
       val nextRot = snapTextRotationFourAxes(rawSelectedTextRotationDeg, thresholdDeg = 8f)
       var movedTarget: FreeCanvasTextItem? = null
@@ -2628,7 +2633,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   fun appendViewPoints(viewPoints: List<Offset>) {
     if (viewPoints.isEmpty()) return
     val snap = _state.value
-    val safeZoom = if (snap.zoom.isFinite()) snap.zoom.coerceIn(snap.minZoom, snap.maxZoom) else 1f
+    val safeZoom = snap.renderScale
     val panX = if (snap.panOffset.x.isFinite()) snap.panOffset.x else 0f
     val panY = if (snap.panOffset.y.isFinite()) snap.panOffset.y else 0f
     val invZoom = 1f / safeZoom
@@ -2676,9 +2681,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     _state.update { current ->
       val active = current.activeStroke ?: return@update current
       var runningLast = active.points.lastOrNull()
-      val safeZoom =
-        if (current.zoom.isFinite()) current.zoom.coerceIn(current.minZoom, current.maxZoom)
-        else 1f
+      val safeZoom = current.renderScale
       val minDistSq = (4f / (safeZoom * safeZoom)).coerceIn(1e-4f, 16f)
       val firstSegmentMinDistSq = (minDistSq * 0.25f).coerceAtLeast(1e-5f)
       val filtered = ArrayList<Offset>(newPoints.size)
@@ -2799,7 +2802,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             activeTool = active.tool,
             activeColor = active.color,
             alignToEightAxis = current.alignToEightAxisEnabled,
-            snapScale = (1f / current.zoom).coerceIn(0.25f, 2.5f),
+            snapScale = (1f / current.renderScale).coerceIn(0.25f, 2.5f),
           )
         }.getOrNull() ?: return@update current
       preRefineStrokesSnapshot = baseStrokes
@@ -2857,7 +2860,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         (refined.sparkleAnchors + contextual.additionalShapes.flatMap { it.sparkleAnchors }).distinct()
       val viewportSparkles =
         combinedAnchors.map { pt ->
-          Offset(pt.x * current.zoom + current.panOffset.x, pt.y * current.zoom + current.panOffset.y)
+          Offset(pt.x * current.renderScale + current.panOffset.x, pt.y * current.renderScale + current.panOffset.y)
         }
       val refinedZOrder =
         if (targetZ != null) targetZ
@@ -4117,7 +4120,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           val safeZoom =
             if (current.zoom.isFinite()) current.zoom.coerceIn(current.minZoom, current.maxZoom)
             else 1f
-          val centeredY = current.viewportSize.height / 2f - (current.worldHeight * safeZoom) / 2f
+          val centeredY =
+            current.viewportSize.height / 2f - (current.worldHeight * current.renderScale) / 2f
           val clampedPan =
             clampFreeCanvasPan(
               pan = Offset(current.panOffset.x, centeredY),
