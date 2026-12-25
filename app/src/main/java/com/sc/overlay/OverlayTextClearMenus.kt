@@ -147,7 +147,7 @@ internal fun FloatingTextSettingsMenu(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
             Text(
-              text = "${fontSizeWorld.roundToInt()} px",
+              text = stringResource(R.string.unit_px_value, fontSizeWorld.roundToInt()),
               style = MaterialTheme.typography.labelMedium,
               fontWeight = FontWeight.Bold,
               color = MaterialTheme.colorScheme.onSurface,

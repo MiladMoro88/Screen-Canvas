@@ -31,7 +31,7 @@ class ReleaseV234RobolectricTest {
   fun `rebaselined free canvas zoom treats 1_5x world scale as 1x with unchanged min and max`() {
     assertEquals(1.0f, FREE_CANVAS_DEFAULT_ZOOM, 0.0001f)
     assertEquals(1.5f, FREE_CANVAS_BASE_WORLD_SCALE, 0.0001f)
-    assertEquals(0.25f, FREE_CANVAS_MIN_ZOOM, 0.0001f)
+    assertEquals(0.125f, FREE_CANVAS_MIN_ZOOM, 0.0001f)
     assertEquals(40.0f, FREE_CANVAS_MAX_ZOOM, 0.0001f)
 
     val repo = FreeCanvasRepository.createForTesting()

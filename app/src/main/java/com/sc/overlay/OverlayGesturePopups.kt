@@ -582,7 +582,7 @@ internal fun OverlayGestureSliderPopup(
   when (kind) {
     OverlaySliderKind.BRUSH_SIZE -> {
       title = stringResource(R.string.brush_thickness_label)
-      valueLabel = "${brushThicknessPx.roundToInt()} px"
+      valueLabel = stringResource(R.string.unit_px_value, brushThicknessPx.roundToInt())
       currentValue = brushThicknessPx
       valueRange = DrawingRepository.MIN_THICKNESS_PX..DrawingRepository.MAX_THICKNESS_PX
       accentColor = selectedColor
@@ -590,7 +590,7 @@ internal fun OverlayGestureSliderPopup(
     }
     OverlaySliderKind.HIGHLIGHT_SIZE -> {
       title = stringResource(R.string.highlight_size_label)
-      valueLabel = "${highlightThicknessPx.roundToInt()} px"
+      valueLabel = stringResource(R.string.unit_px_value, highlightThicknessPx.roundToInt())
       currentValue = highlightThicknessPx
       valueRange =
         DrawingRepository.MIN_HIGHLIGHT_THICKNESS_PX..DrawingRepository.MAX_HIGHLIGHT_THICKNESS_PX
@@ -610,7 +610,7 @@ internal fun OverlayGestureSliderPopup(
     }
     OverlaySliderKind.ERASER_SIZE -> {
       title = stringResource(R.string.eraser_size_label)
-      valueLabel = "${eraserThicknessPx.roundToInt()} px"
+      valueLabel = stringResource(R.string.unit_px_value, eraserThicknessPx.roundToInt())
       currentValue = eraserThicknessPx
       valueRange =
         DrawingRepository.MIN_ERASER_THICKNESS_PX..DrawingRepository.MAX_ERASER_THICKNESS_PX

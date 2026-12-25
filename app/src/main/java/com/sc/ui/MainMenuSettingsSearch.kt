@@ -277,9 +277,17 @@ internal fun rememberFilteredMainMenuSettings(
   val trimmedQuery = query.trim().lowercase()
   if (trimmedQuery.isEmpty()) return emptyList()
 
+  val overlayBrushSizeSub = stringResource(R.string.unit_px_value, uiState.savedBrushThicknessPx.toInt())
+  val overlayHighlightSizeSub = stringResource(R.string.unit_px_value, uiState.savedHighlightThicknessPx.toInt())
+  val overlayEraserSizeSub = stringResource(R.string.unit_px_value, uiState.eraserThicknessPx.toInt())
+  val fcBrushSizeSub = stringResource(R.string.unit_px_value, freeCanvasState.savedBrushThicknessPx.toInt())
+  val fcHighlightSizeSub = stringResource(R.string.unit_px_value, freeCanvasState.savedHighlightThicknessPx.toInt())
+  val fcTextSizeSub = stringResource(R.string.unit_px_value, freeCanvasState.textFontSizeWorld.toInt())
+  val fcEraserSizeSub = stringResource(R.string.unit_px_value, freeCanvasState.eraserThicknessPx.toInt())
+
   // Note: Water Canvas settings are intentionally never indexed in search.
   val allItems =
-    remember(uiState, freeCanvasState, callbacks, synced, overlaySharedPrefix, overlayGesturesBreadcrumb, freeCanvasBreadcrumbPrefix) {
+    remember(uiState, freeCanvasState, callbacks, synced, overlaySharedPrefix, overlayGesturesBreadcrumb, freeCanvasBreadcrumbPrefix, overlayBrushSizeSub, overlayHighlightSizeSub, overlayEraserSizeSub, fcBrushSizeSub, fcHighlightSizeSub, fcTextSizeSub, fcEraserSizeSub) {
     buildList {
       // App Settings
       add(
@@ -463,7 +471,7 @@ internal fun rememberFilteredMainMenuSettings(
           id = "overlay_brush_size",
           breadcrumb = "$overlaySharedPrefix > $grpBrush",
           title = brushSizeTitle,
-          subtitle = "${uiState.savedBrushThicknessPx.toInt()} px",
+          subtitle = overlayBrushSizeSub,
           keywords = "brush size thickness pen width stroke",
         ) {
           BrushSizeSection(
@@ -498,7 +506,7 @@ internal fun rememberFilteredMainMenuSettings(
           id = "overlay_highlight_size",
           breadcrumb = "$overlaySharedPrefix > $grpHighlighter",
           title = hlSizeTitle,
-          subtitle = "${uiState.savedHighlightThicknessPx.toInt()} px",
+          subtitle = overlayHighlightSizeSub,
           keywords = "highlight highlighter size thickness marker",
         ) {
           HighlightSizeSection(
@@ -549,7 +557,7 @@ internal fun rememberFilteredMainMenuSettings(
           id = "overlay_eraser_size",
           breadcrumb = "$overlaySharedPrefix > $grpEraser",
           title = eraserSizeTitle,
-          subtitle = "${uiState.eraserThicknessPx.toInt()} px",
+          subtitle = overlayEraserSizeSub,
           keywords = "eraser size thickness delete",
         ) {
           EraserSizeSection(
@@ -721,7 +729,7 @@ internal fun rememberFilteredMainMenuSettings(
             id = "fc_brush_size",
             breadcrumb = "$freeCanvasBreadcrumbPrefix > $grpBrush",
             title = brushSizeTitle,
-            subtitle = "${freeCanvasState.savedBrushThicknessPx.toInt()} px",
+            subtitle = fcBrushSizeSub,
             keywords = "free canvas brush size thickness pen",
           ) {
             BrushSizeSection(
@@ -759,7 +767,7 @@ internal fun rememberFilteredMainMenuSettings(
             id = "fc_highlight_size",
             breadcrumb = "$freeCanvasBreadcrumbPrefix > $grpHighlighter",
             title = hlSizeTitle,
-            subtitle = "${freeCanvasState.savedHighlightThicknessPx.toInt()} px",
+            subtitle = fcHighlightSizeSub,
             keywords = "free canvas highlight highlighter size thickness",
           ) {
             HighlightSizeSection(
@@ -816,7 +824,7 @@ internal fun rememberFilteredMainMenuSettings(
           id = "fc_text_size",
           breadcrumb = "$freeCanvasBreadcrumbPrefix > $grpText",
           title = textSizeTitle,
-          subtitle = "${freeCanvasState.textFontSizeWorld.toInt()} px",
+          subtitle = fcTextSizeSub,
           keywords = "text size font size px free canvas",
         ) {
           TextSizeSettingsSection(
@@ -902,7 +910,7 @@ internal fun rememberFilteredMainMenuSettings(
             id = "fc_eraser_size",
             breadcrumb = "$freeCanvasBreadcrumbPrefix > $grpEraser",
             title = eraserSizeTitle,
-            subtitle = "${freeCanvasState.eraserThicknessPx.toInt()} px",
+            subtitle = fcEraserSizeSub,
             keywords = "free canvas eraser size thickness",
           ) {
             EraserSizeSection(

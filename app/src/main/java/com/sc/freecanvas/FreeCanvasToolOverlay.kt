@@ -69,6 +69,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -179,7 +180,10 @@ internal fun FreeCanvasToolOverlay(
   onSelectTransparency: (OverlayTransparency) -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+  BoxWithConstraints(
+    modifier = modifier.fillMaxSize(),
+    contentAlignment = AbsoluteAlignment.TopLeft,
+  ) {
     val density = LocalDensity.current
     val parentW = constraints.maxWidth.coerceAtLeast(1)
     val parentH = constraints.maxHeight.coerceAtLeast(1)

@@ -1066,7 +1066,7 @@ internal fun BrushSizeSection(
           },
       ) {
         Text(
-          text = "${thicknessPx.roundToInt()} px",
+          text = stringResource(R.string.unit_px_value, thicknessPx.roundToInt()),
           style = MaterialTheme.typography.labelLarge,
           fontWeight = FontWeight.Bold,
           color =
@@ -1175,7 +1175,7 @@ internal fun HighlightSizeSection(
           },
       ) {
         Text(
-          text = "${thicknessPx.roundToInt()} px",
+          text = stringResource(R.string.unit_px_value, thicknessPx.roundToInt()),
           style = MaterialTheme.typography.labelLarge,
           fontWeight = FontWeight.Bold,
           color =
@@ -1400,7 +1400,7 @@ internal fun EraserSizeSection(
           },
       ) {
         Text(
-          text = "${thicknessPx.roundToInt()} px",
+          text = stringResource(R.string.unit_px_value, thicknessPx.roundToInt()),
           style = MaterialTheme.typography.labelLarge,
           fontWeight = FontWeight.Bold,
           color =

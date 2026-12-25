@@ -8,6 +8,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -15,6 +16,8 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.view.Display
+import android.view.Surface
 import android.view.View
 import android.view.WindowManager
 import android.widget.Toast
@@ -280,46 +283,73 @@ class MainActivity : ComponentActivity() {
         }
 
         val sensorRotationActive = uiState.rotateScreenIndependently && !isWaterCanvasActive
-        DisposableEffect(sensorRotationActive, context, lifecycleOwner) {
+        // Key strictly on sensorRotationActive + lifecycleOwner (NOT LocalContext.current, which
+        // ScreenCanvasTheme recreates as a new LocalizedContextWrapper on every orientation/locale
+        // change — previously disposing this effect and resetting requestedOrientation to
+        // UNSPECIFIED caused an immediate portrait <-> landscape loop when system auto-rotate was off).
+        DisposableEffect(sensorRotationActive, lifecycleOwner) {
+          val appCtx = applicationContext
           if (!sensorRotationActive) {
             if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
-              requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+              runCatching { requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
             }
             onDispose {}
           } else {
             val sensorManager =
-              context.getSystemService(SENSOR_SERVICE) as? SensorManager
+              appCtx.getSystemService(SENSOR_SERVICE) as? SensorManager
             val rotationSensor =
               sensorManager?.getDefaultSensor(Sensor.TYPE_GRAVITY)
                 ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
             var currentTarget: Int? = null
             var pendingTarget: Int? = null
             var pendingSinceMs = 0L
+            var lastRotationChangeMs = 0L
+            var hasFilteredSample = false
+            var filteredX = 0f
+            var filteredY = 0f
+            var filteredZ = 0f
             var isSensorRegistered = false
             var isResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
             var systemAutoRotateOn =
               runCatching {
                 Settings.System.getInt(
-                  context.contentResolver,
+                  appCtx.contentResolver,
                   Settings.System.ACCELEROMETER_ROTATION,
                   0,
                 ) == 1
               }.getOrDefault(false)
 
+            val filterAlpha =
+              if (rotationSensor?.type == Sensor.TYPE_GRAVITY) 0.28f else 0.18f
+
             val listener =
               object : SensorEventListener {
                 override fun onSensorChanged(event: SensorEvent?) {
-                  if (systemAutoRotateOn) return
+                  if (systemAutoRotateOn || isFinishing || isDestroyed) return
                   val values = event?.values ?: return
                   if (values.size < 3) return
+                  if (!hasFilteredSample) {
+                    filteredX = values[0]
+                    filteredY = values[1]
+                    filteredZ = values[2]
+                    hasFilteredSample = true
+                  } else {
+                    filteredX += (values[0] - filteredX) * filterAlpha
+                    filteredY += (values[1] - filteredY) * filterAlpha
+                    filteredZ += (values[2] - filteredZ) * filterAlpha
+                  }
                   val nextTarget =
                     classifySensorOrientation(
-                      x = values[0],
-                      y = values[1],
-                      z = values[2],
+                      x = filteredX,
+                      y = filteredY,
+                      z = filteredZ,
                       currentOrientation = currentTarget,
                     ) ?: return
                   val now = SystemClock.elapsedRealtime()
+                  if (now - lastRotationChangeMs < 850L) {
+                    pendingTarget = null
+                    return
+                  }
                   if (nextTarget == currentTarget) {
                     pendingTarget = null
                     return
@@ -327,11 +357,12 @@ class MainActivity : ComponentActivity() {
                   if (pendingTarget != nextTarget) {
                     pendingTarget = nextTarget
                     pendingSinceMs = now
-                  } else if (now - pendingSinceMs >= 160L) {
+                  } else if (now - pendingSinceMs >= 380L) {
                     currentTarget = nextTarget
                     pendingTarget = null
-                    if (requestedOrientation != nextTarget) {
-                      requestedOrientation = nextTarget
+                    lastRotationChangeMs = now
+                    if (!isFinishing && !isDestroyed && requestedOrientation != nextTarget) {
+                      runCatching { requestedOrientation = nextTarget }
                     }
                   }
                 }
@@ -340,21 +371,28 @@ class MainActivity : ComponentActivity() {
               }
 
             fun resetTargetsFromConfig() {
+              val displayRotation =
+                runCatching {
+                  appCtx
+                    .getSystemService(DisplayManager::class.java)
+                    ?.getDisplay(Display.DEFAULT_DISPLAY)
+                    ?.rotation
+                }.getOrNull()
               currentTarget =
-                if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
-                  ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-                } else {
-                  ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                }
+                resolveOrientationFromDisplay(
+                  displayRotation = displayRotation,
+                  configOrientation = resources.configuration.orientation,
+                )
               pendingTarget = null
               pendingSinceMs = 0L
+              hasFilteredSample = false
             }
 
             fun syncSensorBinding() {
               systemAutoRotateOn =
                 runCatching {
                   Settings.System.getInt(
-                    context.contentResolver,
+                    appCtx.contentResolver,
                     Settings.System.ACCELEROMETER_ROTATION,
                     0,
                   ) == 1
@@ -370,7 +408,7 @@ class MainActivity : ComponentActivity() {
                 pendingTarget = null
               }
               if (systemAutoRotateOn && requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                runCatching { requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
               }
             }
 
@@ -381,7 +419,7 @@ class MainActivity : ComponentActivity() {
                 }
               }
             runCatching {
-              context.contentResolver.registerContentObserver(
+              appCtx.contentResolver.registerContentObserver(
                 Settings.System.getUriFor(Settings.System.ACCELEROMETER_ROTATION),
                 false,
                 autoRotateObserver,
@@ -393,7 +431,6 @@ class MainActivity : ComponentActivity() {
                 when (event) {
                   Lifecycle.Event.ON_RESUME -> {
                     isResumed = true
-                    // Force fresh registration after refocus so repeated backgrounding never drops events.
                     if (isSensorRegistered) {
                       sensorManager?.unregisterListener(listener)
                       isSensorRegistered = false
@@ -412,12 +449,12 @@ class MainActivity : ComponentActivity() {
 
             onDispose {
               lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
-              runCatching { context.contentResolver.unregisterContentObserver(autoRotateObserver) }
+              runCatching { appCtx.contentResolver.unregisterContentObserver(autoRotateObserver) }
               if (isSensorRegistered) {
                 sensorManager?.unregisterListener(listener)
                 isSensorRegistered = false
               }
-              requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+              runCatching { requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
             }
           }
         }
@@ -591,6 +628,23 @@ class MainActivity : ComponentActivity() {
     const val ACTION_OPEN_FREE_CANVAS_SHORTCUT = "com.sc.ACTION_OPEN_FREE_CANVAS_SHORTCUT"
     const val ACTION_OPEN_WATER_CANVAS_SHORTCUT = "com.sc.ACTION_OPEN_WATER_CANVAS_SHORTCUT"
 
+    internal fun resolveOrientationFromDisplay(
+      displayRotation: Int?,
+      configOrientation: Int,
+    ): Int =
+      when (displayRotation) {
+        Surface.ROTATION_90 -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        Surface.ROTATION_270 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+        Surface.ROTATION_0,
+        Surface.ROTATION_180 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        else ->
+          if (configOrientation == Configuration.ORIENTATION_LANDSCAPE) {
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+          } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+          }
+      }
+
     internal fun classifySensorOrientation(
       x: Float,
       y: Float,
@@ -602,8 +656,10 @@ class MainActivity : ComponentActivity() {
       // Ignore sensor noise when phone is lying nearly flat
       if (kotlin.math.abs(z) / g > 0.80f) return currentOrientation
 
-      val absX = kotlin.math.abs(x)
-      val absY = kotlin.math.abs(y)
+      val planeMag = kotlin.math.sqrt(x * x + y * y)
+      if (planeMag < 2.0f) return currentOrientation
+      val angleDeg = Math.toDegrees(kotlin.math.atan2(x.toDouble(), y.toDouble()))
+      val absAngle = kotlin.math.abs(angleDeg)
       val isPortraitNow =
         currentOrientation == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT || currentOrientation == null
       val isLandscapeNow =
@@ -612,7 +668,7 @@ class MainActivity : ComponentActivity() {
 
       return when {
         isPortraitNow -> {
-          if (absX > absY * 1.45f && absX > 3.5f) {
+          if (absAngle in 62.0..118.0 && kotlin.math.abs(x) > 4.5f) {
             if (x > 0f) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             else ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
           } else {
@@ -621,8 +677,8 @@ class MainActivity : ComponentActivity() {
         }
         isLandscapeNow -> {
           when {
-            y > 3.0f && absY > absX * 1.45f -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            absX > 5.5f && absX > absY * 1.25f ->
+            absAngle <= 30.0 && y > 4.5f -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            absAngle in 62.0..118.0 && kotlin.math.abs(x) > 5.5f ->
               if (x > 0f) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
               else ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
             else -> currentOrientation

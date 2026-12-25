@@ -110,7 +110,7 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertEquals("Screen Canvas", appName)
-    assertEquals("2.3.7", BuildConfig.VERSION_NAME)
+    assertEquals("2.3.8", BuildConfig.VERSION_NAME)
     assertEquals("com.miladmoro88.screencanvas", context.packageName)
   }
 
@@ -2477,53 +2477,35 @@ class ExampleRobolectricTest {
       resolved.any { it.activityInfo.name == QuickTileLaunchActivity::class.java.name },
     )
 
-    // Parse res/xml/shortcuts.xml to confirm both Launch Overlay and Free Canvas shortcuts
-    data class ParsedShortcut(
-      val iconRes: Int = 0,
-      val shortLabelRes: Int = 0,
-      var targetClass: String? = null,
-      var action: String? = null,
-    )
-    val parsedShortcuts = linkedMapOf<String, ParsedShortcut>()
+    // Verify static XML contains no colliding duplicate shortcut definitions
+    val parsedStaticIds = mutableListOf<String>()
     val parser = context.resources.getXml(R.xml.shortcuts)
-    var currentShortcutId: String? = null
     while (parser.eventType != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
-      if (parser.eventType == org.xmlpull.v1.XmlPullParser.START_TAG) {
+      if (parser.eventType == org.xmlpull.v1.XmlPullParser.START_TAG && parser.name == "shortcut") {
         val ns = "http://schemas.android.com/apk/res/android"
-        if (parser.name == "shortcut") {
-          val id = parser.getAttributeValue(ns, "shortcutId")
-          currentShortcutId = id
-          if (id != null) {
-            parsedShortcuts[id] =
-              ParsedShortcut(
-                iconRes = parser.getAttributeResourceValue(ns, "icon", 0),
-                shortLabelRes = parser.getAttributeResourceValue(ns, "shortcutShortLabel", 0),
-              )
-          }
-        } else if (parser.name == "intent" && currentShortcutId != null) {
-          parsedShortcuts[currentShortcutId]?.apply {
-            targetClass = parser.getAttributeValue(ns, "targetClass")
-            action = parser.getAttributeValue(ns, "action")
-          }
-        }
+        parser.getAttributeValue(ns, "shortcutId")?.let { parsedStaticIds.add(it) }
       }
       parser.next()
     }
     parser.close()
+    assertTrue("Static shortcuts XML must be empty to prevent dynamic ID collisions", parsedStaticIds.isEmpty())
 
-    val launchOverlayShortcut = parsedShortcuts["launch_overlay"]
-    assertNotNull("launch_overlay shortcut must exist", launchOverlayShortcut)
-    assertEquals(R.drawable.ic_shortcut_launch_overlay, launchOverlayShortcut!!.iconRes)
-    assertEquals(R.string.launch_overlay, launchOverlayShortcut.shortLabelRes)
-    assertEquals(QuickTileLaunchActivity.ACTION_LAUNCH_OVERLAY_SHORTCUT, launchOverlayShortcut.action)
-    assertEquals(QuickTileLaunchActivity::class.java.name, launchOverlayShortcut.targetClass)
+    // Verify dynamic shortcuts published via DrawingRepository.syncSystemShortcuts
+    DrawingRepository.syncSystemShortcuts(context, waterCanvasEnabled = false, language = com.sc.drawing.AppLanguage.ENGLISH)
+    val dynamicShortcuts =
+      androidx.core.content.pm.ShortcutManagerCompat.getDynamicShortcuts(context).associateBy { it.id }
 
-    val freeCanvasShortcut = parsedShortcuts["open_free_canvas"]
-    assertNotNull("open_free_canvas shortcut must exist", freeCanvasShortcut)
-    assertEquals(R.drawable.ic_shortcut_free_canvas, freeCanvasShortcut!!.iconRes)
-    assertEquals(R.string.free_canvas_button, freeCanvasShortcut.shortLabelRes)
-    assertEquals(MainActivity.ACTION_OPEN_FREE_CANVAS_SHORTCUT, freeCanvasShortcut.action)
-    assertEquals(MainActivity::class.java.name, freeCanvasShortcut.targetClass)
+    val launchOverlayShortcut = dynamicShortcuts[DrawingRepository.LAUNCH_OVERLAY_SHORTCUT_ID]
+    assertNotNull("launch_overlay dynamic shortcut must exist", launchOverlayShortcut)
+    assertEquals(context.getString(R.string.launch_overlay), launchOverlayShortcut!!.shortLabel.toString())
+    assertEquals(QuickTileLaunchActivity.ACTION_LAUNCH_OVERLAY_SHORTCUT, launchOverlayShortcut.intent.action)
+    assertEquals(QuickTileLaunchActivity::class.java.name, launchOverlayShortcut.intent.component?.className)
+
+    val freeCanvasShortcut = dynamicShortcuts[DrawingRepository.FREE_CANVAS_SHORTCUT_ID]
+    assertNotNull("open_free_canvas dynamic shortcut must exist", freeCanvasShortcut)
+    assertEquals(context.getString(R.string.free_canvas_button), freeCanvasShortcut!!.shortLabel.toString())
+    assertEquals(MainActivity.ACTION_OPEN_FREE_CANVAS_SHORTCUT, freeCanvasShortcut.intent.action)
+    assertEquals(MainActivity::class.java.name, freeCanvasShortcut.intent.component?.className)
 
     // Executing the shortcut starts OverlayDrawingService seamlessly when permission is granted
     ShadowSettings.setCanDrawOverlays(true)

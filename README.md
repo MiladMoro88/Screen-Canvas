@@ -2,7 +2,7 @@
 
 Draw, annotate, highlight, check off tasks, and take notes anywhere on Android — right on top of any app with the floating **Overlay**, or inside **Free Canvas**, an expansive infinite workspace with multi-page PDF annotation, rich text boxes with per-line checkboxes, custom fonts, and portable `.dcf` packages.
 
-> **Latest version:** `2.3.7` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
+> **Latest version:** `2.3.8` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
 > **Developers:** Looking for architecture details, module maps, DataStore keys, signing info, or full engineering history? See **[`README_Technical.md`](./README_Technical.md)**.
 
 ---
@@ -11,7 +11,7 @@ Draw, annotate, highlight, check off tasks, and take notes anywhere on Android �
 
 - **Floating System-Wide Overlay** — Sketch, underline, highlight, and point over any app, video, browser, or presentation.
 - **Pass-Through Touch Mode** — Switch seamlessly between drawing and interacting with the app underneath while keeping your notes visible.
-- **Free Canvas Infinite Paper** — A huge `8000 × 8000` workspace with smooth pinch-zoom (`0.25×`–`40×`), paper presets, ruled/grid/dot decorations, and persistent saves.
+- **Free Canvas Infinite Paper** — A huge `8000 × 8000` workspace with smooth pinch-zoom (`0.125×`–`40×`), paper presets, ruled/grid/dot decorations, and persistent saves.
 - **Smart Checklists & Rich Text** — Place, move, rotate, resize, and format text boxes with bold, italic, underline, strikethrough, adaptive colors, custom fonts, and **per-textbox line checkboxes** (`Squiggly`, `Straight`, or `Dashed` checked styles).
 - **Multi-Page PDF Annotation** — Open, view read-only, or edit PDFs directly with sharp zooming, page bookmarks, auto-hiding scrollbar, and `.pdf` export.
 - **Smart Shape Auto-Correction** — Draw a rough line, arrow, checkmark, triangle, rectangle, circle, ellipse, star, heart, or polygon and hold still briefly to snap it into a clean (or filled!) shape.
@@ -23,7 +23,7 @@ Draw, annotate, highlight, check off tasks, and take notes anywhere on Android �
 
 ## 🚀 Getting Started
 
-1. **Install the APK** — Download `apk/Screen-Canvas-v2.3.7.apk` and install it on Android 7.0 (API 24) or newer.
+1. **Install the APK** — Download `apk/Screen-Canvas-v2.3.8.apk` and install it on Android 7.0 (API 24) or newer.
 2. **Allow Overlay Permission (for Overlay mode)** — Tap **Show Overlay** on the Main Menu and grant *Display over other apps* when prompted. Free Canvas works right away without extra permissions.
 3. **Quick Ways to Launch**
    - **Quick Settings Tile:** Add the *Screen Canvas* tile to your notification shade to toggle the floating overlay from anywhere.
@@ -149,7 +149,16 @@ Every setting in Screen Canvas is listed below. You can also find any option ins
 
 ## 🗒️ Changelog
 
-### 2.3.7 (Latest)
+### 2.3.8 (Latest)
+- 🌐 **All System Shortcuts Translated:** **Show Overlay**, **Free Canvas**, and **Water Canvas** home-screen shortcuts are now all managed as dynamic shortcuts so all three translate cleanly between English and **فارسی** without breaking existing shortcuts on upgrade.
+- 🔄 **Stable Independent Auto-Rotation:** Fixed rapid portrait ↔ landscape flickering (and mid-rotation crashes) when **Rotate Screen Independently** is on and system auto-rotate is disabled.
+- 📌 **Fixed Left Landscape Top Bar in Persian:** Kept the landscape navigation bar on the left edge in **Main Menu**, **Free Canvas**, and **Water Canvas** when **فارسی** is selected.
+- 🌍 **App Language Title & Globe Icon:** Added an **App Language** header with a globe icon directly above the `English` / `فارسی` buttons inside **App** settings.
+- 🎯 **Visible Vertical Free Canvas Overlay in Persian:** Fixed a bug where the vertical tool overlay disappeared off-screen in **Free Canvas** when **فارسی** was selected.
+- 📏 **Localized Pixel Units (`پیکسل`):** Replaced hardcoded `px` labels throughout settings, popups, and search results with **`پیکسل`** when **فارسی** is selected.
+- 🔍 **2× Further Free Canvas Zoom-Out:** Halved the minimum zoom limit (`0.25×` → `0.125×`) so you can zoom out twice as far in **Free Canvas**.
+
+### 2.3.7
 - ✋ **Persian Active Gesture Count Pill:** The **`X active`** badge in **Gestures** settings now translates cleanly into Persian when **فارسی** is selected.
 - ⚡ **No Flash When Switching Language:** Switching between **English** and **فارسی** now updates in place without flashing or recreating the screen.
 

@@ -205,7 +205,7 @@ internal fun FloatingBrushSettingsMenu(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
             Text(
-              text = "${thicknessPx.roundToInt()} px",
+              text = stringResource(R.string.unit_px_value, thicknessPx.roundToInt()),
               style = MaterialTheme.typography.labelMedium,
               fontWeight = FontWeight.Bold,
               color = MaterialTheme.colorScheme.onSurface,
@@ -441,7 +441,7 @@ internal fun FloatingHighlightSettingsMenu(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
             Text(
-              text = "${thicknessPx.roundToInt()} px",
+              text = stringResource(R.string.unit_px_value, thicknessPx.roundToInt()),
               style = MaterialTheme.typography.labelMedium,
               fontWeight = FontWeight.Bold,
               color = MaterialTheme.colorScheme.onSurface,

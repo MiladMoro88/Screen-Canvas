@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.DisplaySettings
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.FormatColorFill
 import androidx.compose.material.icons.rounded.ImportExport
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -113,6 +114,7 @@ import com.sc.ui.components.PaletteEditTarget
 import com.sc.ui.components.SettingsDivider
 import com.sc.ui.components.SettingsGroupBox
 import com.sc.ui.components.SettingsGroupIconAnim
+import com.sc.ui.components.SettingTitleRow
 import com.sc.ui.components.SettingsToggleCard
 import com.sc.ui.components.ShapeAutoCorrectionSection
 import com.sc.ui.components.SingleLineAutoSizeText
@@ -1280,7 +1282,14 @@ internal fun AppLanguageSection(
   selectedLanguage: AppLanguage,
   onSelectLanguage: (AppLanguage) -> Unit,
 ) {
-  Box(modifier = Modifier.fillMaxWidth().testTag("app_language_section")) {
+  Column(
+    modifier = Modifier.fillMaxWidth().testTag("app_language_section"),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    SettingTitleRow(
+      icon = Icons.Rounded.Language,
+      title = stringResource(R.string.app_language_title),
+    )
     Row(
       modifier = Modifier.fillMaxWidth().testTag("app_language_selector"),
       horizontalArrangement = Arrangement.spacedBy(4.dp),

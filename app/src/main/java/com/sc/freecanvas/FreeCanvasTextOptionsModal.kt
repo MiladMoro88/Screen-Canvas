@@ -746,7 +746,7 @@ internal fun FreeCanvasPlacedTextModal(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                   ) {
                     Text(
-                      text = "${activeItem.fontSizeWorld.roundToInt()} px",
+                      text = stringResource(R.string.unit_px_value, activeItem.fontSizeWorld.roundToInt()),
                       style = MaterialTheme.typography.labelMedium,
                       fontWeight = FontWeight.Bold,
                       color = MaterialTheme.colorScheme.onSecondaryContainer,

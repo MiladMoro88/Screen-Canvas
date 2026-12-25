@@ -804,7 +804,7 @@ internal fun TextSizeSettingsSection(
         color = MaterialTheme.colorScheme.secondaryContainer,
       ) {
         Text(
-          text = "${fontSizeWorld.roundToInt()} px",
+          text = stringResource(R.string.unit_px_value, fontSizeWorld.roundToInt()),
           style = MaterialTheme.typography.labelMedium,
           fontWeight = FontWeight.Bold,
           color = MaterialTheme.colorScheme.onSecondaryContainer,

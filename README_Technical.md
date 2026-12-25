@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.3.7` |
-| **Version Code** | `89` |
+| **Version Name** | `2.3.8` |
+| **Version Code** | `90` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.3.7.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.3.8.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -29,7 +29,7 @@ Screen Canvas operates two isolated drawing environments sharing the same render
 
 2. **Free Canvas Infinite-Paper Workspace (`com.sc.freecanvas`)**:
    - Full-screen in-app drawing studio launched inside `MainActivity` / `ScreenCanvasScreen` (or via launcher shortcut `ACTION_OPEN_FREE_CANVAS_SHORTCUT` or incoming `.dcf` / `.pdf` share/open intent).
-   - Fixed **8000 × 8000** world coordinate space (or exact multi-page **PDF Canvas** geometry matching each imported PDF page's native width/height with viewport-only multithreaded bitmap rendering, full-res tiling for tall 1-page PDFs, tight pan bounds, out-of-page annotation support, and left-edge auto-hiding `300ms` interactive scrollbar) with **0.25x – 40.0x** two-finger pinch zoom (`maxOf(40.0f, fitZoom * 20f)` on PDFs) and pan, paper presets & custom background colors preserved cleanly across PDF sessions, ruled/grid page decorations, persistent save slots (`Save 1`, `Save 2`, ... with dynamic active-slot topbar title, conditional **`New`** / **`Reset Canvas`** actions, direct **`"Saved"`** quick-save, optional **`Save Viewpoint Location`** pan/zoom persistence, static PDF slot icon preview, and **30-second Auto Save** `"Auto-saved!"` save-icon toast), rich transformable text boxes with pixel-sampled PDF auto contrast, bundled/imported fonts and hoisted deletion confirmation, single-active-page PNG image export, single/multi-page non-PDF canvas **`.pdf` export**, and streamed `ZipEntry.STORED` ZIP `.dcf` (`metadata.xml` + `modifications.xml` v1 + page-1 `icon.png` + embedded PDF + `<FontName>-<Variant>.ttf` custom fonts) export/import/share/Open-With support.
+   - Fixed **8000 × 8000** world coordinate space (or exact multi-page **PDF Canvas** geometry matching each imported PDF page's native width/height with viewport-only multithreaded bitmap rendering, full-res tiling for tall 1-page PDFs, tight pan bounds, out-of-page annotation support, and left-edge auto-hiding `300ms` interactive scrollbar) with **0.125x – 40.0x** two-finger pinch zoom (`maxOf(40.0f, fitZoom * 20f)` on PDFs) and pan, paper presets & custom background colors preserved cleanly across PDF sessions, ruled/grid page decorations, persistent save slots (`Save 1`, `Save 2`, ... with dynamic active-slot topbar title, conditional **`New`** / **`Reset Canvas`** actions, direct **`"Saved"`** quick-save, optional **`Save Viewpoint Location`** pan/zoom persistence, static PDF slot icon preview, and **30-second Auto Save** `"Auto-saved!"` save-icon toast), rich transformable text boxes with pixel-sampled PDF auto contrast, bundled/imported fonts and hoisted deletion confirmation, single-active-page PNG image export, single/multi-page non-PDF canvas **`.pdf` export**, and streamed `ZipEntry.STORED` ZIP `.dcf` (`metadata.xml` + `modifications.xml` v1 + page-1 `icon.png` + embedded PDF + `<FontName>-<Variant>.ttf` custom fonts) export/import/share/Open-With support.
    - Backed by `FreeCanvasRepository` (`free_canvas_prefs` DataStore).
 
 3. **Water Canvas Physics Puzzle Game (`com.sc.watercanvas`)**:
@@ -491,11 +491,20 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - **`ReleaseV235RobolectricTest.kt`**: Covers `2.3.5`: `AppLanguage` persistence default (`ENGLISH`), DataStore/XML round-trip & strict validation, `FreeCanvasFontOption.RUBIK` resource wiring, `ScreenCanvasTheme` live RTL/locale/`PersianRubikTypography` vs English LTR/`ExpressiveTypography`, `AppLanguageSection` selector interactions, and 100% key/format-placeholder parity across `values/strings.xml` and `values-fa/strings.xml`.
 - **`ReleaseV236RobolectricTest.kt`**: Covers `2.3.6`: title-free `AppLanguageSection`, `FreeCanvasFontOption.RUBIK` light-as-normal / regular-as-bold mapping, `detectTextLayoutDirection` / `wrapWithStrongBidiIsolate` first-strong-character bidi rules, `detectSystemDefaultLanguage` Persian detection, localized gesture finger groups/triggers/actions, and Persian Quick Settings tile / shortcut strings.
 - **`ReleaseV237RobolectricTest.kt`**: Covers `2.3.7`: localized `gestures_active_count` badge rendering in Persian (`GesturesSection`) and `MainActivity` handling `CONFIG_LOCALE` / `CONFIG_LAYOUT_DIRECTION` to avoid recreation flash on language switch.
+- **`ReleaseV238RobolectricTest.kt`**: Covers `2.3.8`: collision-free dynamic shortcuts localization (`dyn_launch_overlay`, `dyn_open_free_canvas`, `open_water_canvas`), `resolveOrientationFromDisplay` & `classifySensorOrientation` angle hysteresis, `AppLanguageSection` localized `"App Language"` / `"زبان برنامه"` header, `FREE_CANVAS_MIN_ZOOM = 0.125f`, `unit_px_value` formatting (`px` / `پیکسل`), and vertical `FreeCanvasToolOverlay` remaining on-screen in Persian RTL.
 
 ---
 
-## 8. 🗂️ Version History Summary (2.3.7 → 2.0.0-beta6)
+## 8. 🗂️ Version History Summary (2.3.8 → 2.0.0-beta6)
 
+- **2.3.8** (`versionCode = 90`):
+  - **All-Dynamic Localized Shortcuts (`res/xml/shortcuts.xml`, `DrawingRepository.kt`)**: Emptied static XML shortcuts to prevent immutable/ID collision errors on upgrade and migrated **Show Overlay** (`dyn_launch_overlay`) and **Free Canvas** (`dyn_open_free_canvas`) to dynamic shortcuts alongside `open_water_canvas` inside `DrawingRepository.syncSystemShortcuts(...)`, updating `setDynamicShortcuts` / `updateShortcuts` / `enableShortcuts` / `removeDynamicShortcuts` / `disableShortcuts` inside independent `runCatching` blocks using `createLocalizedContext`.
+  - **Landscape Independent Auto-Rotation Loop & Crash Fix (`MainActivity.kt`)**: Keyed the sensor `DisposableEffect` on `(sensorRotationActive, lifecycleOwner)` instead of `LocalContext.current` (preventing `ScreenCanvasTheme`'s configuration-change `LocalizedContextWrapper` recreation from disposing the effect and snapping `requestedOrientation` back to `UNSPECIFIED` when system auto-rotate is off). Added `resolveOrientationFromDisplay` via `DisplayManager`, EMA low-pass filtering, `380ms` hold debounce, `850ms` cooldown, `atan2` angle-based hysteresis in `classifySensorOrientation`, and `isFinishing`/`isDestroyed` + `runCatching` guards around every `requestedOrientation` write.
+  - **Physical Left-Pinned Landscape Top Bars (`ScreenCanvasScreen.kt`, `MainMenuSections.kt`, `FreeCanvasHost.kt`, `FreeCanvasPdfScrollbar.kt`, `WaterCanvasHost.kt`)**: Replaced RTL-mirroring `Alignment.CenterStart`, `Alignment.TopStart`, `padding(start/end)`, `offset`, and `RoundedCornerShape(topEnd/bottomEnd)` with `AbsoluteAlignment.CenterLeft`, `AbsoluteAlignment.TopLeft`, `absolutePadding(left/right)`, `absoluteOffset`, and `AbsoluteRoundedCornerShape(topRight/bottomRight)` so all three landscape top bars and the PDF scrollbar stay pinned on the physical left edge in Persian RTL.
+  - **`App Language` Header & Globe Icon (`MainMenuSettingsCard.kt`, `res/values*/strings.xml`)**: Added `SettingTitleRow(icon = Icons.Rounded.Language, title = stringResource(R.string.app_language_title))` (`"App Language"` / `"زبان برنامه"`) above the `English` / `فارسی` buttons inside `app_language_section`.
+  - **RTL Vertical Free Canvas Overlay Fix (`FreeCanvasToolOverlay.kt`)**: Set `contentAlignment = AbsoluteAlignment.TopLeft` on `BoxWithConstraints` so `.absoluteOffset` is measured from physical `(0, 0)` instead of RTL `TopStart` (which previously pushed the vertical pill off-screen to the right in Persian).
+  - **Localized `px` Units (`res/values*/strings.xml`, `Overlay*.kt`, `MainMenuSettingsSearch.kt`, `SettingsSections.kt`, `FreeCanvas*Modal.kt`)**: Added `unit_px_value` (`%1$d px` / `%1$d پیکسل`) and replaced all 18 hardcoded `" px"` UI strings across overlay popups, settings sliders, search subtitles, and Free Canvas text size badges.
+  - **Doubled Free Canvas Zoom-Out Range (`FreeCanvasModels.kt`)**: Lowered `FREE_CANVAS_MIN_ZOOM` from `0.25f` to `0.125f`.
 - **2.3.7** (`versionCode = 89`):
   - **Localized Gesture Active Count Pill (`SettingsSections.kt`, `res/values*/strings.xml`)**: Replaced hardcoded `"$activeGestureCount active"` in `GesturesSection` with `stringResource(R.string.gestures_active_count, activeGestureCount)` (`%1$d active` / `%1$d فعال`).
   - **Flash-Free Language Switching (`AndroidManifest.xml`)**: Added `locale|layoutDirection` to `MainActivity`'s `android:configChanges` so API 33+ `LocaleManager.setApplicationLocales` updates OS-managed per-app locale without destroying/recreating `MainActivity` or flashing the screen.

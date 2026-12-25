@@ -21,7 +21,7 @@ import com.sc.drawing.SwatchColor
 const val FREE_CANVAS_WORLD_WIDTH = 8000f
 const val FREE_CANVAS_WORLD_HEIGHT = 8000f
 const val FREE_CANVAS_BASE_WORLD_SCALE = 1.5f
-const val FREE_CANVAS_MIN_ZOOM = 0.25f
+const val FREE_CANVAS_MIN_ZOOM = 0.125f
 const val FREE_CANVAS_MAX_ZOOM = 40.0f
 const val FREE_CANVAS_DEFAULT_ZOOM = 1.0f
 const val DEFAULT_EXPORT_LOCATION_DISPLAY = "Downloads/ScreenCanvas"

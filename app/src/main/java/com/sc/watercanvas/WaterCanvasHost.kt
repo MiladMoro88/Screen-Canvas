@@ -50,6 +50,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -65,6 +66,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -103,6 +105,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -977,7 +980,7 @@ private fun WaterCanvasHostBody(
             .pointerInput(Unit) { detectTapGestures {} }
             .displayCutoutPadding()
             .navigationBarsPadding()
-            .padding(start = railWidthDp + 20.dp, end = 24.dp, top = 24.dp, bottom = 24.dp)
+            .absolutePadding(left = railWidthDp + 20.dp, right = 24.dp, top = 24.dp, bottom = 24.dp)
             .testTag("water_canvas_landscape_overlay"),
         contentAlignment = Alignment.Center,
       ) {
@@ -1048,7 +1051,7 @@ private fun WaterCanvasHostBody(
         onCloseClick = onRequestClose,
         onSettingsClick = {},
         onSizeMeasured = { sz -> if (sz.width > 0 && sz.height > 0) topBarSize = sz },
-        modifier = Modifier.align(Alignment.CenterStart),
+        modifier = Modifier.align(AbsoluteAlignment.CenterLeft),
       )
     }
   }
@@ -2424,7 +2427,7 @@ private fun WaterCanvasTopBar(
 ) {
   val blurEnabled = !disableBlur && backdrop != null
   val barShape =
-    if (isLandscape) RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)
+    if (isLandscape) AbsoluteRoundedCornerShape(topRight = 24.dp, bottomRight = 24.dp)
     else RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
   val barTint =
     MaterialTheme.colorScheme.surfaceContainerHigh.copy(
