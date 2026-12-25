@@ -85,10 +85,15 @@ import com.sc.drawing.DrawingUiState
 import com.sc.drawing.GestureAction
 import com.sc.freecanvas.AutoSaveSection
 import com.sc.freecanvas.CanvasBackgroundSection
+import com.sc.freecanvas.CanvasGeneralSubsectionHeader
 import com.sc.freecanvas.CheckboxCheckedLineStyleSection
 import com.sc.freecanvas.FreeCanvasTextPalette
 import com.sc.freecanvas.FreeCanvasUiState
 import com.sc.freecanvas.PageDecorationSection
+import com.sc.freecanvas.PagedCanvasAutoAddToggleSection
+import com.sc.freecanvas.PagedCanvasSeparationSection
+import com.sc.freecanvas.PagedCanvasSizeSection
+import com.sc.freecanvas.PagedCanvasSubsectionHeader
 import com.sc.freecanvas.PreserveCanvasBackgroundSection
 import com.sc.freecanvas.RelativeSizeScalingSection
 import com.sc.freecanvas.SaveExportLocationSection
@@ -1046,6 +1051,7 @@ private fun FreeCanvasCanvasSubgroup(
       )
     },
   ) {
+    CanvasGeneralSubsectionHeader(testTag = "${testTag}_general_header")
     CanvasBackgroundSection(
       selectedColor = freeCanvasState.canvasBackgroundColor,
       onSelectPreset = callbacks.onSelectFreeCanvasBg,
@@ -1058,6 +1064,25 @@ private fun FreeCanvasCanvasSubgroup(
       canvasBackgroundColor = freeCanvasState.canvasBackgroundColor,
       onSelectDecoration = callbacks.onSelectFreeCanvasPageDecoration,
       onSelectDecorationType = callbacks.onSelectFreeCanvasPageDecorationType,
+    )
+    SettingsDivider()
+    PagedCanvasSubsectionHeader(testTag = "${testTag}_paged_header")
+    PagedCanvasSizeSection(
+      selectedPreset = freeCanvasState.pagePreset,
+      rotated = freeCanvasState.pageRotated,
+      onSelectPreset = callbacks.onSelectFreeCanvasPagePreset,
+      onToggleRotated = callbacks.onToggleFreeCanvasPageRotated,
+    )
+    SettingsDivider()
+    PagedCanvasSeparationSection(
+      seamlessPages = freeCanvasState.seamlessPages,
+      canvasBackgroundColor = freeCanvasState.canvasBackgroundColor,
+      onSelectSeamless = callbacks.onSelectFreeCanvasSeamlessPages,
+    )
+    SettingsDivider()
+    PagedCanvasAutoAddToggleSection(
+      enabled = freeCanvasState.autoAddPagesEnabled,
+      onToggle = callbacks.onToggleFreeCanvasAutoAddPages,
     )
   }
 }

@@ -445,4 +445,29 @@
     <string name="gesture_action_toggle_stroke_eraser">تغییر پاک‌کن خطی</string>
     <string name="gesture_action_open_gesture_settings">پیکربندی ژست‌ها</string>
     <string name="gesture_action_toggle_shape_auto_correction">تغییر اصلاح خودکار شکل</string>
+
+    <!-- Version 2.4.0: Infinite & Paged Canvas + Quick Actions -->
+    <string name="free_canvas_new_infinite_title">ایجاد بوم بی‌نهایت</string>
+    <string name="free_canvas_new_infinite_subtitle">فضای نامحدود برای طراحی آزاد و ایده‌پردازی</string>
+    <string name="free_canvas_new_paged_title">ایجاد بوم صفحه‌بندی‌شده</string>
+    <string name="free_canvas_new_paged_subtitle">صفحات منظم با نسبت استاندارد و خروجی PDF</string>
+    <string name="canvas_section_general">عمومی</string>
+    <string name="canvas_section_paged">بوم صفحه‌بندی‌شده</string>
+    <string name="paged_canvas_size_title">اندازه صفحه</string>
+    <string name="paged_canvas_rotate_cd">چرخاندن جهت صفحه</string>
+    <string name="paged_canvas_orientation_portrait">عمودی</string>
+    <string name="paged_canvas_orientation_landscape">افقی</string>
+    <string name="paged_canvas_page_layout_title">نحوه نمایش صفحات</string>
+    <string name="paged_canvas_separated">جدا از هم</string>
+    <string name="paged_canvas_seamless">پیوسته</string>
+    <string name="paged_canvas_auto_add_title">افزودن خودکار صفحه</string>
+    <string name="paged_canvas_auto_add_subtitle">هنگام طراحی یا افزودن متن در آخرین صفحه، به‌صورت خودکار یک صفحه خالی اضافه می‌شود</string>
+    <string name="quick_actions_category_save">ذخیره</string>
+    <string name="quick_actions_category_viewpoint">دیدگاه</string>
+    <string name="quick_actions_category_insert">درج</string>
+    <string name="quick_actions_center_viewpoint">مرکز کردن نما</string>
+    <string name="quick_actions_append_page">افزودن صفحه</string>
+    <string name="quick_actions_insert_image">درج تصویر</string>
+    <string name="quick_actions_page_appended_toast">صفحه جدید اضافه شد</string>
+    <string name="quick_actions_coming_soon_toast">به‌زودی…</string>
 </resources>

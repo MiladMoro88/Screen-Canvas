@@ -267,7 +267,7 @@ class FreeCanvasRobolectricTest {
     composeTestRule.onNodeWithTag("free_canvas_empty_saves_state").assertIsDisplayed()
     composeTestRule.onNodeWithTag("free_canvas_new_canvas_button").performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("free_canvas_new_empty_canvas_button").performClick()
+    composeTestRule.onNodeWithTag("free_canvas_new_infinite_canvas_button").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_save_popup").assertDoesNotExist()
     composeTestRule.onNodeWithTag("free_canvas_workspace").assertIsDisplayed()
@@ -1120,7 +1120,7 @@ class FreeCanvasRobolectricTest {
     // Tap New -> New Empty Canvas -> creates Slot 0, activates it, and returns to Free Canvas
     composeTestRule.onNodeWithTag("free_canvas_new_canvas_button").performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("free_canvas_new_empty_canvas_button").performClick()
+    composeTestRule.onNodeWithTag("free_canvas_new_infinite_canvas_button").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("free_canvas_save_popup").assertDoesNotExist()
     composeTestRule.onNodeWithTag("free_canvas_workspace").assertIsDisplayed()
@@ -3560,7 +3560,7 @@ class FreeCanvasRobolectricTest {
     composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithTag("free_canvas_import_options_dialog").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("free_canvas_new_empty_canvas_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("free_canvas_new_infinite_canvas_button").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("free_canvas_import_pdf_button").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("free_canvas_import_dcf_button").performScrollTo().assertIsDisplayed()
 
@@ -3590,7 +3590,7 @@ class FreeCanvasRobolectricTest {
     composeTestRule.waitForIdle()
 
     // New Empty Canvas invokes callback & closes dialog cleanly
-    composeTestRule.onNodeWithTag("free_canvas_new_empty_canvas_button").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("free_canvas_new_infinite_canvas_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     assertEquals(1, newEmptyClicks)
     composeTestRule.onNodeWithTag("free_canvas_import_options_dialog").assertDoesNotExist()
@@ -4627,7 +4627,7 @@ class FreeCanvasRobolectricTest {
       // Clicking New -> New Empty Canvas creates Slot 1 & sets it active; drawing then tapping active Slot saves directly with "Saved."
       composeTestRule.onNodeWithTag("free_canvas_new_canvas_button").performClick()
       composeTestRule.waitForIdle()
-      composeTestRule.onNodeWithTag("free_canvas_new_empty_canvas_button").performClick()
+      composeTestRule.onNodeWithTag("free_canvas_new_infinite_canvas_button").performClick()
       composeTestRule.waitForIdle()
       val activeSlotIdx =
         freeRepo.state.value.saveSlots.indexOfFirst { it.id == freeRepo.state.value.activeSaveSlotId }

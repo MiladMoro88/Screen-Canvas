@@ -136,6 +136,8 @@ internal fun FreeCanvasSaveModal(
   onExportSlotAsPdf: (slotIndex: Int) -> Unit = {},
   onExportSlotAsFile: (slotIndex: Int) -> Unit,
   onNewEmptyCanvas: () -> Unit = {},
+  onNewInfiniteCanvas: () -> Unit = onNewEmptyCanvas,
+  onNewPagedCanvas: () -> Unit = {},
   onResetDiscardChanges: () -> Unit = {},
   onResetSaveAndDiscard: () -> Unit = {},
   onImportPdfClick: () -> Unit,
@@ -1388,6 +1390,7 @@ internal fun FreeCanvasSaveModal(
       FreeCanvasExportFormatDialog(
         slotName = activeExportFormatName,
         isPdfSlot = activeExportFormatSlot?.isPdfDocument == true,
+        showPdfExport = activeExportFormatSlot?.isInfiniteCanvas != true,
         disableBlur = disableBlur,
         backdrop = saveNestedBackdrop,
         backProgress = exportFormatBackProgress.value.coerceIn(0f, 1f),
@@ -1509,10 +1512,16 @@ internal fun FreeCanvasSaveModal(
         backdrop = saveNestedBackdrop,
         backProgress = importOptionsBackProgress.value.coerceIn(0f, 1f),
         onDismiss = { if (!isImporting) showImportOptions = false },
-        onCreateNewEmptyCanvas = {
+        onCreateNewInfiniteCanvas = {
           if (!isImporting) {
             showImportOptions = false
-            onNewEmptyCanvas()
+            onNewInfiniteCanvas()
+          }
+        },
+        onCreateNewPagedCanvas = {
+          if (!isImporting) {
+            showImportOptions = false
+            onNewPagedCanvas()
           }
         },
         onImportPdf = {

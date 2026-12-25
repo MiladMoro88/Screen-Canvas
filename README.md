@@ -2,7 +2,7 @@
 
 Draw, annotate, highlight, check off tasks, and take notes anywhere on Android — right on top of any app with the floating **Overlay**, or inside **Free Canvas**, an expansive infinite workspace with multi-page PDF annotation, rich text boxes with per-line checkboxes, custom fonts, and portable `.dcf` packages.
 
-> **Latest version:** `2.3.8` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
+> **Latest version:** `2.4.0` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
 > **Developers:** Looking for architecture details, module maps, DataStore keys, signing info, or full engineering history? See **[`README_Technical.md`](./README_Technical.md)**.
 
 ---
@@ -23,7 +23,7 @@ Draw, annotate, highlight, check off tasks, and take notes anywhere on Android �
 
 ## 🚀 Getting Started
 
-1. **Install the APK** — Download `apk/Screen-Canvas-v2.3.8.apk` and install it on Android 7.0 (API 24) or newer.
+1. **Install the APK** — Download `apk/Screen-Canvas-v2.4.0.apk` and install it on Android 7.0 (API 24) or newer.
 2. **Allow Overlay Permission (for Overlay mode)** — Tap **Show Overlay** on the Main Menu and grant *Display over other apps* when prompted. Free Canvas works right away without extra permissions.
 3. **Quick Ways to Launch**
    - **Quick Settings Tile:** Add the *Screen Canvas* tile to your notification shade to toggle the floating overlay from anywhere.
@@ -149,7 +149,14 @@ Every setting in Screen Canvas is listed below. You can also find any option ins
 
 ## 🗒️ Changelog
 
-### 2.3.8 (Latest)
+### 2.4.0 (Latest)
+- ♾️ **Infinite Canvas Overhaul:** Standard Free Canvases are now truly infinite around `(0, 0)` with no scrollbars. Image exports crop tightly around drawn content and automatically fall back to the current viewport if either side would exceed `8000 px`. PDF export is hidden for infinite canvases.
+- 📄 **Paged Canvas Mode:** Create structured multi-page canvases with **A3**, **A4** (default), or **A5** aspect ratios and a **Rotate** toggle. Drawing is clipped cleanly to each page, **Auto-Add Pages** appends a blank page with a fade-in when drawing or adding text on the last page, and PDF export outputs every page with background, decoration, strokes, and text.
+- 🗂️ **New Canvas Options & Legacy Migration:** The **New** dialog now offers distinct **Create an Infinite Canvas** and **Create a Paged Canvas** buttons (both keep the **Canvas** badge in Saves). Legacy `8000×8000` saves and `.dcf` files automatically migrate to infinite coordinates around `(0, 0)`.
+- ⚙️ **Canvas Settings Redesign:** Organized **Canvas** settings under **General** (`Canvas Background`, `Canvas Decoration`) and **Paged Canvas** (M3E **A3 / A4 / A5** preset selector with rounded-square buttons + Rotate toggle, client-side **Separated / Seamless** visual preview selector, and **Auto-Add Pages** toggle).
+- ⚡ **Quick Actions Dropdown Menu:** Long-press the Free Canvas top bar title/icon area (even when titled *"Free Canvas"*) for a compact, haptic-triggered dropdown with **Save Now**, **Center Viewpoint** (infinite canvas only), **Append Page** (paged canvas only), and **Insert Image** (*Coming soon…*). Follows your blur / Enhanced Blur preferences, and tapping outside closes the menu while passing the click straight through.
+
+### 2.3.8
 - 🌐 **All System Shortcuts Translated:** **Show Overlay**, **Free Canvas**, and **Water Canvas** home-screen shortcuts are now all managed as dynamic shortcuts so all three translate cleanly between English and **فارسی** without breaking existing shortcuts on upgrade.
 - 🔄 **Stable Independent Auto-Rotation:** Fixed rapid portrait ↔ landscape flickering (and mid-rotation crashes) when **Rotate Screen Independently** is on and system auto-rotate is disabled.
 - 📌 **Fixed Left Landscape Top Bar in Persian:** Kept the landscape navigation bar on the left edge in **Main Menu**, **Free Canvas**, and **Water Canvas** when **فارسی** is selected.

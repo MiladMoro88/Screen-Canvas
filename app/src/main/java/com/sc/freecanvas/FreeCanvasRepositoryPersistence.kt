@@ -75,6 +75,10 @@ internal object FreeCanvasPrefKeys {
   val ALIGN_TO_EIGHT_AXIS = booleanPreferencesKey("free_canvas_align_to_eight_axis_enabled")
   val V210_TOUCH_MODE_GESTURE_MIGRATED =
     booleanPreferencesKey("free_canvas_v210_touch_mode_gesture_migrated")
+  val PAGE_PRESET = stringPreferencesKey("free_canvas_page_preset")
+  val PAGE_ROTATED = booleanPreferencesKey("free_canvas_page_rotated")
+  val SEAMLESS_PAGES = booleanPreferencesKey("free_canvas_seamless_pages")
+  val AUTO_ADD_PAGES = booleanPreferencesKey("free_canvas_auto_add_pages")
 }
 
 internal object FreeCanvasRepositoryPersistence {
@@ -262,27 +266,29 @@ internal object FreeCanvasRepositoryPersistence {
         }
         bms
       } ?: emptyList()
+    val rawSlot =
+      FreeCanvasSaveSlot(
+        id = slotId,
+        name = name,
+        strokes = normalizedSlotStrokes,
+        textItems = normalizedSlotTexts,
+        lightBackgroundColor = lightBg,
+        darkBackgroundColor = darkBg,
+        activeBackgroundOverride = overrideBg,
+        pageDecoration = decoration,
+        pageDecorationType = decorationType,
+        hasSavedBackground = hasSavedBg,
+        hasSavedViewport = validViewport,
+        viewportPanX = if (validViewport) rawVpPanX else 0f,
+        viewportPanY = if (validViewport) rawVpPanY else 0f,
+        viewportZoom = if (validViewport) rawVpZoom else 1f,
+        updatedAtMs = updatedAtMs,
+        schemaMetadataJson = futureMeta,
+        bookmarks = parsedBookmarks,
+      )
+    val migratedSlot = migrateLegacyCanvasSlotToInfinite(rawSlot)
     return ParsedSaveSlotResult(
-      slot =
-        FreeCanvasSaveSlot(
-          id = slotId,
-          name = name,
-          strokes = normalizedSlotStrokes,
-          textItems = normalizedSlotTexts,
-          lightBackgroundColor = lightBg,
-          darkBackgroundColor = darkBg,
-          activeBackgroundOverride = overrideBg,
-          pageDecoration = decoration,
-          pageDecorationType = decorationType,
-          hasSavedBackground = hasSavedBg,
-          hasSavedViewport = validViewport,
-          viewportPanX = if (validViewport) rawVpPanX else 0f,
-          viewportPanY = if (validViewport) rawVpPanY else 0f,
-          viewportZoom = if (validViewport) rawVpZoom else 1f,
-          updatedAtMs = updatedAtMs,
-          schemaMetadataJson = futureMeta,
-          bookmarks = parsedBookmarks,
-        ),
+      slot = migratedSlot,
       maxSlotId = slotId,
       maxStrokeId = maxStrokeId,
       maxTextId = maxTextId,

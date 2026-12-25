@@ -1229,6 +1229,8 @@ internal fun FreeCanvasTextLayer(
   fallbackCustomFontId: String? = null,
   checkboxCheckedLineStyle: CheckboxCheckedLineStyle = CheckboxCheckedLineStyle.SQUIGGLY,
   activePdfDocument: FreeCanvasPdfDocument? = null,
+  pagedLayout: FreeCanvasPagedLayout? = null,
+  seamlessPages: Boolean = false,
   pdfPageBitmapProvider: ((Int) -> Bitmap?)? = null,
   renderCommittedText: Boolean = true,
   panOffset: Offset,
@@ -1307,8 +1309,9 @@ internal fun FreeCanvasTextLayer(
           val dashOn = (6.dp.toPx() * invZoom)
           val dashOff = (4.5.dp.toPx() * invZoom)
           val cornerR = (12.dp.toPx() * invZoom)
+          val selectedVisY = pagedLayout?.docYToVisualY(selectedItem.centerY, seamlessPages) ?: selectedItem.centerY
           withTransform({
-            translate(left = selectedItem.centerX, top = selectedItem.centerY)
+            translate(left = selectedItem.centerX, top = selectedVisY)
             rotate(degrees = selectedItem.rotationDegrees, pivot = Offset.Zero)
           }) {
             drawRoundRect(
@@ -1336,9 +1339,11 @@ internal fun FreeCanvasTextLayer(
             val cx =
               if (targetWorld != null) item.centerX + (targetWorld.x - item.centerX) * (0.35f * t)
               else item.centerX
+            val baseVisY = pagedLayout?.docYToVisualY(item.centerY, seamlessPages) ?: item.centerY
+            val targetVisY = targetWorld?.let { pagedLayout?.docYToVisualY(it.y, seamlessPages) ?: it.y }
             val cy =
-              if (targetWorld != null) item.centerY + (targetWorld.y - item.centerY) * (0.35f * t)
-              else item.centerY
+              if (targetVisY != null) baseVisY + (targetVisY - baseVisY) * (0.35f * t)
+              else baseVisY
             val displayString =
               if (item.text.isEmpty()) FreeCanvasTextPalette.DEFAULT_TEXT_PLACEHOLDER else item.text
             val baseColor =
@@ -1436,10 +1441,12 @@ internal fun FreeCanvasTextLayer(
         keyboardController?.show()
       }
 
+      val editingVisY =
+        pagedLayout?.docYToVisualY(editingItem.centerY, seamlessPages) ?: editingItem.centerY
       val viewCenter =
         Offset(
           x = editingItem.centerX * zoom + panOffset.x,
-          y = editingItem.centerY * zoom + panOffset.y,
+          y = editingVisY * zoom + panOffset.y,
         )
       val baseFontSp =
         (editingItem.fontSizeWorld / (density.density * density.fontScale).coerceAtLeast(0.5f))

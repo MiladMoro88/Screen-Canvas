@@ -432,6 +432,7 @@ internal fun MainMenuSaveSlotActionsOverlay(
         FreeCanvasExportFormatDialog(
           slotName = activeName,
           isPdfSlot = activeSlot?.isPdfDocument == true,
+          showPdfExport = activeSlot?.isInfiniteCanvas != true,
           disableBlur = disableBlur,
           backdrop = screenBackdrop,
           backProgress = bp,

@@ -64,6 +64,7 @@ import com.sc.freecanvas.FreeCanvasBackgroundPresets
 import com.sc.freecanvas.FreeCanvasFontOption
 import com.sc.freecanvas.FreeCanvasPageDecoration
 import com.sc.freecanvas.FreeCanvasPageDecorationType
+import com.sc.freecanvas.FreeCanvasPagedLayout
 import com.sc.freecanvas.FreeCanvasPdfBitmapCache
 import com.sc.freecanvas.FreeCanvasPdfDocument
 import com.sc.freecanvas.FreeCanvasTextItem
@@ -168,6 +169,10 @@ fun FreeCanvasStrokesCanvas(
   defaultCustomFontId: String? = null,
   checkboxCheckedLineStyle: CheckboxCheckedLineStyle = CheckboxCheckedLineStyle.SQUIGGLY,
   activePdfDocument: FreeCanvasPdfDocument? = null,
+  pagedLayout: FreeCanvasPagedLayout? = null,
+  seamlessPages: Boolean = false,
+  lastAutoAddedPageIndex: Int? = null,
+  lastAutoAddedPageToken: Long = 0L,
   minZoom: Float = FREE_CANVAS_MIN_ZOOM,
   eraserCursorViewportPosition: Offset? = null,
   eraserCursorViewportDiameterPx: Float = 12f,
@@ -180,8 +185,13 @@ fun FreeCanvasStrokesCanvas(
   val finishedCacheKey = remember { FreeCanvasFinishedContentCacheKey() }
   val shaderWarmup = remember { CanvasShaderWarmupState() }
   var pdfBitmapRevision by remember { mutableLongStateOf(0L) }
-  val worldW = activePdfDocument?.totalWidth ?: FREE_CANVAS_WORLD_WIDTH
-  val worldH = activePdfDocument?.totalHeight ?: FREE_CANVAS_WORLD_HEIGHT
+  val isPaged = activePdfDocument == null && pagedLayout != null
+  val isInfinite = activePdfDocument == null && pagedLayout == null
+  val worldW = activePdfDocument?.totalWidth ?: pagedLayout?.pageWidth ?: FREE_CANVAS_WORLD_WIDTH
+  val worldH =
+    activePdfDocument?.totalHeight
+      ?: pagedLayout?.visualTotalHeight(seamlessPages)
+      ?: FREE_CANVAS_WORLD_HEIGHT
 
   Box(modifier = modifier.fillMaxSize()) {
     FreeCanvasBackgroundAndPdfLayer(
@@ -191,6 +201,10 @@ fun FreeCanvasStrokesCanvas(
       panOffset = panOffset,
       zoom = zoom,
       activePdfDocument = activePdfDocument,
+      pagedLayout = pagedLayout,
+      seamlessPages = seamlessPages,
+      lastAutoAddedPageIndex = lastAutoAddedPageIndex,
+      lastAutoAddedPageToken = lastAutoAddedPageToken,
       minZoom = minZoom,
       pdfBitmapRevision = pdfBitmapRevision,
       onPdfBitmapReady = { pdfBitmapRevision++ },
@@ -224,10 +238,10 @@ fun FreeCanvasStrokesCanvas(
       val rawVisRight = (size.width - safePanX) / safeZoom
       val rawVisTop = (-safePanY) / safeZoom
       val rawVisBottom = (size.height - safePanY) / safeZoom
-      val visLeft = if (activePdfDocument != null) rawVisLeft else rawVisLeft.coerceIn(0f, worldW)
-      val visRight = if (activePdfDocument != null) rawVisRight else rawVisRight.coerceIn(0f, worldW)
-      val visTop = if (activePdfDocument != null) rawVisTop else rawVisTop.coerceIn(0f, worldH)
-      val visBottom = if (activePdfDocument != null) rawVisBottom else rawVisBottom.coerceIn(0f, worldH)
+      val visLeft = if (activePdfDocument != null || isInfinite) rawVisLeft else rawVisLeft.coerceIn(0f, worldW)
+      val visRight = if (activePdfDocument != null || isInfinite) rawVisRight else rawVisRight.coerceIn(0f, worldW)
+      val visTop = if (activePdfDocument != null || isInfinite) rawVisTop else rawVisTop.coerceIn(0f, worldH)
+      val visBottom = if (activePdfDocument != null || isInfinite) rawVisBottom else rawVisBottom.coerceIn(0f, worldH)
       val viewportWorldBounds =
         if (visRight > visLeft && visBottom > visTop) {
           Rect(visLeft, visTop, visRight, visBottom)
@@ -256,6 +270,12 @@ fun FreeCanvasStrokesCanvas(
           val hPx = size.height.roundToInt().coerceAtLeast(1)
           val currentPdfId = activePdfDocument?.pdfFileId
           val currentRev = if (activePdfDocument != null) pdfBitmapRevision else -1L
+          val pagedCacheTag =
+            if (isPaged && pagedLayout != null) {
+              "${pagedLayout.preset.name}_${pagedLayout.rotated}_${pagedLayout.safePageCount}_$seamlessPages"
+            } else {
+              null
+            }
           val matchesCache =
             finishedCacheKey.matches(
               strokes = strokes,
@@ -273,6 +293,7 @@ fun FreeCanvasStrokesCanvas(
               defaultTextFont = defaultTextFont,
               defaultCustomFontId = defaultCustomFontId,
               checkboxCheckedLineStyle = checkboxCheckedLineStyle,
+              pagedLayoutKey = pagedCacheTag,
             )
           if (!matchesCache) {
             finishedContentLayer.record(size = IntSize(wPx, hPx)) {
@@ -306,27 +327,59 @@ fun FreeCanvasStrokesCanvas(
                       )
                     },
                   )
-                } else {
-                  clipRect(0f, 0f, worldW, worldH) {
-                    drawInterleavedFreeCanvasContent(
-                      drawScope = this,
-                      strokes = strokes,
-                      activeStroke = null,
-                      textItems = textItems,
-                      canvasBackgroundColor = canvasBackgroundColor,
-                      context = context,
-                      editingTextId = editingTextId,
-                      textPaletteColors = textPaletteColors,
-                      importedFonts = importedFonts,
-                      defaultTextFont = defaultTextFont,
-                      defaultCustomFontId = defaultCustomFontId,
-                      checkboxCheckedLineStyle = checkboxCheckedLineStyle,
-                      pathCache = pathCache,
-                      cullBounds = viewportWorldBounds,
-                      worldWidth = worldW,
-                      worldHeight = worldH,
-                    )
+                } else if (isPaged && pagedLayout != null) {
+                  val pageGap = pagedLayout.pageGap(seamlessPages)
+                  val pageW = pagedLayout.pageWidth
+                  val pageH = pagedLayout.pageHeight
+                  val firstPage = pagedLayout.pageIndexAtVisualY(rawVisTop - 48f, seamlessPages)
+                  val lastPage = pagedLayout.pageIndexAtVisualY(rawVisBottom + 48f, seamlessPages)
+                  for (pageIdx in firstPage..lastPage) {
+                    val visTopPage = pageIdx * (pageH + pageGap)
+                    val docTopPage = pageIdx * pageH
+                    val gapShiftY = pageIdx * pageGap
+                    val pageDocBounds = Rect(0f, docTopPage, pageW, docTopPage + pageH)
+                    clipRect(0f, visTopPage, pageW, visTopPage + pageH) {
+                      withTransform({ translate(left = 0f, top = gapShiftY) }) {
+                        drawInterleavedFreeCanvasContent(
+                          drawScope = this,
+                          strokes = strokes,
+                          activeStroke = null,
+                          textItems = textItems,
+                          canvasBackgroundColor = canvasBackgroundColor,
+                          context = context,
+                          editingTextId = editingTextId,
+                          textPaletteColors = textPaletteColors,
+                          importedFonts = importedFonts,
+                          defaultTextFont = defaultTextFont,
+                          defaultCustomFontId = defaultCustomFontId,
+                          checkboxCheckedLineStyle = checkboxCheckedLineStyle,
+                          pathCache = pathCache,
+                          cullBounds = pageDocBounds,
+                          worldWidth = pageW,
+                          worldHeight = pagedLayout.canonicalTotalHeight,
+                        )
+                      }
+                    }
                   }
+                } else {
+                  drawInterleavedFreeCanvasContent(
+                    drawScope = this,
+                    strokes = strokes,
+                    activeStroke = null,
+                    textItems = textItems,
+                    canvasBackgroundColor = canvasBackgroundColor,
+                    context = context,
+                    editingTextId = editingTextId,
+                    textPaletteColors = textPaletteColors,
+                    importedFonts = importedFonts,
+                    defaultTextFont = defaultTextFont,
+                    defaultCustomFontId = defaultCustomFontId,
+                    checkboxCheckedLineStyle = checkboxCheckedLineStyle,
+                    pathCache = pathCache,
+                    cullBounds = viewportWorldBounds,
+                    worldWidth = worldW,
+                    worldHeight = worldH,
+                  )
                 }
               }
             }
@@ -346,6 +399,7 @@ fun FreeCanvasStrokesCanvas(
               defaultTextFont = defaultTextFont,
               defaultCustomFontId = defaultCustomFontId,
               checkboxCheckedLineStyle = checkboxCheckedLineStyle,
+              pagedLayoutKey = pagedCacheTag,
             )
           }
           drawLayer(finishedContentLayer)
@@ -358,7 +412,7 @@ fun FreeCanvasStrokesCanvas(
             translate(left = safePanX, top = safePanY)
             scale(scaleX = safeZoom, scaleY = safeZoom, pivot = Offset.Zero)
           }) {
-            if (activePdfDocument != null) {
+            if (activePdfDocument != null || isInfinite) {
               drawSingleStroke(
                 drawScope = this,
                 stroke = active,
@@ -366,15 +420,23 @@ fun FreeCanvasStrokesCanvas(
                 pathCache = null,
                 activePathCache = activePathCache,
               )
-            } else {
-              clipRect(0f, 0f, worldW, worldH) {
-                drawSingleStroke(
-                  drawScope = this,
-                  stroke = active,
-                  colorOverride = null,
-                  pathCache = null,
-                  activePathCache = activePathCache,
-                )
+            } else if (pagedLayout != null) {
+              val pageIdx =
+                active.points.firstOrNull()?.let { pagedLayout.pageIndexAtDocY(it.y) } ?: 0
+              val pageGap = pagedLayout.pageGap(seamlessPages)
+              val pageH = pagedLayout.pageHeight
+              val visTopPage = pageIdx * (pageH + pageGap)
+              val gapShiftY = pageIdx * pageGap
+              clipRect(0f, visTopPage, pagedLayout.pageWidth, visTopPage + pageH) {
+                withTransform({ translate(left = 0f, top = gapShiftY) }) {
+                  drawSingleStroke(
+                    drawScope = this,
+                    stroke = active,
+                    colorOverride = null,
+                    pathCache = null,
+                    activePathCache = activePathCache,
+                  )
+                }
               }
             }
           }
@@ -414,28 +476,61 @@ fun FreeCanvasStrokesCanvas(
                 )
               },
             )
-          } else {
-            clipRect(0f, 0f, worldW, worldH) {
-              drawInterleavedFreeCanvasContent(
-                drawScope = this,
-                strokes = strokes,
-                activeStroke = activeStroke,
-                textItems = textItems,
-                canvasBackgroundColor = canvasBackgroundColor,
-                context = context,
-                editingTextId = editingTextId,
-                textPaletteColors = textPaletteColors,
-                importedFonts = importedFonts,
-                defaultTextFont = defaultTextFont,
-                defaultCustomFontId = defaultCustomFontId,
-                checkboxCheckedLineStyle = checkboxCheckedLineStyle,
-                pathCache = pathCache,
-                activePathCache = activePathCache,
-                cullBounds = viewportWorldBounds,
-                worldWidth = worldW,
-                worldHeight = worldH,
-              )
+          } else if (isPaged && pagedLayout != null) {
+            val pageGap = pagedLayout.pageGap(seamlessPages)
+            val pageW = pagedLayout.pageWidth
+            val pageH = pagedLayout.pageHeight
+            val firstPage = pagedLayout.pageIndexAtVisualY(rawVisTop - 48f, seamlessPages)
+            val lastPage = pagedLayout.pageIndexAtVisualY(rawVisBottom + 48f, seamlessPages)
+            for (pageIdx in firstPage..lastPage) {
+              val visTopPage = pageIdx * (pageH + pageGap)
+              val docTopPage = pageIdx * pageH
+              val gapShiftY = pageIdx * pageGap
+              val pageDocBounds = Rect(0f, docTopPage, pageW, docTopPage + pageH)
+              clipRect(0f, visTopPage, pageW, visTopPage + pageH) {
+                withTransform({ translate(left = 0f, top = gapShiftY) }) {
+                  drawInterleavedFreeCanvasContent(
+                    drawScope = this,
+                    strokes = strokes,
+                    activeStroke = activeStroke,
+                    textItems = textItems,
+                    canvasBackgroundColor = canvasBackgroundColor,
+                    context = context,
+                    editingTextId = editingTextId,
+                    textPaletteColors = textPaletteColors,
+                    importedFonts = importedFonts,
+                    defaultTextFont = defaultTextFont,
+                    defaultCustomFontId = defaultCustomFontId,
+                    checkboxCheckedLineStyle = checkboxCheckedLineStyle,
+                    pathCache = pathCache,
+                    activePathCache = activePathCache,
+                    cullBounds = pageDocBounds,
+                    worldWidth = pageW,
+                    worldHeight = pagedLayout.canonicalTotalHeight,
+                  )
+                }
+              }
             }
+          } else {
+            drawInterleavedFreeCanvasContent(
+              drawScope = this,
+              strokes = strokes,
+              activeStroke = activeStroke,
+              textItems = textItems,
+              canvasBackgroundColor = canvasBackgroundColor,
+              context = context,
+              editingTextId = editingTextId,
+              textPaletteColors = textPaletteColors,
+              importedFonts = importedFonts,
+              defaultTextFont = defaultTextFont,
+              defaultCustomFontId = defaultCustomFontId,
+              checkboxCheckedLineStyle = checkboxCheckedLineStyle,
+              pathCache = pathCache,
+              activePathCache = activePathCache,
+              cullBounds = viewportWorldBounds,
+              worldWidth = worldW,
+              worldHeight = worldH,
+            )
           }
         }
       }
@@ -474,6 +569,10 @@ private fun FreeCanvasBackgroundAndPdfLayer(
   panOffset: Offset,
   zoom: Float,
   activePdfDocument: FreeCanvasPdfDocument?,
+  pagedLayout: FreeCanvasPagedLayout?,
+  seamlessPages: Boolean,
+  lastAutoAddedPageIndex: Int?,
+  lastAutoAddedPageToken: Long,
   minZoom: Float,
   pdfBitmapRevision: Long,
   onPdfBitmapReady: () -> Unit,
@@ -481,8 +580,13 @@ private fun FreeCanvasBackgroundAndPdfLayer(
   val context = LocalContext.current
   val density = LocalDensity.current
   var viewportSize by remember { mutableStateOf(IntSize.Zero) }
-  val worldW = activePdfDocument?.totalWidth ?: FREE_CANVAS_WORLD_WIDTH
-  val worldH = activePdfDocument?.totalHeight ?: FREE_CANVAS_WORLD_HEIGHT
+  val autoAddedAlpha = remember { Animatable(1f) }
+  LaunchedEffect(lastAutoAddedPageToken) {
+    if (lastAutoAddedPageToken > 0L && lastAutoAddedPageIndex != null) {
+      autoAddedAlpha.snapTo(0f)
+      autoAddedAlpha.animateTo(1f, animationSpec = tween(durationMillis = 320))
+    }
+  }
   val isLightBg = FreeCanvasBackgroundPresets.isLightColor(canvasBackgroundColor)
   val surroundColor = freeCanvasSurroundColor(canvasBackgroundColor)
   val placeholderPageColor = if (isLightBg) Color(0xFFF3F4F6) else Color(0xFF23262D)
@@ -710,36 +814,103 @@ private fun FreeCanvasBackgroundAndPdfLayer(
             )
           }
         }
-      } else {
+      } else if (pagedLayout != null) {
+        val pageGap = pagedLayout.pageGap(seamlessPages)
+        val pageW = pagedLayout.pageWidth
+        val pageH = pagedLayout.pageHeight
+        val rawVisTop = (-safePanY) / safeZoom
+        val rawVisBottom = (size.height - safePanY) / safeZoom
+        val firstPage = pagedLayout.pageIndexAtVisualY(rawVisTop - 48f, seamlessPages)
+        val lastPage = pagedLayout.pageIndexAtVisualY(rawVisBottom + 48f, seamlessPages)
+        val borderStroke = (1.5.dp.toPx() / safeZoom).coerceAtLeast(0.5f)
+        val shadowOffsetPx = (6.dp.toPx() / safeZoom).coerceAtLeast(2f)
+        val shadowColor =
+          if (isLightBg) Color.Black.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.36f)
+        val patternStrokeW = (1.dp.toPx() / safeZoom).coerceAtMost(2.5f)
+        val animatedPageAlpha = autoAddedAlpha.value.coerceIn(0f, 1f)
         withTransform({
           translate(left = safePanX, top = safePanY)
           scale(scaleX = safeZoom, scaleY = safeZoom, pivot = Offset.Zero)
         }) {
-          drawRect(
-            color = canvasBackgroundColor,
-            topLeft = Offset.Zero,
-            size = Size(worldW, worldH),
-          )
-          if (pageDecoration != FreeCanvasPageDecoration.BLANK) {
-            clipRect(0f, 0f, worldW, worldH) {
-              drawFreeCanvasPageDecoration(
-                decoration = pageDecoration,
-                decorationType = pageDecorationType,
-                lineColor = patternColor,
-                panOffset = Offset(safePanX, safePanY),
-                zoom = safeZoom,
-                viewportWidth = size.width,
-                viewportHeight = size.height,
-                patternStrokeWidth = (1.dp.toPx() / safeZoom).coerceAtMost(2.5f),
+          for (pageIdx in firstPage..lastPage) {
+            val top = pageIdx * (pageH + pageGap)
+            val pageAlpha =
+              if (pageIdx == lastAutoAddedPageIndex) animatedPageAlpha else 1f
+            if (!seamlessPages) {
+              drawRect(
+                color = shadowColor.copy(alpha = shadowColor.alpha * pageAlpha),
+                topLeft = Offset(0f, top + shadowOffsetPx),
+                size = Size(pageW, pageH),
               )
             }
+            drawRect(
+              color = canvasBackgroundColor.copy(alpha = canvasBackgroundColor.alpha * pageAlpha),
+              topLeft = Offset(0f, top),
+              size = Size(pageW, pageH),
+            )
+            if (pageDecoration != FreeCanvasPageDecoration.BLANK) {
+              clipRect(0f, top, pageW, top + pageH) {
+                withTransform({ translate(left = 0f, top = top) }) {
+                  drawWorldRegionPageDecoration(
+                    decoration = pageDecoration,
+                    lineColor = patternColor.copy(alpha = patternColor.alpha * pageAlpha),
+                    visLeft = 0f,
+                    visTop = 0f,
+                    visRight = pageW,
+                    visBottom = pageH,
+                    patternStrokeWidth = patternStrokeW,
+                    clampToFreeCanvasSheet = false,
+                    decorationType = pageDecorationType,
+                  )
+                }
+              }
+            }
+            val effectiveBorderColor =
+              sheetBorderColor.copy(alpha = sheetBorderColor.alpha * pageAlpha)
+            if (!seamlessPages) {
+              drawRect(
+                color = effectiveBorderColor,
+                topLeft = Offset(0f, top),
+                size = Size(pageW, pageH),
+                style = Stroke(width = borderStroke),
+              )
+            } else {
+              // Seamless mode: draw outer sides and only top of page 0 / bottom of last page
+              drawLine(effectiveBorderColor, Offset(0f, top), Offset(0f, top + pageH), strokeWidth = borderStroke)
+              drawLine(effectiveBorderColor, Offset(pageW, top), Offset(pageW, top + pageH), strokeWidth = borderStroke)
+              if (pageIdx == 0) {
+                drawLine(effectiveBorderColor, Offset(0f, top), Offset(pageW, top), strokeWidth = borderStroke)
+              }
+              if (pageIdx == pagedLayout.safePageCount - 1) {
+                drawLine(effectiveBorderColor, Offset(0f, top + pageH), Offset(pageW, top + pageH), strokeWidth = borderStroke)
+              }
+            }
           }
-          drawRect(
-            color = sheetBorderColor,
-            topLeft = Offset.Zero,
-            size = Size(worldW, worldH),
-            style = Stroke(width = 1.5.dp.toPx() / safeZoom),
-          )
+        }
+      } else {
+        // Infinite Canvas: full-viewport background + unbounded decoration, no border or clip
+        drawRect(color = canvasBackgroundColor)
+        if (pageDecoration != FreeCanvasPageDecoration.BLANK) {
+          val rawVisLeft = (-safePanX) / safeZoom
+          val rawVisRight = (size.width - safePanX) / safeZoom
+          val rawVisTop = (-safePanY) / safeZoom
+          val rawVisBottom = (size.height - safePanY) / safeZoom
+          withTransform({
+            translate(left = safePanX, top = safePanY)
+            scale(scaleX = safeZoom, scaleY = safeZoom, pivot = Offset.Zero)
+          }) {
+            drawWorldRegionPageDecoration(
+              decoration = pageDecoration,
+              lineColor = patternColor,
+              visLeft = rawVisLeft,
+              visTop = rawVisTop,
+              visRight = rawVisRight,
+              visBottom = rawVisBottom,
+              patternStrokeWidth = (1.dp.toPx() / safeZoom).coerceAtMost(2.5f),
+              clampToFreeCanvasSheet = false,
+              decorationType = pageDecorationType,
+            )
+          }
         }
       }
     }
@@ -1177,6 +1348,7 @@ private class FreeCanvasFinishedContentCacheKey {
   private var defaultTextFont: FreeCanvasFontOption = FreeCanvasFontOption.SYSTEM_FONT
   private var defaultCustomFontId: String? = null
   private var checkboxCheckedLineStyle: CheckboxCheckedLineStyle = CheckboxCheckedLineStyle.SQUIGGLY
+  private var pagedLayoutKey: String? = null
 
   fun matches(
     strokes: List<DrawingStroke>,
@@ -1194,6 +1366,7 @@ private class FreeCanvasFinishedContentCacheKey {
     defaultTextFont: FreeCanvasFontOption,
     defaultCustomFontId: String?,
     checkboxCheckedLineStyle: CheckboxCheckedLineStyle,
+    pagedLayoutKey: String? = null,
   ): Boolean {
     return valid &&
       this.strokes === strokes &&
@@ -1210,7 +1383,8 @@ private class FreeCanvasFinishedContentCacheKey {
       this.importedFonts === importedFonts &&
       this.defaultTextFont == defaultTextFont &&
       this.defaultCustomFontId == defaultCustomFontId &&
-      this.checkboxCheckedLineStyle == checkboxCheckedLineStyle
+      this.checkboxCheckedLineStyle == checkboxCheckedLineStyle &&
+      this.pagedLayoutKey == pagedLayoutKey
   }
 
   fun update(
@@ -1229,6 +1403,7 @@ private class FreeCanvasFinishedContentCacheKey {
     defaultTextFont: FreeCanvasFontOption,
     defaultCustomFontId: String?,
     checkboxCheckedLineStyle: CheckboxCheckedLineStyle,
+    pagedLayoutKey: String? = null,
   ) {
     this.valid = true
     this.strokes = strokes
@@ -1246,6 +1421,7 @@ private class FreeCanvasFinishedContentCacheKey {
     this.defaultTextFont = defaultTextFont
     this.defaultCustomFontId = defaultCustomFontId
     this.checkboxCheckedLineStyle = checkboxCheckedLineStyle
+    this.pagedLayoutKey = pagedLayoutKey
   }
 
   fun invalidate() {

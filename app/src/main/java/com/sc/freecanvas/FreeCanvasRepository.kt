@@ -90,6 +90,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   private var lastCommittedEdgeStrokeId: Long? = null
   private var lastCommittedEdgePreEraseStrokes: List<DrawingStroke>? = null
   private var lastCommittedEdgeTimeMs = 0L
+  private var activeStrokeLockedPageIndex: Int? = null
   @Volatile internal var onSharedSettingsChanged: ((SharedCanvasSettings) -> Unit)? = null
   @Volatile private var isApplyingSyncedSettings = false
 
@@ -130,6 +131,11 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             prefs[FreeCanvasPrefKeys.PAGE_DECORATION_TYPE]?.let { name ->
               runCatching { FreeCanvasPageDecorationType.valueOf(name) }.getOrNull()
             }
+          val savedPagePreset =
+            prefs[FreeCanvasPrefKeys.PAGE_PRESET]?.let { FreeCanvasPagePreset.fromName(it) }
+          val savedPageRotated = prefs[FreeCanvasPrefKeys.PAGE_ROTATED]
+          val savedSeamlessPages = prefs[FreeCanvasPrefKeys.SEAMLESS_PAGES]
+          val savedAutoAddPages = prefs[FreeCanvasPrefKeys.AUTO_ADD_PAGES]
           val savedBrush =
             prefs[FreeCanvasPrefKeys.BRUSH_THICKNESS]?.coerceIn(
               DrawingRepository.MIN_THICKNESS_PX,
@@ -336,6 +342,10 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               activeBackgroundOverride = savedBgOverrideArgb?.let { Color(it) },
               pageDecoration = savedPageDecoration ?: current.pageDecoration,
               pageDecorationType = savedPageDecorationType ?: current.pageDecorationType,
+              pagePreset = savedPagePreset ?: current.pagePreset,
+              pageRotated = savedPageRotated ?: current.pageRotated,
+              seamlessPages = savedSeamlessPages ?: current.seamlessPages,
+              autoAddPagesEnabled = savedAutoAddPages ?: current.autoAddPagesEnabled,
               saveSlots = syncedSlots,
               activeSaveSlotId = nextActiveSlotId,
               exportTreeUri = savedExportTreeUri,
@@ -661,6 +671,254 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     }
   }
 
+  fun setPagePreset(preset: FreeCanvasPagePreset) {
+    var updatedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
+    var currentDarkTheme = false
+    _state.update { current ->
+      val prevLayout = current.effectivePagedLayout
+      if (prevLayout != null) {
+        val nextLayout = prevLayout.copy(preset = preset)
+        val newMeta =
+          buildCanvasSchemaMetadataJson(
+            canvasType = FreeCanvasType.PAGED,
+            pagedLayout = nextLayout,
+          )
+        val withLayout = current.copy(pagePreset = preset, pagedLayout = nextLayout)
+        val nextSlots =
+          current.activeSaveSlotId?.let { activeId ->
+            current.saveSlots.map { s ->
+              if (s.id == activeId) s.copy(schemaMetadataJson = newMeta) else s
+            }
+          } ?: current.saveSlots
+        if (nextSlots !== current.saveSlots) {
+          updatedSlotsSnapshot = nextSlots
+          currentDarkTheme = current.isDarkTheme
+        }
+        val (nextPan, nextZoom) =
+          if (current.viewportSize.width > 0 && current.viewportSize.height > 0) {
+            val equivDoc = nextLayout.toPdfDocumentEquivalent(current.seamlessPages)
+            computePdfInitialPanAndZoom(equivDoc, current.viewportSize)
+          } else {
+            current.panOffset to current.zoom
+          }
+        withLayout.copy(
+          saveSlots = nextSlots,
+          panOffset = nextPan,
+          zoom = nextZoom,
+          panZoomRevision = current.panZoomRevision + 1,
+        )
+      } else {
+        current.copy(pagePreset = preset)
+      }
+    }
+    updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.freeCanvasDataStore.edit { prefs ->
+          prefs[FreeCanvasPrefKeys.PAGE_PRESET] = preset.name
+        }
+      }
+    }
+  }
+
+  fun setPageRotated(rotated: Boolean) {
+    var updatedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
+    var currentDarkTheme = false
+    _state.update { current ->
+      val prevLayout = current.effectivePagedLayout
+      if (prevLayout != null) {
+        val nextLayout = prevLayout.copy(rotated = rotated)
+        val newMeta =
+          buildCanvasSchemaMetadataJson(
+            canvasType = FreeCanvasType.PAGED,
+            pagedLayout = nextLayout,
+          )
+        val withLayout = current.copy(pageRotated = rotated, pagedLayout = nextLayout)
+        val nextSlots =
+          current.activeSaveSlotId?.let { activeId ->
+            current.saveSlots.map { s ->
+              if (s.id == activeId) s.copy(schemaMetadataJson = newMeta) else s
+            }
+          } ?: current.saveSlots
+        if (nextSlots !== current.saveSlots) {
+          updatedSlotsSnapshot = nextSlots
+          currentDarkTheme = current.isDarkTheme
+        }
+        val (nextPan, nextZoom) =
+          if (current.viewportSize.width > 0 && current.viewportSize.height > 0) {
+            val equivDoc = nextLayout.toPdfDocumentEquivalent(current.seamlessPages)
+            computePdfInitialPanAndZoom(equivDoc, current.viewportSize)
+          } else {
+            current.panOffset to current.zoom
+          }
+        withLayout.copy(
+          saveSlots = nextSlots,
+          panOffset = nextPan,
+          zoom = nextZoom,
+          panZoomRevision = current.panZoomRevision + 1,
+        )
+      } else {
+        current.copy(pageRotated = rotated)
+      }
+    }
+    updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.freeCanvasDataStore.edit { prefs ->
+          prefs[FreeCanvasPrefKeys.PAGE_ROTATED] = rotated
+        }
+      }
+    }
+  }
+
+  /**
+   * Client-side display preference for Paged Canvas spacing (Separated vs Seamless).
+   * Intentionally does NOT mutate any save slot or stroke/text coordinates.
+   */
+  fun setSeamlessPages(seamless: Boolean) {
+    _state.update { current ->
+      if (current.seamlessPages == seamless) current
+      else current.copy(seamlessPages = seamless, panZoomRevision = current.panZoomRevision + 1)
+    }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.freeCanvasDataStore.edit { prefs ->
+          prefs[FreeCanvasPrefKeys.SEAMLESS_PAGES] = seamless
+        }
+      }
+    }
+  }
+
+  fun setAutoAddPagesEnabled(enabled: Boolean) {
+    _state.update { it.copy(autoAddPagesEnabled = enabled) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.freeCanvasDataStore.edit { prefs ->
+          prefs[FreeCanvasPrefKeys.AUTO_ADD_PAGES] = enabled
+        }
+      }
+    }
+  }
+
+  fun centerViewpoint(animate: Boolean = true) {
+    _state.update { current ->
+      if (!current.isInfiniteCanvas) return@update current
+      val targetPan =
+        computeFreeCanvasCenteredPan(
+          viewportSize = current.viewportSize,
+          zoom = current.zoom,
+          originCentered = true,
+        )
+      if (animate && current.viewportSize.width > 0 && current.viewportSize.height > 0) {
+        current.copy(
+          pendingAnimatedPanTarget = targetPan,
+          pendingAnimatedPanToken = current.pendingAnimatedPanToken + 1L,
+        )
+      } else {
+        current.copy(
+          panOffset = targetPan,
+          pendingAnimatedPanTarget = null,
+          viewportCentered = current.viewportSize.width > 0 && current.viewportSize.height > 0,
+          panZoomRevision = current.panZoomRevision + 1L,
+        )
+      }
+    }
+  }
+
+  fun consumeAnimatedPanTarget(token: Long) {
+    _state.update { current ->
+      if (current.pendingAnimatedPanToken == token && current.pendingAnimatedPanTarget != null) {
+        current.copy(pendingAnimatedPanTarget = null)
+      } else {
+        current
+      }
+    }
+  }
+
+  fun currentVisiblePagedCanvasPageIndex(): Int {
+    val current = _state.value
+    val layout = current.effectivePagedLayout ?: return 0
+    if (current.viewportSize.height <= 0) return 0
+    val centerVisY =
+      (current.viewportSize.height * 0.5f - current.panOffset.y) / current.renderScale
+    return layout.pageIndexAtVisualY(centerVisY, current.seamlessPages)
+  }
+
+  /**
+   * Inserts a blank page right after [afterPageIndex] (0-based) on the active Paged Canvas.
+   * Existing strokes, text items, and bookmarks on subsequent pages shift down by one page height.
+   */
+  fun appendPageAfter(afterPageIndex: Int): Int {
+    var insertedPageIndex = -1
+    var updatedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
+    var currentDarkTheme = false
+    _state.update { current ->
+      val layout = current.effectivePagedLayout ?: return@update current
+      val safeAfter = afterPageIndex.coerceIn(0, layout.safePageCount - 1)
+      val newIdx = safeAfter + 1
+      insertedPageIndex = newIdx
+      val shiftThresholdDocY = newIdx * layout.pageHeight
+      val shiftDeltaY = layout.pageHeight
+      val nextStrokes =
+        current.strokes.map { stroke ->
+          val avgY =
+            if (stroke.points.isEmpty()) 0f
+            else stroke.points.first().y
+          if (avgY >= shiftThresholdDocY) {
+            stroke.copy(points = stroke.points.map { pt -> Offset(pt.x, pt.y + shiftDeltaY) })
+          } else {
+            stroke
+          }
+        }
+      val nextTexts =
+        current.textItems.map { item ->
+          if (item.centerY >= shiftThresholdDocY) item.copy(centerY = item.centerY + shiftDeltaY)
+          else item
+        }
+      val nextLayout = layout.copy(pageCount = layout.safePageCount + 1)
+      val newMeta =
+        buildCanvasSchemaMetadataJson(
+          canvasType = FreeCanvasType.PAGED,
+          pagedLayout = nextLayout,
+        )
+      val nextSlots =
+        current.activeSaveSlotId?.let { activeId ->
+          current.saveSlots.map { s ->
+            if (s.id == activeId) {
+              val shiftedBookmarks =
+                s.bookmarks.map { bm ->
+                  if (bm.pageNumber > safeAfter + 1) bm.copy(pageNumber = bm.pageNumber + 1)
+                  else bm
+                }
+              s.copy(
+                schemaMetadataJson = newMeta,
+                bookmarks = shiftedBookmarks,
+              )
+            } else {
+              s
+            }
+          }
+        } ?: current.saveSlots
+      if (nextSlots !== current.saveSlots) {
+        updatedSlotsSnapshot = nextSlots
+        currentDarkTheme = current.isDarkTheme
+      }
+      withRecomputedUnsavedChanges(
+        current.copy(
+          pagedLayout = nextLayout,
+          strokes = nextStrokes,
+          textItems = nextTexts,
+          saveSlots = nextSlots,
+          lastAutoAddedPageIndex = newIdx,
+          lastAutoAddedPageToken = current.lastAutoAddedPageToken + 1L,
+          panZoomRevision = current.panZoomRevision + 1L,
+        )
+      )
+    }
+    updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
+    return insertedPageIndex
+  }
+
   fun setCheckboxCheckedLineStyle(style: CheckboxCheckedLineStyle) {
     _state.update { it.copy(checkboxCheckedLineStyle = style) }
     appContext?.let { ctx ->
@@ -682,6 +940,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       if (!current.viewportCentered) {
         val pendingRestore = current.pendingRestoreViewport
         val pdfDoc = current.activePdfDocument
+        val pagedLayout = current.effectivePagedLayout
         if (pendingRestore != null) {
           val withViewport = current.copy(viewportSize = size)
           val clampedZoom =
@@ -699,7 +958,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               canvasHeight = withViewport.worldHeight,
               minZoom = withViewport.minZoom,
               maxZoom = withViewport.maxZoom,
-              isPdf = withViewport.isViewingPdf,
+              isPdf = withViewport.isViewingPdf || withViewport.isPagedCanvas,
+              isInfinite = withViewport.isInfiniteCanvas,
+              baseScale = withViewport.worldBaseScale,
             )
           withViewport.copy(
             panOffset = clampedPan,
@@ -717,13 +978,22 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             viewportCentered = true,
             panZoomRevision = current.panZoomRevision + 1,
           )
+        } else if (pagedLayout != null) {
+          val equivDoc = pagedLayout.toPdfDocumentEquivalent(current.seamlessPages)
+          val (initialPan, initialZoom) = computePdfInitialPanAndZoom(equivDoc, size)
+          current.copy(
+            viewportSize = size,
+            panOffset = initialPan,
+            zoom = initialZoom,
+            viewportCentered = true,
+            panZoomRevision = current.panZoomRevision + 1,
+          )
         } else {
           val centeredPan =
             computeFreeCanvasCenteredPan(
               viewportSize = size,
               zoom = FREE_CANVAS_DEFAULT_ZOOM,
-              canvasWidth = current.worldWidth,
-              canvasHeight = current.worldHeight,
+              originCentered = true,
             )
           current.copy(
             viewportSize = size,
@@ -752,7 +1022,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               canvasHeight = withViewport.worldHeight,
               minZoom = withViewport.minZoom,
               maxZoom = withViewport.maxZoom,
-              isPdf = withViewport.isViewingPdf,
+              isPdf = withViewport.isViewingPdf || withViewport.isPagedCanvas,
+              isInfinite = withViewport.isInfiniteCanvas,
+              baseScale = withViewport.worldBaseScale,
             ),
           panZoomRevision = current.panZoomRevision + 1,
         )
@@ -765,13 +1037,16 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   fun setPdfVerticalScrollFraction(fraction: Float) {
     val clampedFrac = fraction.coerceIn(0f, 1f)
     _state.update { current ->
-      val pdfDoc = current.activePdfDocument ?: return@update current
+      val scrollDoc =
+        current.activePdfDocument
+          ?: current.effectivePagedLayout?.toPdfDocumentEquivalent(current.seamlessPages)
+          ?: return@update current
       if (current.viewportSize.width <= 0 || current.viewportSize.height <= 0) {
         return@update current
       }
       val (minPanY, maxPanY) =
         computePdfVerticalPanBounds(
-          doc = pdfDoc,
+          doc = scrollDoc,
           zoom = current.zoom,
           viewportSize = current.viewportSize,
           minZoom = current.minZoom,
@@ -827,7 +1102,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           canvasHeight = current.worldHeight,
           minZoom = minZ,
           maxZoom = maxZ,
-          isPdf = current.isViewingPdf,
+          isPdf = current.isViewingPdf || current.isPagedCanvas,
+          isInfinite = current.isInfiniteCanvas,
+          baseScale = current.worldBaseScale,
         )
       if (nextZoom == current.zoom && nextPan == current.panOffset) {
         current
@@ -865,7 +1142,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         canvasHeight = current.worldHeight,
         minZoom = minZ,
         maxZoom = maxZ,
-        isPdf = current.isViewingPdf,
+        isPdf = current.isViewingPdf || current.isPagedCanvas,
+        isInfinite = current.isInfiniteCanvas,
+        baseScale = current.worldBaseScale,
       ).y
     val clampedBottom =
       clampFreeCanvasPan(
@@ -876,7 +1155,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         canvasHeight = current.worldHeight,
         minZoom = minZ,
         maxZoom = maxZ,
-        isPdf = current.isViewingPdf,
+        isPdf = current.isViewingPdf || current.isPagedCanvas,
+        isInfinite = current.isInfiniteCanvas,
+        baseScale = current.worldBaseScale,
       ).y
     return minOf(clampedTop, clampedBottom) to maxOf(clampedTop, clampedBottom)
   }
@@ -898,7 +1179,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           canvasHeight = current.worldHeight,
           minZoom = minZ,
           maxZoom = maxZ,
-          isPdf = current.isViewingPdf,
+          isPdf = current.isViewingPdf || current.isPagedCanvas,
+          isInfinite = current.isInfiniteCanvas,
+          baseScale = current.worldBaseScale,
         )
       if (nextPan == current.panOffset) {
         current
@@ -913,10 +1196,10 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   }
 
   fun computeTouchDoubleTapTargetZoom(current: FreeCanvasUiState = _state.value): Float {
-    val pdfDoc = current.activePdfDocument
+    val targetDocW = current.activePdfDocument?.totalWidth ?: current.effectivePagedLayout?.pageWidth
     val baseline =
-      if (pdfDoc != null && current.viewportSize.width > 0) {
-        ((current.viewportSize.width.toFloat() * 0.94f) / pdfDoc.totalWidth.coerceAtLeast(1f))
+      if (targetDocW != null && current.viewportSize.width > 0) {
+        ((current.viewportSize.width.toFloat() * 0.94f) / targetDocW.coerceAtLeast(1f))
           .coerceIn(current.minZoom, current.maxZoom)
       } else {
         FREE_CANVAS_DEFAULT_ZOOM.coerceIn(current.minZoom, current.maxZoom)
@@ -2004,6 +2287,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       val worldCenter =
         if (current.viewportSize.width > 0 && current.viewportSize.height > 0) {
           current.viewToCanvas(viewCenter)
+        } else if (current.isInfiniteCanvas) {
+          Offset.Zero
         } else {
           Offset(current.worldWidth * 0.5f, current.worldHeight * 0.5f)
         }
@@ -2164,9 +2449,39 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           baseline != null &&
           cleanedItems != baseline
       preEditTextSnapshot = null
+      val shouldAutoAdd =
+        current.isPagedCanvas &&
+          current.autoAddPagesEnabled &&
+          hadEdit &&
+          cleanedItems.firstOrNull { it.id == editingId && it.text.isNotBlank() }?.let { item ->
+            val layout = current.effectivePagedLayout
+            layout != null && layout.pageIndexAtDocY(item.centerY) == layout.safePageCount - 1
+          } == true
+      val nextPagedLayout =
+        if (shouldAutoAdd) {
+          current.effectivePagedLayout?.let { it.copy(pageCount = it.safePageCount + 1) }
+        } else {
+          current.pagedLayout
+        }
+      val addedPageIdx = if (shouldAutoAdd) (nextPagedLayout?.safePageCount ?: 1) - 1 else null
+      val updatedSlots =
+        if (shouldAutoAdd && nextPagedLayout != null && current.activeSaveSlotId != null) {
+          val newMeta = buildCanvasSchemaMetadataJson(FreeCanvasType.PAGED, nextPagedLayout)
+          current.saveSlots.map { s ->
+            if (s.id == current.activeSaveSlotId) s.copy(schemaMetadataJson = newMeta) else s
+          }
+        } else {
+          current.saveSlots
+        }
       withRecomputedUnsavedChanges(
         current.copy(
           textItems = cleanedItems,
+          pagedLayout = nextPagedLayout,
+          saveSlots = updatedSlots,
+          lastAutoAddedPageIndex = addedPageIdx ?: current.lastAutoAddedPageIndex,
+          lastAutoAddedPageToken =
+            if (addedPageIdx != null) current.lastAutoAddedPageToken + 1L
+            else current.lastAutoAddedPageToken,
           selectedTextId = null,
           editingTextId = null,
           isDraggingText = false,
@@ -2228,10 +2543,13 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   ): Boolean {
     val (trashCenter, trashRadius) = resolveTrashZone(current) ?: return false
     val safeZoom = current.renderScale
+    val itemVisY =
+      current.effectivePagedLayout?.docYToVisualY(item.centerY, current.seamlessPages)
+        ?: item.centerY
     val textCenterView =
       Offset(
         x = item.centerX * safeZoom + current.panOffset.x,
-        y = item.centerY * safeZoom + current.panOffset.y,
+        y = itemVisY * safeZoom + current.panOffset.y,
       )
     val hitRadius = (trashRadius * 1.48f).coerceAtLeast(trashRadius + 24f)
     if ((textCenterView - trashCenter).getDistance() <= hitRadius) {
@@ -2345,29 +2663,37 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           } else {
             val safePanX = if (current.panOffset.x.isFinite()) current.panOffset.x else 0f
             val safePanY = if (current.panOffset.y.isFinite()) current.panOffset.y else 0f
+            val maxInfiniteCoord = 1_000_000_000f
+            val paged = current.effectivePagedLayout
             val minX =
-              if (current.isViewingPdf && current.viewportSize.width > 0) {
-                minOf(0f, (-safePanX) / safeZoom)
-              } else {
-                0f
+              when {
+                current.isInfiniteCanvas -> -maxInfiniteCoord
+                current.isViewingPdf && current.viewportSize.width > 0 ->
+                  minOf(0f, (-safePanX) / safeZoom)
+                else -> 0f
               }
             val maxX =
-              if (current.isViewingPdf && current.viewportSize.width > 0) {
-                maxOf(current.worldWidth, (current.viewportSize.width.toFloat() - safePanX) / safeZoom)
-              } else {
-                current.worldWidth
+              when {
+                current.isInfiniteCanvas -> maxInfiniteCoord
+                paged != null -> paged.pageWidth
+                current.isViewingPdf && current.viewportSize.width > 0 ->
+                  maxOf(current.worldWidth, (current.viewportSize.width.toFloat() - safePanX) / safeZoom)
+                else -> current.worldWidth
               }
             val minY =
-              if (current.isViewingPdf && current.viewportSize.height > 0) {
-                minOf(0f, (-safePanY) / safeZoom)
-              } else {
-                0f
+              when {
+                current.isInfiniteCanvas -> -maxInfiniteCoord
+                current.isViewingPdf && current.viewportSize.height > 0 ->
+                  minOf(0f, (-safePanY) / safeZoom)
+                else -> 0f
               }
             val maxY =
-              if (current.isViewingPdf && current.viewportSize.height > 0) {
-                maxOf(current.worldHeight, (current.viewportSize.height.toFloat() - safePanY) / safeZoom)
-              } else {
-                current.worldHeight
+              when {
+                current.isInfiniteCanvas -> maxInfiniteCoord
+                paged != null -> paged.canonicalTotalHeight
+                current.isViewingPdf && current.viewportSize.height > 0 ->
+                  maxOf(current.worldHeight, (current.viewportSize.height.toFloat() - safePanY) / safeZoom)
+                else -> current.worldHeight
               }
             val nextX = (item.centerX + safeDx / safeZoom).coerceIn(minX, maxX)
             val nextY = (item.centerY + safeDy / safeZoom).coerceIn(minY, maxY)
@@ -2565,6 +2891,28 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
 
   fun startStrokeAtViewPoint(viewPoint: Offset) {
     val current = _state.value
+    val paged = current.effectivePagedLayout
+    if (paged != null) {
+      val visPt = current.viewToVisualWorld(viewPoint)
+      if (visPt.x < 0f || visPt.x > paged.pageWidth) {
+        activeStrokeLockedPageIndex = null
+        return
+      }
+      val pageIdx = paged.pageIndexAtVisualY(visPt.y, current.seamlessPages)
+      if (!paged.isVisualYOnPage(visPt.y, pageIdx, current.seamlessPages)) {
+        activeStrokeLockedPageIndex = null
+        return
+      }
+      activeStrokeLockedPageIndex = pageIdx
+      val docPt =
+        Offset(
+          x = visPt.x.coerceIn(0f, paged.pageWidth),
+          y = paged.visualYToDocY(visPt.y, pageIdx, current.seamlessPages),
+        )
+      startStrokeAtCanvasPoint(docPt)
+      return
+    }
+    activeStrokeLockedPageIndex = null
     val canvasPoint = current.viewToCanvas(viewPoint)
     startStrokeAtCanvasPoint(canvasPoint)
   }
@@ -2637,10 +2985,30 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     val panX = if (snap.panOffset.x.isFinite()) snap.panOffset.x else 0f
     val panY = if (snap.panOffset.y.isFinite()) snap.panOffset.y else 0f
     val invZoom = 1f / safeZoom
+    val paged = snap.effectivePagedLayout
+    val lockedPage = activeStrokeLockedPageIndex
     val canvasPoints = ArrayList<Offset>(viewPoints.size)
-    for (i in viewPoints.indices) {
-      val pt = viewPoints[i]
-      canvasPoints.add(Offset((pt.x - panX) * invZoom, (pt.y - panY) * invZoom))
+    if (paged != null && lockedPage != null) {
+      val safePage = lockedPage.coerceIn(0, paged.safePageCount - 1)
+      val gapOffset = safePage * paged.pageGap(snap.seamlessPages)
+      val minY = paged.pageTopDoc(safePage)
+      val maxY = paged.pageBottomDoc(safePage)
+      for (i in viewPoints.indices) {
+        val pt = viewPoints[i]
+        val rawX = (pt.x - panX) * invZoom
+        val rawVisY = (pt.y - panY) * invZoom
+        canvasPoints.add(
+          Offset(
+            x = rawX.coerceIn(0f, paged.pageWidth),
+            y = (rawVisY - gapOffset).coerceIn(minY, maxY),
+          )
+        )
+      }
+    } else {
+      for (i in viewPoints.indices) {
+        val pt = viewPoints[i]
+        canvasPoints.add(Offset((pt.x - panX) * invZoom, (pt.y - panY) * invZoom))
+      }
     }
     appendCanvasPoints(canvasPoints)
   }
@@ -2770,11 +3138,36 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         } else {
           current.strokes + active
         }
+      val paged = current.effectivePagedLayout
+      val shouldAutoAdd =
+        paged != null &&
+          current.autoAddPagesEnabled &&
+          !active.isEraser &&
+          active.points.any { pt -> paged.pageIndexAtDocY(pt.y) == paged.safePageCount - 1 }
+      val nextPagedLayout =
+        if (shouldAutoAdd) paged?.copy(pageCount = paged.safePageCount + 1)
+        else current.pagedLayout
+      val addedPageIdx = if (shouldAutoAdd) (nextPagedLayout?.safePageCount ?: 1) - 1 else null
+      val updatedSlots =
+        if (shouldAutoAdd && nextPagedLayout != null && current.activeSaveSlotId != null) {
+          val newMeta = buildCanvasSchemaMetadataJson(FreeCanvasType.PAGED, nextPagedLayout)
+          current.saveSlots.map { s ->
+            if (s.id == current.activeSaveSlotId) s.copy(schemaMetadataJson = newMeta) else s
+          }
+        } else {
+          current.saveSlots
+        }
       withRecomputedUnsavedChanges(
         current.copy(
           undoHistory =
             current.undoHistory + FreeCanvasHistorySnapshot(undoBaseStrokes, current.textItems),
           strokes = nextStrokes,
+          pagedLayout = nextPagedLayout,
+          saveSlots = updatedSlots,
+          lastAutoAddedPageIndex = addedPageIdx ?: current.lastAutoAddedPageIndex,
+          lastAutoAddedPageToken =
+            if (addedPageIdx != null) current.lastAutoAddedPageToken + 1L
+            else current.lastAutoAddedPageToken,
           redoHistory = emptyList(),
           activeStroke = null,
           eraserCursorCanvasPosition = null,
@@ -3036,8 +3429,18 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     overrideBg: Color? = null,
     decoration: FreeCanvasPageDecoration = FreeCanvasPageDecoration.BIG_GRID,
     decorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
-  ): FreeCanvasSaveSlot =
-    FreeCanvasSaveSlot(
+    canvasType: FreeCanvasType = FreeCanvasType.INFINITE,
+    pagedLayout: FreeCanvasPagedLayout? = null,
+  ): FreeCanvasSaveSlot {
+    val resolvedLayout =
+      if (canvasType == FreeCanvasType.PAGED) (pagedLayout ?: FreeCanvasPagedLayout()) else null
+    val meta =
+      buildCanvasSchemaMetadataJson(
+        canvasType = canvasType,
+        pagedLayout = resolvedLayout,
+        migratedInfiniteOrigin = (canvasType == FreeCanvasType.INFINITE),
+      )
+    return FreeCanvasSaveSlot(
       id = nextSaveSlotId++,
       name = name,
       strokes = emptyList(),
@@ -3053,8 +3456,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       viewportPanY = 0f,
       viewportZoom = 1f,
       updatedAtMs = nowMs,
-      schemaMetadataJson = null,
+      schemaMetadataJson = meta,
     )
+  }
 
   private fun nextAvailableDefaultSlotName(slots: List<FreeCanvasSaveSlot>): String {
     val usedNames = slots.mapTo(HashSet(slots.size)) { it.name.trim().lowercase() }
@@ -3186,7 +3590,15 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     }
   }
 
-  fun createNewEmptyCanvasSlot(): FreeCanvasSaveSlot {
+  fun createNewEmptyCanvasSlot(): FreeCanvasSaveSlot = createNewInfiniteCanvasSlot()
+
+  fun createNewInfiniteCanvasSlot(): FreeCanvasSaveSlot =
+    createNewCanvasSlotInternal(canvasType = FreeCanvasType.INFINITE)
+
+  fun createNewPagedCanvasSlot(): FreeCanvasSaveSlot =
+    createNewCanvasSlotInternal(canvasType = FreeCanvasType.PAGED)
+
+  private fun createNewCanvasSlotInternal(canvasType: FreeCanvasType): FreeCanvasSaveSlot {
     commitOrClearTextFocus()
     clearEraseTracking()
     preEditTextSnapshot = null
@@ -3210,6 +3622,16 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       }
       val resolvedName = nextAvailableDefaultSlotName(targetList)
       val preserveBg = current.preserveCanvasBackground
+      val pagedLayout =
+        if (canvasType == FreeCanvasType.PAGED) {
+          FreeCanvasPagedLayout(
+            preset = current.pagePreset,
+            rotated = current.pageRotated,
+            pageCount = 1,
+          )
+        } else {
+          null
+        }
       val newSlot =
         buildEmptyDefaultSlot(
           name = resolvedName,
@@ -3220,13 +3642,27 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           overrideBg = current.activeBackgroundOverride,
           decoration = current.pageDecoration,
           decorationType = current.pageDecorationType,
+          canvasType = canvasType,
+          pagedLayout = pagedLayout,
         )
       targetList.add(newSlot)
       createdSlot = newSlot
       updatedSlotsSnapshot = targetList.toList()
       currentDarkTheme = current.isDarkTheme
       val hasViewport = current.viewportSize.width > 0 && current.viewportSize.height > 0
-      val centeredPan = computeFreeCanvasCenteredPan(current.viewportSize, FREE_CANVAS_DEFAULT_ZOOM)
+      val (initialPan, initialZoom) =
+        if (pagedLayout != null && hasViewport) {
+          val equivDoc = pagedLayout.toPdfDocumentEquivalent(current.seamlessPages)
+          computePdfInitialPanAndZoom(equivDoc, current.viewportSize)
+        } else if (pagedLayout != null) {
+          Offset.Zero to 1f
+        } else {
+          computeFreeCanvasCenteredPan(
+            viewportSize = current.viewportSize,
+            zoom = FREE_CANVAS_DEFAULT_ZOOM,
+            originCentered = true,
+          ) to FREE_CANVAS_DEFAULT_ZOOM
+        }
       current.copy(
         saveSlots = updatedSlotsSnapshot,
         strokes = emptyList(),
@@ -3239,16 +3675,24 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         activeSaveSlotId = newSlot.id,
         isActiveSlotAutoSaveEligible = false,
         hasUnsavedChanges = false,
+        canvasType = canvasType,
+        pagedLayout = pagedLayout,
+        lastAutoAddedPageIndex = null,
         activePdfDocument = null,
+        isPdfViewMode = false,
+        pdfViewDisplayName = null,
+        pdfViewStoragePath = null,
+        pdfViewBookmarks = emptyList(),
         undoHistory = emptyList(),
         redoHistory = emptyList(),
         activeStroke = null,
         selectedTool = DrawingTool.BRUSH,
         isTouchMode = current.isTouchMode,
-        panOffset = centeredPan,
-        zoom = FREE_CANVAS_DEFAULT_ZOOM,
+        panOffset = initialPan,
+        zoom = initialZoom,
         viewportCentered = hasViewport,
         pendingRestoreViewport = null,
+        pendingAnimatedPanTarget = null,
         panZoomRevision = current.panZoomRevision + 1,
         eraserCursorCanvasPosition = null,
         shapeCorrectionSparkle = null,
@@ -3285,7 +3729,12 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         }
       }
       val hasViewport = current.viewportSize.width > 0 && current.viewportSize.height > 0
-      val centeredPan = computeFreeCanvasCenteredPan(current.viewportSize, FREE_CANVAS_DEFAULT_ZOOM)
+      val centeredPan =
+        computeFreeCanvasCenteredPan(
+          viewportSize = current.viewportSize,
+          zoom = FREE_CANVAS_DEFAULT_ZOOM,
+          originCentered = true,
+        )
       current.copy(
         saveSlots = nextSlots,
         strokes = emptyList(),
@@ -3298,6 +3747,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         activeSaveSlotId = null,
         isActiveSlotAutoSaveEligible = false,
         hasUnsavedChanges = false,
+        canvasType = FreeCanvasType.INFINITE,
+        pagedLayout = null,
+        lastAutoAddedPageIndex = null,
         activePdfDocument = null,
         isPdfViewMode = false,
         pdfViewDisplayName = null,
@@ -3312,6 +3764,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         zoom = FREE_CANVAS_DEFAULT_ZOOM,
         viewportCentered = hasViewport,
         pendingRestoreViewport = null,
+        pendingAnimatedPanTarget = null,
         panZoomRevision = current.panZoomRevision + 1,
         eraserCursorCanvasPosition = null,
         shapeCorrectionSparkle = null,
@@ -3621,7 +4074,12 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           viewportZoom = if (saveViewport) safeZoom else 1f,
           updatedAtMs = nowMs,
           schemaMetadataJson =
-            current.activePdfDocument?.toSchemaMetadataJson() ?: existingSlot.schemaMetadataJson,
+            current.activePdfDocument?.toSchemaMetadataJson()
+              ?: buildCanvasSchemaMetadataJson(
+                canvasType = current.canvasType,
+                pagedLayout = current.effectivePagedLayout,
+                existingJson = existingSlot.schemaMetadataJson,
+              ),
         )
       val mutable = current.saveSlots.toMutableList()
       mutable[idx] = updatedSlot
@@ -3719,7 +4177,12 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         viewportPanY = livePanY,
         viewportZoom = liveZoom,
         schemaMetadataJson =
-          snapshot.activePdfDocument?.toSchemaMetadataJson() ?: existingSlot.schemaMetadataJson,
+          snapshot.activePdfDocument?.toSchemaMetadataJson()
+            ?: buildCanvasSchemaMetadataJson(
+              canvasType = snapshot.canvasType,
+              pagedLayout = snapshot.effectivePagedLayout,
+              existingJson = existingSlot.schemaMetadataJson,
+            ),
       )
     return mergedSlot to snapshot
   }
@@ -3751,7 +4214,13 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         if (preserveBg) current.pageDecoration else FreeCanvasPageDecoration.BIG_GRID
       val slotDecorationType =
         if (preserveBg) current.pageDecorationType else FreeCanvasPageDecorationType.SOLID
-      val nextSchemaMeta = current.activePdfDocument?.toSchemaMetadataJson()
+      val nextSchemaMeta =
+        current.activePdfDocument?.toSchemaMetadataJson()
+          ?: buildCanvasSchemaMetadataJson(
+            canvasType = current.canvasType,
+            pagedLayout = current.effectivePagedLayout,
+            existingJson = existingSlot?.schemaMetadataJson,
+          )
       val saveViewport = current.saveViewpointLocationEnabled
       val safeZoom = if (current.zoom.isFinite() && current.zoom > 0f) current.zoom else 1f
       val safePanX = if (current.panOffset.x.isFinite()) current.panOffset.x else 0f
@@ -3876,6 +4345,11 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       val loadedStrokes = normalizedStrokes
       val loadedTextItems = normalizedTextItems
       val loadedPdfDoc = FreeCanvasPdfDocument.parseFromSchemaMetadataJson(slot.schemaMetadataJson)
+      val loadedPagedLayout =
+        if (loadedPdfDoc == null) FreeCanvasPagedLayout.parseFromSchemaMetadataJson(slot.schemaMetadataJson)
+        else null
+      val loadedCanvasType =
+        if (loadedPagedLayout != null) FreeCanvasType.PAGED else FreeCanvasType.INFINITE
       val applySlotBackground =
         loadedPdfDoc == null && current.preserveCanvasBackground && slot.hasSavedBackground
       val nextLightBg = if (applySlotBackground) slot.lightBackgroundColor else current.lightBackgroundColor
@@ -3897,21 +4371,27 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       val shouldRestoreViewport =
         slot.hasSavedViewport && (forceRestoreViewport || current.saveViewpointLocationEnabled)
       var nextPendingViewport: PendingFreeCanvasViewportRestore? = null
+      val isPagedOrPdf = loadedPdfDoc != null || loadedPagedLayout != null
+      val isInfinite = !isPagedOrPdf
       val (initialPan, initialZoom) =
         if (shouldRestoreViewport) {
           if (hasViewport) {
-            val targetWorldW = loadedPdfDoc?.totalWidth ?: FREE_CANVAS_WORLD_WIDTH
-            val targetWorldH = loadedPdfDoc?.totalHeight ?: FREE_CANVAS_WORLD_HEIGHT
+            val targetWorldW =
+              loadedPdfDoc?.totalWidth ?: loadedPagedLayout?.pageWidth ?: FREE_CANVAS_WORLD_WIDTH
+            val targetWorldH =
+              loadedPdfDoc?.totalHeight
+                ?: loadedPagedLayout?.visualTotalHeight(current.seamlessPages)
+                ?: FREE_CANVAS_WORLD_HEIGHT
             val fitZoom =
-              if (loadedPdfDoc != null) {
+              if (isPagedOrPdf) {
                 ((current.viewportSize.width.toFloat() * 0.94f) / targetWorldW.coerceAtLeast(1f))
                   .coerceAtLeast(0.03f)
               } else 1f
             val targetMinZ =
-              if (loadedPdfDoc != null) minOf(FREE_CANVAS_MIN_ZOOM, fitZoom * 0.5f).coerceAtLeast(0.02f)
+              if (isPagedOrPdf) minOf(FREE_CANVAS_MIN_ZOOM, fitZoom * 0.5f).coerceAtLeast(0.02f)
               else FREE_CANVAS_MIN_ZOOM
             val targetMaxZ =
-              if (loadedPdfDoc != null) maxOf(FREE_CANVAS_MAX_ZOOM, fitZoom * 20f)
+              if (isPagedOrPdf) maxOf(FREE_CANVAS_MAX_ZOOM, fitZoom * 20f)
               else FREE_CANVAS_MAX_ZOOM
             val restoredZoom = slot.viewportZoom.coerceIn(targetMinZ, targetMaxZ)
             val restoredPan =
@@ -3923,7 +4403,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
                 canvasHeight = targetWorldH,
                 minZoom = targetMinZ,
                 maxZoom = targetMaxZ,
-                isPdf = loadedPdfDoc != null,
+                isPdf = isPagedOrPdf,
+                isInfinite = isInfinite,
+                baseScale = if (isPagedOrPdf) 1f else FREE_CANVAS_BASE_WORLD_SCALE,
               )
             restoredPan to restoredZoom
           } else {
@@ -3941,8 +4423,20 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           } else {
             Offset.Zero to 1f
           }
+        } else if (loadedPagedLayout != null) {
+          if (hasViewport) {
+            val equivDoc = loadedPagedLayout.toPdfDocumentEquivalent(current.seamlessPages)
+            computePdfInitialPanAndZoom(equivDoc, current.viewportSize)
+          } else {
+            Offset.Zero to 1f
+          }
         } else {
-          val centeredPan = computeFreeCanvasCenteredPan(current.viewportSize, FREE_CANVAS_DEFAULT_ZOOM)
+          val centeredPan =
+            computeFreeCanvasCenteredPan(
+              viewportSize = current.viewportSize,
+              zoom = FREE_CANVAS_DEFAULT_ZOOM,
+              originCentered = true,
+            )
           centeredPan to FREE_CANVAS_DEFAULT_ZOOM
         }
       current.copy(
@@ -3957,6 +4451,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         activeSaveSlotId = slot.id,
         isActiveSlotAutoSaveEligible = true,
         hasUnsavedChanges = false,
+        canvasType = loadedCanvasType,
+        pagedLayout = loadedPagedLayout,
+        lastAutoAddedPageIndex = null,
         activePdfDocument = loadedPdfDoc,
         isPdfViewMode = false,
         pdfViewDisplayName = null,
@@ -3977,6 +4474,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         zoom = initialZoom,
         viewportCentered = hasViewport,
         pendingRestoreViewport = nextPendingViewport,
+        pendingAnimatedPanTarget = null,
         panZoomRevision = current.panZoomRevision + 1,
       )
     }
@@ -4030,12 +4528,20 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       if (exitingPdfMode) {
         exitedPdfMode = true
         val hasViewport = current.viewportSize.width > 0 && current.viewportSize.height > 0
-        val centeredPan = computeFreeCanvasCenteredPan(current.viewportSize, FREE_CANVAS_DEFAULT_ZOOM)
+        val centeredPan =
+          computeFreeCanvasCenteredPan(
+            viewportSize = current.viewportSize,
+            zoom = FREE_CANVAS_DEFAULT_ZOOM,
+            originCentered = true,
+          )
         current.copy(
           saveSlots = nextSlots,
           activeSaveSlotId = null,
           isActiveSlotAutoSaveEligible = false,
           hasUnsavedChanges = false,
+          canvasType = FreeCanvasType.INFINITE,
+          pagedLayout = null,
+          lastAutoAddedPageIndex = null,
           activePdfDocument = null,
           strokes = emptyList(),
           textItems = emptyList(),
@@ -4053,6 +4559,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           zoom = FREE_CANVAS_DEFAULT_ZOOM,
           viewportCentered = hasViewport,
           pendingRestoreViewport = null,
+          pendingAnimatedPanTarget = null,
           panZoomRevision = current.panZoomRevision + 1,
         )
       } else {
@@ -4111,30 +4618,22 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   fun jumpToPage(pageNumber: Int): Boolean {
     var jumped = false
     _state.update { current ->
-      val pdfDoc = current.activePdfDocument
-      val totalPages = (pdfDoc?.pageCount ?: 1).coerceAtLeast(1)
+      val docForPages =
+        current.activePdfDocument
+          ?: current.effectivePagedLayout?.toPdfDocumentEquivalent(current.seamlessPages)
+      val totalPages = (docForPages?.pageCount ?: 1).coerceAtLeast(1)
       if (pageNumber !in 1..totalPages) return@update current
       jumped = true
-      if (pdfDoc == null) {
+      if (docForPages == null) {
         if (current.viewportSize.width > 0 && current.viewportSize.height > 0) {
-          val safeZoom =
-            if (current.zoom.isFinite()) current.zoom.coerceIn(current.minZoom, current.maxZoom)
-            else 1f
-          val centeredY =
-            current.viewportSize.height / 2f - (current.worldHeight * current.renderScale) / 2f
-          val clampedPan =
-            clampFreeCanvasPan(
-              pan = Offset(current.panOffset.x, centeredY),
-              zoom = safeZoom,
+          val centeredPan =
+            computeFreeCanvasCenteredPan(
               viewportSize = current.viewportSize,
-              canvasWidth = current.worldWidth,
-              canvasHeight = current.worldHeight,
-              minZoom = current.minZoom,
-              maxZoom = current.maxZoom,
-              isPdf = false,
+              zoom = current.zoom,
+              originCentered = true,
             )
           return@update current.copy(
-            panOffset = clampedPan,
+            panOffset = centeredPan,
             panZoomRevision = current.panZoomRevision + 1,
           )
         }
@@ -4142,8 +4641,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       }
       val pageIdx = pageNumber - 1
       val targetPage =
-        pdfDoc.pages.getOrNull(pageIdx)
-          ?: pdfDoc.pages.firstOrNull { it.pageIndex == pageIdx }
+        docForPages.pages.getOrNull(pageIdx)
+          ?: docForPages.pages.firstOrNull { it.pageIndex == pageIdx }
           ?: return@update current
       val safeZoom =
         if (current.zoom.isFinite()) current.zoom.coerceIn(current.minZoom, current.maxZoom)
@@ -4161,6 +4660,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           minZoom = current.minZoom,
           maxZoom = current.maxZoom,
           isPdf = true,
+          isInfinite = false,
+          baseScale = 1f,
         )
       current.copy(
         panOffset = clampedPan,
@@ -4176,7 +4677,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     var updatedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
     var currentDarkTheme = false
     _state.update { current ->
-      val totalPages = (current.activePdfDocument?.pageCount ?: 1).coerceAtLeast(1)
+      val totalPages =
+        (current.activePdfDocument?.pageCount ?: current.effectivePagedLayout?.safePageCount ?: 1)
+          .coerceAtLeast(1)
       val safePage = pageNumber.coerceIn(1, totalPages)
       if (current.isPdfViewMode) {
         val existingIdx = current.pdfViewBookmarks.indexOfFirst { it.pageNumber == safePage }
@@ -4577,7 +5080,12 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         return@update current
       }
       val hasViewport = current.viewportSize.width > 0 && current.viewportSize.height > 0
-      val centeredPan = computeFreeCanvasCenteredPan(current.viewportSize, FREE_CANVAS_DEFAULT_ZOOM)
+      val centeredPan =
+        computeFreeCanvasCenteredPan(
+          viewportSize = current.viewportSize,
+          zoom = FREE_CANVAS_DEFAULT_ZOOM,
+          originCentered = true,
+        )
       current.copy(
         strokes = emptyList(),
         textItems = emptyList(),
@@ -4589,6 +5097,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         activeSaveSlotId = null,
         isActiveSlotAutoSaveEligible = false,
         hasUnsavedChanges = false,
+        canvasType = FreeCanvasType.INFINITE,
+        pagedLayout = null,
+        lastAutoAddedPageIndex = null,
         activePdfDocument = null,
         isPdfViewMode = false,
         pdfViewDisplayName = null,
@@ -5146,6 +5657,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     preAreaEraseSnapshot = null
     preRefineStrokesSnapshot = null
     pendingInsertBeforeStrokeId = null
+    activeStrokeLockedPageIndex = null
     _liveEraserCursorCanvasPosition.value = null
   }
 

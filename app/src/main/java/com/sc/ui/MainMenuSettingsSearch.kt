@@ -43,10 +43,14 @@ import com.sc.freecanvas.CheckboxCheckedLineStyleSection
 import com.sc.freecanvas.FreeCanvasFontOption
 import com.sc.freecanvas.FreeCanvasPageDecoration
 import com.sc.freecanvas.FreeCanvasPageDecorationType
+import com.sc.freecanvas.FreeCanvasPagePreset
 import com.sc.freecanvas.FreeCanvasTextPalette
 import com.sc.freecanvas.FreeCanvasUiState
 import com.sc.freecanvas.ImportedFontFamily
 import com.sc.freecanvas.PageDecorationSection
+import com.sc.freecanvas.PagedCanvasAutoAddToggleSection
+import com.sc.freecanvas.PagedCanvasSeparationSection
+import com.sc.freecanvas.PagedCanvasSizeSection
 import com.sc.freecanvas.PreserveCanvasBackgroundSection
 import com.sc.freecanvas.RelativeSizeScalingSection
 import com.sc.freecanvas.SaveExportLocationSection
@@ -107,6 +111,10 @@ internal data class MenuSettingsCallbacks(
   val onOpenFreeCanvasBgPicker: () -> Unit,
   val onSelectFreeCanvasPageDecoration: (FreeCanvasPageDecoration) -> Unit,
   val onSelectFreeCanvasPageDecorationType: (FreeCanvasPageDecorationType) -> Unit,
+  val onSelectFreeCanvasPagePreset: (FreeCanvasPagePreset) -> Unit = {},
+  val onToggleFreeCanvasPageRotated: (Boolean) -> Unit = {},
+  val onSelectFreeCanvasSeamlessPages: (Boolean) -> Unit = {},
+  val onToggleFreeCanvasAutoAddPages: (Boolean) -> Unit = {},
   val onSelectFreeCanvasDirection: (OverlayDirection) -> Unit,
   val onToggleFreeCanvasHorizontalLtr: (Boolean) -> Unit,
   val onSelectFreeCanvasSize: (OverlaySize) -> Unit,
@@ -257,6 +265,12 @@ internal fun rememberFilteredMainMenuSettings(
   val canvasBgTitle = stringResource(R.string.canvas_background_title)
   val canvasBgSub = stringResource(R.string.canvas_background_subtitle)
   val pageDecoTitle = stringResource(R.string.page_decoration_title)
+  val canvasSubGeneral = stringResource(R.string.canvas_section_general)
+  val canvasSubPaged = stringResource(R.string.canvas_section_paged)
+  val pagedSizeTitle = stringResource(R.string.paged_canvas_size_title)
+  val pagedLayoutTitle = stringResource(R.string.paged_canvas_page_layout_title)
+  val pagedAutoAddTitle = stringResource(R.string.paged_canvas_auto_add_title)
+  val pagedAutoAddSub = stringResource(R.string.paged_canvas_auto_add_subtitle)
   val textSizeTitle = stringResource(R.string.text_font_size_label)
   val textPalTitle = stringResource(R.string.text_palette_title)
   val textPalSub = stringResource(R.string.text_palette_subtitle)
@@ -616,10 +630,10 @@ internal fun rememberFilteredMainMenuSettings(
       add(
         MainMenuSettingSearchItem(
           id = "fc_canvas_background",
-          breadcrumb = "$freeCanvasBreadcrumbPrefix > $grpCanvas",
+          breadcrumb = "$freeCanvasBreadcrumbPrefix > $grpCanvas > $canvasSubGeneral",
           title = canvasBgTitle,
           subtitle = canvasBgSub,
-          keywords = "canvas background color sheet preset custom free canvas",
+          keywords = "canvas background color sheet preset custom free canvas general",
         ) {
           CanvasBackgroundSection(
             selectedColor = freeCanvasState.canvasBackgroundColor,
@@ -631,10 +645,10 @@ internal fun rememberFilteredMainMenuSettings(
       add(
         MainMenuSettingSearchItem(
           id = "fc_page_decoration",
-          breadcrumb = "$freeCanvasBreadcrumbPrefix > $grpCanvas",
+          breadcrumb = "$freeCanvasBreadcrumbPrefix > $grpCanvas > $canvasSubGeneral",
           title = pageDecoTitle,
           subtitle = "Blank • Lines • Grid • Dotted • Solid • Dashed",
-          keywords = "page decoration grid lines dotted dashed solid decoration type free canvas",
+          keywords = "page decoration grid lines dotted dashed solid decoration type free canvas general",
         ) {
           PageDecorationSection(
             selectedDecoration = freeCanvasState.pageDecoration,
@@ -642,6 +656,51 @@ internal fun rememberFilteredMainMenuSettings(
             canvasBackgroundColor = freeCanvasState.canvasBackgroundColor,
             onSelectDecoration = callbacks.onSelectFreeCanvasPageDecoration,
             onSelectDecorationType = callbacks.onSelectFreeCanvasPageDecorationType,
+          )
+        }
+      )
+      add(
+        MainMenuSettingSearchItem(
+          id = "fc_paged_size",
+          breadcrumb = "$freeCanvasBreadcrumbPrefix > $grpCanvas > $canvasSubPaged",
+          title = pagedSizeTitle,
+          subtitle = "A3 • A4 • A5",
+          keywords = "paged canvas size preset a3 a4 a5 rotate landscape portrait orientation",
+        ) {
+          PagedCanvasSizeSection(
+            selectedPreset = freeCanvasState.pagePreset,
+            rotated = freeCanvasState.pageRotated,
+            onSelectPreset = callbacks.onSelectFreeCanvasPagePreset,
+            onToggleRotated = callbacks.onToggleFreeCanvasPageRotated,
+          )
+        }
+      )
+      add(
+        MainMenuSettingSearchItem(
+          id = "fc_paged_layout",
+          breadcrumb = "$freeCanvasBreadcrumbPrefix > $grpCanvas > $canvasSubPaged",
+          title = pagedLayoutTitle,
+          subtitle = "Separated • Seamless",
+          keywords = "paged canvas separated seamless gap pages layout display",
+        ) {
+          PagedCanvasSeparationSection(
+            seamlessPages = freeCanvasState.seamlessPages,
+            canvasBackgroundColor = freeCanvasState.canvasBackgroundColor,
+            onSelectSeamless = callbacks.onSelectFreeCanvasSeamlessPages,
+          )
+        }
+      )
+      add(
+        MainMenuSettingSearchItem(
+          id = "fc_paged_auto_add",
+          breadcrumb = "$freeCanvasBreadcrumbPrefix > $grpCanvas > $canvasSubPaged",
+          title = pagedAutoAddTitle,
+          subtitle = pagedAutoAddSub,
+          keywords = "paged canvas auto add pages automatic new page",
+        ) {
+          PagedCanvasAutoAddToggleSection(
+            enabled = freeCanvasState.autoAddPagesEnabled,
+            onToggle = callbacks.onToggleFreeCanvasAutoAddPages,
           )
         }
       )

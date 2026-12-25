@@ -36,10 +36,13 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -148,6 +151,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -1678,6 +1682,8 @@ private fun FreeCanvasWorkspace(
 
   var showSaveModal by rememberSaveable { mutableStateOf(false) }
   var showSaveInfoModal by rememberSaveable { mutableStateOf(false) }
+  var showQuickActionsMenu by remember { mutableStateOf(false) }
+  var titleAnchorRectInRoot by remember { mutableStateOf(Rect.Zero) }
   var activeImportKind by remember { mutableStateOf(FreeCanvasImportKind.NONE) }
 
   val importPdfLauncher =
@@ -1827,6 +1833,12 @@ private fun FreeCanvasWorkspace(
       } else {
         0
       }
+    val viewportCrop =
+      if (slot.isInfiniteCanvas && stateSnapshot.activeSaveSlotId == slot.id) {
+        computeViewportExportCrop(stateSnapshot)
+      } else {
+        null
+      }
     coroutineScope.launch {
       exportProgressFlow.value = 0.02f
       val result =
@@ -1837,6 +1849,7 @@ private fun FreeCanvasWorkspace(
               slot = slot,
               uiState = stateSnapshot,
               targetPdfPageIndex = activePdfPageIndex,
+              currentViewport = viewportCrop,
               onProgress = { prog ->
                 exportProgressFlow.value = prog.coerceIn(0f, 1f)
               },
@@ -1941,7 +1954,34 @@ private fun FreeCanvasWorkspace(
       openPopover = OverlayPopover.NONE
       showSettingsModal = false
       showSaveModal = false
+      showQuickActionsMenu = false
       editingPlacedTextId = null
+    }
+  }
+  LaunchedEffect(renderedTopBarLandscape) {
+    showQuickActionsMenu = false
+  }
+  LaunchedEffect(uiState.pendingAnimatedPanToken) {
+    val target = uiState.pendingAnimatedPanTarget
+    val token = uiState.pendingAnimatedPanToken
+    if (target != null && token > 0L) {
+      val anim = Animatable(uiState.panOffset, Offset.VectorConverter)
+      try {
+        anim.animateTo(
+          targetValue = target,
+          animationSpec =
+            spring(
+              dampingRatio = 0.86f,
+              stiffness = 380f,
+              visibilityThreshold = Offset(0.5f, 0.5f),
+            ),
+        ) {
+          repository.setPanOffsetExact(value)
+        }
+        repository.setPanOffsetExact(target)
+      } finally {
+        repository.consumeAnimatedPanTarget(token)
+      }
     }
   }
 
@@ -1975,6 +2015,8 @@ private fun FreeCanvasWorkspace(
   pdfExportConfirmVisibleState.targetState = pendingPdfExportConfirm != null
   val adaptiveTextColorInfoVisibleState = remember { MutableTransitionState(false) }
   adaptiveTextColorInfoVisibleState.targetState = showAdaptiveTextColorInfo
+  val quickActionsVisibleState = remember { MutableTransitionState(false) }
+  quickActionsVisibleState.targetState = showQuickActionsMenu
 
   val settingsModalActive =
     settingsVisibleState.currentState || settingsVisibleState.targetState
@@ -1982,6 +2024,8 @@ private fun FreeCanvasWorkspace(
     saveVisibleState.currentState || saveVisibleState.targetState
   val saveInfoModalActive =
     saveInfoVisibleState.currentState || saveInfoVisibleState.targetState
+  val quickActionsActive =
+    quickActionsVisibleState.currentState || quickActionsVisibleState.targetState
   val shareModalActive =
     shareVisibleState.currentState || shareVisibleState.targetState
   val colorPickerActive =
@@ -2004,6 +2048,7 @@ private fun FreeCanvasWorkspace(
     showSettingsModal ||
       showSaveModal ||
       showSaveInfoModal ||
+      showQuickActionsMenu ||
       pendingShareResult != null ||
       pendingPdfExportConfirm != null ||
       showGestureConfigurator ||
@@ -2014,6 +2059,7 @@ private fun FreeCanvasWorkspace(
       pendingOpenPdfViewOnlySlotId != null ||
       openPopover != OverlayPopover.NONE
   LaunchedEffect(hasInnerOverlay) { onInnerOverlayStateChanged(hasInnerOverlay) }
+  BackHandler(enabled = showQuickActionsMenu) { showQuickActionsMenu = false }
 
   var activityPulseToken by remember { mutableIntStateOf(0) }
   var isTopBarAutoHidden by remember { mutableStateOf(false) }
@@ -2028,6 +2074,7 @@ private fun FreeCanvasWorkspace(
     showSettingsModal ||
       showSaveModal ||
       showSaveInfoModal ||
+      showQuickActionsMenu ||
       pendingShareResult != null ||
       pendingPdfExportConfirm != null ||
       showGestureConfigurator ||
@@ -2498,7 +2545,8 @@ private fun FreeCanvasWorkspace(
                     gestureModalActive ||
                     deleteFontActive ||
                     openPdfViewOnlyUnsavedActive ||
-                    pdfExportConfirmModalActive),
+                    pdfExportConfirmModalActive ||
+                    quickActionsActive),
               scrollOffsetProvider = { uiState.panZoomRevision.toInt() },
             )
       ) {
@@ -2529,6 +2577,10 @@ private fun FreeCanvasWorkspace(
             eraserCursorViewportPosition = null,
             eraserCursorViewportDiameterPx = 0f,
             activePdfDocument = uiState.activePdfDocument,
+            pagedLayout = uiState.effectivePagedLayout,
+            seamlessPages = uiState.seamlessPages,
+            lastAutoAddedPageIndex = uiState.lastAutoAddedPageIndex,
+            lastAutoAddedPageToken = uiState.lastAutoAddedPageToken,
             minZoom = uiState.minZoom * uiState.worldBaseScale,
             checkboxCheckedLineStyle = uiState.checkboxCheckedLineStyle,
           )
@@ -2545,6 +2597,8 @@ private fun FreeCanvasWorkspace(
             fallbackFontOption = uiState.defaultTextFont,
             fallbackCustomFontId = uiState.defaultCustomFontId,
             activePdfDocument = uiState.activePdfDocument,
+            pagedLayout = uiState.effectivePagedLayout,
+            seamlessPages = uiState.seamlessPages,
             pdfPageBitmapProvider = { pageIndex ->
               uiState.activePdfDocument?.let { doc ->
                 FreeCanvasPdfBitmapCache.getCachedBitmapForPage(doc.pdfFileId, pageIndex)
@@ -2720,24 +2774,29 @@ private fun FreeCanvasWorkspace(
           )
         }
 
-        // Unclickable canvas scrollbar indicators (appear on pan/zoom and fade smoothly)
-        FreeCanvasScrollbars(
-          panOffset = uiState.panOffset,
-          zoom = uiState.renderScale,
-          viewportSize = uiState.viewportSize,
-          viewportCentered = uiState.viewportCentered,
-          panZoomRevision = uiState.panZoomRevision,
-          topBarBottomPx = activeTopBarBottomPx,
-          topBarLeftPx = activeTopBarLeftPx,
-          canvasBackgroundColor = uiState.canvasBackgroundColor,
-          worldWidth = uiState.worldWidth,
-          worldHeight = uiState.worldHeight,
-          hideVerticalScrollbar = uiState.isViewingPdf,
-        )
+        // Hide scrollbars completely on Infinite Canvas; show vertical scrollbar on PDF & Paged Canvas.
+        if (!uiState.isInfiniteCanvas) {
+          FreeCanvasScrollbars(
+            panOffset = uiState.panOffset,
+            zoom = uiState.renderScale,
+            viewportSize = uiState.viewportSize,
+            viewportCentered = uiState.viewportCentered,
+            panZoomRevision = uiState.panZoomRevision,
+            topBarBottomPx = activeTopBarBottomPx,
+            topBarLeftPx = activeTopBarLeftPx,
+            canvasBackgroundColor = uiState.canvasBackgroundColor,
+            worldWidth = uiState.worldWidth,
+            worldHeight = uiState.worldHeight,
+            hideVerticalScrollbar = uiState.isViewingPdf || uiState.isPagedCanvas,
+          )
+        }
 
-        uiState.activePdfDocument?.let { pdfDoc ->
+        val verticalScrollbarDoc =
+          uiState.activePdfDocument
+            ?: uiState.effectivePagedLayout?.toPdfDocumentEquivalent(uiState.seamlessPages)
+        verticalScrollbarDoc?.let { doc ->
           FreeCanvasPdfScrollbar(
-            pdfDocument = pdfDoc,
+            pdfDocument = doc,
             panOffset = uiState.panOffset,
             zoom = uiState.zoom,
             viewportSize = uiState.viewportSize,
@@ -2918,23 +2977,35 @@ private fun FreeCanvasWorkspace(
             isTitleClickable = hasSaveInfoTarget,
             interactionEnabled = topBarInteractionEnabled,
             onTitleClick = {
+              showQuickActionsMenu = false
               if (hasSaveInfoTarget) {
                 openPopover = OverlayPopover.NONE
                 repository.commitOrClearTextFocus()
                 showSaveInfoModal = true
               }
             },
+            onTitleLongClick = {
+              openPopover = OverlayPopover.NONE
+              repository.commitOrClearTextFocus()
+              showQuickActionsMenu = !showQuickActionsMenu
+            },
+            onTitleAnchorPositioned = { rect ->
+              titleAnchorRectInRoot = rect
+            },
             scrollOffsetProvider = { uiState.panZoomRevision.toInt() },
             onSaveClick = {
+              showQuickActionsMenu = false
               openPopover = OverlayPopover.NONE
               repository.commitOrClearTextFocus()
               showSaveModal = true
             },
             onSettingsClick = {
+              showQuickActionsMenu = false
               openPopover = OverlayPopover.NONE
               showSettingsModal = true
             },
             onImportPdfViewClick = {
+              showQuickActionsMenu = false
               openPopover = OverlayPopover.NONE
               val imported = repository.importCurrentPdfViewToEditableSlot(context)
               if (imported != null) {
@@ -2943,7 +3014,10 @@ private fun FreeCanvasWorkspace(
                 )
               }
             },
-            onCloseClick = requestCloseWithCheck,
+            onCloseClick = {
+              showQuickActionsMenu = false
+              requestCloseWithCheck()
+            },
             onSizeMeasured = { sz ->
               if (sz.width > 0 && sz.height > 0) {
                 topBarSize = sz
@@ -3085,6 +3159,49 @@ private fun FreeCanvasWorkspace(
         }
       } // End settingsBackdrop Box
 
+      // Quick Actions Dropdown Menu (blurs canvas + overlay + topbar; outside taps pass straight through)
+      if (quickActionsActive) {
+        FreeCanvasQuickActionsMenu(
+          visible = showQuickActionsMenu,
+          visibleState = quickActionsVisibleState,
+          isLandscape = renderedTopBarLandscape,
+          anchorRectInRoot = titleAnchorRectInRoot,
+          fallbackTopBarBottomPx = activeTopBarBottomPx,
+          fallbackTopBarWidthPx = activeTopBarLeftPx,
+          isInfiniteCanvas = uiState.isInfiniteCanvas,
+          isPagedCanvas = uiState.isPagedCanvas,
+          isPdfViewMode = uiState.isPdfViewMode,
+          disableBlur = disableBlur,
+          backdrop = settingsBackdrop,
+          scrollOffsetProvider = { uiState.panZoomRevision.toInt() },
+          onDismiss = { showQuickActionsMenu = false },
+          onSaveNow = {
+            val saved =
+              repository.saveActiveSlotDirect()
+                ?: repository.saveToSlot(uiState.saveSlots.size, customName = null)
+            if (saved != null) {
+              repository.showHudMessage(
+                context.getString(R.string.free_canvas_saved_toast, saved.name)
+              )
+            }
+          },
+          onCenterViewpoint = {
+            repository.centerViewpoint(animate = true)
+          },
+          onAppendPage = {
+            val currentIdx = repository.currentVisiblePagedCanvasPageIndex()
+            if (repository.appendPageAfter(currentIdx) != null) {
+              repository.showHudMessage(
+                context.getString(R.string.quick_actions_page_appended_toast)
+              )
+            }
+          },
+          onInsertImage = {
+            repository.showHudMessage(context.getString(R.string.quick_actions_coming_soon_toast))
+          },
+        )
+      }
+
       // Separate Free Canvas Settings Modal blurs everything underneath it (canvas + tool overlay + top bar)
       if (settingsModalActive) {
         FreeCanvasSettingsModal(
@@ -3112,6 +3229,10 @@ private fun FreeCanvasWorkspace(
           },
           onSelectPageDecoration = repository::setPageDecoration,
           onSelectPageDecorationType = repository::setPageDecorationType,
+          onSelectPagePreset = repository::setPagePreset,
+          onTogglePageRotated = repository::setPageRotated,
+          onSelectSeamlessPages = repository::setSeamlessPages,
+          onToggleAutoAddPages = repository::setAutoAddPagesEnabled,
           onSelectDirection = repository::setOverlayDirection,
           onToggleHorizontalLtr = repository::setHorizontalLeftToRight,
           onSelectSize = repository::setOverlaySize,
@@ -3290,8 +3411,12 @@ private fun FreeCanvasWorkspace(
               launchExportFile(slot, stateSnapshot)
             }
           },
-          onNewEmptyCanvas = {
-            repository.createNewEmptyCanvasSlot()
+          onNewInfiniteCanvas = {
+            repository.createNewInfiniteCanvasSlot()
+            showSaveModal = false
+          },
+          onNewPagedCanvas = {
+            repository.createNewPagedCanvasSlot()
             showSaveModal = false
           },
           onResetDiscardChanges = {
@@ -3437,16 +3562,18 @@ private fun FreeCanvasWorkspace(
             activeSlot
           }
         val pageMetrics =
-          uiState.activePdfDocument?.let { doc ->
-            computePdfScrollMetrics(
-              doc = doc,
-              panOffset = uiState.panOffset,
-              zoom = uiState.zoom,
-              viewportSize = uiState.viewportSize,
-              minZoom = uiState.minZoom,
-              maxZoom = uiState.maxZoom,
-            )
-          }
+          (uiState.activePdfDocument
+            ?: uiState.effectivePagedLayout?.toPdfDocumentEquivalent(uiState.seamlessPages))
+            ?.let { doc ->
+              computePdfScrollMetrics(
+                doc = doc,
+                panOffset = uiState.panOffset,
+                zoom = uiState.zoom,
+                viewportSize = uiState.viewportSize,
+                minZoom = uiState.minZoom,
+                maxZoom = uiState.maxZoom,
+              )
+            }
         val infoCurrentPage = pageMetrics?.currentPage ?: 1
         val infoTotalPages = (pageMetrics?.pageCount ?: 1).coerceAtLeast(1)
         val infoBookmarks =
@@ -3458,6 +3585,7 @@ private fun FreeCanvasWorkspace(
           uiState = uiState,
           slot = previewSlot,
           isPdfViewMode = uiState.isPdfViewMode,
+          showPdfExport = previewSlot?.isInfiniteCanvas != true,
           pdfStoragePath = uiState.pdfViewStoragePath,
           currentPage = infoCurrentPage,
           totalPages = infoTotalPages,
@@ -4024,6 +4152,7 @@ private fun FreeCanvasWorkspace(
   }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FreeCanvasTopBar(
   disableBlur: Boolean,
@@ -4034,6 +4163,8 @@ private fun FreeCanvasTopBar(
   isTitleClickable: Boolean = false,
   interactionEnabled: Boolean = true,
   onTitleClick: () -> Unit = {},
+  onTitleLongClick: () -> Unit = {},
+  onTitleAnchorPositioned: (Rect) -> Unit = {},
   scrollOffsetProvider: () -> Int,
   onSaveClick: () -> Unit,
   onSettingsClick: () -> Unit,
@@ -4041,6 +4172,7 @@ private fun FreeCanvasTopBar(
   onCloseClick: () -> Unit,
   onSizeMeasured: (IntSize) -> Unit,
 ) {
+  val topBarView = LocalView.current
   val blurEnabled = !disableBlur && backdrop != null
   val barShape =
     if (isLandscape) AbsoluteRoundedCornerShape(topRight = 24.dp, bottomRight = 24.dp)
@@ -4135,17 +4267,19 @@ private fun FreeCanvasTopBar(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier =
-              Modifier.then(if (isTitleClickable) Modifier.tactileScale(titleTactile) else Modifier)
+              Modifier.onGloballyPositioned { coords ->
+                onTitleAnchorPositioned(coords.boundsInRoot())
+              }
+                .then(if (isTitleClickable) Modifier.tactileScale(titleTactile) else Modifier)
                 .clip(RoundedCornerShape(14.dp))
                 .background(titleBg)
-                .then(
-                  if (isTitleClickable) {
-                    Modifier.clickable(
-                      enabled = interactionEnabled,
-                      interactionSource = titleInteraction,
-                      indication = null,
-                      role = Role.Button,
-                    ) {
+                .combinedClickable(
+                  enabled = interactionEnabled,
+                  interactionSource = titleInteraction,
+                  indication = null,
+                  role = Role.Button,
+                  onClick = {
+                    if (isTitleClickable) {
                       titleTactile.triggerClickBounce()
                       animScope.launch {
                         titleFlashHold = true
@@ -4154,10 +4288,18 @@ private fun FreeCanvasTopBar(
                       }
                       onTitleClick()
                     }
-                      .semantics { contentDescription = saveInfoCd }
+                  },
+                  onLongClick = {
+                    topBarView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    onTitleLongClick()
+                  },
+                )
+                .then(
+                  if (isTitleClickable) {
+                    Modifier.semantics { contentDescription = saveInfoCd }
                       .testTag("free_canvas_topbar_save_info_button")
                   } else {
-                    Modifier
+                    Modifier.testTag("free_canvas_topbar_title_area")
                   }
                 )
                 .padding(horizontal = 4.dp, vertical = 4.dp),
@@ -4370,30 +4512,40 @@ private fun FreeCanvasTopBar(
           modifier =
             Modifier.weight(1f)
               .padding(end = 8.dp)
+              .onGloballyPositioned { coords ->
+                onTitleAnchorPositioned(coords.boundsInRoot())
+              }
               .then(if (isTitleClickable) Modifier.tactileScale(titleTactile) else Modifier)
               .clip(RoundedCornerShape(14.dp))
               .background(titleBg)
+              .heightIn(min = 48.dp)
+              .combinedClickable(
+                enabled = interactionEnabled,
+                interactionSource = titleInteraction,
+                indication = null,
+                role = Role.Button,
+                onClick = {
+                  if (isTitleClickable) {
+                    titleTactile.triggerClickBounce()
+                    animScope.launch {
+                      titleFlashHold = true
+                      delay(140L)
+                      titleFlashHold = false
+                    }
+                    onTitleClick()
+                  }
+                },
+                onLongClick = {
+                  topBarView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                  onTitleLongClick()
+                },
+              )
               .then(
                 if (isTitleClickable) {
-                  Modifier.heightIn(min = 48.dp)
-                    .clickable(
-                      enabled = interactionEnabled,
-                      interactionSource = titleInteraction,
-                      indication = null,
-                      role = Role.Button,
-                    ) {
-                      titleTactile.triggerClickBounce()
-                      animScope.launch {
-                        titleFlashHold = true
-                        delay(140L)
-                        titleFlashHold = false
-                      }
-                      onTitleClick()
-                    }
-                    .semantics { contentDescription = saveInfoCd }
+                  Modifier.semantics { contentDescription = saveInfoCd }
                     .testTag("free_canvas_topbar_save_info_button")
                 } else {
-                  Modifier
+                  Modifier.testTag("free_canvas_topbar_title_area")
                 }
               )
               .padding(horizontal = 4.dp, vertical = 2.dp),

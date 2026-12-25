@@ -445,4 +445,29 @@
     <string name="gesture_action_toggle_stroke_eraser">Toggle Stroke Eraser</string>
     <string name="gesture_action_open_gesture_settings">Configure Gestures</string>
     <string name="gesture_action_toggle_shape_auto_correction">Toggle Shape Auto-Correction</string>
+
+    <!-- Version 2.4.0: Infinite & Paged Canvas + Quick Actions -->
+    <string name="free_canvas_new_infinite_title">Create an Infinite Canvas</string>
+    <string name="free_canvas_new_infinite_subtitle">Unbounded space for freeform sketching and ideas</string>
+    <string name="free_canvas_new_paged_title">Create a Paged Canvas</string>
+    <string name="free_canvas_new_paged_subtitle">Structured pages with preset ratios and PDF export</string>
+    <string name="canvas_section_general">General</string>
+    <string name="canvas_section_paged">Paged Canvas</string>
+    <string name="paged_canvas_size_title">Page Size Preset</string>
+    <string name="paged_canvas_rotate_cd">Rotate page orientation</string>
+    <string name="paged_canvas_orientation_portrait">Portrait</string>
+    <string name="paged_canvas_orientation_landscape">Landscape</string>
+    <string name="paged_canvas_page_layout_title">Page Display</string>
+    <string name="paged_canvas_separated">Separated</string>
+    <string name="paged_canvas_seamless">Seamless</string>
+    <string name="paged_canvas_auto_add_title">Auto-Add Pages</string>
+    <string name="paged_canvas_auto_add_subtitle">Automatically append a blank page when drawing or adding text on the last page</string>
+    <string name="quick_actions_category_save">Save</string>
+    <string name="quick_actions_category_viewpoint">Viewpoint</string>
+    <string name="quick_actions_category_insert">Insert</string>
+    <string name="quick_actions_center_viewpoint">Center Viewpoint</string>
+    <string name="quick_actions_append_page">Append Page</string>
+    <string name="quick_actions_insert_image">Insert Image</string>
+    <string name="quick_actions_page_appended_toast">Page added</string>
+    <string name="quick_actions_coming_soon_toast">Coming soon…</string>
 </resources>

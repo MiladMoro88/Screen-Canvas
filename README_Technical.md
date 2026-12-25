@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.3.8` |
-| **Version Code** | `90` |
+| **Version Name** | `2.4.0` |
+| **Version Code** | `91` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.3.8.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.4.0.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -492,11 +492,19 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - **`ReleaseV236RobolectricTest.kt`**: Covers `2.3.6`: title-free `AppLanguageSection`, `FreeCanvasFontOption.RUBIK` light-as-normal / regular-as-bold mapping, `detectTextLayoutDirection` / `wrapWithStrongBidiIsolate` first-strong-character bidi rules, `detectSystemDefaultLanguage` Persian detection, localized gesture finger groups/triggers/actions, and Persian Quick Settings tile / shortcut strings.
 - **`ReleaseV237RobolectricTest.kt`**: Covers `2.3.7`: localized `gestures_active_count` badge rendering in Persian (`GesturesSection`) and `MainActivity` handling `CONFIG_LOCALE` / `CONFIG_LAYOUT_DIRECTION` to avoid recreation flash on language switch.
 - **`ReleaseV238RobolectricTest.kt`**: Covers `2.3.8`: collision-free dynamic shortcuts localization (`dyn_launch_overlay`, `dyn_open_free_canvas`, `open_water_canvas`), `resolveOrientationFromDisplay` & `classifySensorOrientation` angle hysteresis, `AppLanguageSection` localized `"App Language"` / `"زبان برنامه"` header, `FREE_CANVAS_MIN_ZOOM = 0.125f`, `unit_px_value` formatting (`px` / `پیکسل`), and vertical `FreeCanvasToolOverlay` remaining on-screen in Persian RTL.
+- **`ReleaseV240RobolectricTest.kt`**: Covers `2.4.0`: legacy `(-4000, -4000)` origin/pan migration idempotency, Infinite Canvas `8000 px` export crop vs viewport fallback, Infinite Canvas PDF export rejection, Paged Canvas preset/rotation & canonical-vs-visual seamless gap isolation, multi-page PDF export page splitting, dual `Create an Infinite/Paged Canvas` buttons in `FreeCanvasNewDialog`, conditional PDF hiding in `FreeCanvasExportFormatDialog`, and `FreeCanvasQuickActionsMenu` canvas-type section visibility.
 
 ---
 
-## 8. 🗂️ Version History Summary (2.3.8 → 2.0.0-beta6)
+## 8. 🗂️ Version History Summary (2.4.0 → 2.0.0-beta6)
 
+- **2.4.0** (`versionCode = 91`):
+  - **Infinite & Paged Canvas Models + Legacy Migration (`FreeCanvasModels.kt`, `FreeCanvasDcf.kt`, `FreeCanvasRepositoryPersistence.kt`, `FreeCanvasRepository.kt`)**: Added `FreeCanvasType` (`INFINITE`, `PAGED`), `FreeCanvasPagePreset` (`A3`, `A4`, `A5`), and `FreeCanvasPagedLayout` with canonical zero-gap document coordinates and client-side visual gap (`48f` separated / `0f` seamless). Migrated legacy non-PDF, non-paged saves and `.dcf` imports by `(-4000f, -4000f)` (adjusting saved pan by `+4000f * renderScale`) guarded by `migratedInfiniteOrigin = true`. Enforced per-page stroke locking/clamping, auto-add page on last-page stroke/text commit (`autoAddPagesEnabled`), `appendPageAfter`, and animated `centerViewpoint`.
+  - **Canvas Rendering & Text Mapping (`DrawingCanvasView.kt`, `FreeCanvasText.kt`)**: Removed sheet bounds/clipping on Infinite Canvas; added per-page shadow/border/decoration/clipping, seamless outer-only borders, and `320ms` fade-in animation for auto-added pages on Paged Canvas. Mapped text overlays, drag/delete animations, and editing anchors via `docYToVisualY`.
+  - **Export Overhaul (`FreeCanvasExport.kt`)**: Added `FreeCanvasViewportExportCrop` and `resolveInfiniteCanvasExportCrop` (tight drawn bounds, viewport fallback above `8000 px`); rejected Infinite Canvas in `buildCanvasPdfExportPages`, `writeSlotAsPdfToStream`, and `exportFreeCanvasSlotToPdf`; added multi-page Paged Canvas PDF export and per-page image/thumbnail rendering with aligned decoration and strict `clipRect`.
+  - **Dialogs & Settings (`FreeCanvasSlotDialogs.kt`, `FreeCanvasSaveModal.kt`, `FreeCanvasSaveInfoModal.kt`, `MainMenuSaveSlotActionsOverlay.kt`, `FreeCanvasSettingsModal.kt`, `MainMenuSettingsCard.kt`, `MainMenuSettingsSearch.kt`, `ScreenCanvasScreen.kt`)**: Replaced `Create Empty Canvas` with distinct `Create an Infinite Canvas` and `Create a Paged Canvas` buttons; hid `Export as PDF` for Infinite Canvas; organized Canvas settings under **General** and **Paged Canvas** (M3E rounded-square `A3`/`A4`/`A5` + Rotate toggle, client-side **Separated / Seamless** visual previews, **Auto-Add Pages** toggle).
+  - **Quick Actions Dropdown & Host Wiring (`FreeCanvasQuickActionsMenu.kt`, `FreeCanvasHost.kt`)**: Added haptic long-press trigger on `FreeCanvasTopBar` title/icon area (even when titled `"Free Canvas"`), root-anchored slide/fade enter & fade/collapse exit, backdrop blur honoring `disableBlur` + `enhancedBlurEnabled`, non-consuming `PointerEventPass.Initial` outside-tap dismiss with click pass-through, `Save` (`Save Now`), Infinite-only `Viewpoint` (`Center Viewpoint`), and `Insert` (Paged-only `Append Page`, `Insert Image` toast). Wired scrollbar switching (`FreeCanvasPdfScrollbar` on PDF + Paged, hidden on Infinite) and smooth `Animatable` pan transitions.
+  - **Localization & Tests (`res/values*/strings.xml`, `ReleaseV240RobolectricTest.kt`)**: Added 23 matching EN/FA string keys and Robolectric coverage for v2.4.0 behaviors.
 - **2.3.8** (`versionCode = 90`):
   - **All-Dynamic Localized Shortcuts (`res/xml/shortcuts.xml`, `DrawingRepository.kt`)**: Emptied static XML shortcuts to prevent immutable/ID collision errors on upgrade and migrated **Show Overlay** (`dyn_launch_overlay`) and **Free Canvas** (`dyn_open_free_canvas`) to dynamic shortcuts alongside `open_water_canvas` inside `DrawingRepository.syncSystemShortcuts(...)`, updating `setDynamicShortcuts` / `updateShortcuts` / `enableShortcuts` / `removeDynamicShortcuts` / `disableShortcuts` inside independent `runCatching` blocks using `createLocalizedContext`.
   - **Landscape Independent Auto-Rotation Loop & Crash Fix (`MainActivity.kt`)**: Keyed the sensor `DisposableEffect` on `(sensorRotationActive, lifecycleOwner)` instead of `LocalContext.current` (preventing `ScreenCanvasTheme`'s configuration-change `LocalizedContextWrapper` recreation from disposing the effect and snapping `requestedOrientation` back to `UNSPECIFIED` when system auto-rotate is off). Added `resolveOrientationFromDisplay` via `DisplayManager`, EMA low-pass filtering, `380ms` hold debounce, `850ms` cooldown, `atan2` angle-based hysteresis in `classifySensorOrientation`, and `isFinishing`/`isDestroyed` + `runCatching` guards around every `requestedOrientation` write.

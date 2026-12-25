@@ -173,6 +173,61 @@ data class PendingDcfFontImport(
   val openFirst: Boolean,
 )
 
+internal fun migrateLegacyCanvasSlotToInfinite(slot: FreeCanvasSaveSlot): FreeCanvasSaveSlot {
+  if (slot.isPdfDocument || slot.isPagedCanvas) return slot
+  val metaObj =
+    slot.schemaMetadataJson?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
+  if (metaObj?.optBoolean("migratedInfiniteOrigin", false) == true) return slot
+  val dx = -LEGACY_CANVAS_HALF_SPAN
+  val dy = -LEGACY_CANVAS_HALF_SPAN
+  val shiftedStrokes =
+    slot.strokes.map { stroke ->
+      stroke.copy(points = stroke.points.map { pt -> Offset(pt.x + dx, pt.y + dy) })
+    }
+  val shiftedTexts =
+    slot.textItems.map { item ->
+      item.copy(centerX = item.centerX + dx, centerY = item.centerY + dy)
+    }
+  val safeZoom =
+    if (slot.viewportZoom.isFinite() && slot.viewportZoom > 0f) slot.viewportZoom
+    else FREE_CANVAS_DEFAULT_ZOOM
+  val scale = safeZoom * FREE_CANVAS_BASE_WORLD_SCALE
+  val newPanX =
+    if (slot.hasSavedViewport && slot.viewportPanX.isFinite()) slot.viewportPanX - dx * scale
+    else slot.viewportPanX
+  val newPanY =
+    if (slot.hasSavedViewport && slot.viewportPanY.isFinite()) slot.viewportPanY - dy * scale
+    else slot.viewportPanY
+  val newMeta =
+    buildCanvasSchemaMetadataJson(
+      canvasType = FreeCanvasType.INFINITE,
+      existingJson = slot.schemaMetadataJson,
+      migratedInfiniteOrigin = true,
+    )
+  return slot.copy(
+    strokes = shiftedStrokes,
+    textItems = shiftedTexts,
+    viewportPanX = newPanX,
+    viewportPanY = newPanY,
+    schemaMetadataJson = newMeta,
+  )
+}
+
+internal fun migrateLegacyDcfPayloadToInfinite(
+  payload: FreeCanvasDcfSlotPayload,
+): FreeCanvasDcfSlotPayload {
+  val originalSlot = payload.toSaveSlot()
+  val migrated = migrateLegacyCanvasSlotToInfinite(originalSlot)
+  if (migrated === originalSlot) return payload
+  return payload.copy(
+    strokes = migrated.strokes,
+    textItems = migrated.textItems,
+    viewportPanX = migrated.viewportPanX,
+    viewportPanY = migrated.viewportPanY,
+    schemaMetadataJson = migrated.schemaMetadataJson,
+  )
+}
+
 object FreeCanvasDcfCodec {
 
   fun encodeStrokeToJson(stroke: DrawingStroke): JSONObject {
@@ -378,11 +433,34 @@ object FreeCanvasDcfCodec {
     val preservedMeta =
       slot.schemaMetadataJson?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
     val parsedPdfDoc = FreeCanvasPdfDocument.parseFromSchemaMetadataJson(slot.schemaMetadataJson)
-    val worldWidth = parsedPdfDoc?.totalWidth ?: FREE_CANVAS_WORLD_WIDTH
-    val worldHeight = parsedPdfDoc?.totalHeight ?: FREE_CANVAS_WORLD_HEIGHT
+    val parsedPagedLayout =
+      if (parsedPdfDoc == null) FreeCanvasPagedLayout.parseFromSchemaMetadataJson(slot.schemaMetadataJson)
+      else null
+    val worldWidth =
+      parsedPdfDoc?.totalWidth ?: parsedPagedLayout?.pageWidth ?: FREE_CANVAS_WORLD_WIDTH
+    val worldHeight =
+      parsedPdfDoc?.totalHeight
+        ?: parsedPagedLayout?.canonicalTotalHeight
+        ?: FREE_CANVAS_WORLD_HEIGHT
+    val canvasTypeWire =
+      when {
+        parsedPdfDoc != null -> null
+        parsedPagedLayout != null -> FreeCanvasType.PAGED.wireName
+        else -> FreeCanvasType.INFINITE.wireName
+      }
+    val migratedInfiniteOrigin =
+      if (parsedPdfDoc == null && parsedPagedLayout == null) {
+        preservedMeta?.optBoolean("migratedInfiniteOrigin", true) ?: true
+      } else {
+        false
+      }
     val layoutMode =
-      preservedMeta?.optString("layoutMode", "")?.takeIf { it.isNotBlank() }
-        ?: if (parsedPdfDoc != null) "pdf_canvas" else "free_canvas"
+      when {
+        parsedPdfDoc != null ->
+          preservedMeta?.optString("layoutMode", "")?.takeIf { it.isNotBlank() } ?: "pdf_canvas"
+        parsedPagedLayout != null -> "paged_canvas"
+        else -> "infinite_canvas"
+      }
     val safeZoom = if (slot.viewportZoom.isFinite() && slot.viewportZoom > 0f) slot.viewportZoom else 1f
     val safePanX = if (slot.viewportPanX.isFinite()) slot.viewportPanX else 0f
     val safePanY = if (slot.viewportPanY.isFinite()) slot.viewportPanY else 0f
@@ -408,6 +486,10 @@ object FreeCanvasDcfCodec {
       appendAttr("worldWidth", worldWidth.toString())
       appendAttr("worldHeight", worldHeight.toString())
       appendAttr("layoutMode", layoutMode)
+      canvasTypeWire?.let { appendAttr("canvasType", it) }
+      if (parsedPdfDoc == null && parsedPagedLayout == null) {
+        appendAttr("migratedInfiniteOrigin", migratedInfiniteOrigin.toString())
+      }
       append(">\n")
 
       append("    <viewport")
@@ -417,8 +499,31 @@ object FreeCanvasDcfCodec {
       appendAttr("zoom", safeZoom.toString())
       append(" />\n")
 
+      if (parsedPagedLayout != null) {
+        append("    <pagedLayout")
+        appendAttr("preset", parsedPagedLayout.preset.name)
+        appendAttr("rotated", parsedPagedLayout.rotated.toString())
+        appendAttr("pageCount", parsedPagedLayout.safePageCount.toString())
+        appendAttr("pageWidth", parsedPagedLayout.pageWidth.toString())
+        appendAttr("pageHeight", parsedPagedLayout.pageHeight.toString())
+        append(" />\n")
+        append("    <pages>\n")
+        for (idx in 0 until parsedPagedLayout.safePageCount) {
+          append("      <page")
+          appendAttr("pageIndex", idx.toString())
+          appendAttr("width", parsedPagedLayout.pageWidth.toString())
+          appendAttr("height", parsedPagedLayout.pageHeight.toString())
+          appendAttr("left", "0.0")
+          appendAttr("top", (idx * parsedPagedLayout.pageHeight).toString())
+          append(" />\n")
+        }
+        append("    </pages>\n")
+      }
+
       val preservedPdfLayout = if (parsedPdfDoc == null) preservedMeta?.optJSONObject("pdfLayout") else null
-      val preservedPagesArr = if (parsedPdfDoc == null) preservedMeta?.optJSONArray("pages") else null
+      val preservedPagesArr =
+        if (parsedPdfDoc == null && parsedPagedLayout == null) preservedMeta?.optJSONArray("pages")
+        else null
 
       if (parsedPdfDoc != null) {
         append("    <pdfLayout")
@@ -867,6 +972,13 @@ object FreeCanvasDcfCodec {
       var viewportZoom = 1f
       var updatedAtMs = System.currentTimeMillis()
       var layoutMode = "free_canvas"
+      var canvasTypeAttr: String? = null
+      var migratedInfiniteOriginAttr: Boolean? = null
+
+      var sawPagedLayoutTag = false
+      var pagedPreset = FreeCanvasPagePreset.A4
+      var pagedRotated = false
+      var pagedPageCount = 1
 
       var sawPdfLayoutTag = false
       var pdfFileId: String? = null
@@ -923,6 +1035,10 @@ object FreeCanvasDcfCodec {
               layoutMode =
                 parser.getAttributeValue(null, "layoutMode")?.takeIf { it.isNotBlank() }
                   ?: "free_canvas"
+              canvasTypeAttr =
+                parser.getAttributeValue(null, "canvasType")?.takeIf { it.isNotBlank() }
+              migratedInfiniteOriginAttr =
+                parser.getAttributeValue(null, "migratedInfiniteOrigin")?.toBooleanStrictOrNull()
             }
             "viewport" -> {
               val rawSaved = parser.getAttributeValue(null, "saved")?.toBooleanStrictOrNull() ?: false
@@ -949,6 +1065,12 @@ object FreeCanvasDcfCodec {
                 viewportPanY = 0f
                 viewportZoom = 1f
               }
+            }
+            "pagedLayout" -> {
+              sawPagedLayoutTag = true
+              pagedPreset = FreeCanvasPagePreset.fromName(parser.getAttributeValue(null, "preset"))
+              pagedRotated = parser.getAttributeValue(null, "rotated")?.toBooleanStrictOrNull() ?: false
+              pagedPageCount = (parser.getAttributeValue(null, "pageCount")?.toIntOrNull() ?: 1).coerceAtLeast(1)
             }
             "pdfLayout" -> {
               sawPdfLayoutTag = true
@@ -1025,6 +1147,12 @@ object FreeCanvasDcfCodec {
       val schemaMetadataJson =
         buildSchemaMetadataJsonFromXml(
           layoutMode = layoutMode,
+          canvasTypeAttr = canvasTypeAttr,
+          migratedInfiniteOriginAttr = migratedInfiniteOriginAttr,
+          sawPagedLayoutTag = sawPagedLayoutTag,
+          pagedPreset = pagedPreset,
+          pagedRotated = pagedRotated,
+          pagedPageCount = pagedPageCount,
           sawPdfLayoutTag = sawPdfLayoutTag,
           pdfFileId = pdfFileId,
           pdfSourceFileName = pdfSourceFileName,
@@ -1305,6 +1433,12 @@ object FreeCanvasDcfCodec {
 
   private fun buildSchemaMetadataJsonFromXml(
     layoutMode: String,
+    canvasTypeAttr: String?,
+    migratedInfiniteOriginAttr: Boolean?,
+    sawPagedLayoutTag: Boolean,
+    pagedPreset: FreeCanvasPagePreset,
+    pagedRotated: Boolean,
+    pagedPageCount: Int,
     sawPdfLayoutTag: Boolean,
     pdfFileId: String?,
     pdfSourceFileName: String?,
@@ -1315,12 +1449,42 @@ object FreeCanvasDcfCodec {
     pages: List<FreeCanvasPdfPage>,
     extensionsRaw: String?,
   ): String? {
+    val isPaged =
+      !sawPdfLayoutTag &&
+        (sawPagedLayoutTag ||
+          canvasTypeAttr.equals("paged", ignoreCase = true) ||
+          layoutMode.equals("paged_canvas", ignoreCase = true))
     val hasSchemaContent =
-      sawPdfLayoutTag || !pdfFileId.isNullOrBlank() || pages.isNotEmpty() || !extensionsRaw.isNullOrBlank() || layoutMode != "free_canvas"
+      sawPdfLayoutTag ||
+        !pdfFileId.isNullOrBlank() ||
+        isPaged ||
+        !canvasTypeAttr.isNullOrBlank() ||
+        migratedInfiniteOriginAttr != null ||
+        pages.isNotEmpty() ||
+        !extensionsRaw.isNullOrBlank() ||
+        layoutMode != "free_canvas"
     if (!hasSchemaContent) return null
     val meta = JSONObject()
     if (layoutMode != "free_canvas") {
       meta.put("layoutMode", layoutMode)
+    }
+    if (!canvasTypeAttr.isNullOrBlank()) {
+      meta.put("canvasType", canvasTypeAttr.lowercase())
+    }
+    if (migratedInfiniteOriginAttr != null) {
+      meta.put("migratedInfiniteOrigin", migratedInfiniteOriginAttr)
+    }
+    if (isPaged) {
+      val resolvedCount = maxOf(pagedPageCount, pages.size).coerceAtLeast(1)
+      val layout =
+        FreeCanvasPagedLayout(
+          preset = pagedPreset,
+          rotated = pagedRotated,
+          pageCount = resolvedCount,
+        )
+      meta.put("canvasType", FreeCanvasType.PAGED.wireName)
+      meta.put("layoutMode", "paged_canvas")
+      meta.put("pagedLayout", layout.toJson())
     }
     if (pages.isNotEmpty()) {
       val pagesArr = JSONArray()
@@ -1595,13 +1759,14 @@ object FreeCanvasDcfCodec {
           schemaMetadataJson = decodedMeta.schemaMetadataJson,
           bookmarks = decodedBookmarks,
         )
+      val migratedPayload = migrateLegacyDcfPayloadToInfinite(basePayload)
       val payloadWithPdf =
         when {
           chosenTempPdf != null && chosenTempPdf.isFile && chosenTempPdf.length() > 0L ->
-            basePayload.copy(embeddedPdfTempFilePath = chosenTempPdf.absolutePath)
+            migratedPayload.copy(embeddedPdfTempFilePath = chosenTempPdf.absolutePath)
           pdfBytes != null && pdfBytes.isNotEmpty() ->
-            basePayload.copy(embeddedPdfBytes = pdfBytes)
-          else -> basePayload
+            migratedPayload.copy(embeddedPdfBytes = pdfBytes)
+          else -> migratedPayload
         }
       val effectiveVersion = maxOf(decodedMeta.version, decodedMods.version)
       val hasUnsupportedImages =
@@ -1700,15 +1865,26 @@ object FreeCanvasDcfCodec {
     val meta = JSONObject()
     val layoutMode = slotObj.optString("layoutMode", "free_canvas")
     val hasPdfLayout = slotObj.has("pdfLayout") && !slotObj.isNull("pdfLayout")
+    val hasPagedLayout = slotObj.has("pagedLayout") && !slotObj.isNull("pagedLayout")
+    val canvasType = slotObj.optString("canvasType", "")
     if (layoutMode != "free_canvas") {
       meta.put("layoutMode", layoutMode)
     }
+    if (canvasType.isNotBlank()) {
+      meta.put("canvasType", canvasType)
+    }
+    if (slotObj.has("migratedInfiniteOrigin") && !slotObj.isNull("migratedInfiniteOrigin")) {
+      meta.put("migratedInfiniteOrigin", slotObj.optBoolean("migratedInfiniteOrigin", false))
+    }
     val pages = slotObj.optJSONArray("pages")
-    if (pages != null && (pages.length() > 1 || hasPdfLayout || layoutMode != "free_canvas")) {
+    if (pages != null && (pages.length() > 1 || hasPdfLayout || hasPagedLayout || layoutMode != "free_canvas")) {
       meta.put("pages", pages)
     }
     if (hasPdfLayout) {
       meta.put("pdfLayout", slotObj.get("pdfLayout"))
+    }
+    if (hasPagedLayout) {
+      meta.put("pagedLayout", slotObj.get("pagedLayout"))
     }
     if (slotObj.has("extensions") && !slotObj.isNull("extensions")) {
       meta.put("extensions", slotObj.get("extensions"))

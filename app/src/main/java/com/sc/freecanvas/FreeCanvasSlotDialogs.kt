@@ -44,6 +44,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.AllInclusive
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -501,7 +503,9 @@ internal fun FreeCanvasNewDialog(
   backdrop: BackdropCaptureState?,
   backProgress: Float,
   onDismiss: () -> Unit,
-  onCreateNewEmptyCanvas: () -> Unit,
+  onCreateNewEmptyCanvas: () -> Unit = {},
+  onCreateNewInfiniteCanvas: () -> Unit = onCreateNewEmptyCanvas,
+  onCreateNewPagedCanvas: () -> Unit = {},
   onImportPdf: () -> Unit,
   onImportDcf: () -> Unit,
 ) {
@@ -649,35 +653,45 @@ internal fun FreeCanvasNewDialog(
           )
         }
 
-        val newEmptyInteraction = remember { MutableInteractionSource() }
-        val newEmptyTactile = rememberTactileMotion(newEmptyInteraction, pressedScale = 0.95f)
+        val infiniteContainer = MaterialTheme.colorScheme.tertiaryContainer
+        val infiniteContent = MaterialTheme.colorScheme.onTertiaryContainer
+        val pagedContainer =
+          androidx.compose.ui.graphics.lerp(
+            MaterialTheme.colorScheme.tertiaryContainer,
+            MaterialTheme.colorScheme.surfaceContainerHighest,
+            0.38f,
+          )
+        val pagedContent = MaterialTheme.colorScheme.onTertiaryContainer
+
+        val newInfiniteInteraction = remember { MutableInteractionSource() }
+        val newInfiniteTactile = rememberTactileMotion(newInfiniteInteraction, pressedScale = 0.95f)
         FilledTonalButton(
           onClick = {
             if (!isImporting) {
-              newEmptyTactile.triggerClickBounce()
-              onCreateNewEmptyCanvas()
+              newInfiniteTactile.triggerClickBounce()
+              onCreateNewInfiniteCanvas()
             }
           },
           enabled = !isImporting,
-          interactionSource = newEmptyInteraction,
+          interactionSource = newInfiniteInteraction,
           shape = RoundedCornerShape(18.dp),
           colors =
             ButtonDefaults.filledTonalButtonColors(
-              containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-              contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-              disabledContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
-              disabledContentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+              containerColor = infiniteContainer,
+              contentColor = infiniteContent,
+              disabledContainerColor = infiniteContainer,
+              disabledContentColor = infiniteContent,
             ),
           contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
           modifier =
             Modifier.fillMaxWidth()
               .heightIn(min = 48.dp)
               .graphicsLayer { alpha = if (isImporting) 0.45f else 1f }
-              .tactileScale(newEmptyTactile)
-              .testTag("free_canvas_new_empty_canvas_button"),
+              .tactileScale(newInfiniteTactile)
+              .testTag("free_canvas_new_infinite_canvas_button"),
         ) {
           Icon(
-            imageVector = Icons.Rounded.Add,
+            imageVector = Icons.Rounded.AllInclusive,
             contentDescription = null,
             modifier = Modifier.size(22.dp),
           )
@@ -687,14 +701,66 @@ internal fun FreeCanvasNewDialog(
             verticalArrangement = Arrangement.spacedBy(2.dp),
           ) {
             SingleLineAutoSizeText(
-              text = stringResource(R.string.free_canvas_new_empty_title),
+              text = stringResource(R.string.free_canvas_new_infinite_title),
               style = MaterialTheme.typography.labelLarge,
               fontWeight = FontWeight.Bold,
             )
             Text(
-              text = stringResource(R.string.free_canvas_new_empty_subtitle),
+              text = stringResource(R.string.free_canvas_new_infinite_subtitle),
               style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.78f),
+              color = infiniteContent.copy(alpha = 0.8f),
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+
+        val newPagedInteraction = remember { MutableInteractionSource() }
+        val newPagedTactile = rememberTactileMotion(newPagedInteraction, pressedScale = 0.95f)
+        FilledTonalButton(
+          onClick = {
+            if (!isImporting) {
+              newPagedTactile.triggerClickBounce()
+              onCreateNewPagedCanvas()
+            }
+          },
+          enabled = !isImporting,
+          interactionSource = newPagedInteraction,
+          shape = RoundedCornerShape(18.dp),
+          colors =
+            ButtonDefaults.filledTonalButtonColors(
+              containerColor = pagedContainer,
+              contentColor = pagedContent,
+              disabledContainerColor = pagedContainer,
+              disabledContentColor = pagedContent,
+            ),
+          contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+          modifier =
+            Modifier.fillMaxWidth()
+              .heightIn(min = 48.dp)
+              .graphicsLayer { alpha = if (isImporting) 0.45f else 1f }
+              .tactileScale(newPagedTactile)
+              .testTag("free_canvas_new_paged_canvas_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.AutoStories,
+            contentDescription = null,
+            modifier = Modifier.size(22.dp),
+          )
+          Spacer(modifier = Modifier.width(12.dp))
+          Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            SingleLineAutoSizeText(
+              text = stringResource(R.string.free_canvas_new_paged_title),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+            )
+            Text(
+              text = stringResource(R.string.free_canvas_new_paged_subtitle),
+              style = MaterialTheme.typography.bodySmall,
+              color = pagedContent.copy(alpha = 0.8f),
               maxLines = 2,
               overflow = TextOverflow.Ellipsis,
             )
@@ -1297,6 +1363,7 @@ internal fun FreeCanvasDeleteConfirmDialog(
 internal fun FreeCanvasExportFormatDialog(
   slotName: String,
   isPdfSlot: Boolean = false,
+  showPdfExport: Boolean = true,
   disableBlur: Boolean,
   backdrop: BackdropCaptureState?,
   backProgress: Float,
@@ -1426,33 +1493,35 @@ internal fun FreeCanvasExportFormatDialog(
           )
         }
 
-        val pdfInteraction = remember { MutableInteractionSource() }
-        val pdfTactile = rememberTactileMotion(pdfInteraction, pressedScale = 0.95f)
-        FilledTonalButton(
-          onClick = {
-            pdfTactile.triggerClickBounce()
-            onExportAsPdf()
-          },
-          interactionSource = pdfInteraction,
-          shape = RoundedCornerShape(18.dp),
-          contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-          modifier =
-            Modifier.fillMaxWidth()
-              .heightIn(min = 50.dp)
-              .tactileScale(pdfTactile)
-              .testTag("free_canvas_export_as_pdf_button"),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.PictureAsPdf,
-            contentDescription = null,
-            modifier = Modifier.size(20.dp),
-          )
-          Spacer(modifier = Modifier.width(10.dp))
-          SingleLineAutoSizeText(
-            text = stringResource(R.string.free_canvas_export_as_pdf),
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-          )
+        if (showPdfExport) {
+          val pdfInteraction = remember { MutableInteractionSource() }
+          val pdfTactile = rememberTactileMotion(pdfInteraction, pressedScale = 0.95f)
+          FilledTonalButton(
+            onClick = {
+              pdfTactile.triggerClickBounce()
+              onExportAsPdf()
+            },
+            interactionSource = pdfInteraction,
+            shape = RoundedCornerShape(18.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            modifier =
+              Modifier.fillMaxWidth()
+                .heightIn(min = 50.dp)
+                .tactileScale(pdfTactile)
+                .testTag("free_canvas_export_as_pdf_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.PictureAsPdf,
+              contentDescription = null,
+              modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            SingleLineAutoSizeText(
+              text = stringResource(R.string.free_canvas_export_as_pdf),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
         }
 
         val fileInteraction = remember { MutableInteractionSource() }

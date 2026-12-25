@@ -905,6 +905,10 @@ fun ScreenCanvasScreen(
         },
         onSelectFreeCanvasPageDecoration = effectiveFreeCanvasRepo::setPageDecoration,
         onSelectFreeCanvasPageDecorationType = effectiveFreeCanvasRepo::setPageDecorationType,
+        onSelectFreeCanvasPagePreset = effectiveFreeCanvasRepo::setPagePreset,
+        onToggleFreeCanvasPageRotated = effectiveFreeCanvasRepo::setPageRotated,
+        onSelectFreeCanvasSeamlessPages = effectiveFreeCanvasRepo::setSeamlessPages,
+        onToggleFreeCanvasAutoAddPages = effectiveFreeCanvasRepo::setAutoAddPagesEnabled,
         onSelectFreeCanvasDirection = effectiveFreeCanvasRepo::setOverlayDirection,
         onToggleFreeCanvasHorizontalLtr = effectiveFreeCanvasRepo::setHorizontalLeftToRight,
         onSelectFreeCanvasSize = effectiveFreeCanvasRepo::setOverlaySize,
@@ -2178,9 +2182,17 @@ fun ScreenCanvasScreen(
             backdrop = screenBackdrop,
             backProgress = newDialogBackProgress.value,
             onDismiss = { showFreeCanvasNewDialog = false },
-            onCreateNewEmptyCanvas = {
+            onCreateNewInfiniteCanvas = {
               effectiveFreeCanvasRepo.expediteInitialLoad()
-              effectiveFreeCanvasRepo.createNewEmptyCanvasSlot()
+              effectiveFreeCanvasRepo.createNewInfiniteCanvasSlot()
+              showFreeCanvasNewDialog = false
+              onStopActiveOverlay()
+              freeCanvasOpenDirectToken++
+              freeCanvasVisible = true
+            },
+            onCreateNewPagedCanvas = {
+              effectiveFreeCanvasRepo.expediteInitialLoad()
+              effectiveFreeCanvasRepo.createNewPagedCanvasSlot()
               showFreeCanvasNewDialog = false
               onStopActiveOverlay()
               freeCanvasOpenDirectToken++

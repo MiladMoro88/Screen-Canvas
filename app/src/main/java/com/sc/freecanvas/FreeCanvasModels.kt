@@ -20,11 +20,197 @@ import com.sc.drawing.SwatchColor
 
 const val FREE_CANVAS_WORLD_WIDTH = 8000f
 const val FREE_CANVAS_WORLD_HEIGHT = 8000f
+const val LEGACY_CANVAS_HALF_SPAN = 4000f
+const val PAGED_CANVAS_SEPARATED_GAP = 48f
+const val INFINITE_CANVAS_MAX_EXPORT_PX = 8000
 const val FREE_CANVAS_BASE_WORLD_SCALE = 1.5f
 const val FREE_CANVAS_MIN_ZOOM = 0.125f
 const val FREE_CANVAS_MAX_ZOOM = 40.0f
 const val FREE_CANVAS_DEFAULT_ZOOM = 1.0f
 const val DEFAULT_EXPORT_LOCATION_DISPLAY = "Downloads/ScreenCanvas"
+
+enum class FreeCanvasType(val wireName: String) {
+  INFINITE("infinite"),
+  PAGED("paged");
+
+  companion object {
+    fun fromWire(raw: String?): FreeCanvasType =
+      if (raw.equals("paged", ignoreCase = true)) PAGED else INFINITE
+  }
+}
+
+enum class FreeCanvasPagePreset(
+  val label: String,
+  val baseWidth: Float,
+  val baseHeight: Float,
+) {
+  A3("A3", 1684f, 2384f),
+  A4("A4", 1190f, 1684f),
+  A5("A5", 842f, 1190f);
+
+  fun resolvedSize(rotated: Boolean): Pair<Float, Float> =
+    if (rotated) baseHeight to baseWidth else baseWidth to baseHeight
+
+  companion object {
+    fun fromName(raw: String?): FreeCanvasPagePreset =
+      entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: A4
+  }
+}
+
+data class FreeCanvasPagedLayout(
+  val preset: FreeCanvasPagePreset = FreeCanvasPagePreset.A4,
+  val rotated: Boolean = false,
+  val pageCount: Int = 1,
+) {
+  val safePageCount: Int
+    get() = pageCount.coerceAtLeast(1)
+
+  val pageWidth: Float
+    get() = preset.resolvedSize(rotated).first
+
+  val pageHeight: Float
+    get() = preset.resolvedSize(rotated).second
+
+  val canonicalTotalHeight: Float
+    get() = pageHeight * safePageCount
+
+  fun pageGap(seamless: Boolean): Float = if (seamless) 0f else PAGED_CANVAS_SEPARATED_GAP
+
+  fun visualTotalHeight(seamless: Boolean): Float {
+    val gap = pageGap(seamless)
+    return pageHeight * safePageCount + gap * (safePageCount - 1)
+  }
+
+  fun pageTopDoc(pageIndex: Int): Float =
+    pageIndex.coerceIn(0, safePageCount - 1) * pageHeight
+
+  fun pageBottomDoc(pageIndex: Int): Float = pageTopDoc(pageIndex) + pageHeight
+
+  fun pageTopVisual(pageIndex: Int, seamless: Boolean): Float {
+    val idx = pageIndex.coerceIn(0, safePageCount - 1)
+    return idx * (pageHeight + pageGap(seamless))
+  }
+
+  fun pageBottomVisual(pageIndex: Int, seamless: Boolean): Float =
+    pageTopVisual(pageIndex, seamless) + pageHeight
+
+  fun pageIndexAtVisualY(visualY: Float, seamless: Boolean): Int {
+    val stride = pageHeight + pageGap(seamless)
+    if (stride <= 0f) return 0
+    return kotlin.math.floor(visualY / stride).toInt().coerceIn(0, safePageCount - 1)
+  }
+
+  fun pageIndexAtDocY(docY: Float): Int {
+    if (pageHeight <= 0f) return 0
+    return kotlin.math.floor(docY / pageHeight).toInt().coerceIn(0, safePageCount - 1)
+  }
+
+  fun isVisualYOnPage(visualY: Float, pageIndex: Int, seamless: Boolean): Boolean {
+    val top = pageTopVisual(pageIndex, seamless)
+    return visualY in top..(top + pageHeight)
+  }
+
+  fun visualYToDocY(visualY: Float, pageIndex: Int, seamless: Boolean): Float {
+    val idx = pageIndex.coerceIn(0, safePageCount - 1)
+    val gapOffset = idx * pageGap(seamless)
+    return (visualY - gapOffset).coerceIn(pageTopDoc(idx), pageBottomDoc(idx))
+  }
+
+  fun docYToVisualY(docY: Float, seamless: Boolean): Float {
+    val idx = pageIndexAtDocY(docY)
+    return docY + idx * pageGap(seamless)
+  }
+
+  fun toPdfDocumentEquivalent(seamless: Boolean): FreeCanvasPdfDocument {
+    val gap = pageGap(seamless)
+    val pages =
+      (0 until safePageCount).map { idx ->
+        FreeCanvasPdfPage(
+          pageIndex = idx,
+          width = pageWidth,
+          height = pageHeight,
+          left = 0f,
+          top = idx * (pageHeight + gap),
+        )
+      }
+    return FreeCanvasPdfDocument(
+      pdfFileId = "__paged_canvas__",
+      pages = pages,
+      pageGap = gap,
+      totalWidth = pageWidth,
+      totalHeight = visualTotalHeight(seamless),
+    )
+  }
+
+  fun toJson(): org.json.JSONObject =
+    org.json.JSONObject().apply {
+      put("preset", preset.name)
+      put("rotated", rotated)
+      put("pageCount", safePageCount)
+      put("pageWidth", pageWidth.toDouble())
+      put("pageHeight", pageHeight.toDouble())
+    }
+
+  companion object {
+    fun parseFromSchemaMetadataJson(raw: String?): FreeCanvasPagedLayout? {
+      if (raw.isNullOrBlank()) return null
+      return runCatching {
+        val obj = org.json.JSONObject(raw)
+        val layoutMode = obj.optString("layoutMode", "")
+        val canvasType = obj.optString("canvasType", "")
+        val pagedObj = obj.optJSONObject("pagedLayout")
+        val isPaged =
+          pagedObj != null ||
+            canvasType.equals("paged", ignoreCase = true) ||
+            layoutMode.equals("paged_canvas", ignoreCase = true)
+        if (!isPaged) return@runCatching null
+        val preset = FreeCanvasPagePreset.fromName(pagedObj?.optString("preset"))
+        val rotated = pagedObj?.optBoolean("rotated", false) ?: false
+        val pageCount = (pagedObj?.optInt("pageCount", 1) ?: 1).coerceAtLeast(1)
+        FreeCanvasPagedLayout(preset = preset, rotated = rotated, pageCount = pageCount)
+      }.getOrNull()
+    }
+  }
+}
+
+internal fun buildCanvasSchemaMetadataJson(
+  canvasType: FreeCanvasType,
+  pagedLayout: FreeCanvasPagedLayout? = null,
+  existingJson: String? = null,
+  migratedInfiniteOrigin: Boolean = (canvasType == FreeCanvasType.INFINITE),
+): String {
+  val obj =
+    existingJson?.let { raw -> runCatching { org.json.JSONObject(raw) }.getOrNull() }
+      ?: org.json.JSONObject()
+  obj.put("canvasType", canvasType.wireName)
+  when (canvasType) {
+    FreeCanvasType.INFINITE -> {
+      obj.put("layoutMode", "infinite_canvas")
+      obj.put("migratedInfiniteOrigin", migratedInfiniteOrigin)
+      obj.remove("pagedLayout")
+      obj.remove("pages")
+    }
+    FreeCanvasType.PAGED -> {
+      val layout = pagedLayout ?: FreeCanvasPagedLayout()
+      obj.put("layoutMode", "paged_canvas")
+      obj.put("pagedLayout", layout.toJson())
+      val pagesArr = org.json.JSONArray()
+      for (i in 0 until layout.safePageCount) {
+        pagesArr.put(
+          org.json.JSONObject().apply {
+            put("pageIndex", i)
+            put("width", layout.pageWidth.toDouble())
+            put("height", layout.pageHeight.toDouble())
+            put("left", 0.0)
+            put("top", (i * layout.pageHeight).toDouble())
+          }
+        )
+      }
+      obj.put("pages", pagesArr)
+    }
+  }
+  return obj.toString()
+}
 
 enum class FreeCanvasPageDecoration {
   BLANK,
@@ -110,6 +296,20 @@ data class FreeCanvasSaveSlot(
 
   val pdfFileId: String?
     get() = FreeCanvasPdfDocument.parseFromSchemaMetadataJson(schemaMetadataJson)?.pdfFileId
+
+  val pagedLayout: FreeCanvasPagedLayout?
+    get() =
+      if (isPdfDocument) null
+      else FreeCanvasPagedLayout.parseFromSchemaMetadataJson(schemaMetadataJson)
+
+  val canvasType: FreeCanvasType
+    get() = if (pagedLayout != null) FreeCanvasType.PAGED else FreeCanvasType.INFINITE
+
+  val isPagedCanvas: Boolean
+    get() = !isPdfDocument && pagedLayout != null
+
+  val isInfiniteCanvas: Boolean
+    get() = !isPdfDocument && pagedLayout == null
 }
 
 object FreeCanvasBackgroundPresets {
@@ -200,6 +400,14 @@ data class FreeCanvasUiState(
   val autoSaveManualSavesOnly: Boolean = false,
   val isActiveSlotAutoSaveEligible: Boolean = false,
   val saveViewpointLocationEnabled: Boolean = true,
+  val canvasType: FreeCanvasType = FreeCanvasType.INFINITE,
+  val pagedLayout: FreeCanvasPagedLayout? = null,
+  val pagePreset: FreeCanvasPagePreset = FreeCanvasPagePreset.A4,
+  val pageRotated: Boolean = false,
+  val seamlessPages: Boolean = false,
+  val autoAddPagesEnabled: Boolean = true,
+  val lastAutoAddedPageIndex: Int? = null,
+  val lastAutoAddedPageToken: Long = 0L,
   val activePdfDocument: FreeCanvasPdfDocument? = null,
   val isPdfViewMode: Boolean = false,
   val pdfViewDisplayName: String? = null,
@@ -237,6 +445,8 @@ data class FreeCanvasUiState(
   val viewportSize: IntSize = IntSize.Zero,
   val viewportCentered: Boolean = false,
   val pendingRestoreViewport: PendingFreeCanvasViewportRestore? = null,
+  val pendingAnimatedPanTarget: Offset? = null,
+  val pendingAnimatedPanToken: Long = 0L,
   val panZoomRevision: Long = 0L,
   val shapeCorrectionSparkle: ShapeCorrectionSparkle? = null,
   val eraserCursorCanvasPosition: Offset? = null,
@@ -274,8 +484,20 @@ data class FreeCanvasUiState(
   val isViewingPdf: Boolean
     get() = activePdfDocument != null
 
+  val isPagedCanvas: Boolean
+    get() = !isViewingPdf && canvasType == FreeCanvasType.PAGED && pagedLayout != null
+
+  val isInfiniteCanvas: Boolean
+    get() = !isViewingPdf && !isPagedCanvas
+
+  val effectivePagedLayout: FreeCanvasPagedLayout?
+    get() = if (isPagedCanvas) pagedLayout else null
+
+  val effectivePageGap: Float
+    get() = effectivePagedLayout?.pageGap(seamlessPages) ?: 0f
+
   val worldBaseScale: Float
-    get() = if (isViewingPdf) 1f else FREE_CANVAS_BASE_WORLD_SCALE
+    get() = if (isViewingPdf || isPagedCanvas) 1f else FREE_CANVAS_BASE_WORLD_SCALE
 
   val renderScale: Float
     get() {
@@ -284,27 +506,39 @@ data class FreeCanvasUiState(
     }
 
   val worldWidth: Float
-    get() = activePdfDocument?.totalWidth ?: FREE_CANVAS_WORLD_WIDTH
+    get() =
+      activePdfDocument?.totalWidth
+        ?: effectivePagedLayout?.pageWidth
+        ?: FREE_CANVAS_WORLD_WIDTH
 
   val worldHeight: Float
-    get() = activePdfDocument?.totalHeight ?: FREE_CANVAS_WORLD_HEIGHT
+    get() =
+      activePdfDocument?.totalHeight
+        ?: effectivePagedLayout?.visualTotalHeight(seamlessPages)
+        ?: FREE_CANVAS_WORLD_HEIGHT
 
   val minZoom: Float
     get() {
-      val pdfDoc = activePdfDocument ?: return FREE_CANVAS_MIN_ZOOM
+      val targetW =
+        activePdfDocument?.totalWidth
+          ?: effectivePagedLayout?.pageWidth
+      if (targetW == null) return FREE_CANVAS_MIN_ZOOM
       if (viewportSize.width <= 0) return 0.03f
       val fitZoom =
-        ((viewportSize.width.toFloat() * 0.94f) / pdfDoc.totalWidth.coerceAtLeast(1f))
+        ((viewportSize.width.toFloat() * 0.94f) / targetW.coerceAtLeast(1f))
           .coerceAtLeast(0.03f)
       return minOf(FREE_CANVAS_MIN_ZOOM, fitZoom * 0.5f).coerceAtLeast(0.02f)
     }
 
   val maxZoom: Float
     get() {
-      val pdfDoc = activePdfDocument ?: return FREE_CANVAS_MAX_ZOOM
+      val targetW =
+        activePdfDocument?.totalWidth
+          ?: effectivePagedLayout?.pageWidth
+      if (targetW == null) return FREE_CANVAS_MAX_ZOOM
       if (viewportSize.width <= 0) return FREE_CANVAS_MAX_ZOOM
       val fitZoom =
-        ((viewportSize.width.toFloat() * 0.94f) / pdfDoc.totalWidth.coerceAtLeast(1f))
+        ((viewportSize.width.toFloat() * 0.94f) / targetW.coerceAtLeast(1f))
           .coerceAtLeast(0.03f)
       return maxOf(FREE_CANVAS_MAX_ZOOM, fitZoom * 20f)
     }
@@ -344,13 +578,26 @@ data class FreeCanvasUiState(
     val w = worldWidth
     val h = worldHeight
     if (!viewPoint.x.isFinite() || !viewPoint.y.isFinite()) {
-      return Offset(w * 0.5f, h * 0.5f)
+      return if (isInfiniteCanvas) Offset.Zero else Offset(w * 0.5f, h * 0.5f)
     }
     val safeScale = renderScale
     val safePanX = if (panOffset.x.isFinite()) panOffset.x else 0f
     val safePanY = if (panOffset.y.isFinite()) panOffset.y else 0f
     val rawX = (viewPoint.x - safePanX) / safeScale
     val rawY = (viewPoint.y - safePanY) / safeScale
+    if (isInfiniteCanvas) {
+      return Offset(x = rawX, y = rawY)
+    }
+    val paged = effectivePagedLayout
+    if (paged != null) {
+      val clampedX = rawX.coerceIn(0f, paged.pageWidth)
+      val clampedVisY = rawY.coerceIn(0f, paged.visualTotalHeight(seamlessPages))
+      val pageIdx = paged.pageIndexAtVisualY(clampedVisY, seamlessPages)
+      return Offset(
+        x = clampedX,
+        y = paged.visualYToDocY(clampedVisY, pageIdx, seamlessPages),
+      )
+    }
     if (isViewingPdf) {
       if (viewportSize.width > 0 && viewportSize.height > 0) {
         val visMinX = minOf(0f, (-safePanX) / safeScale)
@@ -368,6 +615,14 @@ data class FreeCanvasUiState(
       x = rawX.coerceIn(0f, w),
       y = rawY.coerceIn(0f, h),
     )
+  }
+
+  fun viewToVisualWorld(viewPoint: Offset): Offset {
+    if (!viewPoint.x.isFinite() || !viewPoint.y.isFinite()) return Offset.Zero
+    val safeScale = renderScale
+    val safePanX = if (panOffset.x.isFinite()) panOffset.x else 0f
+    val safePanY = if (panOffset.y.isFinite()) panOffset.y else 0f
+    return Offset((viewPoint.x - safePanX) / safeScale, (viewPoint.y - safePanY) / safeScale)
   }
 }
 
@@ -446,10 +701,18 @@ internal fun clampFreeCanvasPan(
   minZoom: Float = FREE_CANVAS_MIN_ZOOM,
   maxZoom: Float = FREE_CANVAS_MAX_ZOOM,
   isPdf: Boolean = false,
+  isInfinite: Boolean = false,
   baseScale: Float = if (isPdf) 1f else FREE_CANVAS_BASE_WORLD_SCALE,
 ): Offset {
   val safePanX = if (pan.x.isFinite()) pan.x else 0f
   val safePanY = if (pan.y.isFinite()) pan.y else 0f
+  if (isInfinite) {
+    val maxCoord = 1_000_000_000f
+    return Offset(
+      x = safePanX.coerceIn(-maxCoord, maxCoord),
+      y = safePanY.coerceIn(-maxCoord, maxCoord),
+    )
+  }
   val safeZoom =
     if (zoom.isFinite()) zoom.coerceIn(minZoom, maxZoom)
     else minZoom
@@ -494,13 +757,21 @@ internal fun computeFreeCanvasCenteredPan(
   canvasWidth: Float = FREE_CANVAS_WORLD_WIDTH,
   canvasHeight: Float = FREE_CANVAS_WORLD_HEIGHT,
   baseScale: Float = FREE_CANVAS_BASE_WORLD_SCALE,
+  originCentered: Boolean = false,
 ): Offset =
   if (viewportSize.width > 0 && viewportSize.height > 0) {
-    val effectiveScale = zoom * baseScale
-    Offset(
-      x = viewportSize.width / 2f - (canvasWidth / 2f) * effectiveScale,
-      y = viewportSize.height / 2f - (canvasHeight / 2f) * effectiveScale,
-    )
+    if (originCentered) {
+      Offset(
+        x = viewportSize.width / 2f,
+        y = viewportSize.height / 2f,
+      )
+    } else {
+      val effectiveScale = zoom * baseScale
+      Offset(
+        x = viewportSize.width / 2f - (canvasWidth / 2f) * effectiveScale,
+        y = viewportSize.height / 2f - (canvasHeight / 2f) * effectiveScale,
+      )
+    }
   } else {
     Offset.Zero
   }

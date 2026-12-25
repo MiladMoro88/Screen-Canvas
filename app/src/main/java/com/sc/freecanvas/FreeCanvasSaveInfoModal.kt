@@ -135,6 +135,7 @@ internal fun FreeCanvasSaveInfoModal(
   uiState: FreeCanvasUiState,
   slot: FreeCanvasSaveSlot?,
   isPdfViewMode: Boolean,
+  showPdfExport: Boolean = true,
   pdfStoragePath: String?,
   currentPage: Int,
   totalPages: Int,
@@ -1152,35 +1153,37 @@ internal fun FreeCanvasSaveInfoModal(
                       )
                     }
 
-                    val pdfInteraction = remember { MutableInteractionSource() }
-                    val pdfTactile = rememberTactileMotion(pdfInteraction, pressedScale = 0.96f)
-                    FilledTonalButton(
-                      onClick = {
-                        pdfTactile.triggerClickBounce()
-                        onExportAsPdf()
-                      },
-                      interactionSource = pdfInteraction,
-                      shape = RoundedCornerShape(16.dp),
-                      contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                      modifier =
-                        Modifier.fillMaxWidth()
-                          .heightIn(min = 48.dp)
-                          .tactileScale(pdfTactile)
-                          .testTag("save_info_export_pdf_button"),
-                    ) {
-                      Icon(
-                        imageVector = Icons.Rounded.PictureAsPdf,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                      )
-                      Spacer(modifier = Modifier.width(8.dp))
-                      SingleLineAutoSizeText(
-                        text = stringResource(R.string.free_canvas_export_as_pdf),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f, fill = false),
-                      )
+                    if (showPdfExport) {
+                      val pdfInteraction = remember { MutableInteractionSource() }
+                      val pdfTactile = rememberTactileMotion(pdfInteraction, pressedScale = 0.96f)
+                      FilledTonalButton(
+                        onClick = {
+                          pdfTactile.triggerClickBounce()
+                          onExportAsPdf()
+                        },
+                        interactionSource = pdfInteraction,
+                        shape = RoundedCornerShape(16.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        modifier =
+                          Modifier.fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .tactileScale(pdfTactile)
+                            .testTag("save_info_export_pdf_button"),
+                      ) {
+                        Icon(
+                          imageVector = Icons.Rounded.PictureAsPdf,
+                          contentDescription = null,
+                          modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        SingleLineAutoSizeText(
+                          text = stringResource(R.string.free_canvas_export_as_pdf),
+                          style = MaterialTheme.typography.labelLarge,
+                          fontWeight = FontWeight.Bold,
+                          textAlign = TextAlign.Center,
+                          modifier = Modifier.weight(1f, fill = false),
+                        )
+                      }
                     }
 
                     val fileInteraction = remember { MutableInteractionSource() }

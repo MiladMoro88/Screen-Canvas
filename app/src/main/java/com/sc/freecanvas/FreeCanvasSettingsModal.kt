@@ -67,15 +67,19 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FormatColorFill
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.PostAdd
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Rotate90DegreesCw
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Title
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.ZoomIn
@@ -132,6 +136,7 @@ import com.sc.drawing.GestureAction
 import com.sc.drawing.OverlayDirection
 import com.sc.drawing.OverlaySize
 import com.sc.drawing.OverlayTransparency
+import com.sc.ui.components.AppearanceSubsectionHeader
 import com.sc.ui.components.AutoCollapseOverlaySection
 import com.sc.ui.components.BackdropCaptureState
 import com.sc.ui.components.BrushPaletteSection
@@ -194,6 +199,10 @@ internal fun FreeCanvasSettingsModal(
   onOpenCustomBackgroundPicker: () -> Unit,
   onSelectPageDecoration: (FreeCanvasPageDecoration) -> Unit,
   onSelectPageDecorationType: (FreeCanvasPageDecorationType) -> Unit = {},
+  onSelectPagePreset: (FreeCanvasPagePreset) -> Unit = {},
+  onTogglePageRotated: (Boolean) -> Unit = {},
+  onSelectSeamlessPages: (Boolean) -> Unit = {},
+  onToggleAutoAddPages: (Boolean) -> Unit = {},
   onSelectDirection: (OverlayDirection) -> Unit,
   onToggleHorizontalLtr: (Boolean) -> Unit,
   onSelectSize: (OverlaySize) -> Unit,
@@ -485,7 +494,7 @@ internal fun FreeCanvasSettingsModal(
                     .testTag("free_canvas_settings_list"),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
               ) {
-                // Group 0 (Free Canvas only): Canvas Background Color & Page Decoration (collapsed & locked while viewing PDF)
+                // Group 0 (Free Canvas only): General & Paged Canvas settings (collapsed & locked while viewing PDF)
                 SettingsGroupBox(
                   title = stringResource(R.string.settings_group_canvas),
                   testTag = "free_canvas_settings_group_canvas",
@@ -501,6 +510,7 @@ internal fun FreeCanvasSettingsModal(
                     )
                   },
                 ) {
+                  CanvasGeneralSubsectionHeader(testTag = "free_canvas_settings_canvas_general_header")
                   CanvasBackgroundSection(
                     selectedColor = uiState.canvasBackgroundColor,
                     onSelectPreset = onSelectCanvasBackground,
@@ -513,6 +523,25 @@ internal fun FreeCanvasSettingsModal(
                     canvasBackgroundColor = uiState.canvasBackgroundColor,
                     onSelectDecoration = onSelectPageDecoration,
                     onSelectDecorationType = onSelectPageDecorationType,
+                  )
+                  SettingsDivider()
+                  PagedCanvasSubsectionHeader(testTag = "free_canvas_settings_canvas_paged_header")
+                  PagedCanvasSizeSection(
+                    selectedPreset = uiState.pagePreset,
+                    rotated = uiState.pageRotated,
+                    onSelectPreset = onSelectPagePreset,
+                    onToggleRotated = onTogglePageRotated,
+                  )
+                  SettingsDivider()
+                  PagedCanvasSeparationSection(
+                    seamlessPages = uiState.seamlessPages,
+                    canvasBackgroundColor = uiState.canvasBackgroundColor,
+                    onSelectSeamless = onSelectSeamlessPages,
+                  )
+                  SettingsDivider()
+                  PagedCanvasAutoAddToggleSection(
+                    enabled = uiState.autoAddPagesEnabled,
+                    onToggle = onToggleAutoAddPages,
                   )
                 }
 
@@ -2068,3 +2097,382 @@ private val CheckboxLineSquigglyIcon: ImageVector by lazy {
     }
     .build()
 }
+
+@Composable
+internal fun CanvasGeneralSubsectionHeader(
+  testTag: String = "canvas_subsection_general",
+) {
+  AppearanceSubsectionHeader(
+    icon = Icons.Rounded.Tune,
+    title = stringResource(R.string.canvas_section_general),
+    testTag = testTag,
+  )
+}
+
+@Composable
+internal fun PagedCanvasSubsectionHeader(
+  testTag: String = "canvas_subsection_paged",
+) {
+  AppearanceSubsectionHeader(
+    icon = Icons.Rounded.AutoStories,
+    title = stringResource(R.string.canvas_section_paged),
+    testTag = testTag,
+  )
+}
+
+@Composable
+internal fun PagedCanvasSizeSection(
+  selectedPreset: FreeCanvasPagePreset,
+  rotated: Boolean,
+  onSelectPreset: (FreeCanvasPagePreset) -> Unit,
+  onToggleRotated: (Boolean) -> Unit,
+) {
+  val presets = FreeCanvasPagePreset.entries
+  Column(
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+    modifier = Modifier.fillMaxWidth().testTag("paged_canvas_size_card"),
+  ) {
+    SettingTitleRow(
+      icon = Icons.Rounded.AutoStories,
+      title = stringResource(R.string.paged_canvas_size_title),
+    )
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Row(
+        modifier = Modifier.weight(1f).testTag("paged_canvas_preset_selector"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        presets.forEach { preset ->
+          val selected = preset == selectedPreset
+          // Rounded-square when unselected, full pill when selected (M3E style).
+          val cornerRadius by
+            animateDpAsState(
+              targetValue = if (selected) 24.dp else 12.dp,
+              animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f),
+              label = "pagedPresetCorner",
+            )
+          val containerColor by
+            animateColorAsState(
+              targetValue =
+                if (selected) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceContainerHighest,
+              animationSpec = tween(durationMillis = 170),
+              label = "pagedPresetBg",
+            )
+          val contentColor by
+            animateColorAsState(
+              targetValue =
+                if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+              animationSpec = tween(durationMillis = 170),
+              label = "pagedPresetFg",
+            )
+          val interaction = remember { MutableInteractionSource() }
+          val tactile = rememberTactileMotion(interaction, pressedScale = 0.93f)
+
+          Surface(
+            onClick = {
+              tactile.triggerClickBounce()
+              onSelectPreset(preset)
+            },
+            interactionSource = interaction,
+            shape = RoundedCornerShape(cornerRadius),
+            color = containerColor,
+            contentColor = contentColor,
+            border =
+              BorderStroke(
+                width = if (selected) 1.5.dp else 1.dp,
+                color =
+                  if (selected) MaterialTheme.colorScheme.primary
+                  else MaterialTheme.colorScheme.outlineVariant,
+              ),
+            modifier =
+              Modifier.weight(1f)
+                .heightIn(min = 48.dp)
+                .tactileScale(tactile)
+                .semantics {
+                  this.selected = selected
+                  contentDescription = preset.label
+                }
+                .testTag("paged_canvas_preset_${preset.name.lowercase()}"),
+          ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 10.dp)) {
+              Text(
+                text = preset.label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+              )
+            }
+          }
+        }
+      }
+
+      val rotateInteraction = remember { MutableInteractionSource() }
+      val rotateTactile = rememberTactileMotion(rotateInteraction, pressedScale = 0.92f)
+      val rotateBg by
+        animateColorAsState(
+          targetValue =
+            if (rotated) MaterialTheme.colorScheme.secondaryContainer
+            else MaterialTheme.colorScheme.surfaceContainerHighest,
+          animationSpec = tween(durationMillis = 170),
+          label = "pagedRotateBg",
+        )
+      val rotateFg by
+        animateColorAsState(
+          targetValue =
+            if (rotated) MaterialTheme.colorScheme.onSecondaryContainer
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+          animationSpec = tween(durationMillis = 170),
+          label = "pagedRotateFg",
+        )
+      val rotateCd = stringResource(R.string.paged_canvas_rotate_cd)
+      Surface(
+        onClick = {
+          rotateTactile.triggerClickBounce()
+          onToggleRotated(!rotated)
+        },
+        interactionSource = rotateInteraction,
+        shape = RoundedCornerShape(if (rotated) 24.dp else 12.dp),
+        color = rotateBg,
+        contentColor = rotateFg,
+        border =
+          BorderStroke(
+            width = if (rotated) 1.5.dp else 1.dp,
+            color =
+              if (rotated) MaterialTheme.colorScheme.secondary
+              else MaterialTheme.colorScheme.outlineVariant,
+          ),
+        modifier =
+          Modifier.size(48.dp)
+            .tactileScale(rotateTactile)
+            .semantics {
+              this.selected = rotated
+              contentDescription = rotateCd
+            }
+            .testTag("paged_canvas_rotate_toggle"),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Icon(
+            imageVector = Icons.Rounded.Rotate90DegreesCw,
+            contentDescription = rotateCd,
+            tint = rotateFg,
+            modifier =
+              Modifier.size(20.dp).graphicsLayer {
+                rotationZ = if (rotated) 90f else 0f
+              },
+          )
+        }
+      }
+    }
+    Text(
+      text =
+        stringResource(
+          if (rotated) R.string.paged_canvas_orientation_landscape
+          else R.string.paged_canvas_orientation_portrait
+        ),
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+  }
+}
+
+@Composable
+internal fun PagedCanvasSeparationSection(
+  seamlessPages: Boolean,
+  canvasBackgroundColor: Color,
+  onSelectSeamless: (Boolean) -> Unit,
+) {
+  val isLightPaper = FreeCanvasBackgroundPresets.isLightColor(canvasBackgroundColor)
+  val surroundColor = if (isLightPaper) Color(0xFFE2E6EC) else Color(0xFF0A0C10)
+  val sheetBorderColor =
+    if (isLightPaper) Color(0xFF0F172A).copy(alpha = 0.22f)
+    else Color.White.copy(alpha = 0.22f)
+
+  Column(
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+    modifier = Modifier.fillMaxWidth().testTag("paged_canvas_separation_card"),
+  ) {
+    SettingTitleRow(
+      icon = Icons.Rounded.Layers,
+      title = stringResource(R.string.paged_canvas_page_layout_title),
+    )
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      PagedCanvasLayoutPreviewOption(
+        label = stringResource(R.string.paged_canvas_separated),
+        selected = !seamlessPages,
+        seamless = false,
+        pageColor = canvasBackgroundColor,
+        surroundColor = surroundColor,
+        borderColor = sheetBorderColor,
+        testTag = "paged_canvas_layout_separated",
+        onClick = { onSelectSeamless(false) },
+        modifier = Modifier.weight(1f),
+      )
+      PagedCanvasLayoutPreviewOption(
+        label = stringResource(R.string.paged_canvas_seamless),
+        selected = seamlessPages,
+        seamless = true,
+        pageColor = canvasBackgroundColor,
+        surroundColor = surroundColor,
+        borderColor = sheetBorderColor,
+        testTag = "paged_canvas_layout_seamless",
+        onClick = { onSelectSeamless(true) },
+        modifier = Modifier.weight(1f),
+      )
+    }
+  }
+}
+
+@Composable
+private fun PagedCanvasLayoutPreviewOption(
+  label: String,
+  selected: Boolean,
+  seamless: Boolean,
+  pageColor: Color,
+  surroundColor: Color,
+  borderColor: Color,
+  testTag: String,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val interaction = remember { MutableInteractionSource() }
+  val tactile = rememberTactileMotion(interaction, pressedScale = 0.95f)
+  val strokeWidth by
+    animateDpAsState(
+      targetValue = if (selected) 2.5.dp else 1.dp,
+      animationSpec = spring(dampingRatio = 0.8f, stiffness = 460f),
+      label = "pagedPreviewBorderWidth",
+    )
+  val ringColor by
+    animateColorAsState(
+      targetValue =
+        if (selected) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.outlineVariant,
+      animationSpec = tween(durationMillis = 160),
+      label = "pagedPreviewBorderColor",
+    )
+  val labelColor by
+    animateColorAsState(
+      targetValue =
+        if (selected) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+      animationSpec = tween(durationMillis = 160),
+      label = "pagedPreviewLabelColor",
+    )
+
+  Column(
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+    modifier =
+      modifier
+        .tactileScale(tactile)
+        .clip(RoundedCornerShape(16.dp))
+        .clickable(
+          interactionSource = interaction,
+          indication = LocalIndication.current,
+          role = Role.RadioButton,
+        ) {
+          tactile.triggerClickBounce()
+          onClick()
+        }
+        .semantics {
+          this.selected = selected
+          contentDescription = label
+        }
+        .padding(4.dp)
+        .testTag(testTag),
+  ) {
+    Box(
+      modifier =
+        Modifier.fillMaxWidth()
+          .height(74.dp)
+          .clip(RoundedCornerShape(14.dp))
+          .background(surroundColor)
+          .border(strokeWidth, ringColor, RoundedCornerShape(14.dp)),
+      contentAlignment = Alignment.Center,
+    ) {
+      Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 6.dp)) {
+        val w = size.width
+        val h = size.height
+        val lineStroke = 1.dp.toPx()
+        val inkColor = borderColor.copy(alpha = (borderColor.alpha * 0.7f).coerceAtLeast(0.18f))
+        if (seamless) {
+          drawRect(color = pageColor, topLeft = Offset.Zero, size = androidx.compose.ui.geometry.Size(w, h))
+          drawRect(
+            color = borderColor,
+            topLeft = Offset.Zero,
+            size = androidx.compose.ui.geometry.Size(w, h),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = lineStroke),
+          )
+          // Sample continuous lines representing seamless flow
+          for (i in 1..3) {
+            val y = h * (i / 4f)
+            drawLine(inkColor, Offset(w * 0.14f, y), Offset(w * (0.86f - (i % 2) * 0.22f), y), strokeWidth = 1.5.dp.toPx())
+          }
+        } else {
+          val gap = 6.dp.toPx()
+          val pageH = ((h - gap) * 0.5f).coerceAtLeast(8f)
+          // Top page
+          drawRect(color = pageColor, topLeft = Offset.Zero, size = androidx.compose.ui.geometry.Size(w, pageH))
+          drawRect(
+            color = borderColor,
+            topLeft = Offset.Zero,
+            size = androidx.compose.ui.geometry.Size(w, pageH),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = lineStroke),
+          )
+          drawLine(inkColor, Offset(w * 0.14f, pageH * 0.48f), Offset(w * 0.78f, pageH * 0.48f), strokeWidth = 1.5.dp.toPx())
+          // Bottom page
+          val top2 = pageH + gap
+          drawRect(color = pageColor, topLeft = Offset(0f, top2), size = androidx.compose.ui.geometry.Size(w, pageH))
+          drawRect(
+            color = borderColor,
+            topLeft = Offset(0f, top2),
+            size = androidx.compose.ui.geometry.Size(w, pageH),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = lineStroke),
+          )
+          drawLine(inkColor, Offset(w * 0.14f, top2 + pageH * 0.48f), Offset(w * 0.62f, top2 + pageH * 0.48f), strokeWidth = 1.5.dp.toPx())
+        }
+      }
+    }
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelMedium,
+      fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+      color = labelColor,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+  }
+}
+
+@Composable
+internal fun PagedCanvasAutoAddToggleSection(
+  enabled: Boolean,
+  onToggle: (Boolean) -> Unit,
+) {
+  SettingsToggleCard(
+    title = stringResource(R.string.paged_canvas_auto_add_title),
+    subtitle = stringResource(R.string.paged_canvas_auto_add_subtitle),
+    checked = enabled,
+    cardTag = "paged_canvas_auto_add_card",
+    switchTag = "paged_canvas_auto_add_switch",
+    onToggle = onToggle,
+    iconContent = {
+      Icon(
+        imageVector = Icons.Rounded.PostAdd,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(20.dp),
+      )
+    },
+  )
+}
+
