@@ -173,6 +173,11 @@ internal object FreeCanvasRepositoryPersistence {
               put("id", bm.id)
               put("pageNumber", bm.pageNumber)
               put("name", bm.name)
+              if (bm.isCoordinate) {
+                put("isCoordinate", true)
+                put("coordX", bm.coordX)
+                put("coordY", bm.coordY)
+              }
             }
           )
         }
@@ -260,9 +265,21 @@ internal object FreeCanvasRepositoryPersistence {
           val bObj = bmArr.optJSONObject(b) ?: continue
           val bmPage = bObj.optInt("pageNumber", 0).coerceAtLeast(1)
           val bmId = bObj.optLong("id", (b + 1).toLong())
-          val bmName =
-            bObj.optString("name", "Page $bmPage").ifBlank { "Page $bmPage" }
-          bms.add(FreeCanvasBookmark(id = bmId, pageNumber = bmPage, name = bmName))
+          val isCoord = bObj.optBoolean("isCoordinate", false)
+          val coordX = bObj.optInt("coordX", 0)
+          val coordY = bObj.optInt("coordY", 0)
+          val fallbackName = if (isCoord) "($coordX,$coordY)" else "Page $bmPage"
+          val bmName = bObj.optString("name", fallbackName).ifBlank { fallbackName }
+          bms.add(
+            FreeCanvasBookmark(
+              id = bmId,
+              pageNumber = bmPage,
+              name = bmName,
+              isCoordinate = isCoord,
+              coordX = coordX,
+              coordY = coordY,
+            )
+          )
         }
         bms
       } ?: emptyList()

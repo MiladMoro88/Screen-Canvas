@@ -25,6 +25,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -634,39 +635,40 @@ internal fun FreeCanvasNewDialog(
         }
 
         // Group 1: Create New
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          modifier = Modifier.padding(top = 2.dp),
+        Column(
+          modifier = Modifier.padding(top = 2.dp).width(IntrinsicSize.Max),
+          verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-          Icon(
-            imageVector = Icons.Rounded.AddCircleOutline,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(16.dp),
-          )
-          Text(
-            text = stringResource(R.string.free_canvas_create_new_group),
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.AddCircleOutline,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(16.dp),
+            )
+            Text(
+              text = stringResource(R.string.free_canvas_create_new_group),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Box(
+            modifier =
+              Modifier.fillMaxWidth()
+                .height(1.5.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f))
           )
         }
 
         val infiniteContainer = MaterialTheme.colorScheme.tertiaryContainer
         val infiniteContent = MaterialTheme.colorScheme.onTertiaryContainer
-        val pagedContainer =
-          androidx.compose.ui.graphics.lerp(
-            MaterialTheme.colorScheme.primaryContainer,
-            MaterialTheme.colorScheme.tertiaryContainer,
-            0.35f,
-          )
-        val pagedContent =
-          androidx.compose.ui.graphics.lerp(
-            MaterialTheme.colorScheme.onPrimaryContainer,
-            MaterialTheme.colorScheme.onTertiaryContainer,
-            0.35f,
-          )
+        val pagedContainer = MaterialTheme.colorScheme.primaryContainer
+        val pagedContent = MaterialTheme.colorScheme.onPrimaryContainer
 
         val newInfiniteInteraction = remember { MutableInteractionSource() }
         val newInfiniteTactile = rememberTactileMotion(newInfiniteInteraction, pressedScale = 0.95f)
@@ -713,7 +715,7 @@ internal fun FreeCanvasNewDialog(
             Text(
               text = stringResource(R.string.free_canvas_new_infinite_subtitle),
               style = MaterialTheme.typography.bodySmall,
-              color = infiniteContent.copy(alpha = 0.8f),
+              color = infiniteContent.copy(alpha = 0.85f),
               maxLines = 2,
               overflow = TextOverflow.Ellipsis,
             )
@@ -732,6 +734,7 @@ internal fun FreeCanvasNewDialog(
           enabled = !isImporting,
           interactionSource = newPagedInteraction,
           shape = RoundedCornerShape(18.dp),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
           colors =
             ButtonDefaults.filledTonalButtonColors(
               containerColor = pagedContainer,
@@ -750,6 +753,7 @@ internal fun FreeCanvasNewDialog(
           Icon(
             imageVector = Icons.Rounded.AutoStories,
             contentDescription = null,
+            tint = pagedContent,
             modifier = Modifier.size(22.dp),
           )
           Spacer(modifier = Modifier.width(12.dp))
@@ -761,11 +765,12 @@ internal fun FreeCanvasNewDialog(
               text = stringResource(R.string.free_canvas_new_paged_title),
               style = MaterialTheme.typography.labelLarge,
               fontWeight = FontWeight.Bold,
+              color = pagedContent,
             )
             Text(
               text = stringResource(R.string.free_canvas_new_paged_subtitle),
               style = MaterialTheme.typography.bodySmall,
-              color = pagedContent.copy(alpha = 0.8f),
+              color = pagedContent.copy(alpha = 0.9f),
               maxLines = 2,
               overflow = TextOverflow.Ellipsis,
             )
@@ -773,22 +778,33 @@ internal fun FreeCanvasNewDialog(
         }
 
         // Group 2: Import
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          modifier = Modifier.padding(top = 4.dp),
+        Column(
+          modifier = Modifier.padding(top = 4.dp).width(IntrinsicSize.Max),
+          verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-          Icon(
-            imageVector = Icons.Rounded.UploadFile,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(16.dp),
-          )
-          Text(
-            text = stringResource(R.string.free_canvas_import_group),
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.UploadFile,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(16.dp),
+            )
+            Text(
+              text = stringResource(R.string.free_canvas_import_group),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Box(
+            modifier =
+              Modifier.fillMaxWidth()
+                .height(1.5.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f))
           )
         }
 

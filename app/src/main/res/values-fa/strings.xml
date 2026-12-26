@@ -350,6 +350,16 @@
     <string name="free_canvas_save_info_bookmark_added_toast">صفحه %1$d نشانک‌گذاری شد</string>
     <string name="free_canvas_save_info_bookmark_removed_toast">نشانک صفحه %1$d حذف شد</string>
     <string name="free_canvas_save_info_jumped_page_toast">انتقال به صفحه %1$d</string>
+    <string name="free_canvas_save_info_temporary_save">ذخیره موقت</string>
+    <string name="free_canvas_save_info_group_location">موقعیت</string>
+    <string name="free_canvas_save_info_current_coords">مختصات</string>
+    <string name="free_canvas_save_info_bookmarks_coords_empty">هنوز موقعیتی نشانک‌گذاری نشده است. برای ذخیره این مختصات روی آیکون نشانک بالا ضربه بزنید.</string>
+    <string name="free_canvas_save_info_cd_bookmark_coord_add">نشانک‌گذاری مختصات فعلی</string>
+    <string name="free_canvas_save_info_cd_bookmark_coord_remove">حذف نشانک مختصات</string>
+    <string name="free_canvas_save_info_cd_rename_bookmark">تغییر نام نشانک</string>
+    <string name="free_canvas_save_info_bookmark_coord_added_toast">مختصات (%1$d,%2$d) نشانک‌گذاری شد</string>
+    <string name="free_canvas_save_info_bookmark_coord_removed_toast">نشانک مختصات (%1$d,%2$d) حذف شد</string>
+    <string name="free_canvas_save_info_jumped_coord_toast">انتقال به (%1$d,%2$d)</string>
     <string name="external_pdf_choice_title">می‌خواهید با این فایل PDF چه کار کنید؟</string>
     <string name="external_pdf_action_view">مشاهده PDF</string>
     <string name="external_pdf_action_edit">ویرایش PDF</string>

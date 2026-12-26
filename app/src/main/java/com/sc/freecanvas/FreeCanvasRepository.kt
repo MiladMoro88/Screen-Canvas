@@ -817,12 +817,14 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       ) {
         current.copy(
           pendingAnimatedPanTarget = targetPan,
+          pendingAnimatedZoomTarget = null,
           pendingAnimatedPanToken = current.pendingAnimatedPanToken + 1L,
         )
       } else {
         current.copy(
           panOffset = targetPan,
           pendingAnimatedPanTarget = null,
+          pendingAnimatedZoomTarget = null,
           pendingAnimatedPanToken = current.pendingAnimatedPanToken + 1L,
           viewportCentered = current.viewportSize.width > 0 && current.viewportSize.height > 0,
           panZoomRevision = current.panZoomRevision + 1L,
@@ -833,8 +835,11 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
 
   fun consumeAnimatedPanTarget(token: Long) {
     _state.update { current ->
-      if (current.pendingAnimatedPanToken == token && current.pendingAnimatedPanTarget != null) {
-        current.copy(pendingAnimatedPanTarget = null)
+      if (
+        current.pendingAnimatedPanToken == token &&
+          (current.pendingAnimatedPanTarget != null || current.pendingAnimatedZoomTarget != null)
+      ) {
+        current.copy(pendingAnimatedPanTarget = null, pendingAnimatedZoomTarget = null)
       } else {
         current
       }
@@ -1076,9 +1081,13 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         current.copy(
           panOffset = nextPan,
           pendingAnimatedPanTarget = null,
+          pendingAnimatedZoomTarget = null,
           pendingAnimatedPanToken =
-            if (current.pendingAnimatedPanTarget != null) current.pendingAnimatedPanToken + 1L
-            else current.pendingAnimatedPanToken,
+            if (current.pendingAnimatedPanTarget != null || current.pendingAnimatedZoomTarget != null) {
+              current.pendingAnimatedPanToken + 1L
+            } else {
+              current.pendingAnimatedPanToken
+            },
           panZoomRevision = current.panZoomRevision + 1,
         )
       }
@@ -1133,9 +1142,13 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           zoom = nextZoom,
           viewportCentered = true,
           pendingAnimatedPanTarget = null,
+          pendingAnimatedZoomTarget = null,
           pendingAnimatedPanToken =
-            if (current.pendingAnimatedPanTarget != null) current.pendingAnimatedPanToken + 1L
-            else current.pendingAnimatedPanToken,
+            if (current.pendingAnimatedPanTarget != null || current.pendingAnimatedZoomTarget != null) {
+              current.pendingAnimatedPanToken + 1L
+            } else {
+              current.pendingAnimatedPanToken
+            },
           panZoomRevision = current.panZoomRevision + 1,
         )
       }
@@ -1210,6 +1223,40 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         current
       } else {
         current.copy(
+          panOffset = nextPan,
+          viewportCentered = true,
+          panZoomRevision = current.panZoomRevision + 1,
+        )
+      }
+    }
+  }
+
+  fun setZoomAndPanExact(zoom: Float, panOffset: Offset) {
+    _state.update { current ->
+      val minZ = current.minZoom
+      val maxZ = current.maxZoom
+      val nextZoom = if (zoom.isFinite()) zoom.coerceIn(minZ, maxZ) else current.zoom
+      val nextPan =
+        clampFreeCanvasPan(
+          pan = Offset(
+            if (panOffset.x.isFinite()) panOffset.x else current.panOffset.x,
+            if (panOffset.y.isFinite()) panOffset.y else current.panOffset.y,
+          ),
+          zoom = nextZoom,
+          viewportSize = current.viewportSize,
+          canvasWidth = current.worldWidth,
+          canvasHeight = current.worldHeight,
+          minZoom = minZ,
+          maxZoom = maxZ,
+          isPdf = current.isViewingPdf || current.isPagedCanvas,
+          isInfinite = current.isInfiniteCanvas,
+          baseScale = current.worldBaseScale,
+        )
+      if (nextZoom == current.zoom && nextPan == current.panOffset) {
+        current
+      } else {
+        current.copy(
+          zoom = nextZoom,
           panOffset = nextPan,
           viewportCentered = true,
           panZoomRevision = current.panZoomRevision + 1,
@@ -2519,7 +2566,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
                 current.undoHistory
               },
             redoHistory = if (shouldPushUndo) emptyList() else current.redoHistory,
-          )
+          ),
+          animateTrimTransition = true,
         )
       if (nextState.saveSlots !== current.saveSlots) {
         updatedSlotsSnapshot = nextState.saveSlots
@@ -2811,7 +2859,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             redoHistory = if (changed) emptyList() else current.redoHistory,
           )
         }
-      val trimmedNext = trimPagedCanvasEdgeEmptyPages(rawNext)
+      val trimmedNext = trimPagedCanvasEdgeEmptyPages(rawNext, animateTrimTransition = true)
       if (trimmedNext.saveSlots !== current.saveSlots) {
         updatedSlotsSnapshot = trimmedNext.saveSlots
         currentDarkTheme = current.isDarkTheme
@@ -3146,7 +3194,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               redoHistory = if (deletedAny) emptyList() else current.redoHistory,
               activeStroke = null,
               eraserCursorCanvasPosition = null,
-            )
+            ),
+            animateTrimTransition = true,
           )
         if (nextState.saveSlots !== current.saveSlots) {
           updatedSlotsSnapshot = nextState.saveSlots
@@ -3221,7 +3270,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             redoHistory = emptyList(),
             activeStroke = null,
             eraserCursorCanvasPosition = null,
-          )
+          ),
+          animateTrimTransition = true,
         )
       if (nextState.saveSlots !== current.saveSlots) {
         updatedSlotsSnapshot = nextState.saveSlots
@@ -3387,7 +3437,11 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           eraserCursorCanvasPosition = null,
           shapeCorrectionSparkle = null,
         )
-      val normalized = trimPagedCanvasEdgeEmptyPages(normalizePagedCanvasBoundsForHistoryRestore(restored))
+      val normalized =
+        trimPagedCanvasEdgeEmptyPages(
+          normalizePagedCanvasBoundsForHistoryRestore(restored),
+          animateTrimTransition = true,
+        )
       if (normalized.saveSlots !== current.saveSlots) {
         updatedSlotsSnapshot = normalized.saveSlots
         currentDarkTheme = current.isDarkTheme
@@ -3418,7 +3472,11 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           eraserCursorCanvasPosition = null,
           shapeCorrectionSparkle = null,
         )
-      val normalized = trimPagedCanvasEdgeEmptyPages(normalizePagedCanvasBoundsForHistoryRestore(restored))
+      val normalized =
+        trimPagedCanvasEdgeEmptyPages(
+          normalizePagedCanvasBoundsForHistoryRestore(restored),
+          animateTrimTransition = true,
+        )
       if (normalized.saveSlots !== current.saveSlots) {
         updatedSlotsSnapshot = normalized.saveSlots
         currentDarkTheme = current.isDarkTheme
@@ -3451,7 +3509,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             activeStroke = null,
             eraserCursorCanvasPosition = null,
             shapeCorrectionSparkle = null,
-          )
+          ),
+          animateTrimTransition = true,
         )
       if (cleared.saveSlots !== current.saveSlots) {
         updatedSlotsSnapshot = cleared.saveSlots
@@ -3759,11 +3818,15 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         canvasType = canvasType,
         pagedLayout = pagedLayout,
         lastAutoAddedPageIndex = null,
+        lastTrimFadeLeading = false,
+        lastTrimFadeTrailing = false,
         activePdfDocument = null,
         isPdfViewMode = false,
         pdfViewDisplayName = null,
         pdfViewStoragePath = null,
         pdfViewBookmarks = emptyList(),
+        temporaryBookmarks = emptyList(),
+        temporarySaveName = null,
         undoHistory = emptyList(),
         redoHistory = emptyList(),
         activeStroke = null,
@@ -3774,6 +3837,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         viewportCentered = hasViewport,
         pendingRestoreViewport = null,
         pendingAnimatedPanTarget = null,
+        pendingAnimatedZoomTarget = null,
         pendingAnimatedPanToken = current.pendingAnimatedPanToken + 1L,
         panZoomRevision = current.panZoomRevision + 1,
         eraserCursorCanvasPosition = null,
@@ -3832,11 +3896,15 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         canvasType = FreeCanvasType.INFINITE,
         pagedLayout = null,
         lastAutoAddedPageIndex = null,
+        lastTrimFadeLeading = false,
+        lastTrimFadeTrailing = false,
         activePdfDocument = null,
         isPdfViewMode = false,
         pdfViewDisplayName = null,
         pdfViewStoragePath = null,
         pdfViewBookmarks = emptyList(),
+        temporaryBookmarks = emptyList(),
+        temporarySaveName = null,
         undoHistory = emptyList(),
         redoHistory = emptyList(),
         activeStroke = null,
@@ -3847,6 +3915,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         viewportCentered = hasViewport,
         pendingRestoreViewport = null,
         pendingAnimatedPanTarget = null,
+        pendingAnimatedZoomTarget = null,
         pendingAnimatedPanToken = current.pendingAnimatedPanToken + 1L,
         panZoomRevision = current.panZoomRevision + 1,
         eraserCursorCanvasPosition = null,
@@ -4287,6 +4356,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       val resolvedName =
         customName?.trim()?.takeIf { it.isNotEmpty() }
           ?: existingSlot?.name
+          ?: current.temporarySaveName?.trim()?.takeIf { it.isNotEmpty() }
           ?: "Save ${targetList.size + 1}"
       val isPdfSlot = current.activePdfDocument != null
       val preserveBg = !isPdfSlot && current.preserveCanvasBackground
@@ -4351,6 +4421,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             viewportZoom = if (saveViewport) safeZoom else 1f,
             updatedAtMs = nowMs,
             schemaMetadataJson = nextSchemaMeta,
+            bookmarks = current.temporaryBookmarks,
           )
         }
       if (slotIndex in targetList.indices) {
@@ -4366,6 +4437,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         activeSaveSlotId = updatedSlot.id,
         isActiveSlotAutoSaveEligible = true,
         hasUnsavedChanges = false,
+        temporaryBookmarks = emptyList(),
+        temporarySaveName = null,
       )
     }
     replacedOrphanPdfId?.let { oldId ->
@@ -4540,11 +4613,15 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           canvasType = loadedCanvasType,
           pagedLayout = loadedPagedLayout,
           lastAutoAddedPageIndex = null,
+          lastTrimFadeLeading = false,
+          lastTrimFadeTrailing = false,
           activePdfDocument = loadedPdfDoc,
           isPdfViewMode = false,
           pdfViewDisplayName = null,
           pdfViewStoragePath = null,
           pdfViewBookmarks = emptyList(),
+          temporaryBookmarks = emptyList(),
+          temporarySaveName = null,
           isTouchMode = current.isTouchMode,
           undoHistory = emptyList(),
           redoHistory = emptyList(),
@@ -4561,6 +4638,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           viewportCentered = hasViewport,
           pendingRestoreViewport = nextPendingViewport,
           pendingAnimatedPanTarget = null,
+          pendingAnimatedZoomTarget = null,
           pendingAnimatedPanToken = current.pendingAnimatedPanToken + 1L,
           panZoomRevision = current.panZoomRevision + 1,
         )
@@ -4639,7 +4717,11 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           canvasType = FreeCanvasType.INFINITE,
           pagedLayout = null,
           lastAutoAddedPageIndex = null,
+          lastTrimFadeLeading = false,
+          lastTrimFadeTrailing = false,
           activePdfDocument = null,
+          temporaryBookmarks = emptyList(),
+          temporarySaveName = null,
           strokes = emptyList(),
           textItems = emptyList(),
           selectedTextId = null,
@@ -4657,6 +4739,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           viewportCentered = hasViewport,
           pendingRestoreViewport = null,
           pendingAnimatedPanTarget = null,
+          pendingAnimatedZoomTarget = null,
           pendingAnimatedPanToken = current.pendingAnimatedPanToken + 1L,
           panZoomRevision = current.panZoomRevision + 1,
         )
@@ -4711,6 +4794,124 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     if (idx >= 0) {
       renameSaveSlot(idx, newName)
     }
+  }
+
+  fun renameTemporarySave(newName: String) {
+    val clean = newName.trim().ifEmpty { null }
+    _state.update { current ->
+      if (current.activeSaveSlotId != null) return@update current
+      current.copy(temporarySaveName = clean)
+    }
+  }
+
+  fun currentInfiniteViewportCenterCoord(state: FreeCanvasUiState = _state.value): Pair<Int, Int> {
+    if (state.viewportSize.width <= 0 || state.viewportSize.height <= 0) return 0 to 0
+    val scale = state.renderScale.takeIf { it.isFinite() && it > 0f } ?: 1f
+    val worldX = (state.viewportSize.width * 0.5f - state.panOffset.x) / scale
+    val worldY = (state.viewportSize.height * 0.5f - state.panOffset.y) / scale
+    val x = if (worldX.isFinite()) Math.round(worldX) else 0
+    val y = if (worldY.isFinite()) Math.round(worldY) else 0
+    return x to y
+  }
+
+  fun jumpToCoordinate(coordX: Int, coordY: Int, animate: Boolean = true): Boolean {
+    var jumped = false
+    _state.update { current ->
+      if (!current.isInfiniteCanvas) return@update current
+      if (current.viewportSize.width <= 0 || current.viewportSize.height <= 0) return@update current
+      val scale = current.renderScale.takeIf { it.isFinite() && it > 0f } ?: 1f
+      val targetPan =
+        Offset(
+          x = current.viewportSize.width * 0.5f - coordX * scale,
+          y = current.viewportSize.height * 0.5f - coordY * scale,
+        )
+      jumped = true
+      if (animate && (current.panOffset - targetPan).getDistance() >= 0.25f) {
+        current.copy(
+          pendingAnimatedPanTarget = targetPan,
+          pendingAnimatedZoomTarget = null,
+          pendingAnimatedPanToken = current.pendingAnimatedPanToken + 1L,
+        )
+      } else {
+        current.copy(
+          panOffset = targetPan,
+          pendingAnimatedPanTarget = null,
+          pendingAnimatedZoomTarget = null,
+          pendingAnimatedPanToken = current.pendingAnimatedPanToken + 1L,
+          viewportCentered = true,
+          panZoomRevision = current.panZoomRevision + 1L,
+        )
+      }
+    }
+    return jumped
+  }
+
+  fun toggleBookmarkForInfiniteCoord(coordX: Int, coordY: Int): Boolean {
+    var added = false
+    var updatedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
+    var currentDarkTheme = false
+    _state.update { current ->
+      val coordTag = "($coordX,$coordY)"
+      val activeId = current.activeSaveSlotId
+      if (activeId == null) {
+        val existingIdx =
+          current.temporaryBookmarks.indexOfFirst {
+            it.isCoordinate && it.coordX == coordX && it.coordY == coordY
+          }
+        val nextBookmarks =
+          if (existingIdx >= 0) {
+            added = false
+            current.temporaryBookmarks.filterNot {
+              it.isCoordinate && it.coordX == coordX && it.coordY == coordY
+            }
+          } else {
+            added = true
+            current.temporaryBookmarks +
+              FreeCanvasBookmark(
+                id = nextBookmarkId++,
+                pageNumber = 1,
+                name = coordTag,
+                isCoordinate = true,
+                coordX = coordX,
+                coordY = coordY,
+              )
+          }
+        return@update current.copy(temporaryBookmarks = nextBookmarks)
+      }
+      val slotIdx = current.saveSlots.indexOfFirst { it.id == activeId }
+      if (slotIdx < 0) return@update current
+      val slot = current.saveSlots[slotIdx]
+      val existingIdx =
+        slot.bookmarks.indexOfFirst {
+          it.isCoordinate && it.coordX == coordX && it.coordY == coordY
+        }
+      val nextBookmarks =
+        if (existingIdx >= 0) {
+          added = false
+          slot.bookmarks.filterNot {
+            it.isCoordinate && it.coordX == coordX && it.coordY == coordY
+          }
+        } else {
+          added = true
+          slot.bookmarks +
+            FreeCanvasBookmark(
+              id = nextBookmarkId++,
+              pageNumber = 1,
+              name = coordTag,
+              isCoordinate = true,
+              coordX = coordX,
+              coordY = coordY,
+            )
+        }
+      val mutableSlots = current.saveSlots.toMutableList()
+      mutableSlots[slotIdx] = slot.copy(bookmarks = nextBookmarks)
+      val nextSlots = mutableSlots.toList()
+      updatedSlotsSnapshot = nextSlots
+      currentDarkTheme = current.isDarkTheme
+      current.copy(saveSlots = nextSlots)
+    }
+    updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
+    return added
   }
 
   fun jumpToPage(pageNumber: Int): Boolean {
@@ -4797,15 +4998,34 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           }
         return@update current.copy(pdfViewBookmarks = nextBookmarks)
       }
-      val activeId = current.activeSaveSlotId ?: return@update current
+      val activeId = current.activeSaveSlotId
+      if (activeId == null) {
+        val existingIdx =
+          current.temporaryBookmarks.indexOfFirst { !it.isCoordinate && it.pageNumber == safePage }
+        val nextBookmarks =
+          if (existingIdx >= 0) {
+            added = false
+            current.temporaryBookmarks.filterNot { !it.isCoordinate && it.pageNumber == safePage }
+          } else {
+            added = true
+            (current.temporaryBookmarks +
+              FreeCanvasBookmark(
+                id = nextBookmarkId++,
+                pageNumber = safePage,
+                name = "Page $safePage",
+              ))
+              .sortedBy { it.pageNumber }
+          }
+        return@update current.copy(temporaryBookmarks = nextBookmarks)
+      }
       val slotIdx = current.saveSlots.indexOfFirst { it.id == activeId }
       if (slotIdx < 0) return@update current
       val slot = current.saveSlots[slotIdx]
-      val existingIdx = slot.bookmarks.indexOfFirst { it.pageNumber == safePage }
+      val existingIdx = slot.bookmarks.indexOfFirst { !it.isCoordinate && it.pageNumber == safePage }
       val nextBookmarks =
         if (existingIdx >= 0) {
           added = false
-          slot.bookmarks.filterNot { it.pageNumber == safePage }
+          slot.bookmarks.filterNot { !it.isCoordinate && it.pageNumber == safePage }
         } else {
           added = true
           (slot.bookmarks +
@@ -4835,23 +5055,35 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         val updated =
           current.pdfViewBookmarks.map { bm ->
             if (bm.id == bookmarkId) {
-              val clean = newName.trim().ifEmpty { "Page ${bm.pageNumber}" }
-              bm.copy(name = clean)
+              val fallback = if (bm.isCoordinate) bm.formatCoordTag() else "Page ${bm.pageNumber}"
+              bm.copy(name = newName.trim().ifEmpty { fallback })
             } else {
               bm
             }
           }
         return@update current.copy(pdfViewBookmarks = updated)
       }
-      val activeId = current.activeSaveSlotId ?: return@update current
+      val activeId = current.activeSaveSlotId
+      if (activeId == null) {
+        val updated =
+          current.temporaryBookmarks.map { bm ->
+            if (bm.id == bookmarkId) {
+              val fallback = if (bm.isCoordinate) bm.formatCoordTag() else "Page ${bm.pageNumber}"
+              bm.copy(name = newName.trim().ifEmpty { fallback })
+            } else {
+              bm
+            }
+          }
+        return@update current.copy(temporaryBookmarks = updated)
+      }
       val slotIdx = current.saveSlots.indexOfFirst { it.id == activeId }
       if (slotIdx < 0) return@update current
       val slot = current.saveSlots[slotIdx]
       val updatedBookmarks =
         slot.bookmarks.map { bm ->
           if (bm.id == bookmarkId) {
-            val clean = newName.trim().ifEmpty { "Page ${bm.pageNumber}" }
-            bm.copy(name = clean)
+            val fallback = if (bm.isCoordinate) bm.formatCoordTag() else "Page ${bm.pageNumber}"
+            bm.copy(name = newName.trim().ifEmpty { fallback })
           } else {
             bm
           }
@@ -4877,7 +5109,13 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         removed = true
         return@update current.copy(pdfViewBookmarks = next)
       }
-      val activeId = current.activeSaveSlotId ?: return@update current
+      val activeId = current.activeSaveSlotId
+      if (activeId == null) {
+        val next = current.temporaryBookmarks.filterNot { it.id == bookmarkId }
+        if (next.size == current.temporaryBookmarks.size) return@update current
+        removed = true
+        return@update current.copy(temporaryBookmarks = next)
+      }
       val slotIdx = current.saveSlots.indexOfFirst { it.id == activeId }
       if (slotIdx < 0) return@update current
       val slot = current.saveSlots[slotIdx]
@@ -5198,11 +5436,15 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         canvasType = FreeCanvasType.INFINITE,
         pagedLayout = null,
         lastAutoAddedPageIndex = null,
+        lastTrimFadeLeading = false,
+        lastTrimFadeTrailing = false,
         activePdfDocument = null,
         isPdfViewMode = false,
         pdfViewDisplayName = null,
         pdfViewStoragePath = null,
         pdfViewBookmarks = emptyList(),
+        temporaryBookmarks = emptyList(),
+        temporarySaveName = null,
         isTouchMode = current.isTouchMode,
         undoHistory = emptyList(),
         redoHistory = emptyList(),
@@ -5213,6 +5455,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         zoom = FREE_CANVAS_DEFAULT_ZOOM,
         viewportCentered = hasViewport,
         pendingRestoreViewport = null,
+        pendingAnimatedPanTarget = null,
+        pendingAnimatedZoomTarget = null,
         panZoomRevision = current.panZoomRevision + 1,
       )
     }

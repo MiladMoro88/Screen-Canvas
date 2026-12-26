@@ -174,6 +174,9 @@ fun FreeCanvasStrokesCanvas(
   seamlessPages: Boolean = false,
   lastAutoAddedPageIndex: Int? = null,
   lastAutoAddedPageToken: Long = 0L,
+  lastTrimFadeLeading: Boolean = false,
+  lastTrimFadeTrailing: Boolean = false,
+  lastTrimFadeToken: Long = 0L,
   minZoom: Float = FREE_CANVAS_MIN_ZOOM,
   eraserCursorViewportPosition: Offset? = null,
   eraserCursorViewportDiameterPx: Float = 12f,
@@ -206,6 +209,9 @@ fun FreeCanvasStrokesCanvas(
       seamlessPages = seamlessPages,
       lastAutoAddedPageIndex = lastAutoAddedPageIndex,
       lastAutoAddedPageToken = lastAutoAddedPageToken,
+      lastTrimFadeLeading = lastTrimFadeLeading,
+      lastTrimFadeTrailing = lastTrimFadeTrailing,
+      lastTrimFadeToken = lastTrimFadeToken,
       minZoom = minZoom,
       pdfBitmapRevision = pdfBitmapRevision,
       onPdfBitmapReady = { pdfBitmapRevision++ },
@@ -586,6 +592,9 @@ private fun FreeCanvasBackgroundAndPdfLayer(
   seamlessPages: Boolean,
   lastAutoAddedPageIndex: Int?,
   lastAutoAddedPageToken: Long,
+  lastTrimFadeLeading: Boolean,
+  lastTrimFadeTrailing: Boolean,
+  lastTrimFadeToken: Long,
   minZoom: Float,
   pdfBitmapRevision: Long,
   onPdfBitmapReady: () -> Unit,
@@ -598,6 +607,13 @@ private fun FreeCanvasBackgroundAndPdfLayer(
     if (lastAutoAddedPageToken > 0L && lastAutoAddedPageIndex != null) {
       autoAddedAlpha.snapTo(0f)
       autoAddedAlpha.animateTo(1f, animationSpec = tween(durationMillis = 320))
+    }
+  }
+  val trimFadeAlpha = remember { Animatable(1f) }
+  LaunchedEffect(lastTrimFadeToken) {
+    if (lastTrimFadeToken > 0L && (lastTrimFadeLeading || lastTrimFadeTrailing)) {
+      trimFadeAlpha.snapTo(0f)
+      trimFadeAlpha.animateTo(1f, animationSpec = tween(durationMillis = 340))
     }
   }
   val isLightBg = FreeCanvasBackgroundPresets.isLightColor(canvasBackgroundColor)
@@ -841,14 +857,26 @@ private fun FreeCanvasBackgroundAndPdfLayer(
           if (isLightBg) Color.Black.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.36f)
         val patternStrokeW = (1.dp.toPx() / safeZoom).coerceAtMost(2.5f)
         val animatedPageAlpha = autoAddedAlpha.value.coerceIn(0f, 1f)
+        val animatedTrimAlpha = trimFadeAlpha.value.coerceIn(0f, 1f)
+        val lastDocPageIdx = pagedLayout.safePageCount - 1
         withTransform({
           translate(left = safePanX, top = safePanY)
           scale(scaleX = safeZoom, scaleY = safeZoom, pivot = Offset.Zero)
         }) {
           for (pageIdx in firstPage..lastPage) {
             val top = pageIdx * (pageH + pageGap)
-            val pageAlpha =
+            val autoAlpha =
               if (pageIdx == lastAutoAddedPageIndex) animatedPageAlpha else 1f
+            val trimAlpha =
+              if (
+                (lastTrimFadeLeading && pageIdx == 0) ||
+                  (lastTrimFadeTrailing && pageIdx == lastDocPageIdx)
+              ) {
+                animatedTrimAlpha
+              } else {
+                1f
+              }
+            val pageAlpha = minOf(autoAlpha, trimAlpha)
             if (!seamlessPages) {
               drawRect(
                 color = shadowColor.copy(alpha = shadowColor.alpha * pageAlpha),

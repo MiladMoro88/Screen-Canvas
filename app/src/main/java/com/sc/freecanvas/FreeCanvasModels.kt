@@ -257,9 +257,14 @@ data class FreeCanvasDeletingText(
 
 data class FreeCanvasBookmark(
   val id: Long,
-  val pageNumber: Int,
+  val pageNumber: Int = 1,
   val name: String,
-)
+  val isCoordinate: Boolean = false,
+  val coordX: Int = 0,
+  val coordY: Int = 0,
+) {
+  fun formatCoordTag(): String = "($coordX,$coordY)"
+}
 
 data class FreeCanvasSaveSlot(
   val id: Long,
@@ -408,11 +413,16 @@ data class FreeCanvasUiState(
   val autoAddPagesEnabled: Boolean = true,
   val lastAutoAddedPageIndex: Int? = null,
   val lastAutoAddedPageToken: Long = 0L,
+  val lastTrimFadeLeading: Boolean = false,
+  val lastTrimFadeTrailing: Boolean = false,
+  val lastTrimFadeToken: Long = 0L,
   val activePdfDocument: FreeCanvasPdfDocument? = null,
   val isPdfViewMode: Boolean = false,
   val pdfViewDisplayName: String? = null,
   val pdfViewStoragePath: String? = null,
   val pdfViewBookmarks: List<FreeCanvasBookmark> = emptyList(),
+  val temporaryBookmarks: List<FreeCanvasBookmark> = emptyList(),
+  val temporarySaveName: String? = null,
   val exportTreeUri: String? = null,
   val exportLocationDisplay: String = DEFAULT_EXPORT_LOCATION_DISPLAY,
   val preserveCanvasBackground: Boolean = true,
@@ -446,6 +456,7 @@ data class FreeCanvasUiState(
   val viewportCentered: Boolean = false,
   val pendingRestoreViewport: PendingFreeCanvasViewportRestore? = null,
   val pendingAnimatedPanTarget: Offset? = null,
+  val pendingAnimatedZoomTarget: Float? = null,
   val pendingAnimatedPanToken: Long = 0L,
   val panZoomRevision: Long = 0L,
   val shapeCorrectionSparkle: ShapeCorrectionSparkle? = null,
@@ -959,6 +970,7 @@ internal fun normalizePagedCanvasBoundsForHistoryRestore(
 internal fun trimPagedCanvasEdgeEmptyPages(
   state: FreeCanvasUiState,
   preservePanAnchoring: Boolean = true,
+  animateTrimTransition: Boolean = false,
 ): FreeCanvasUiState {
   if (!state.isPagedCanvas || state.activePdfDocument != null) return state
   val layout = state.effectivePagedLayout ?: return state
@@ -996,6 +1008,8 @@ internal fun trimPagedCanvasEdgeEmptyPages(
   }
   if (newStart == 0 && newEnd == pageCount - 1) return state
 
+  val trimmedLeading = newStart > 0
+  val trimmedTrailing = newEnd < pageCount - 1
   val newPageCount = (newEnd - newStart + 1).coerceAtLeast(1)
   val nextLayout = layout.copy(pageCount = newPageCount)
   val shiftDocY = if (newStart > 0) -newStart * pageH else 0f
@@ -1039,23 +1053,29 @@ internal fun trimPagedCanvasEdgeEmptyPages(
       pageIndexDelta = -newStart,
     )
 
-  val nextZoom: Float
-  val nextPan: Offset
-  if (allEmpty && preservePanAnchoring && state.viewportSize.width > 0 && state.viewportSize.height > 0) {
+  val hasViewport = state.viewportSize.width > 0 && state.viewportSize.height > 0
+  val targetZoom: Float
+  val targetPan: Offset
+  val startPan: Offset
+  val startZoom: Float
+  if (allEmpty && preservePanAnchoring && hasViewport) {
     val equivDoc = nextLayout.toPdfDocumentEquivalent(state.seamlessPages)
     val (fitPan, fitZoom) = computePdfInitialPanAndZoom(equivDoc, state.viewportSize)
-    nextPan = fitPan
-    nextZoom = fitZoom
+    targetPan = fitPan
+    targetZoom = fitZoom
+    startPan = state.panOffset
+    startZoom = state.zoom
   } else {
     val visShiftY = newStart * (pageH + layout.pageGap(state.seamlessPages))
     val rawPanY =
       if (preservePanAnchoring) state.panOffset.y + visShiftY * state.renderScale
       else state.panOffset.y
-    nextZoom = state.zoom
-    nextPan =
+    val anchoredPan = Offset(state.panOffset.x, rawPanY)
+    targetZoom = state.zoom
+    targetPan =
       clampFreeCanvasPan(
-        pan = Offset(state.panOffset.x, rawPanY),
-        zoom = nextZoom,
+        pan = anchoredPan,
+        zoom = targetZoom,
         viewportSize = state.viewportSize,
         canvasWidth = nextLayout.pageWidth,
         canvasHeight = nextLayout.visualTotalHeight(state.seamlessPages),
@@ -1065,7 +1085,18 @@ internal fun trimPagedCanvasEdgeEmptyPages(
         isInfinite = false,
         baseScale = 1f,
       )
+    startPan = anchoredPan
+    startZoom = state.zoom
   }
+
+  val shouldAnimateCamera =
+    animateTrimTransition &&
+      hasViewport &&
+      preservePanAnchoring &&
+      (targetPan != startPan || kotlin.math.abs(targetZoom - startZoom) > 0.0005f)
+
+  val appliedPan = if (shouldAnimateCamera) startPan else targetPan
+  val appliedZoom = if (shouldAnimateCamera) startZoom else targetZoom
 
   val adjustedLastAutoAdded =
     state.lastAutoAddedPageIndex?.let { oldIdx ->
@@ -1091,10 +1122,24 @@ internal fun trimPagedCanvasEdgeEmptyPages(
     undoHistory = nextUndo,
     redoHistory = nextRedo,
     saveSlots = nextSlots,
-    panOffset = nextPan,
-    zoom = nextZoom,
+    panOffset = appliedPan,
+    zoom = appliedZoom,
     pendingRestoreViewport = adjustedPendingRestore,
+    pendingAnimatedPanTarget = if (shouldAnimateCamera) targetPan else state.pendingAnimatedPanTarget,
+    pendingAnimatedZoomTarget =
+      if (shouldAnimateCamera && kotlin.math.abs(targetZoom - startZoom) > 0.0005f) targetZoom
+      else if (shouldAnimateCamera) null
+      else state.pendingAnimatedZoomTarget,
+    pendingAnimatedPanToken =
+      if (shouldAnimateCamera) state.pendingAnimatedPanToken + 1L
+      else state.pendingAnimatedPanToken,
     lastAutoAddedPageIndex = adjustedLastAutoAdded,
+    lastTrimFadeLeading =
+      if (animateTrimTransition) (trimmedLeading || allEmpty) else state.lastTrimFadeLeading,
+    lastTrimFadeTrailing =
+      if (animateTrimTransition) (trimmedTrailing && !allEmpty) else state.lastTrimFadeTrailing,
+    lastTrimFadeToken =
+      if (animateTrimTransition) state.lastTrimFadeToken + 1L else state.lastTrimFadeToken,
     panZoomRevision = state.panZoomRevision + 1L,
   )
 }

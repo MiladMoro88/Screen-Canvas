@@ -2,7 +2,7 @@
 
 Draw, annotate, highlight, check off tasks, and take notes anywhere on Android — right on top of any app with the floating **Overlay**, or inside **Free Canvas**, an expansive infinite workspace with multi-page PDF annotation, rich text boxes with per-line checkboxes, custom fonts, and portable `.dcf` packages.
 
-> **Latest version:** `2.4.1` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
+> **Latest version:** `2.4.2` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
 > **Developers:** Looking for architecture details, module maps, DataStore keys, signing info, or full engineering history? See **[`README_Technical.md`](./README_Technical.md)**.
 
 ---
@@ -23,7 +23,7 @@ Draw, annotate, highlight, check off tasks, and take notes anywhere on Android �
 
 ## 🚀 Getting Started
 
-1. **Install the APK** — Download `apk/Screen-Canvas-v2.4.1.apk` and install it on Android 7.0 (API 24) or newer.
+1. **Install the APK** — Download `apk/Screen-Canvas-v2.4.2.apk` and install it on Android 7.0 (API 24) or newer.
 2. **Allow Overlay Permission (for Overlay mode)** — Tap **Show Overlay** on the Main Menu and grant *Display over other apps* when prompted. Free Canvas works right away without extra permissions.
 3. **Quick Ways to Launch**
    - **Quick Settings Tile:** Add the *Screen Canvas* tile to your notification shade to toggle the floating overlay from anywhere.
@@ -149,7 +149,15 @@ Every setting in Screen Canvas is listed below. You can also find any option ins
 
 ## 🗒️ Changelog
 
-### 2.4.1 (Latest)
+### 2.4.2 (Latest)
+- **Smooth empty-page trim animation**: Deleting consecutive empty pages on a Paged Canvas now fades edge pages smoothly and eases the camera (pan and zoom when collapsing to one empty page) into its new position.
+- **Quick Actions spacing**: Quick Actions now opens with clear spacing (at least 10px) outside the top bar in both portrait and landscape.
+- **Higher-contrast Paged Canvas button**: Updated the **Create a Paged Canvas** button in the **New** dialog with stronger background/text contrast so it reads clearly as active.
+- **Consistent underlined icon titles**: Added thin matching underlines beneath icon-and-title headers across Main Menu, Settings, Quick Actions, New dialog, and Save Info.
+- **Temporary Save Info**: Long-pressing the Free Canvas top bar title now opens Save Info even before saving, displaying a **Temporary Save** label under **Save Now** that fades out once saved.
+- **Infinite Canvas coordinate bookmarks**: Infinite Canvases now bookmark rounded integer coordinates `(coordX,coordY)` instead of page numbers, display `(coordX,coordY)` tags, smoothly teleport on tap, and support renaming (via long-press or the edit button) as well as persistence/DCF export.
+
+### 2.4.1
 - **Swapped Top Bar Triggers & Hold Visual:** Clicking the Free Canvas save name/icon now opens **Quick Actions**, while holding (long-pressing) opens **Saves Info** — with a smooth click-style press highlight that stays active until you release and fades out cleanly.
 - **Compact Pill Quick Actions & Bouncier Motion:** Restyled every Quick Actions button as a compact pill with tighter padding, matching the **New** button's color scheme for every button except **Save Now**, paired with a livelier spring bounce and staggered section entrances.
 - **Live Border Drawing on Paged Canvases:** Drawing near or across the border between two or more pages now updates every touched page live during the stroke instead of waiting until you lift your finger.

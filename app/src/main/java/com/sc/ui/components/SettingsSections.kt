@@ -31,6 +31,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -606,20 +607,33 @@ internal fun SettingTitleRow(
   icon: ImageVector,
   title: String,
 ) {
-  Row(
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(10.dp),
+  val titleColor = MaterialTheme.colorScheme.onSurface
+  Column(
+    modifier = Modifier.width(IntrinsicSize.Max),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
-    Icon(
-      imageVector = icon,
-      contentDescription = null,
-      tint = MaterialTheme.colorScheme.primary,
-      modifier = Modifier.size(20.dp),
-    )
-    Text(
-      text = title,
-      style = MaterialTheme.typography.titleMedium,
-      color = MaterialTheme.colorScheme.onSurface,
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(20.dp),
+      )
+      Text(
+        text = title,
+        style = MaterialTheme.typography.titleMedium,
+        color = titleColor,
+      )
+    }
+    Box(
+      modifier =
+        Modifier.fillMaxWidth()
+          .height(1.5.dp)
+          .clip(CircleShape)
+          .background(titleColor.copy(alpha = 0.65f))
     )
   }
 }
@@ -1747,24 +1761,36 @@ internal fun AppearanceSubsectionHeader(
   testTag: String,
   modifier: Modifier = Modifier,
 ) {
-  Row(
-    modifier = modifier.fillMaxWidth().padding(top = 2.dp, bottom = 2.dp).testTag(testTag),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  val accentColor = MaterialTheme.colorScheme.primary
+  Column(
+    modifier = modifier.width(IntrinsicSize.Max).padding(top = 2.dp, bottom = 2.dp).testTag(testTag),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
-    Icon(
-      imageVector = icon,
-      contentDescription = null,
-      tint = MaterialTheme.colorScheme.primary,
-      modifier = Modifier.size(17.dp),
-    )
-    Text(
-      text = title,
-      style = MaterialTheme.typography.titleSmall,
-      fontWeight = FontWeight.SemiBold,
-      color = MaterialTheme.colorScheme.primary,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = accentColor,
+        modifier = Modifier.size(17.dp),
+      )
+      Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = accentColor,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+    Box(
+      modifier =
+        Modifier.fillMaxWidth()
+          .height(1.5.dp)
+          .clip(CircleShape)
+          .background(accentColor.copy(alpha = 0.72f))
     )
   }
 }

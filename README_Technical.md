@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.4.1` |
-| **Version Code** | `92` |
+| **Version Name** | `2.4.2` |
+| **Version Code** | `93` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.4.1.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.4.2.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -492,13 +492,21 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - **`ReleaseV236RobolectricTest.kt`**: Covers `2.3.6`: title-free `AppLanguageSection`, `FreeCanvasFontOption.RUBIK` light-as-normal / regular-as-bold mapping, `detectTextLayoutDirection` / `wrapWithStrongBidiIsolate` first-strong-character bidi rules, `detectSystemDefaultLanguage` Persian detection, localized gesture finger groups/triggers/actions, and Persian Quick Settings tile / shortcut strings.
 - **`ReleaseV237RobolectricTest.kt`**: Covers `2.3.7`: localized `gestures_active_count` badge rendering in Persian (`GesturesSection`) and `MainActivity` handling `CONFIG_LOCALE` / `CONFIG_LAYOUT_DIRECTION` to avoid recreation flash on language switch.
 - **`ReleaseV238RobolectricTest.kt`**: Covers `2.3.8`: collision-free dynamic shortcuts localization (`dyn_launch_overlay`, `dyn_open_free_canvas`, `open_water_canvas`), `resolveOrientationFromDisplay` & `classifySensorOrientation` angle hysteresis, `AppLanguageSection` localized `"App Language"` / `"زبان برنامه"` header, `FREE_CANVAS_MIN_ZOOM = 0.125f`, `unit_px_value` formatting (`px` / `پیکسل`), and vertical `FreeCanvasToolOverlay` remaining on-screen in Persian RTL.
+- **`ReleaseV242RobolectricTest.kt`**: Covers `2.4.2`: animated empty-page trim fade flags and pan/zoom targets, Infinite Canvas coordinate bookmark rounding/toggle/rename/teleport/transfer-on-save, DCF XML coordinate bookmark round-trip, Save Info temporary save label & coordinate tag UI, Quick Actions `>= 10px` gap below top bar, and high-contrast Paged Canvas button rendering.
 - **`ReleaseV241RobolectricTest.kt`**: Covers `2.4.1`: Infinite Canvas initial center == `Center Viewpoint` target `(viewportWidth / 2f, viewportHeight / 2f)` across zoom levels (`0.25x`–`10x`), manual pan/zoom cancellation of pending animated pan, `pagedCanvasStrokeRenderPageSpan` border/multi-page live rendering bounds, leading/trailing/combined empty page trimming with stroke/text/bookmark/pan/pending-restore shifts, preservation of middle empty pages, all-empty collapse to 1 page, undo/redo bounds restoration after leading trim, compact pill `FreeCanvasQuickActionsMenu` rendering, and `FreeCanvasNewDialog` paged button rendering.
 - **`ReleaseV240RobolectricTest.kt`**: Covers `2.4.0`: legacy `(-4000, -4000)` origin/pan migration idempotency, Infinite Canvas `8000 px` export crop vs viewport fallback, Infinite Canvas PDF export rejection, Paged Canvas preset/rotation & canonical-vs-visual seamless gap isolation, multi-page PDF export page splitting, dual `Create an Infinite/Paged Canvas` buttons in `FreeCanvasNewDialog`, conditional PDF hiding in `FreeCanvasExportFormatDialog`, and `FreeCanvasQuickActionsMenu` canvas-type section visibility.
 
 ---
 
-## 8. 🗂️ Version History Summary (2.4.1 → 2.0.0-beta6)
+## 8. 🗂️ Version History Summary (2.4.2 → 2.0.0-beta6)
 
+- **2.4.2** (`versionCode = 93`):
+  - Added edge-page fade-in (`lastTrimFadeLeading`, `lastTrimFadeTrailing`, `lastTrimFadeToken`) and animated pan/zoom camera transitions (`pendingAnimatedZoomTarget`, `setZoomAndPanExact`) on interactive `trimPagedCanvasEdgeEmptyPages` trims.
+  - Updated `FreeCanvasQuickActionsMenu` anchor math to enforce `>= 10px` (`maxOf(10, 12.dp)`) clearance outside the top bar bounds in portrait and landscape.
+  - Switched `FreeCanvasNewDialog` **Create a Paged Canvas** button to crisp high-contrast `primaryContainer` / `onPrimaryContainer` with subtle border.
+  - Added thin matching `1.5.dp` rounded underlines (`IntrinsicSize.Max`) beneath icon+title headers across `SettingTitleRow`, `AppearanceSubsectionHeader`, `SubsectionHeader`, `CardSectionHeader`, `QuickActionCategoryHeader`, `FreeCanvasNewDialog` groups, and `SaveInfoGroupCard`.
+  - Enabled long-pressing the Free Canvas top bar title even on unsaved canvases (`temporarySaveName`, `temporaryBookmarks`), showing an animated `Temporary Save` label under **Save Now** that fades out when saved.
+  - Extended `FreeCanvasBookmark` with `isCoordinate`, `coordX`, `coordY` (persisted in DataStore JSON and DCF XML) for rounded integer coordinate bookmarks, smooth teleporting, `(coordX,coordY)` pill display, and discoverable edit-icon + long-press renaming on Infinite Canvases.
 - **2.4.1** (`versionCode = 92`):
   - **Quick Actions Restyle & Animation (`FreeCanvasQuickActionsMenu.kt`)**: Migrated deprecated `updateTransition` to `rememberTransition`, boosted spring bounce (`dampingRatio = 0.54f`, `stiffness = 360f`) with natural overshoot, expanded scale/slide ranges, added staggered section entrance animations, switched all buttons to compact `CircleShape` pills (`widthIn(164.dp, 204.dp)`, tighter padding, M3 `Surface(onClick)` preserving `48.dp` touch targets), kept `Save Now` primary, and styled remaining buttons to match Main Menu `New` (`secondaryContainer` / `onSecondaryContainer` / `secondary` `0.22f` border / `3.dp` elevation).
   - **Top Bar Trigger Swap & Hold Visual (`FreeCanvasHost.kt`)**: Swapped `FreeCanvasTopBar` title/icon triggers so click toggles **Quick Actions** (`isTitleClickable = true`) and long-press opens **Saves Info** (`isTitleLongClickable = hasSaveInfoTarget`); enabled `titleTactile` + `titleHighlightAlpha` (`110ms` press-in / `240ms` fade-out) for both clicks and holds across landscape and portrait bars, keeping the highlight lit until release.

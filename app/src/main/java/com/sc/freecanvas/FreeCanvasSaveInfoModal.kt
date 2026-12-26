@@ -29,12 +29,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -58,6 +60,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.UploadFile
@@ -135,6 +138,10 @@ internal fun FreeCanvasSaveInfoModal(
   uiState: FreeCanvasUiState,
   slot: FreeCanvasSaveSlot?,
   isPdfViewMode: Boolean,
+  isTemporarySave: Boolean = false,
+  isInfiniteCanvas: Boolean = false,
+  currentCoordX: Int = 0,
+  currentCoordY: Int = 0,
   showPdfExport: Boolean = true,
   pdfStoragePath: String?,
   currentPage: Int,
@@ -148,7 +155,9 @@ internal fun FreeCanvasSaveInfoModal(
   onExportAsPdf: () -> Unit,
   onExportAsFile: () -> Unit,
   onJumpToPage: (Int) -> Unit,
+  onJumpToCoord: (Int, Int) -> Unit = { _, _ -> },
   onToggleBookmark: (Int) -> Unit,
+  onToggleCoordBookmark: (Int, Int) -> Unit = { _, _ -> },
   onRenameBookmark: (bookmarkId: Long, newName: String) -> Unit,
   onDeleteBookmark: (bookmarkId: Long) -> Unit = {},
   onSaveNow: (() -> Unit)? = null,
@@ -453,9 +462,17 @@ internal fun FreeCanvasSaveInfoModal(
 
   val safeTotalPages = totalPages.coerceAtLeast(1)
   val safeCurrentPage = currentPage.coerceIn(1, safeTotalPages)
-  val isCurrentBookmarked = bookmarks.any { it.pageNumber == safeCurrentPage }
+  val isCurrentBookmarked =
+    if (isInfiniteCanvas) {
+      bookmarks.any {
+        it.isCoordinate && it.coordX == currentCoordX && it.coordY == currentCoordY
+      }
+    } else {
+      bookmarks.any { !it.isCoordinate && it.pageNumber == safeCurrentPage }
+    }
   val resolvedTitle =
     slot?.name?.takeIf { it.isNotBlank() }
+      ?: uiState.temporarySaveName?.takeIf { !isPdfViewMode && it.isNotBlank() }
       ?: uiState.pdfViewDisplayName?.takeIf { it.isNotBlank() }
       ?: stringResource(R.string.free_canvas_title)
   val isPdfDoc = isPdfViewMode || slot?.isPdfDocument == true || uiState.isViewingPdf
@@ -827,15 +844,38 @@ internal fun FreeCanvasSaveInfoModal(
                         fontWeight = FontWeight.SemiBold,
                       )
                     }
+                    AnimatedVisibility(
+                      visible = isTemporarySave,
+                      enter = fadeIn(tween(200, easing = LinearOutSlowInEasing)),
+                      exit = fadeOut(tween(280, easing = FastOutSlowInEasing)),
+                    ) {
+                      Text(
+                        text = stringResource(R.string.free_canvas_save_info_temporary_save),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier =
+                          Modifier.fillMaxWidth()
+                            .padding(top = 2.dp)
+                            .testTag("save_info_temporary_save_label"),
+                      )
+                    }
                   }
                 }
 
-                // 2. Page & Bookmarks group (placed above Export)
+                // 2. Page / Location & Bookmarks group (placed above Export)
                 SaveInfoGroupCard(
-                  title = stringResource(R.string.free_canvas_save_info_group_page),
-                  icon = Icons.Rounded.Description,
+                  title =
+                    stringResource(
+                      if (isInfiniteCanvas) R.string.free_canvas_save_info_group_location
+                      else R.string.free_canvas_save_info_group_page
+                    ),
+                  icon =
+                    if (isInfiniteCanvas) Icons.Rounded.MyLocation
+                    else Icons.Rounded.Description,
                   blurEnabled = blurEnabled,
-                  testTag = "save_info_group_page",
+                  testTag = if (isInfiniteCanvas) "save_info_group_location" else "save_info_group_page",
                 ) {
                   var pageText by remember(visible) { mutableStateOf(safeCurrentPage.toString()) }
                   var pageInputFocused by remember { mutableStateOf(false) }
@@ -869,82 +909,115 @@ internal fun FreeCanvasSaveInfoModal(
                       verticalAlignment = Alignment.CenterVertically,
                       horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                      Text(
-                        text = stringResource(R.string.free_canvas_save_info_page_number),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f),
-                      )
-
-                      OutlinedTextField(
-                        value = pageText,
-                        onValueChange = { raw ->
-                          val filtered = raw.filter { it.isDigit() }.take(6)
-                          pageText = filtered
-                          val parsed = filtered.toIntOrNull()
-                          if (parsed != null && parsed in 1..safeTotalPages && parsed != safeCurrentPage) {
-                            onJumpToPage(parsed)
-                          }
-                        },
-                        singleLine = true,
-                        textStyle =
-                          MaterialTheme.typography.bodyMedium.copy(
+                      if (isInfiniteCanvas) {
+                        Text(
+                          text = stringResource(R.string.free_canvas_save_info_current_coords),
+                          style = MaterialTheme.typography.bodyMedium,
+                          fontWeight = FontWeight.SemiBold,
+                          color = MaterialTheme.colorScheme.onSurface,
+                          modifier = Modifier.weight(1f),
+                        )
+                        Surface(
+                          shape = CircleShape,
+                          color = MaterialTheme.colorScheme.secondaryContainer,
+                          contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        ) {
+                          Text(
+                            text = "($currentCoordX,$currentCoordY)",
+                            style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center,
-                          ),
-                        keyboardOptions =
-                          KeyboardOptions(
-                            keyboardType = KeyboardType.Number,
-                            imeAction = ImeAction.Done,
-                          ),
-                        keyboardActions =
-                          KeyboardActions(
-                            onDone = {
-                              commitPageInput()
-                              focusManager.clearFocus()
-                            }
-                          ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier =
-                          Modifier.width(74.dp)
-                            .onFocusChanged { fs ->
-                              val wasFocused = pageInputFocused
-                              pageInputFocused = fs.isFocused
-                              if (wasFocused && !fs.isFocused) {
-                                commitPageInput()
-                              }
-                            }
-                            .testTag("save_info_page_number_input"),
-                      )
+                            modifier =
+                              Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                .testTag("save_info_current_coords_label"),
+                          )
+                        }
+                      } else {
+                        Text(
+                          text = stringResource(R.string.free_canvas_save_info_page_number),
+                          style = MaterialTheme.typography.bodyMedium,
+                          fontWeight = FontWeight.SemiBold,
+                          color = MaterialTheme.colorScheme.onSurface,
+                          modifier = Modifier.weight(1f),
+                        )
 
-                      Text(
-                        text =
-                          stringResource(
-                            R.string.free_canvas_save_info_page_total,
-                            safeTotalPages,
-                          ),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("save_info_page_total_label"),
-                      )
+                        OutlinedTextField(
+                          value = pageText,
+                          onValueChange = { raw ->
+                            val filtered = raw.filter { it.isDigit() }.take(6)
+                            pageText = filtered
+                            val parsed = filtered.toIntOrNull()
+                            if (parsed != null && parsed in 1..safeTotalPages && parsed != safeCurrentPage) {
+                              onJumpToPage(parsed)
+                            }
+                          },
+                          singleLine = true,
+                          textStyle =
+                            MaterialTheme.typography.bodyMedium.copy(
+                              fontWeight = FontWeight.Bold,
+                              textAlign = TextAlign.Center,
+                            ),
+                          keyboardOptions =
+                            KeyboardOptions(
+                              keyboardType = KeyboardType.Number,
+                              imeAction = ImeAction.Done,
+                            ),
+                          keyboardActions =
+                            KeyboardActions(
+                              onDone = {
+                                commitPageInput()
+                                focusManager.clearFocus()
+                              }
+                            ),
+                          shape = RoundedCornerShape(12.dp),
+                          modifier =
+                            Modifier.width(74.dp)
+                              .onFocusChanged { fs ->
+                                val wasFocused = pageInputFocused
+                                pageInputFocused = fs.isFocused
+                                if (wasFocused && !fs.isFocused) {
+                                  commitPageInput()
+                                }
+                              }
+                              .testTag("save_info_page_number_input"),
+                        )
+
+                        Text(
+                          text =
+                            stringResource(
+                              R.string.free_canvas_save_info_page_total,
+                              safeTotalPages,
+                            ),
+                          style = MaterialTheme.typography.titleSmall,
+                          fontWeight = FontWeight.SemiBold,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant,
+                          modifier = Modifier.testTag("save_info_page_total_label"),
+                        )
+                      }
 
                       val bmInteraction = remember { MutableInteractionSource() }
                       val bmTactile = rememberTactileMotion(bmInteraction, pressedScale = 0.88f)
                       val bmCd =
                         stringResource(
-                          if (isCurrentBookmarked) {
-                            R.string.free_canvas_save_info_cd_bookmark_remove
-                          } else {
-                            R.string.free_canvas_save_info_cd_bookmark_add
+                          when {
+                            isInfiniteCanvas && isCurrentBookmarked ->
+                              R.string.free_canvas_save_info_cd_bookmark_coord_remove
+                            isInfiniteCanvas ->
+                              R.string.free_canvas_save_info_cd_bookmark_coord_add
+                            isCurrentBookmarked ->
+                              R.string.free_canvas_save_info_cd_bookmark_remove
+                            else ->
+                              R.string.free_canvas_save_info_cd_bookmark_add
                           }
                         )
                       IconButton(
                         onClick = {
                           bmTactile.triggerClickBounce()
                           focusManager.clearFocus()
-                          onToggleBookmark(safeCurrentPage)
+                          if (isInfiniteCanvas) {
+                            onToggleCoordBookmark(currentCoordX, currentCoordY)
+                          } else {
+                            onToggleBookmark(safeCurrentPage)
+                          }
                         },
                         interactionSource = bmInteraction,
                         modifier =
@@ -978,7 +1051,11 @@ internal fun FreeCanvasSaveInfoModal(
 
                     if (bookmarks.isEmpty()) {
                       Text(
-                        text = stringResource(R.string.free_canvas_save_info_bookmarks_empty),
+                        text =
+                          stringResource(
+                            if (isInfiniteCanvas) R.string.free_canvas_save_info_bookmarks_coords_empty
+                            else R.string.free_canvas_save_info_bookmarks_empty
+                          ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier =
@@ -994,7 +1071,14 @@ internal fun FreeCanvasSaveInfoModal(
                           val rowInteraction = remember(bookmark.id) { MutableInteractionSource() }
                           val rowTactile =
                             rememberTactileMotion(rowInteraction, pressedScale = 0.97f)
-                          val isCurrentBookmark = bookmark.pageNumber == safeCurrentPage
+                          val isCurrentBookmark =
+                            if (bookmark.isCoordinate) {
+                              isInfiniteCanvas &&
+                                bookmark.coordX == currentCoordX &&
+                                bookmark.coordY == currentCoordY
+                            } else {
+                              !isInfiniteCanvas && bookmark.pageNumber == safeCurrentPage
+                            }
                           Surface(
                             shape = rowShape,
                             color =
@@ -1016,9 +1100,9 @@ internal fun FreeCanvasSaveInfoModal(
                             modifier = Modifier.fillMaxWidth().tactileScale(rowTactile),
                           ) {
                             Row(
-                              modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp),
+                              modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 2.dp),
                               verticalAlignment = Alignment.CenterVertically,
-                              horizontalArrangement = Arrangement.spacedBy(4.dp),
+                              horizontalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
                               Row(
                                 modifier =
@@ -1031,7 +1115,11 @@ internal fun FreeCanvasSaveInfoModal(
                                       role = Role.Button,
                                       onClick = {
                                         rowTactile.triggerClickBounce()
-                                        onJumpToPage(bookmark.pageNumber)
+                                        if (bookmark.isCoordinate) {
+                                          onJumpToCoord(bookmark.coordX, bookmark.coordY)
+                                        } else {
+                                          onJumpToPage(bookmark.pageNumber)
+                                        }
                                         onDismiss()
                                       },
                                       onLongClick = {
@@ -1043,7 +1131,7 @@ internal fun FreeCanvasSaveInfoModal(
                                     .padding(vertical = 10.dp)
                                     .testTag("save_info_bookmark_item_${bookmark.id}"),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                               ) {
                                 Icon(
                                   imageVector = Icons.Rounded.Bookmark,
@@ -1067,15 +1155,47 @@ internal fun FreeCanvasSaveInfoModal(
                                 ) {
                                   Text(
                                     text =
-                                      stringResource(
-                                        R.string.free_canvas_save_info_bookmark_default_name,
-                                        bookmark.pageNumber,
-                                      ),
+                                      if (bookmark.isCoordinate) {
+                                        bookmark.formatCoordTag()
+                                      } else {
+                                        stringResource(
+                                          R.string.free_canvas_save_info_bookmark_default_name,
+                                          bookmark.pageNumber,
+                                        )
+                                      },
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                    modifier =
+                                      Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                        .testTag("save_info_bookmark_tag_${bookmark.id}"),
                                   )
                                 }
+                              }
+
+                              val renameBmInteraction =
+                                remember(bookmark.id) { MutableInteractionSource() }
+                              val renameBmTactile =
+                                rememberTactileMotion(renameBmInteraction, pressedScale = 0.88f)
+                              val renameBmCd =
+                                stringResource(R.string.free_canvas_save_info_cd_rename_bookmark)
+                              IconButton(
+                                onClick = {
+                                  renameBmTactile.triggerClickBounce()
+                                  renamingBookmark = bookmark
+                                },
+                                interactionSource = renameBmInteraction,
+                                modifier =
+                                  Modifier.size(48.dp)
+                                    .tactileScale(renameBmTactile)
+                                    .semantics { contentDescription = renameBmCd }
+                                    .testTag("save_info_rename_bookmark_${bookmark.id}"),
+                              ) {
+                                Icon(
+                                  imageVector = Icons.Rounded.Edit,
+                                  contentDescription = null,
+                                  tint = MaterialTheme.colorScheme.primary,
+                                  modifier = Modifier.size(18.dp),
+                                )
                               }
 
                               val delBmInteraction =
@@ -1541,29 +1661,47 @@ private fun SaveInfoGroupCard(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        Surface(
-          shape = RoundedCornerShape(11.dp),
-          color = iconContainerColor,
-          contentColor = iconContentColor,
-          modifier = Modifier.size(32.dp),
-        ) {
-          Box(contentAlignment = Alignment.Center) {
-            Icon(
-              imageVector = icon,
-              contentDescription = null,
-              modifier = Modifier.size(18.dp),
-            )
-          }
+      val underlineColor =
+        if (iconContentColor != MaterialTheme.colorScheme.onSecondaryContainer) {
+          iconContentColor
+        } else {
+          MaterialTheme.colorScheme.onSurface
         }
-        Text(
-          text = title,
-          style = MaterialTheme.typography.titleSmall,
-          fontWeight = FontWeight.Bold,
-          color = MaterialTheme.colorScheme.onSurface,
+      Column(
+        modifier = Modifier.width(IntrinsicSize.Max),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Surface(
+            shape = RoundedCornerShape(11.dp),
+            color = iconContainerColor,
+            contentColor = iconContentColor,
+            modifier = Modifier.size(32.dp),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+          }
+          Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = underlineColor,
+          )
+        }
+        Box(
+          modifier =
+            Modifier.fillMaxWidth()
+              .height(1.5.dp)
+              .clip(CircleShape)
+              .background(underlineColor.copy(alpha = 0.72f))
         )
       }
       content()

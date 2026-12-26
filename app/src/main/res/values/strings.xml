@@ -349,6 +349,16 @@
     <string name="free_canvas_save_info_bookmark_added_toast">Bookmarked Page %1$d</string>
     <string name="free_canvas_save_info_bookmark_removed_toast">Removed bookmark for Page %1$d</string>
     <string name="free_canvas_save_info_jumped_page_toast">Jumped to Page %1$d</string>
+    <string name="free_canvas_save_info_temporary_save">Temporary Save</string>
+    <string name="free_canvas_save_info_group_location">Location</string>
+    <string name="free_canvas_save_info_current_coords">Coordinates</string>
+    <string name="free_canvas_save_info_bookmarks_coords_empty">No bookmarked locations yet. Tap the bookmark icon above to save this coordinate.</string>
+    <string name="free_canvas_save_info_cd_bookmark_coord_add">Bookmark current coordinate</string>
+    <string name="free_canvas_save_info_cd_bookmark_coord_remove">Remove coordinate bookmark</string>
+    <string name="free_canvas_save_info_cd_rename_bookmark">Rename bookmark</string>
+    <string name="free_canvas_save_info_bookmark_coord_added_toast">Bookmarked (%1$d,%2$d)</string>
+    <string name="free_canvas_save_info_bookmark_coord_removed_toast">Removed bookmark for (%1$d,%2$d)</string>
+    <string name="free_canvas_save_info_jumped_coord_toast">Jumped to (%1$d,%2$d)</string>
     <string name="external_pdf_choice_title">What do you want to do with this PDF?</string>
     <string name="external_pdf_action_view">View the PDF</string>
     <string name="external_pdf_action_edit">Edit the PDF</string>

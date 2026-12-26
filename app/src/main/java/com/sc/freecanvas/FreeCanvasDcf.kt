@@ -619,6 +619,11 @@ object FreeCanvasDcfCodec {
           appendAttr("id", bm.id.toString())
           appendAttr("pageNumber", bm.pageNumber.toString())
           appendAttr("name", bm.name)
+          if (bm.isCoordinate) {
+            appendAttr("isCoordinate", "true")
+            appendAttr("coordX", bm.coordX.toString())
+            appendAttr("coordY", bm.coordY.toString())
+          }
           append(" />\n")
         }
         append("</bookmarks>\n")
@@ -1112,21 +1117,36 @@ object FreeCanvasDcfCodec {
               extensionsRaw = safeReadNextText(parser)
             }
             "bookmark" -> {
+              val isCoord =
+                parser.getAttributeValue(null, "isCoordinate")?.equals("true", ignoreCase = true) == true
+              val coordX = parser.getAttributeValue(null, "coordX")?.toIntOrNull() ?: 0
+              val coordY = parser.getAttributeValue(null, "coordY")?.toIntOrNull() ?: 0
               val pageNumber =
                 parser.getAttributeValue(null, "pageNumber")?.toIntOrNull()?.coerceAtLeast(1)
+                  ?: if (isCoord) 1 else null
               if (pageNumber != null) {
                 val bmId =
                   parser.getAttributeValue(null, "id")?.toLongOrNull()
                     ?: (parsedBookmarks.size + 1).toLong()
+                val fallbackName = if (isCoord) "($coordX,$coordY)" else "Page $pageNumber"
                 val bmName =
                   parser.getAttributeValue(null, "name")?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: "Page $pageNumber"
-                if (parsedBookmarks.none { it.pageNumber == pageNumber }) {
+                    ?: fallbackName
+                val alreadyPresent =
+                  if (isCoord) {
+                    parsedBookmarks.any { it.isCoordinate && it.coordX == coordX && it.coordY == coordY }
+                  } else {
+                    parsedBookmarks.any { !it.isCoordinate && it.pageNumber == pageNumber }
+                  }
+                if (!alreadyPresent) {
                   parsedBookmarks.add(
                     FreeCanvasBookmark(
                       id = bmId,
                       pageNumber = pageNumber,
                       name = bmName,
+                      isCoordinate = isCoord,
+                      coordX = coordX,
+                      coordY = coordY,
                     )
                   )
                 }
@@ -1383,7 +1403,7 @@ object FreeCanvasDcfCodec {
     }.getOrNull()
   }
 
-  private fun decodeDcfBookmarksXml(rawXml: String): List<FreeCanvasBookmark>? {
+  internal fun decodeDcfBookmarksXml(rawXml: String): List<FreeCanvasBookmark>? {
     val sanitized = sanitizeXml10Input(rawXml).trimStart()
     val firstTagIdx = sanitized.indexOf('<')
     if (firstTagIdx < 0) return null
@@ -1402,21 +1422,36 @@ object FreeCanvasDcfCodec {
           when (parser.name) {
             "bookmarks" -> sawBookmarksRoot = true
             "bookmark" -> {
+              val isCoord =
+                parser.getAttributeValue(null, "isCoordinate")?.equals("true", ignoreCase = true) == true
+              val coordX = parser.getAttributeValue(null, "coordX")?.toIntOrNull() ?: 0
+              val coordY = parser.getAttributeValue(null, "coordY")?.toIntOrNull() ?: 0
               val pageNumber =
                 parser.getAttributeValue(null, "pageNumber")?.toIntOrNull()?.coerceAtLeast(1)
+                  ?: if (isCoord) 1 else null
               if (pageNumber != null) {
                 val bmId =
                   parser.getAttributeValue(null, "id")?.toLongOrNull()
                     ?: (parsedBookmarks.size + 1).toLong()
+                val fallbackName = if (isCoord) "($coordX,$coordY)" else "Page $pageNumber"
                 val bmName =
                   parser.getAttributeValue(null, "name")?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: "Page $pageNumber"
-                if (parsedBookmarks.none { it.pageNumber == pageNumber }) {
+                    ?: fallbackName
+                val alreadyPresent =
+                  if (isCoord) {
+                    parsedBookmarks.any { it.isCoordinate && it.coordX == coordX && it.coordY == coordY }
+                  } else {
+                    parsedBookmarks.any { !it.isCoordinate && it.pageNumber == pageNumber }
+                  }
+                if (!alreadyPresent) {
                   parsedBookmarks.add(
                     FreeCanvasBookmark(
                       id = bmId,
                       pageNumber = pageNumber,
                       name = bmName,
+                      isCoordinate = isCoord,
+                      coordX = coordX,
+                      coordY = coordY,
                     )
                   )
                 }

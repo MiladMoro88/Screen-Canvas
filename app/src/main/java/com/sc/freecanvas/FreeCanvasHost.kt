@@ -1964,19 +1964,27 @@ private fun FreeCanvasWorkspace(
   LaunchedEffect(uiState.pendingAnimatedPanToken) {
     val token = uiState.pendingAnimatedPanToken
     val latestInitial = repository.state.value
-    val target = latestInitial.pendingAnimatedPanTarget
-    if (target != null && token > 0L && latestInitial.pendingAnimatedPanToken == token) {
-      val distance = (target - latestInitial.panOffset).getDistance()
-      if (distance < 0.25f) {
-        repository.setPanOffsetExact(target)
+    val targetPan = latestInitial.pendingAnimatedPanTarget
+    val targetZoom = latestInitial.pendingAnimatedZoomTarget
+    if (targetPan != null && token > 0L && latestInitial.pendingAnimatedPanToken == token) {
+      val startPan = latestInitial.panOffset
+      val startZoom = latestInitial.zoom
+      val distance = (targetPan - startPan).getDistance()
+      val zoomDelta = if (targetZoom != null) kotlin.math.abs(targetZoom - startZoom) else 0f
+      if (distance < 0.25f && zoomDelta < 0.0005f) {
+        if (targetZoom != null) {
+          repository.setZoomAndPanExact(targetZoom, targetPan)
+        } else {
+          repository.setPanOffsetExact(targetPan)
+        }
         repository.consumeAnimatedPanTarget(token)
         return@LaunchedEffect
       }
       val durationMs = (360f + (distance / 2400f).coerceIn(0f, 1f) * 240f).roundToInt()
-      val anim = Animatable(latestInitial.panOffset, Offset.VectorConverter)
+      val progress = Animatable(0f)
       try {
-        anim.animateTo(
-          targetValue = target,
+        progress.animateTo(
+          targetValue = 1f,
           animationSpec =
             tween(
               durationMillis = durationMs,
@@ -1987,11 +1995,27 @@ private fun FreeCanvasWorkspace(
           if (live.pendingAnimatedPanToken != token || live.pendingAnimatedPanTarget == null) {
             return@animateTo
           }
-          repository.setPanOffsetExact(value)
+          val t = value
+          val interpPan =
+            Offset(
+              x = startPan.x + (targetPan.x - startPan.x) * t,
+              y = startPan.y + (targetPan.y - startPan.y) * t,
+            )
+          if (targetZoom != null) {
+            val interpZoom = startZoom + (targetZoom - startZoom) * t
+            repository.setZoomAndPanExact(interpZoom, interpPan)
+          } else {
+            repository.setPanOffsetExact(interpPan)
+          }
         }
         val finalLive = repository.state.value
         if (finalLive.pendingAnimatedPanToken == token && finalLive.pendingAnimatedPanTarget != null) {
-          repository.setPanOffsetExact(finalLive.pendingAnimatedPanTarget)
+          val finalZoom = finalLive.pendingAnimatedZoomTarget
+          if (finalZoom != null) {
+            repository.setZoomAndPanExact(finalZoom, finalLive.pendingAnimatedPanTarget)
+          } else {
+            repository.setPanOffsetExact(finalLive.pendingAnimatedPanTarget)
+          }
         }
       } finally {
         repository.consumeAnimatedPanTarget(token)
@@ -2605,6 +2629,9 @@ private fun FreeCanvasWorkspace(
             seamlessPages = uiState.seamlessPages,
             lastAutoAddedPageIndex = uiState.lastAutoAddedPageIndex,
             lastAutoAddedPageToken = uiState.lastAutoAddedPageToken,
+            lastTrimFadeLeading = uiState.lastTrimFadeLeading,
+            lastTrimFadeTrailing = uiState.lastTrimFadeTrailing,
+            lastTrimFadeToken = uiState.lastTrimFadeToken,
             minZoom = uiState.minZoom * uiState.worldBaseScale,
             checkboxCheckedLineStyle = uiState.checkboxCheckedLineStyle,
           )
@@ -2942,7 +2969,7 @@ private fun FreeCanvasWorkspace(
             (!uiState.autoSaveManualSavesOnly || uiState.isActiveSlotAutoSaveEligible)
         val activeSlotName = if (canShowActiveSlotName) activeSlot.name else null
         val pdfViewTitle = uiState.pdfViewDisplayName?.takeIf { uiState.isPdfViewMode && it.isNotBlank() }
-        val hasSaveInfoTarget = uiState.isPdfViewMode || activeSlotName != null
+        val hasSaveInfoTarget = true
         val topBarTitle =
           pdfViewTitle
             ?: activeSlotName
@@ -3604,8 +3631,20 @@ private fun FreeCanvasWorkspace(
             }
         val infoCurrentPage = pageMetrics?.currentPage ?: 1
         val infoTotalPages = (pageMetrics?.pageCount ?: 1).coerceAtLeast(1)
+        val canShowActiveSlotName =
+          activeSlot != null &&
+            (uiState.hasAnyDrawing || uiState.isViewingPdf) &&
+            (!uiState.autoSaveManualSavesOnly || uiState.isActiveSlotAutoSaveEligible)
+        val isTemporarySave = !uiState.isPdfViewMode && (activeSlot == null || !canShowActiveSlotName)
+        val isInfiniteMode = !uiState.isPdfViewMode && uiState.isInfiniteCanvas
+        val (infoCoordX, infoCoordY) =
+          if (isInfiniteMode) repository.currentInfiniteViewportCenterCoord(uiState) else 0 to 0
         val infoBookmarks =
-          if (uiState.isPdfViewMode) uiState.pdfViewBookmarks else activeSlot?.bookmarks.orEmpty()
+          when {
+            uiState.isPdfViewMode -> uiState.pdfViewBookmarks
+            activeSlot != null -> activeSlot.bookmarks
+            else -> uiState.temporaryBookmarks
+          }
 
         FreeCanvasSaveInfoModal(
           visible = showSaveInfoModal,
@@ -3613,7 +3652,11 @@ private fun FreeCanvasWorkspace(
           uiState = uiState,
           slot = previewSlot,
           isPdfViewMode = uiState.isPdfViewMode,
-          showPdfExport = previewSlot?.isInfiniteCanvas != true,
+          isTemporarySave = isTemporarySave,
+          isInfiniteCanvas = isInfiniteMode,
+          currentCoordX = infoCoordX,
+          currentCoordY = infoCoordY,
+          showPdfExport = if (previewSlot != null) !previewSlot.isInfiniteCanvas else !uiState.isInfiniteCanvas,
           pdfStoragePath = uiState.pdfViewStoragePath,
           currentPage = infoCurrentPage,
           totalPages = infoTotalPages,
@@ -3622,7 +3665,12 @@ private fun FreeCanvasWorkspace(
           canvasBackdrop = settingsBackdrop,
           onDismiss = { showSaveInfoModal = false },
           onRenameSave = { editedName ->
-            activeSlot?.let { repository.renameSaveSlotById(it.id, editedName) }
+            val targetSlot = activeSlot
+            if (targetSlot != null) {
+              repository.renameSaveSlotById(targetSlot.id, editedName)
+            } else {
+              repository.renameTemporarySave(editedName)
+            }
           },
           onExportAsImage = {
             val prepared =
@@ -3663,6 +3711,13 @@ private fun FreeCanvasWorkspace(
               )
             }
           },
+          onJumpToCoord = { coordX, coordY ->
+            if (repository.jumpToCoordinate(coordX, coordY, animate = true)) {
+              repository.showHudMessage(
+                context.getString(R.string.free_canvas_save_info_jumped_coord_toast, coordX, coordY)
+              )
+            }
+          },
           onToggleBookmark = { page ->
             val added = repository.toggleBookmarkForActivePage(page)
             repository.showHudMessage(
@@ -3673,6 +3728,17 @@ private fun FreeCanvasWorkspace(
               )
             )
           },
+          onToggleCoordBookmark = { coordX, coordY ->
+            val added = repository.toggleBookmarkForInfiniteCoord(coordX, coordY)
+            repository.showHudMessage(
+              context.getString(
+                if (added) R.string.free_canvas_save_info_bookmark_coord_added_toast
+                else R.string.free_canvas_save_info_bookmark_coord_removed_toast,
+                coordX,
+                coordY,
+              )
+            )
+          },
           onRenameBookmark = repository::renameBookmark,
           onDeleteBookmark = { bookmarkId ->
             repository.deleteBookmark(bookmarkId)
@@ -3680,7 +3746,12 @@ private fun FreeCanvasWorkspace(
           onSaveNow =
             if (!uiState.isPdfViewMode) {
               {
-                val saved = repository.saveActiveSlotDirect()
+                val saved =
+                  repository.saveActiveSlotDirect()
+                    ?: repository.saveToSlot(
+                      uiState.saveSlots.size,
+                      customName = uiState.temporarySaveName,
+                    )
                 if (saved != null) {
                   repository.showHudMessage(
                     context.getString(R.string.free_canvas_saved_toast, saved.name)
@@ -3701,6 +3772,8 @@ private fun FreeCanvasWorkspace(
               repository.showHudMessage(
                 context.getString(R.string.free_canvas_deleted_toast, slotLabel)
               )
+            } else {
+              repository.resetToEmptyCanvas()
             }
           },
         )

@@ -19,11 +19,13 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -51,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -118,7 +121,7 @@ internal fun FreeCanvasQuickActionsMenu(
     MaterialTheme.colorScheme.surfaceContainerHigh.copy(
       alpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 0.98f
     )
-  val gapPx = with(density) { 8.dp.roundToPx() }
+  val gapPx = maxOf(10, with(density) { 12.dp.roundToPx() })
   val minEdgePx = with(density) { 12.dp.roundToPx() }
 
   var menuBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
@@ -222,8 +225,10 @@ internal fun FreeCanvasQuickActionsMenu(
   val anchorX =
     if (isLandscape) {
       val barRight =
-        if (anchorRectInRoot.right > 0f) anchorRectInRoot.right.roundToInt()
-        else fallbackTopBarWidthPx
+        maxOf(
+          fallbackTopBarWidthPx,
+          if (anchorRectInRoot.right > 0f) anchorRectInRoot.right.roundToInt() else 0,
+        )
       maxOf(minEdgePx, barRight + gapPx)
     } else {
       val left =
@@ -239,8 +244,10 @@ internal fun FreeCanvasQuickActionsMenu(
       maxOf(minEdgePx, top)
     } else {
       val barBottom =
-        if (anchorRectInRoot.bottom > 0f) anchorRectInRoot.bottom.roundToInt()
-        else fallbackTopBarBottomPx
+        maxOf(
+          fallbackTopBarBottomPx,
+          if (anchorRectInRoot.bottom > 0f) anchorRectInRoot.bottom.roundToInt() else 0,
+        )
       maxOf(minEdgePx, barBottom + gapPx)
     }
 
@@ -437,24 +444,36 @@ private fun QuickActionCategoryHeader(
   icon: ImageVector,
   title: String,
 ) {
-  Row(
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(6.dp),
-    modifier = Modifier.padding(horizontal = 4.dp),
+  val headerColor = MaterialTheme.colorScheme.onSurfaceVariant
+  Column(
+    modifier = Modifier.padding(horizontal = 4.dp).width(IntrinsicSize.Max),
+    verticalArrangement = Arrangement.spacedBy(3.dp),
   ) {
-    Icon(
-      imageVector = icon,
-      contentDescription = null,
-      tint = MaterialTheme.colorScheme.primary,
-      modifier = Modifier.size(16.dp),
-    )
-    Text(
-      text = title,
-      style = MaterialTheme.typography.labelMedium,
-      fontWeight = FontWeight.Bold,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(16.dp),
+      )
+      Text(
+        text = title,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
+        color = headerColor,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+    Box(
+      modifier =
+        Modifier.fillMaxWidth()
+          .height(1.5.dp)
+          .clip(CircleShape)
+          .background(headerColor.copy(alpha = 0.65f))
     )
   }
 }
