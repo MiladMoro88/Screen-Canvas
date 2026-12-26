@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.4.4` |
-| **Version Code** | `95` |
+| **Version Name** | `2.4.5` |
+| **Version Code** | `96` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.4.4.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.4.5.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -492,6 +492,7 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - **`ReleaseV236RobolectricTest.kt`**: Covers `2.3.6`: title-free `AppLanguageSection`, `FreeCanvasFontOption.RUBIK` light-as-normal / regular-as-bold mapping, `detectTextLayoutDirection` / `wrapWithStrongBidiIsolate` first-strong-character bidi rules, `detectSystemDefaultLanguage` Persian detection, localized gesture finger groups/triggers/actions, and Persian Quick Settings tile / shortcut strings.
 - **`ReleaseV237RobolectricTest.kt`**: Covers `2.3.7`: localized `gestures_active_count` badge rendering in Persian (`GesturesSection`) and `MainActivity` handling `CONFIG_LOCALE` / `CONFIG_LAYOUT_DIRECTION` to avoid recreation flash on language switch.
 - **`ReleaseV238RobolectricTest.kt`**: Covers `2.3.8`: collision-free dynamic shortcuts localization (`dyn_launch_overlay`, `dyn_open_free_canvas`, `open_water_canvas`), `resolveOrientationFromDisplay` & `classifySensorOrientation` angle hysteresis, `AppLanguageSection` localized `"App Language"` / `"زبان برنامه"` header, `FREE_CANVAS_MIN_ZOOM = 0.125f`, `unit_px_value` formatting (`px` / `پیکسل`), and vertical `FreeCanvasToolOverlay` remaining on-screen in Persian RTL.
+- **`ReleaseV245RobolectricTest.kt`**: Covers `2.4.5`: `AppCacheManager` metadata creation and version-change invalidation, `FreeCanvasSaveIndexCache` version validation and `schemaMetadataJson` / coordinate-bookmark signature hashing, `FastStartupService` lightweight prewarm bounds (`<= 6` thumbnails, `<= 4` imported fonts), `MainMenuUiCache`, and compact Quick Actions rendering.
 - **`ReleaseV244RobolectricTest.kt`**: Covers `2.4.4`: exact `300ms` Viewpoint Marker fade-in/fade-out constants, Quick Actions **Bookmarks** section with icon-free dimmer bookmark buttons + **Add Bookmark** button (empty and populated states), and EN/FA `quick_actions_add_bookmark` parity.
 - **`ReleaseV243RobolectricTest.kt`**: Covers `2.4.3`: `viewpointChangeMarkerEnabled` default/toggle/reset, `appendPageAfter` protection of user-appended pages (including JSON metadata round-trip, shifting on leading trim, non-protected auto-add trimming, and `clearCanvas` reset), `computeViewpointMarkerWorldRect` / `projectWorldRectToScreen` projection math, `InfiniteCanvasSubsectionHeader` & `InfiniteCanvasViewpointMarkerToggleSection` rendering, and EN/FA string parity.
 - **`ReleaseV242RobolectricTest.kt`**: Covers `2.4.2`: animated empty-page trim fade flags and pan/zoom targets, Infinite Canvas coordinate bookmark rounding/toggle/rename/teleport/transfer-on-save, DCF XML coordinate bookmark round-trip, Save Info temporary save label & coordinate tag UI, Quick Actions `>= 10px` gap below top bar, and high-contrast Paged Canvas button rendering.
@@ -500,8 +501,12 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 
 ---
 
-## 8. 🗂️ Version History Summary (2.4.4 → 2.0.0-beta6)
+## 8. 🗂️ Version History Summary (2.4.5 → 2.0.0-beta6)
 
+- **2.4.5** (`versionCode = 96`):
+  - **Compact Quick Actions Spacing (`FreeCanvasQuickActionsMenu.kt`)**: Tightened outer padding (`8.dp` × `7.dp`), section spacing (`4.dp`), category spacing (`3.dp`), and pill button inner padding (`10.dp` × `6.dp`).
+  - **Version-Validated App & Saves Caching (`AppCacheManager.kt`, `MainMenuUiCache.kt`, `FreeCanvasSaveIndexCache.kt`, `FreeCanvasRepository.kt`, `MainMenuCards.kt`)**: Added `filesDir/app_cache_meta.json` (`CACHE_SCHEMA_VERSION = 2`) validating `versionCode`, `versionName`, and schema version across `MainActivity.onCreate`, `FreeCanvasRepository.init`, and `FastStartupService`, automatically purging stale menu index, PDF view cache, WebP thumbnail disk cache, theme schemes, font caches, and `MainMenuUiCache` drawables on updates; upgraded `FreeCanvasSaveIndexCache` to embed/validate `appVersionCode` and `appVersionName` and hash `schemaMetadataJson` plus coordinate bookmarks.
+  - **Lightweight Fast Startup & Background Memory Shedding (`FastStartupService.kt`, `MainActivity.kt`, `FreeCanvasPdf.kt`, `FreeCanvasFontStorage.kt`, `Theme.kt`)**: Bounded Fast Startup pre-warming to `MainMenuUiCache` + `ScreenCanvasThemeCache` + default font + up to `4` imported fonts + up to `6` compact PDF thumbnails + one-shot 8×8 draw pipeline warm-up per version; added `FreeCanvasPdfStorage.closeAllRenderers()`, `FreeCanvasPdfBitmapCache.trimForBackground(...)`, `ACTION_TRIM_BACKGROUND`, and `onTrimMemory`/`onLowMemory` handling to release native `PdfRenderer` sessions and 128 MB full-res bitmap caches when leaving the foreground while preserving the lightweight warm cache when Fast Startup is enabled.
 - **2.4.4** (`versionCode = 95`):
   - Removed the `1.5.dp` underline from `SettingTitleRow` (`SettingsSections.kt`) so only Settings Group Title Headers (`AppearanceSubsectionHeader` and `SubsectionHeader`) display underlines.
   - Refactored `FreeCanvasViewpointMarkerOverlay` into a decoupled `isMoving` state driver with `VIEWPOINT_MARKER_FADE_IN_MS = 300`, `VIEWPOINT_MARKER_FADE_OUT_MS = 300`, and `VIEWPOINT_MARKER_STOP_DEBOUNCE_MS = 90L` so fade-in starts immediately on movement and runs uninterrupted across continuous pan/zoom frames, and fade-out completes in `300ms` once movement stops.

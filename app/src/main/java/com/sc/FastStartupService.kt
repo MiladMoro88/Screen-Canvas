@@ -1,6 +1,7 @@
 package com.sc
 
 import android.app.Service
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -17,7 +18,6 @@ import com.sc.drawing.DrawingRepository
 import com.sc.drawing.DrawingStroke
 import com.sc.drawing.DrawingTool
 import com.sc.drawing.ShapeCorrector
-import com.sc.freecanvas.FreeCanvasFontOption
 import com.sc.freecanvas.FreeCanvasFontStorage
 import com.sc.freecanvas.FreeCanvasPdfBitmapCache
 import com.sc.freecanvas.FreeCanvasPdfDocument
@@ -25,7 +25,6 @@ import com.sc.freecanvas.FreeCanvasRepository
 import com.sc.freecanvas.FreeCanvasTextItem
 import com.sc.freecanvas.computeTextItemsWorldBounds
 import com.sc.ui.components.drawInterleavedFreeCanvasContent
-import com.sc.ui.theme.ScreenCanvasThemeCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,9 +34,11 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Lightweight keep-alive service controlled by the Fast Startup setting.
- * Keeps repositories, theme schemes, Free Canvas fonts, drawing pipeline classes, and compact
- * square PDF save thumbnails warmed in the background so direct launches stay responsive.
+ * Lightweight background cache service controlled by the Fast Startup setting.
+ * Validates cache version metadata, warms only compact Main Menu & Free Canvas startup caches
+ * (theme schemes, core icons/drawables, save index, default font, up to 4 imported fonts, and
+ * up to 6 small square PDF thumbnails), and sheds heavy runtime memory when backgrounded or under
+ * OS memory pressure so relaunches stay fast without keeping full runtime RAM resident.
  */
 class FastStartupService : Service() {
   private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -45,12 +46,54 @@ class FastStartupService : Service() {
 
   override fun onCreate() {
     super.onCreate()
-    warmUpRepositoriesAndThumbnails()
+    warmUpLightweightCaches()
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    warmUpRepositoriesAndThumbnails()
+    if (intent?.action == ACTION_TRIM_BACKGROUND) {
+      prewarmJob?.cancel()
+      prewarmJob = null
+      AppCacheManager.trimHeavyMemoryForBackground(
+        context = applicationContext,
+        keepLightweightWarmCache = true,
+      )
+      return START_STICKY
+    }
+    warmUpLightweightCaches()
     return START_STICKY
+  }
+
+  @Suppress("DEPRECATION")
+  override fun onTrimMemory(level: Int) {
+    super.onTrimMemory(level)
+    when {
+      level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+        level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+        level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> {
+        prewarmJob?.cancel()
+        prewarmJob = null
+        AppCacheManager.trimHeavyMemoryForBackground(
+          context = applicationContext,
+          keepLightweightWarmCache = false,
+        )
+      }
+      level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> {
+        AppCacheManager.trimHeavyMemoryForBackground(
+          context = applicationContext,
+          keepLightweightWarmCache = true,
+        )
+      }
+    }
+  }
+
+  override fun onLowMemory() {
+    super.onLowMemory()
+    prewarmJob?.cancel()
+    prewarmJob = null
+    AppCacheManager.trimHeavyMemoryForBackground(
+      context = applicationContext,
+      keepLightweightWarmCache = false,
+    )
   }
 
   override fun onDestroy() {
@@ -62,29 +105,33 @@ class FastStartupService : Service() {
 
   override fun onBind(intent: Intent?): IBinder? = null
 
-  private fun warmUpRepositoriesAndThumbnails() {
+  private fun warmUpLightweightCaches() {
     runCatching {
-      DrawingRepository.getInstance(applicationContext)
-      val freeRepo = FreeCanvasRepository.getInstance(applicationContext)
+      val appCtx = applicationContext
+      // Always validate version metadata first so stale caches from a prior version are purged.
+      val validation = AppCacheManager.validateAndPrepare(appCtx)
+      if (!validation.invalidated && !AppCacheManager.shouldRunFastStartupPrewarm()) {
+        return
+      }
+      DrawingRepository.getInstance(appCtx)
+      val freeRepo = FreeCanvasRepository.getInstance(appCtx)
       freeRepo.expediteInitialLoad()
       if (prewarmJob?.isActive == true) return
       prewarmJob =
         serviceScope.launch {
           runCatching {
-            val appCtx = applicationContext
-            // 1. Pre-warm Material You color schemes
-            runCatching { ScreenCanvasThemeCache.warmUp(appCtx) }
+            // 1. Pre-warm lightweight Main Menu GUI assets (theme schemes, drawables, vector icons)
+            runCatching { AppCacheManager.warmMainMenuAndGuiCache(appCtx) }
 
             // 2. Wait for Free Canvas persisted state (slots, imported fonts, defaults)
             freeRepo.awaitInitialLoad()
             if (!isActive) return@launch
             val state = freeRepo.state.value
 
-            // 3. Pre-warm bundled Free Canvas fonts (normal/bold) and imported custom fonts
-            for (fontOption in FreeCanvasFontOption.entries) {
-              if (!isActive) return@launch
-              runCatching { fontOption.loadAndroidTypeface(appCtx, isBold = false, isItalic = false) }
-              runCatching { fontOption.loadAndroidTypeface(appCtx, isBold = true, isItalic = false) }
+            // 3. Keep font warm-up intentionally lean: only the default font + up to 4 custom fonts
+            runCatching {
+              state.defaultTextFont.loadAndroidTypeface(appCtx, isBold = false, isItalic = false)
+              state.defaultTextFont.loadAndroidTypeface(appCtx, isBold = true, isItalic = false)
             }
             for (family in state.importedFonts.take(MAX_PREWARMED_IMPORTED_FONTS)) {
               if (!isActive) return@launch
@@ -99,12 +146,15 @@ class FastStartupService : Service() {
               }
             }
 
-            // 4. Tiny offscreen drawing + text + shape corrector class warm-up
-            if (isActive) {
-              runCatching { warmUpFreeCanvasDrawingPipeline(appCtx, state) }
+            // 4. Tiny 8x8 offscreen drawing + text + shape corrector class warm-up (once per version)
+            if (isActive && AppCacheManager.shouldWarmDrawPipeline()) {
+              runCatching {
+                warmUpFreeCanvasDrawingPipeline(appCtx, state)
+                AppCacheManager.markDrawPipelineWarmed()
+              }
             }
 
-            // 5. Pre-warm saved slot PDF metadata, text bounds, and compact square thumbnails
+            // 5. Pre-warm compact square thumbnails for top PDF saves only (no full-page bitmaps)
             val pdfSlots =
               state.saveSlots
                 .filter { it.isPdfDocument }
@@ -121,7 +171,7 @@ class FastStartupService : Service() {
               if (slot.textItems.isNotEmpty()) {
                 runCatching {
                   computeTextItemsWorldBounds(
-                    items = slot.textItems.take(24),
+                    items = slot.textItems.take(16),
                     context = appCtx,
                     importedFonts = state.importedFonts,
                     fallbackFontOption = state.defaultTextFont,
@@ -129,6 +179,10 @@ class FastStartupService : Service() {
                   )
                 }
               }
+            }
+
+            if (isActive) {
+              AppCacheManager.recordFastStartupPrewarmCompleted(appCtx)
             }
           }
         }
@@ -198,12 +252,23 @@ class FastStartupService : Service() {
   }
 
   companion object {
-    private const val MAX_PREWARMED_PDF_THUMBNAILS = 12
-    private const val MAX_PREWARMED_IMPORTED_FONTS = 16
+    internal const val MAX_PREWARMED_PDF_THUMBNAILS = 6
+    internal const val MAX_PREWARMED_IMPORTED_FONTS = 4
+    internal const val ACTION_TRIM_BACKGROUND = "com.sc.ACTION_FAST_STARTUP_TRIM_BACKGROUND"
 
     fun start(context: Context) {
       runCatching {
         context.startService(Intent(context.applicationContext, FastStartupService::class.java))
+      }
+    }
+
+    fun notifyAppBackgrounded(context: Context) {
+      runCatching {
+        val intent =
+          Intent(context.applicationContext, FastStartupService::class.java).apply {
+            action = ACTION_TRIM_BACKGROUND
+          }
+        context.startService(intent)
       }
     }
 

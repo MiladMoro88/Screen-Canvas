@@ -44,6 +44,14 @@ object ScreenCanvasThemeCache {
     resolveDynamicScheme(appCtx, darkTheme = !isNight, nightMask = nightMask)
   }
 
+  fun clear() {
+    synchronized(this) {
+      cachedUiNightMask = -1
+      cachedLightScheme = null
+      cachedDarkScheme = null
+    }
+  }
+
   internal fun resolveDynamicScheme(
     context: Context,
     darkTheme: Boolean,

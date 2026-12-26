@@ -475,6 +475,14 @@ object FreeCanvasPdfStorage {
     }
   }
 
+  fun closeAllRenderers() {
+    synchronized(rendererLock) {
+      while (openSessions.isNotEmpty()) {
+        openSessions.removeFirst().closeQuietly()
+      }
+    }
+  }
+
   fun pdfDirectory(context: Context): File =
     File(context.filesDir, PDF_DIR_NAME).apply { mkdirs() }
 
@@ -1636,6 +1644,41 @@ internal object FreeCanvasPdfBitmapCache {
           if (file.name.startsWith(safePrefix)) {
             file.delete()
           }
+        }
+      }
+    }
+  }
+
+  fun trimForBackground(keepThumbnails: Boolean) {
+    val toCancel = ArrayList<Job>()
+    synchronized(lock) {
+      inFlightRenders.values.forEach { toCancel.add(it.job) }
+      inFlightRenders.clear()
+      if (!keepThumbnails) {
+        inFlightThumbnails.values.forEach { toCancel.add(it) }
+        inFlightThumbnails.clear()
+      }
+    }
+    toCancel.forEach { it.cancel() }
+    lruCache.evictAll()
+    if (!keepThumbnails) {
+      thumbnailLruCache.evictAll()
+    }
+  }
+
+  fun clearAllThumbnailsAndDiskCache(context: Context? = null) {
+    trimForBackground(keepThumbnails = false)
+    synchronized(lock) {
+      visiblePagesByPdf.clear()
+      visibleTileRangesByPdf.clear()
+      failedPagesByPdf.clear()
+      failedThumbnails.clear()
+    }
+    val dir = context?.let { File(it.cacheDir, THUMB_DISK_CACHE_DIR) } ?: lastThumbCacheDir
+    if (dir != null && dir.isDirectory) {
+      runCatching {
+        dir.listFiles()?.forEach { file ->
+          file.delete()
         }
       }
     }

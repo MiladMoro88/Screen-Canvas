@@ -1,5 +1,6 @@
 package com.sc
 
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
@@ -182,10 +183,40 @@ class MainActivity : ComponentActivity() {
     consumeIncomingIntent(intent)
   }
 
+  private var lastFastStartupEnabled: Boolean = false
+
   override fun onStop() {
     super.onStop()
     if (!isChangingConfigurations) {
       viewModel.freeCanvasRepository.pruneEmptyCanvasSavesOnAppStop()
+      AppCacheManager.trimHeavyMemoryForBackground(
+        context = applicationContext,
+        keepLightweightWarmCache = lastFastStartupEnabled,
+      )
+      if (lastFastStartupEnabled) {
+        FastStartupService.notifyAppBackgrounded(applicationContext)
+      }
+    }
+  }
+
+  @Suppress("DEPRECATION")
+  override fun onTrimMemory(level: Int) {
+    super.onTrimMemory(level)
+    when {
+      level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+        level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+        level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> {
+        AppCacheManager.trimHeavyMemoryForBackground(
+          context = applicationContext,
+          keepLightweightWarmCache = false,
+        )
+      }
+      level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> {
+        AppCacheManager.trimHeavyMemoryForBackground(
+          context = applicationContext,
+          keepLightweightWarmCache = lastFastStartupEnabled,
+        )
+      }
     }
   }
 
@@ -199,6 +230,9 @@ class MainActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    lifecycleScope.launch(Dispatchers.IO) {
+      AppCacheManager.warmMainMenuAndGuiCache(applicationContext)
+    }
     if (savedInstanceState == null) {
       consumeIncomingIntent(intent)
     }
@@ -275,6 +309,7 @@ class MainActivity : ComponentActivity() {
         }
 
         LaunchedEffect(uiState.fastStartupEnabled) {
+          lastFastStartupEnabled = uiState.fastStartupEnabled
           if (uiState.fastStartupEnabled) {
             FastStartupService.start(applicationContext)
           } else {

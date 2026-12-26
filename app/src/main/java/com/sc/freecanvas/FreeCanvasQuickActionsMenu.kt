@@ -407,12 +407,12 @@ internal fun FreeCanvasQuickActionsMenu(
                 )
                   .background(menuTint)
                   .verticalScroll(scrollState)
-                  .padding(horizontal = 10.dp, vertical = 10.dp),
-              verticalArrangement = Arrangement.spacedBy(6.dp),
+                  .padding(horizontal = 8.dp, vertical = 7.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
               // Category 1: Save
               Column(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
                 modifier =
                   Modifier.graphicsLayer {
                     val p = section0Progress.coerceIn(0f, 1.18f)
@@ -443,7 +443,7 @@ internal fun FreeCanvasQuickActionsMenu(
               // Category 2: Viewpoint (ONLY on Infinite Canvas)
               if (isInfiniteCanvas) {
                 Column(
-                  verticalArrangement = Arrangement.spacedBy(6.dp),
+                  verticalArrangement = Arrangement.spacedBy(3.dp),
                   modifier =
                     Modifier.graphicsLayer {
                       val a = section1Progress.coerceIn(0f, 1f)
@@ -475,7 +475,7 @@ internal fun FreeCanvasQuickActionsMenu(
 
               // Category 3: Insert
               Column(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
                 modifier =
                   Modifier.graphicsLayer {
                     val a = (if (isInfiniteCanvas) section2Progress else section1Progress).coerceIn(0f, 1f)
@@ -517,7 +517,7 @@ internal fun FreeCanvasQuickActionsMenu(
 
               // Category 4: Bookmarks
               Column(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
                 modifier =
                   Modifier.graphicsLayer {
                     val a = (if (isInfiniteCanvas) section3Progress else section2Progress).coerceIn(0f, 1f)
@@ -627,7 +627,7 @@ private fun QuickActionMenuButton(
         .testTag(testTag),
   ) {
     Row(
-      modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+      modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = if (isPrimary) Arrangement.Center else Arrangement.Start,
     ) {
@@ -673,7 +673,7 @@ private fun QuickActionBookmarkButton(
         .testTag(testTag),
   ) {
     Row(
-      modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+      modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.Start,
     ) {

@@ -99,7 +99,6 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.core.content.ContextCompat
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -272,7 +271,7 @@ internal fun WelcomeCard(
               val context = LocalContext.current
               val launcherBgDrawable =
                 remember(context) {
-                  ContextCompat.getDrawable(context, R.drawable.ic_launcher_background)?.mutate()
+                  MainMenuUiCache.getLauncherBackgroundDrawable(context)
                 }
               Box(
                 modifier =

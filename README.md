@@ -2,7 +2,7 @@
 
 Draw, annotate, highlight, check off tasks, and take notes anywhere on Android — right on top of any app with the floating **Overlay**, or inside **Free Canvas**, an expansive infinite workspace with multi-page PDF annotation, rich text boxes with per-line checkboxes, custom fonts, and portable `.dcf` packages.
 
-> **Latest version:** `2.4.4` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
+> **Latest version:** `2.4.5` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
 > **Developers:** Looking for architecture details, module maps, DataStore keys, signing info, or full engineering history? See **[`README_Technical.md`](./README_Technical.md)**.
 
 ---
@@ -23,7 +23,7 @@ Draw, annotate, highlight, check off tasks, and take notes anywhere on Android �
 
 ## 🚀 Getting Started
 
-1. **Install the APK** — Download `apk/Screen-Canvas-v2.4.4.apk` and install it on Android 7.0 (API 24) or newer.
+1. **Install the APK** — Download `apk/Screen-Canvas-v2.4.5.apk` and install it on Android 7.0 (API 24) or newer.
 2. **Allow Overlay Permission (for Overlay mode)** — Tap **Show Overlay** on the Main Menu and grant *Display over other apps* when prompted. Free Canvas works right away without extra permissions.
 3. **Quick Ways to Launch**
    - **Quick Settings Tile:** Add the *Screen Canvas* tile to your notification shade to toggle the floating overlay from anywhere.
@@ -149,7 +149,12 @@ Every setting in Screen Canvas is listed below. You can also find any option ins
 
 ## 🗒️ Changelog
 
-### 2.4.4 (Latest)
+### 2.4.5 (Latest)
+- **Tighter Quick Actions Menu Spacing** — Reduced margins and internal padding between buttons and sections in Quick Actions so the menu feels more compact and easier to scan.
+- **Truly Lightweight Fast Startup Caching** — Fast Startup now keeps a lean warm cache (theme colors, core Main Menu icons/drawables, save index, default font, up to 4 custom fonts, and up to 6 small thumbnails) while releasing full-resolution PDF pages and native PDF renderers when the app moves to the background or memory gets tight.
+- **Version-Validated App & Saves Cache** — Added persistent cache metadata (`app_cache_meta.json`) that validates both normal Main Menu GUI caches and saved-canvas index caches against the current app version, automatically clearing stale cache files and re-caching cleanly after updates.
+
+### 2.4.4
 - **Underlines strictly on Settings Group Titles**: Removed thin underlines from individual setting rows (such as *App Language*, *Brush Thickness*, etc.) so only group titles (*General*, *Overlay*, *Free Canvas*, *Infinite Canvas*, *Paged Canvas*, *Expanded Overlay*, *Collapsed Bubble*) display them.
 - **Instant 300ms Viewpoint Change Marker fades**: Fade-in now starts immediately when movement begins and completes cleanly in `300ms` without resetting during continuous panning/zooming, and fade-out begins right as movement stops and completes in `300ms`.
 - **Bookmarks in Quick Actions**: Added a **Bookmarks** group at the bottom of Quick Actions with dimmer icon-free pill buttons for each saved bookmark (jumping straight to the saved page or coordinate) and an **Add Bookmark** button with a plus icon underneath (matching Save Info behavior).

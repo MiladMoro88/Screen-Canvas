@@ -709,6 +709,11 @@ internal object FreeCanvasFontStorage {
     ImportedFontCache.typefaces.keys.removeAll { it.startsWith("$familyId|") }
   }
 
+  internal fun clearCaches() {
+    ImportedFontCache.fontFamilies.clear()
+    ImportedFontCache.typefaces.clear()
+  }
+
   internal fun deleteImportedFontFiles(filesDir: File, familyId: String) {
     evictCachesForFamily(familyId)
     val familyDir = File(importedFontsDir(filesDir), familyId)

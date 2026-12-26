@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.IntSize
 import androidx.datastore.preferences.core.edit
+import com.sc.AppCacheManager
 import com.sc.drawing.CanvasHighlightPalette
 import com.sc.drawing.CanvasPalette
 import com.sc.drawing.DrawingRepository
@@ -103,7 +104,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     } else {
       scope.launch {
         try {
-          // Immediately hydrate Main Menu save rows from lightweight metadata cache before full decode.
+          // Validate cache version metadata before hydrating Main Menu save stubs.
+          AppCacheManager.validateAndPrepare(ctx)
           val fastCachedEntries = FreeCanvasSaveIndexCache.loadCachedEntries(ctx)
           if (fastCachedEntries.isNotEmpty()) {
             synchronized(indexCacheLock) { cachedMenuIndexEntries = fastCachedEntries }

@@ -3,6 +3,7 @@ package com.sc.freecanvas
 import android.content.Context
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import com.sc.BuildConfig
 import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
@@ -32,8 +33,8 @@ internal data class SaveSlotDiffResult(
 }
 
 internal object FreeCanvasSaveIndexCache {
-  private const val CACHE_FILE_NAME = "free_canvas_menu_cache.json"
-  private const val CACHE_SCHEMA_VERSION = 1
+  internal const val CACHE_FILE_NAME = "free_canvas_menu_cache.json"
+  internal const val CACHE_SCHEMA_VERSION = 2
 
   fun computeContentSignature(slot: FreeCanvasSaveSlot): String {
     var h = -0x340d631b7bdddcdbL // FNV-1a 64-bit offset basis
@@ -63,6 +64,7 @@ internal object FreeCanvasSaveIndexCache {
     mixString(slot.pageDecoration.name)
     mixString(slot.pageDecorationType.name)
     mixInt(if (slot.hasSavedBackground) 1 else 0)
+    mixString(slot.schemaMetadataJson)
 
     mixInt(slot.strokes.size)
     for (stroke in slot.strokes) {
@@ -114,6 +116,9 @@ internal object FreeCanvasSaveIndexCache {
       mixLong(bm.id)
       mixInt(bm.pageNumber)
       mixString(bm.name)
+      mixInt(if (bm.isCoordinate) 1 else 0)
+      mixInt(bm.coordX)
+      mixInt(bm.coordY)
     }
 
     return java.lang.Long.toHexString(h)
@@ -213,9 +218,15 @@ internal object FreeCanvasSaveIndexCache {
     return orderedIncomingIds.mapNotNull { byId[it] }
   }
 
-  fun encodeIndexJson(entries: List<SaveSlotCacheEntry>): String {
+  fun encodeIndexJson(
+    entries: List<SaveSlotCacheEntry>,
+    appVersionCode: Int = BuildConfig.VERSION_CODE,
+    appVersionName: String = BuildConfig.VERSION_NAME,
+  ): String {
     val root = JSONObject()
     root.put("version", CACHE_SCHEMA_VERSION)
+    root.put("appVersionCode", appVersionCode)
+    root.put("appVersionName", appVersionName)
     val arr = JSONArray()
     for (entry in entries) {
       arr.put(
@@ -239,11 +250,17 @@ internal object FreeCanvasSaveIndexCache {
     return root.toString()
   }
 
-  fun decodeIndexJson(raw: String?): List<SaveSlotCacheEntry> {
+  fun decodeIndexJson(
+    raw: String?,
+    expectedVersionCode: Int = BuildConfig.VERSION_CODE,
+    expectedVersionName: String = BuildConfig.VERSION_NAME,
+  ): List<SaveSlotCacheEntry> {
     if (raw.isNullOrBlank()) return emptyList()
     return runCatching {
       val root = JSONObject(raw)
       if (root.optInt("version", 0) != CACHE_SCHEMA_VERSION) return emptyList()
+      if (root.optInt("appVersionCode", -1) != expectedVersionCode) return emptyList()
+      if (root.optString("appVersionName", "") != expectedVersionName) return emptyList()
       val arr = root.optJSONArray("entries") ?: return emptyList()
       val result = ArrayList<SaveSlotCacheEntry>(arr.length())
       for (i in 0 until arr.length()) {
@@ -287,15 +304,27 @@ internal object FreeCanvasSaveIndexCache {
     }.getOrDefault(emptyList())
   }
 
-  fun saveCachedEntries(context: Context, entries: List<SaveSlotCacheEntry>) {
+  fun saveCachedEntries(
+    context: Context,
+    entries: List<SaveSlotCacheEntry>,
+    appVersionCode: Int = BuildConfig.VERSION_CODE,
+    appVersionName: String = BuildConfig.VERSION_NAME,
+  ) {
     runCatching {
       val target = File(context.filesDir, CACHE_FILE_NAME)
       val tmp = File(context.filesDir, "$CACHE_FILE_NAME.tmp")
-      tmp.writeText(encodeIndexJson(entries))
+      tmp.writeText(encodeIndexJson(entries, appVersionCode, appVersionName))
       if (!tmp.renameTo(target)) {
         target.writeText(tmp.readText())
         tmp.delete()
       }
+    }
+  }
+
+  fun invalidate(context: Context) {
+    runCatching {
+      File(context.filesDir, CACHE_FILE_NAME).delete()
+      File(context.filesDir, "$CACHE_FILE_NAME.tmp").delete()
     }
   }
 }
