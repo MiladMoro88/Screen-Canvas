@@ -79,6 +79,7 @@ internal object FreeCanvasPrefKeys {
   val PAGE_ROTATED = booleanPreferencesKey("free_canvas_page_rotated")
   val SEAMLESS_PAGES = booleanPreferencesKey("free_canvas_seamless_pages")
   val AUTO_ADD_PAGES = booleanPreferencesKey("free_canvas_auto_add_pages")
+  val VIEWPOINT_CHANGE_MARKER = booleanPreferencesKey("free_canvas_viewpoint_change_marker")
 }
 
 internal object FreeCanvasRepositoryPersistence {

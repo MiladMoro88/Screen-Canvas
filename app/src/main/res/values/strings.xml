@@ -480,4 +480,9 @@
     <string name="quick_actions_insert_image">Insert Image</string>
     <string name="quick_actions_page_appended_toast">Page added</string>
     <string name="quick_actions_coming_soon_toast">Coming soon…</string>
+
+    <!-- Version 2.4.3: Infinite Canvas Settings -->
+    <string name="canvas_section_infinite">Infinite Canvas</string>
+    <string name="infinite_canvas_viewpoint_marker_title">Viewpoint Change Marker</string>
+    <string name="infinite_canvas_viewpoint_marker_subtitle">Show a fading gray border marking your previous viewport while moving around an infinite canvas</string>
 </resources>

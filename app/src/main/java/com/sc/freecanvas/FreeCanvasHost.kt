@@ -2665,6 +2665,16 @@ private fun FreeCanvasWorkspace(
             onDeletingTextFinished = repository::clearDeletingText,
           )
 
+          FreeCanvasViewpointMarkerOverlay(
+            enabled = uiState.viewpointChangeMarkerEnabled,
+            isInfiniteCanvas = uiState.isInfiniteCanvas,
+            panOffset = uiState.panOffset,
+            renderScale = uiState.renderScale,
+            viewportSize = uiState.viewportSize,
+            panZoomRevision = uiState.panZoomRevision,
+            viewportCentered = uiState.viewportCentered,
+          )
+
           val activeSparkle = uiState.shapeCorrectionSparkle
           val sparkleProgress = sparkleAnim.value
           if (activeSparkle != null && sparkleProgress < 0.99f && activeSparkle.points.isNotEmpty()) {
@@ -3288,6 +3298,7 @@ private fun FreeCanvasWorkspace(
           onTogglePageRotated = repository::setPageRotated,
           onSelectSeamlessPages = repository::setSeamlessPages,
           onToggleAutoAddPages = repository::setAutoAddPagesEnabled,
+          onToggleViewpointChangeMarker = repository::setViewpointChangeMarkerEnabled,
           onSelectDirection = repository::setOverlayDirection,
           onToggleHorizontalLtr = repository::setHorizontalLeftToRight,
           onSelectSize = repository::setOverlaySize,

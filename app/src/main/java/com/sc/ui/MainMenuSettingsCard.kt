@@ -93,6 +93,8 @@ import com.sc.freecanvas.CanvasGeneralSubsectionHeader
 import com.sc.freecanvas.CheckboxCheckedLineStyleSection
 import com.sc.freecanvas.FreeCanvasTextPalette
 import com.sc.freecanvas.FreeCanvasUiState
+import com.sc.freecanvas.InfiniteCanvasSubsectionHeader
+import com.sc.freecanvas.InfiniteCanvasViewpointMarkerToggleSection
 import com.sc.freecanvas.PageDecorationSection
 import com.sc.freecanvas.PagedCanvasAutoAddToggleSection
 import com.sc.freecanvas.PagedCanvasSeparationSection
@@ -1076,6 +1078,12 @@ private fun FreeCanvasCanvasSubgroup(
       canvasBackgroundColor = freeCanvasState.canvasBackgroundColor,
       onSelectDecoration = callbacks.onSelectFreeCanvasPageDecoration,
       onSelectDecorationType = callbacks.onSelectFreeCanvasPageDecorationType,
+    )
+    SettingsDivider()
+    InfiniteCanvasSubsectionHeader(testTag = "${testTag}_infinite_header")
+    InfiniteCanvasViewpointMarkerToggleSection(
+      enabled = freeCanvasState.viewpointChangeMarkerEnabled,
+      onToggle = callbacks.onToggleFreeCanvasViewpointChangeMarker,
     )
     SettingsDivider()
     PagedCanvasSubsectionHeader(testTag = "${testTag}_paged_header")

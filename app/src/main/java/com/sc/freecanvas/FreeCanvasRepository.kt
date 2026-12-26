@@ -136,6 +136,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           val savedPageRotated = prefs[FreeCanvasPrefKeys.PAGE_ROTATED]
           val savedSeamlessPages = prefs[FreeCanvasPrefKeys.SEAMLESS_PAGES]
           val savedAutoAddPages = prefs[FreeCanvasPrefKeys.AUTO_ADD_PAGES]
+          val savedViewpointChangeMarker = prefs[FreeCanvasPrefKeys.VIEWPOINT_CHANGE_MARKER]
           val savedBrush =
             prefs[FreeCanvasPrefKeys.BRUSH_THICKNESS]?.coerceIn(
               DrawingRepository.MIN_THICKNESS_PX,
@@ -346,6 +347,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               pageRotated = savedPageRotated ?: current.pageRotated,
               seamlessPages = savedSeamlessPages ?: current.seamlessPages,
               autoAddPagesEnabled = savedAutoAddPages ?: current.autoAddPagesEnabled,
+              viewpointChangeMarkerEnabled =
+                savedViewpointChangeMarker ?: current.viewpointChangeMarkerEnabled,
               saveSlots = syncedSlots,
               activeSaveSlotId = nextActiveSlotId,
               exportTreeUri = savedExportTreeUri,
@@ -800,6 +803,17 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     }
   }
 
+  fun setViewpointChangeMarkerEnabled(enabled: Boolean) {
+    _state.update { it.copy(viewpointChangeMarkerEnabled = enabled) }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.freeCanvasDataStore.edit { prefs ->
+          prefs[FreeCanvasPrefKeys.VIEWPOINT_CHANGE_MARKER] = enabled
+        }
+      }
+    }
+  }
+
   fun centerViewpoint(animate: Boolean = true) {
     _state.update { current ->
       if (!current.isInfiniteCanvas) return@update current
@@ -886,7 +900,16 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           if (item.centerY >= shiftThresholdDocY) item.copy(centerY = item.centerY + shiftDeltaY)
           else item
         }
-      val nextLayout = layout.copy(pageCount = layout.safePageCount + 1)
+      val shiftedUserAppended =
+        layout.userAppendedPages
+          .map { idx -> if (idx >= newIdx) idx + 1 else idx }
+          .toMutableSet()
+          .apply { add(newIdx) }
+      val nextLayout =
+        layout.copy(
+          pageCount = layout.safePageCount + 1,
+          userAppendedPages = shiftedUserAppended,
+        )
       val newMeta =
         buildCanvasSchemaMetadataJson(
           canvasType = FreeCanvasType.PAGED,
@@ -3509,6 +3532,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             activeStroke = null,
             eraserCursorCanvasPosition = null,
             shapeCorrectionSparkle = null,
+            pagedLayout = current.pagedLayout?.copy(userAppendedPages = emptySet()),
           ),
           animateTrimTransition = true,
         )

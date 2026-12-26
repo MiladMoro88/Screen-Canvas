@@ -1661,47 +1661,35 @@ private fun SaveInfoGroupCard(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      val underlineColor =
+      val titleColor =
         if (iconContentColor != MaterialTheme.colorScheme.onSecondaryContainer) {
           iconContentColor
         } else {
           MaterialTheme.colorScheme.onSurface
         }
-      Column(
-        modifier = Modifier.width(IntrinsicSize.Max),
-        verticalArrangement = Arrangement.spacedBy(5.dp),
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Surface(
+          shape = RoundedCornerShape(11.dp),
+          color = iconContainerColor,
+          contentColor = iconContentColor,
+          modifier = Modifier.size(32.dp),
         ) {
-          Surface(
-            shape = RoundedCornerShape(11.dp),
-            color = iconContainerColor,
-            contentColor = iconContentColor,
-            modifier = Modifier.size(32.dp),
-          ) {
-            Box(contentAlignment = Alignment.Center) {
-              Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-              )
-            }
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = icon,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+            )
           }
-          Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            color = underlineColor,
-          )
         }
-        Box(
-          modifier =
-            Modifier.fillMaxWidth()
-              .height(1.5.dp)
-              .clip(CircleShape)
-              .background(underlineColor.copy(alpha = 0.72f))
+        Text(
+          text = title,
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.Bold,
+          color = titleColor,
         )
       }
       content()

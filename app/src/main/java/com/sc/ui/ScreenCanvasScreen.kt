@@ -909,6 +909,8 @@ fun ScreenCanvasScreen(
         onToggleFreeCanvasPageRotated = effectiveFreeCanvasRepo::setPageRotated,
         onSelectFreeCanvasSeamlessPages = effectiveFreeCanvasRepo::setSeamlessPages,
         onToggleFreeCanvasAutoAddPages = effectiveFreeCanvasRepo::setAutoAddPagesEnabled,
+        onToggleFreeCanvasViewpointChangeMarker =
+          effectiveFreeCanvasRepo::setViewpointChangeMarkerEnabled,
         onSelectFreeCanvasDirection = effectiveFreeCanvasRepo::setOverlayDirection,
         onToggleFreeCanvasHorizontalLtr = effectiveFreeCanvasRepo::setHorizontalLeftToRight,
         onSelectFreeCanvasSize = effectiveFreeCanvasRepo::setOverlaySize,

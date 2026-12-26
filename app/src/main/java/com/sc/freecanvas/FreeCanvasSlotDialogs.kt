@@ -635,33 +635,22 @@ internal fun FreeCanvasNewDialog(
         }
 
         // Group 1: Create New
-        Column(
-          modifier = Modifier.padding(top = 2.dp).width(IntrinsicSize.Max),
-          verticalArrangement = Arrangement.spacedBy(3.dp),
+        Row(
+          modifier = Modifier.padding(top = 2.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.AddCircleOutline,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.size(16.dp),
-            )
-            Text(
-              text = stringResource(R.string.free_canvas_create_new_group),
-              style = MaterialTheme.typography.labelLarge,
-              fontWeight = FontWeight.SemiBold,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-          Box(
-            modifier =
-              Modifier.fillMaxWidth()
-                .height(1.5.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f))
+          Icon(
+            imageVector = Icons.Rounded.AddCircleOutline,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp),
+          )
+          Text(
+            text = stringResource(R.string.free_canvas_create_new_group),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
 
@@ -778,33 +767,22 @@ internal fun FreeCanvasNewDialog(
         }
 
         // Group 2: Import
-        Column(
-          modifier = Modifier.padding(top = 4.dp).width(IntrinsicSize.Max),
-          verticalArrangement = Arrangement.spacedBy(3.dp),
+        Row(
+          modifier = Modifier.padding(top = 4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.UploadFile,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.size(16.dp),
-            )
-            Text(
-              text = stringResource(R.string.free_canvas_import_group),
-              style = MaterialTheme.typography.labelLarge,
-              fontWeight = FontWeight.SemiBold,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-          Box(
-            modifier =
-              Modifier.fillMaxWidth()
-                .height(1.5.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f))
+          Icon(
+            imageVector = Icons.Rounded.UploadFile,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp),
+          )
+          Text(
+            text = stringResource(R.string.free_canvas_import_group),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
 

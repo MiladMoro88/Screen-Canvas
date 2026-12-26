@@ -47,6 +47,7 @@ import com.sc.freecanvas.FreeCanvasPagePreset
 import com.sc.freecanvas.FreeCanvasTextPalette
 import com.sc.freecanvas.FreeCanvasUiState
 import com.sc.freecanvas.ImportedFontFamily
+import com.sc.freecanvas.InfiniteCanvasViewpointMarkerToggleSection
 import com.sc.freecanvas.PageDecorationSection
 import com.sc.freecanvas.PagedCanvasAutoAddToggleSection
 import com.sc.freecanvas.PagedCanvasSeparationSection
@@ -115,6 +116,7 @@ internal data class MenuSettingsCallbacks(
   val onToggleFreeCanvasPageRotated: (Boolean) -> Unit = {},
   val onSelectFreeCanvasSeamlessPages: (Boolean) -> Unit = {},
   val onToggleFreeCanvasAutoAddPages: (Boolean) -> Unit = {},
+  val onToggleFreeCanvasViewpointChangeMarker: (Boolean) -> Unit = {},
   val onSelectFreeCanvasDirection: (OverlayDirection) -> Unit,
   val onToggleFreeCanvasHorizontalLtr: (Boolean) -> Unit,
   val onSelectFreeCanvasSize: (OverlaySize) -> Unit,
@@ -266,6 +268,9 @@ internal fun rememberFilteredMainMenuSettings(
   val canvasBgSub = stringResource(R.string.canvas_background_subtitle)
   val pageDecoTitle = stringResource(R.string.page_decoration_title)
   val canvasSubGeneral = stringResource(R.string.canvas_section_general)
+  val canvasSubInfinite = stringResource(R.string.canvas_section_infinite)
+  val infiniteViewpointMarkerTitle = stringResource(R.string.infinite_canvas_viewpoint_marker_title)
+  val infiniteViewpointMarkerSub = stringResource(R.string.infinite_canvas_viewpoint_marker_subtitle)
   val canvasSubPaged = stringResource(R.string.canvas_section_paged)
   val pagedSizeTitle = stringResource(R.string.paged_canvas_size_title)
   val pagedLayoutTitle = stringResource(R.string.paged_canvas_page_layout_title)
@@ -656,6 +661,20 @@ internal fun rememberFilteredMainMenuSettings(
             canvasBackgroundColor = freeCanvasState.canvasBackgroundColor,
             onSelectDecoration = callbacks.onSelectFreeCanvasPageDecoration,
             onSelectDecorationType = callbacks.onSelectFreeCanvasPageDecorationType,
+          )
+        }
+      )
+      add(
+        MainMenuSettingSearchItem(
+          id = "fc_infinite_viewpoint_marker",
+          breadcrumb = "$freeCanvasBreadcrumbPrefix > $grpCanvas > $canvasSubInfinite",
+          title = infiniteViewpointMarkerTitle,
+          subtitle = infiniteViewpointMarkerSub,
+          keywords = "infinite canvas viewpoint change marker border viewport previous location accessibility",
+        ) {
+          InfiniteCanvasViewpointMarkerToggleSection(
+            enabled = freeCanvasState.viewpointChangeMarkerEnabled,
+            onToggle = callbacks.onToggleFreeCanvasViewpointChangeMarker,
           )
         }
       )

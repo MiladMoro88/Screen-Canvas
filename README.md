@@ -2,7 +2,7 @@
 
 Draw, annotate, highlight, check off tasks, and take notes anywhere on Android — right on top of any app with the floating **Overlay**, or inside **Free Canvas**, an expansive infinite workspace with multi-page PDF annotation, rich text boxes with per-line checkboxes, custom fonts, and portable `.dcf` packages.
 
-> **Latest version:** `2.4.2` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
+> **Latest version:** `2.4.3` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
 > **Developers:** Looking for architecture details, module maps, DataStore keys, signing info, or full engineering history? See **[`README_Technical.md`](./README_Technical.md)**.
 
 ---
@@ -23,7 +23,7 @@ Draw, annotate, highlight, check off tasks, and take notes anywhere on Android �
 
 ## 🚀 Getting Started
 
-1. **Install the APK** — Download `apk/Screen-Canvas-v2.4.2.apk` and install it on Android 7.0 (API 24) or newer.
+1. **Install the APK** — Download `apk/Screen-Canvas-v2.4.3.apk` and install it on Android 7.0 (API 24) or newer.
 2. **Allow Overlay Permission (for Overlay mode)** — Tap **Show Overlay** on the Main Menu and grant *Display over other apps* when prompted. Free Canvas works right away without extra permissions.
 3. **Quick Ways to Launch**
    - **Quick Settings Tile:** Add the *Screen Canvas* tile to your notification shade to toggle the floating overlay from anywhere.
@@ -149,7 +149,14 @@ Every setting in Screen Canvas is listed below. You can also find any option ins
 
 ## 🗒️ Changelog
 
-### 2.4.2 (Latest)
+### 2.4.3 (Latest)
+- **Infinite Canvas settings group**: Added an **Infinite Canvas** section header with an icon between **General** and **Paged Canvas** inside Free Canvas Canvas settings (with full English/Persian translations and settings search support).
+- **Viewpoint Change Marker**: Added an accessibility toggle (off by default) under **Infinite Canvas** that shows a soft, fading gray blurry border marking your previous viewport whenever you pan, zoom, center, or jump around an infinite canvas.
+- **Preserved user-appended pages**: Pages you manually add via **Append Page** are now protected from automatic empty-page deletion (including after saving and reopening).
+- **Cleaner title underlines**: Restricted thin matching underlines strictly to Settings Group Title Headers inside settings menus and dropdowns, removing them from non-settings cards, Quick Actions, New dialog, and Save Info headers.
+- **Quick Actions RTL fix**: Fixed Quick Actions positioning in Persian (RTL) portrait mode so it aligns to the right-side title trigger and stays safely inside screen bounds.
+
+### 2.4.2
 - **Smooth empty-page trim animation**: Deleting consecutive empty pages on a Paged Canvas now fades edge pages smoothly and eases the camera (pan and zoom when collapsing to one empty page) into its new position.
 - **Quick Actions spacing**: Quick Actions now opens with clear spacing (at least 10px) outside the top bar in both portrait and landscape.
 - **Higher-contrast Paged Canvas button**: Updated the **Create a Paged Canvas** button in the **New** dialog with stronger background/text contrast so it reads clearly as active.

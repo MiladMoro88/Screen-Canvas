@@ -73,7 +73,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.layout.onSizeChanged
 import com.sc.R
 import com.sc.ui.components.BackdropCaptureState
 import com.sc.ui.components.POPUP_BLUR_ACTIVE_ALPHA
@@ -84,6 +86,44 @@ import kotlin.math.roundToInt
 
 private val QuickActionsOutEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 private val QuickActionsInEasing = CubicBezierEasing(0.32f, 0f, 0.58f, 1f)
+
+internal fun computeQuickActionsAnchorX(
+  isLandscape: Boolean,
+  isRtl: Boolean,
+  anchorRectInRoot: Rect,
+  fallbackTopBarWidthPx: Int,
+  containerWidthPx: Int,
+  menuWidthPx: Int,
+  gapPx: Int,
+  minEdgePx: Int,
+): Int {
+  val rawX =
+    if (isLandscape) {
+      val barRight =
+        maxOf(
+          fallbackTopBarWidthPx,
+          if (anchorRectInRoot.right > 0f) anchorRectInRoot.right.roundToInt() else 0,
+        )
+      maxOf(minEdgePx, barRight + gapPx)
+    } else if (isRtl) {
+      val rightEdge =
+        if (anchorRectInRoot.width > 0f) anchorRectInRoot.right.roundToInt()
+        else if (containerWidthPx > 0) containerWidthPx - minEdgePx
+        else minEdgePx + menuWidthPx
+      rightEdge - menuWidthPx
+    } else {
+      val left =
+        if (anchorRectInRoot.width > 0f) anchorRectInRoot.left.roundToInt()
+        else minEdgePx
+      maxOf(minEdgePx, left)
+    }
+  return if (containerWidthPx > 0) {
+    val maxAllowedX = (containerWidthPx - menuWidthPx - minEdgePx).coerceAtLeast(minEdgePx)
+    rawX.coerceIn(minEdgePx, maxAllowedX)
+  } else {
+    maxOf(minEdgePx, rawX)
+  }
+}
 
 /**
  * Compact anchored Quick Actions dropdown shown on click of the Free Canvas top bar title.
@@ -125,6 +165,10 @@ internal fun FreeCanvasQuickActionsMenu(
   val minEdgePx = with(density) { 12.dp.roundToPx() }
 
   var menuBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
+  var containerWidthPx by remember { mutableIntStateOf(0) }
+  var measuredMenuWidthPx by remember { mutableIntStateOf(0) }
+  val estimatedMenuWidthPx = with(density) { 204.dp.roundToPx() }
+  val resolvedMenuWidthPx = if (measuredMenuWidthPx > 0) measuredMenuWidthPx else estimatedMenuWidthPx
 
   val transition = rememberTransition(transitionState = visibleState, label = "quickActionsTransition")
   val panelProgress by
@@ -218,24 +262,28 @@ internal fun FreeCanvasQuickActionsMenu(
       if (target) 1f else 0f
     }
 
+  val appLayoutDirection = LocalLayoutDirection.current
+  val isRtl = appLayoutDirection == LayoutDirection.Rtl
   val slideOffsetPx = with(density) { 22.dp.toPx() }
   val itemLiftPx = with(density) { 10.dp.toPx() }
-  val origin = if (isLandscape) TransformOrigin(0f, 0.12f) else TransformOrigin(0.14f, 0f)
+  val origin =
+    when {
+      isLandscape -> TransformOrigin(0f, 0.12f)
+      isRtl -> TransformOrigin(0.86f, 0f)
+      else -> TransformOrigin(0.14f, 0f)
+    }
 
   val anchorX =
-    if (isLandscape) {
-      val barRight =
-        maxOf(
-          fallbackTopBarWidthPx,
-          if (anchorRectInRoot.right > 0f) anchorRectInRoot.right.roundToInt() else 0,
-        )
-      maxOf(minEdgePx, barRight + gapPx)
-    } else {
-      val left =
-        if (anchorRectInRoot.width > 0f) anchorRectInRoot.left.roundToInt()
-        else minEdgePx
-      maxOf(minEdgePx, left)
-    }
+    computeQuickActionsAnchorX(
+      isLandscape = isLandscape,
+      isRtl = isRtl,
+      anchorRectInRoot = anchorRectInRoot,
+      fallbackTopBarWidthPx = fallbackTopBarWidthPx,
+      containerWidthPx = containerWidthPx,
+      menuWidthPx = resolvedMenuWidthPx,
+      gapPx = gapPx,
+      minEdgePx = minEdgePx,
+    )
   val anchorY =
     if (isLandscape) {
       val top =
@@ -251,15 +299,16 @@ internal fun FreeCanvasQuickActionsMenu(
       maxOf(minEdgePx, barBottom + gapPx)
     }
 
-  val appLayoutDirection = LocalLayoutDirection.current
-
-  // Root-aligned LTR box so physical left/top positioning stays pinned to the topbar trigger
-  // even when Persian RTL is active (while inner text/content respects appLayoutDirection).
+  // Root-aligned LTR box so physical left/top positioning stays anchored inside screen bounds
+  // in both English LTR and Persian RTL (while inner text/content respects appLayoutDirection).
   CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
     Box(
       modifier =
         modifier
           .fillMaxSize()
+          .onSizeChanged { size ->
+            if (size.width > 0) containerWidthPx = size.width
+          }
           .then(
             if (visible) {
               Modifier.pointerInput(Unit) {
@@ -285,9 +334,10 @@ internal fun FreeCanvasQuickActionsMenu(
     ) {
       Box(
         modifier =
-          Modifier.offset { IntOffset(anchorX, anchorY) }
+          Modifier.absoluteOffset { IntOffset(anchorX, anchorY) }
             .onGloballyPositioned { coords ->
               menuBoundsInRoot = coords.boundsInRoot()
+              if (coords.size.width > 0) measuredMenuWidthPx = coords.size.width
             }
             .graphicsLayer {
               val p = panelProgress.coerceIn(-0.04f, 1.24f)
@@ -445,35 +495,24 @@ private fun QuickActionCategoryHeader(
   title: String,
 ) {
   val headerColor = MaterialTheme.colorScheme.onSurfaceVariant
-  Column(
-    modifier = Modifier.padding(horizontal = 4.dp).width(IntrinsicSize.Max),
-    verticalArrangement = Arrangement.spacedBy(3.dp),
+  Row(
+    modifier = Modifier.padding(horizontal = 4.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
   ) {
-    Row(
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-      Icon(
-        imageVector = icon,
-        contentDescription = null,
-        tint = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.size(16.dp),
-      )
-      Text(
-        text = title,
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.Bold,
-        color = headerColor,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-    }
-    Box(
-      modifier =
-        Modifier.fillMaxWidth()
-          .height(1.5.dp)
-          .clip(CircleShape)
-          .background(headerColor.copy(alpha = 0.65f))
+    Icon(
+      imageVector = icon,
+      contentDescription = null,
+      tint = MaterialTheme.colorScheme.primary,
+      modifier = Modifier.size(16.dp),
+    )
+    Text(
+      text = title,
+      style = MaterialTheme.typography.labelMedium,
+      fontWeight = FontWeight.Bold,
+      color = headerColor,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
     )
   }
 }

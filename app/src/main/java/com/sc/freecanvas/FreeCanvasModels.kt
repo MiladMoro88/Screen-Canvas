@@ -61,6 +61,7 @@ data class FreeCanvasPagedLayout(
   val preset: FreeCanvasPagePreset = FreeCanvasPagePreset.A4,
   val rotated: Boolean = false,
   val pageCount: Int = 1,
+  val userAppendedPages: Set<Int> = emptySet(),
 ) {
   val safePageCount: Int
     get() = pageCount.coerceAtLeast(1)
@@ -149,6 +150,13 @@ data class FreeCanvasPagedLayout(
       put("pageCount", safePageCount)
       put("pageWidth", pageWidth.toDouble())
       put("pageHeight", pageHeight.toDouble())
+      val cleanAppended =
+        userAppendedPages.filter { it in 0 until safePageCount }.sorted()
+      if (cleanAppended.isNotEmpty()) {
+        val arr = org.json.JSONArray()
+        cleanAppended.forEach { arr.put(it) }
+        put("userAppendedPages", arr)
+      }
     }
 
   companion object {
@@ -167,7 +175,24 @@ data class FreeCanvasPagedLayout(
         val preset = FreeCanvasPagePreset.fromName(pagedObj?.optString("preset"))
         val rotated = pagedObj?.optBoolean("rotated", false) ?: false
         val pageCount = (pagedObj?.optInt("pageCount", 1) ?: 1).coerceAtLeast(1)
-        FreeCanvasPagedLayout(preset = preset, rotated = rotated, pageCount = pageCount)
+        val appendedArr = pagedObj?.optJSONArray("userAppendedPages")
+        val userAppendedPages =
+          if (appendedArr != null) {
+            buildSet {
+              for (i in 0 until appendedArr.length()) {
+                val idx = appendedArr.optInt(i, -1)
+                if (idx in 0 until pageCount) add(idx)
+              }
+            }
+          } else {
+            emptySet()
+          }
+        FreeCanvasPagedLayout(
+          preset = preset,
+          rotated = rotated,
+          pageCount = pageCount,
+          userAppendedPages = userAppendedPages,
+        )
       }.getOrNull()
     }
   }
@@ -411,6 +436,7 @@ data class FreeCanvasUiState(
   val pageRotated: Boolean = false,
   val seamlessPages: Boolean = false,
   val autoAddPagesEnabled: Boolean = true,
+  val viewpointChangeMarkerEnabled: Boolean = false,
   val lastAutoAddedPageIndex: Int? = null,
   val lastAutoAddedPageToken: Long = 0L,
   val lastTrimFadeLeading: Boolean = false,
@@ -994,6 +1020,10 @@ internal fun trimPagedCanvasEdgeEmptyPages(
     if (pageIdx in hasContent.indices) hasContent[pageIdx] = true
   }
 
+  for (idx in layout.userAppendedPages) {
+    if (idx in hasContent.indices) hasContent[idx] = true
+  }
+
   val firstNonEmpty = hasContent.indexOfFirst { it }
   val lastNonEmpty = hasContent.indexOfLast { it }
   val newStart: Int
@@ -1011,7 +1041,15 @@ internal fun trimPagedCanvasEdgeEmptyPages(
   val trimmedLeading = newStart > 0
   val trimmedTrailing = newEnd < pageCount - 1
   val newPageCount = (newEnd - newStart + 1).coerceAtLeast(1)
-  val nextLayout = layout.copy(pageCount = newPageCount)
+  val shiftedUserAppended =
+    layout.userAppendedPages
+      .mapNotNull { idx -> (idx - newStart).takeIf { it in 0 until newPageCount } }
+      .toSet()
+  val nextLayout =
+    layout.copy(
+      pageCount = newPageCount,
+      userAppendedPages = shiftedUserAppended,
+    )
   val shiftDocY = if (newStart > 0) -newStart * pageH else 0f
   val newMaxDocY = nextLayout.canonicalTotalHeight
 

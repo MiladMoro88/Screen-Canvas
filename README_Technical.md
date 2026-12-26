@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.4.2` |
-| **Version Code** | `93` |
+| **Version Name** | `2.4.3` |
+| **Version Code** | `94` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.4.2.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.4.3.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -492,14 +492,21 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - **`ReleaseV236RobolectricTest.kt`**: Covers `2.3.6`: title-free `AppLanguageSection`, `FreeCanvasFontOption.RUBIK` light-as-normal / regular-as-bold mapping, `detectTextLayoutDirection` / `wrapWithStrongBidiIsolate` first-strong-character bidi rules, `detectSystemDefaultLanguage` Persian detection, localized gesture finger groups/triggers/actions, and Persian Quick Settings tile / shortcut strings.
 - **`ReleaseV237RobolectricTest.kt`**: Covers `2.3.7`: localized `gestures_active_count` badge rendering in Persian (`GesturesSection`) and `MainActivity` handling `CONFIG_LOCALE` / `CONFIG_LAYOUT_DIRECTION` to avoid recreation flash on language switch.
 - **`ReleaseV238RobolectricTest.kt`**: Covers `2.3.8`: collision-free dynamic shortcuts localization (`dyn_launch_overlay`, `dyn_open_free_canvas`, `open_water_canvas`), `resolveOrientationFromDisplay` & `classifySensorOrientation` angle hysteresis, `AppLanguageSection` localized `"App Language"` / `"زبان برنامه"` header, `FREE_CANVAS_MIN_ZOOM = 0.125f`, `unit_px_value` formatting (`px` / `پیکسل`), and vertical `FreeCanvasToolOverlay` remaining on-screen in Persian RTL.
+- **`ReleaseV243RobolectricTest.kt`**: Covers `2.4.3`: `viewpointChangeMarkerEnabled` default/toggle/reset, `appendPageAfter` protection of user-appended pages (including JSON metadata round-trip, shifting on leading trim, non-protected auto-add trimming, and `clearCanvas` reset), `computeViewpointMarkerWorldRect` / `projectWorldRectToScreen` projection math, `InfiniteCanvasSubsectionHeader` & `InfiniteCanvasViewpointMarkerToggleSection` rendering, and EN/FA string parity.
 - **`ReleaseV242RobolectricTest.kt`**: Covers `2.4.2`: animated empty-page trim fade flags and pan/zoom targets, Infinite Canvas coordinate bookmark rounding/toggle/rename/teleport/transfer-on-save, DCF XML coordinate bookmark round-trip, Save Info temporary save label & coordinate tag UI, Quick Actions `>= 10px` gap below top bar, and high-contrast Paged Canvas button rendering.
 - **`ReleaseV241RobolectricTest.kt`**: Covers `2.4.1`: Infinite Canvas initial center == `Center Viewpoint` target `(viewportWidth / 2f, viewportHeight / 2f)` across zoom levels (`0.25x`–`10x`), manual pan/zoom cancellation of pending animated pan, `pagedCanvasStrokeRenderPageSpan` border/multi-page live rendering bounds, leading/trailing/combined empty page trimming with stroke/text/bookmark/pan/pending-restore shifts, preservation of middle empty pages, all-empty collapse to 1 page, undo/redo bounds restoration after leading trim, compact pill `FreeCanvasQuickActionsMenu` rendering, and `FreeCanvasNewDialog` paged button rendering.
 - **`ReleaseV240RobolectricTest.kt`**: Covers `2.4.0`: legacy `(-4000, -4000)` origin/pan migration idempotency, Infinite Canvas `8000 px` export crop vs viewport fallback, Infinite Canvas PDF export rejection, Paged Canvas preset/rotation & canonical-vs-visual seamless gap isolation, multi-page PDF export page splitting, dual `Create an Infinite/Paged Canvas` buttons in `FreeCanvasNewDialog`, conditional PDF hiding in `FreeCanvasExportFormatDialog`, and `FreeCanvasQuickActionsMenu` canvas-type section visibility.
 
 ---
 
-## 8. 🗂️ Version History Summary (2.4.2 → 2.0.0-beta6)
+## 8. 🗂️ Version History Summary (2.4.3 → 2.0.0-beta6)
 
+- **2.4.3** (`versionCode = 94`):
+  - Added `InfiniteCanvasSubsectionHeader` (`Icons.Rounded.AllInclusive`) and `InfiniteCanvasViewpointMarkerToggleSection` (`Icons.Rounded.CropFree`, DataStore key `free_canvas_viewpoint_change_marker`, default `false`) between General and Paged Canvas across `FreeCanvasSettingsModal`, `MainMenuSettingsCard`, and `MainMenuSettingsSearch` with EN/FA parity.
+  - Added `FreeCanvasViewpointMarkerOverlay` (`FreeCanvasViewpointMarker.kt`), capturing the initial world viewport rect at movement onset on Infinite Canvases and rendering a layered translucent gray blurry border that tracks viewpoint changes (with a `10.dp` minimum size floor when zoomed far out), fades in on movement, and fades out smoothly after `650ms` idle.
+  - Added `userAppendedPages: Set<Int>` on `FreeCanvasPagedLayout` (optionally persisted in `schemaMetadataJson`), populated and shifted in `appendPageAfter`, protected inside `trimPagedCanvasEdgeEmptyPages`, shifted on leading trims, and cleared in `clearCanvas`.
+  - Restricted thin matching `1.5.dp` underlines strictly to Settings Group Title Headers (`SettingTitleRow`, `AppearanceSubsectionHeader`, `SubsectionHeader`), removing them from `CardSectionHeader`, `QuickActionCategoryHeader`, `FreeCanvasNewDialog` groups, and `SaveInfoGroupCard`.
+  - Fixed `FreeCanvasQuickActionsMenu` Persian RTL portrait anchoring via `computeQuickActionsAnchorX` and `Modifier.absoluteOffset`: right-aligns to `anchorRectInRoot.right` with `TransformOrigin(0.86f, 0f)` and clamps strictly inside `[minEdgePx, containerWidthPx - menuWidthPx - minEdgePx]` so the right edge never clips off-screen.
 - **2.4.2** (`versionCode = 93`):
   - Added edge-page fade-in (`lastTrimFadeLeading`, `lastTrimFadeTrailing`, `lastTrimFadeToken`) and animated pan/zoom camera transitions (`pendingAnimatedZoomTarget`, `setZoomAndPanExact`) on interactive `trimPagedCanvasEdgeEmptyPages` trims.
   - Updated `FreeCanvasQuickActionsMenu` anchor math to enforce `>= 10px` (`maxOf(10, 12.dp)`) clearance outside the top bar bounds in portrait and landscape.

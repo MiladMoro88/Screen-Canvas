@@ -480,4 +480,9 @@
     <string name="quick_actions_insert_image">درج تصویر</string>
     <string name="quick_actions_page_appended_toast">صفحه جدید اضافه شد</string>
     <string name="quick_actions_coming_soon_toast">به‌زودی…</string>
+
+    <!-- Version 2.4.3: Infinite Canvas Settings -->
+    <string name="canvas_section_infinite">بوم بی‌نهایت</string>
+    <string name="infinite_canvas_viewpoint_marker_title">نشانگر تغییر نما</string>
+    <string name="infinite_canvas_viewpoint_marker_subtitle">هنگام جابه‌جایی در بوم بی‌نهایت، کادر خاکستری محوشونده‌ای از نمای قبلی را نمایش می‌دهد</string>
 </resources>

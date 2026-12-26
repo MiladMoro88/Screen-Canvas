@@ -58,11 +58,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ColorLens
+import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -203,6 +205,7 @@ internal fun FreeCanvasSettingsModal(
   onTogglePageRotated: (Boolean) -> Unit = {},
   onSelectSeamlessPages: (Boolean) -> Unit = {},
   onToggleAutoAddPages: (Boolean) -> Unit = {},
+  onToggleViewpointChangeMarker: (Boolean) -> Unit = {},
   onSelectDirection: (OverlayDirection) -> Unit,
   onToggleHorizontalLtr: (Boolean) -> Unit,
   onSelectSize: (OverlaySize) -> Unit,
@@ -523,6 +526,12 @@ internal fun FreeCanvasSettingsModal(
                     canvasBackgroundColor = uiState.canvasBackgroundColor,
                     onSelectDecoration = onSelectPageDecoration,
                     onSelectDecorationType = onSelectPageDecorationType,
+                  )
+                  SettingsDivider()
+                  InfiniteCanvasSubsectionHeader(testTag = "free_canvas_settings_canvas_infinite_header")
+                  InfiniteCanvasViewpointMarkerToggleSection(
+                    enabled = uiState.viewpointChangeMarkerEnabled,
+                    onToggle = onToggleViewpointChangeMarker,
                   )
                   SettingsDivider()
                   PagedCanvasSubsectionHeader(testTag = "free_canvas_settings_canvas_paged_header")
@@ -2106,6 +2115,40 @@ internal fun CanvasGeneralSubsectionHeader(
     icon = Icons.Rounded.Tune,
     title = stringResource(R.string.canvas_section_general),
     testTag = testTag,
+  )
+}
+
+@Composable
+internal fun InfiniteCanvasSubsectionHeader(
+  testTag: String = "canvas_subsection_infinite",
+) {
+  AppearanceSubsectionHeader(
+    icon = Icons.Rounded.AllInclusive,
+    title = stringResource(R.string.canvas_section_infinite),
+    testTag = testTag,
+  )
+}
+
+@Composable
+internal fun InfiniteCanvasViewpointMarkerToggleSection(
+  enabled: Boolean,
+  onToggle: (Boolean) -> Unit,
+) {
+  SettingsToggleCard(
+    title = stringResource(R.string.infinite_canvas_viewpoint_marker_title),
+    subtitle = stringResource(R.string.infinite_canvas_viewpoint_marker_subtitle),
+    checked = enabled,
+    cardTag = "infinite_canvas_viewpoint_marker_card",
+    switchTag = "infinite_canvas_viewpoint_marker_switch",
+    onToggle = onToggle,
+    iconContent = {
+      Icon(
+        imageVector = Icons.Rounded.CropFree,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(20.dp),
+      )
+    },
   )
 }
 
