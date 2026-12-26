@@ -825,7 +825,8 @@ internal fun FreeCanvasSaveInfoModal(
                         onSaveNow()
                       },
                       interactionSource = saveNowInteraction,
-                      shape = RoundedCornerShape(14.dp),
+                      shape = RoundedCornerShape(16.dp),
+                      contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                       modifier =
                         Modifier.fillMaxWidth()
                           .heightIn(min = 48.dp)
@@ -838,10 +839,12 @@ internal fun FreeCanvasSaveInfoModal(
                         modifier = Modifier.size(18.dp),
                       )
                       Spacer(modifier = Modifier.width(8.dp))
-                      Text(
+                      SingleLineAutoSizeText(
                         text = stringResource(R.string.free_canvas_save_now),
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f, fill = false),
                       )
                     }
                     AnimatedVisibility(

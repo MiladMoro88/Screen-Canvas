@@ -31,11 +31,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddBox
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.FilterCenterFocus
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.PostAdd
@@ -150,6 +154,9 @@ internal fun FreeCanvasQuickActionsMenu(
   onCenterViewpoint: () -> Unit,
   onAppendPage: () -> Unit,
   onInsertImage: () -> Unit,
+  bookmarks: List<FreeCanvasBookmark> = emptyList(),
+  onJumpToBookmark: (FreeCanvasBookmark) -> Unit = {},
+  onAddBookmark: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   if (!visibleState.currentState && !visibleState.targetState) return
@@ -166,6 +173,7 @@ internal fun FreeCanvasQuickActionsMenu(
 
   var menuBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
   var containerWidthPx by remember { mutableIntStateOf(0) }
+  var containerHeightPx by remember { mutableIntStateOf(0) }
   var measuredMenuWidthPx by remember { mutableIntStateOf(0) }
   val estimatedMenuWidthPx = with(density) { 204.dp.roundToPx() }
   val resolvedMenuWidthPx = if (measuredMenuWidthPx > 0) measuredMenuWidthPx else estimatedMenuWidthPx
@@ -244,6 +252,19 @@ internal fun FreeCanvasQuickActionsMenu(
     ) { target ->
       if (target) 1f else 0f
     }
+  val section3Progress by
+    transition.animateFloat(
+      transitionSpec = {
+        if (targetState) {
+          tween(durationMillis = 240, delayMillis = 120, easing = QuickActionsOutEasing)
+        } else {
+          tween(durationMillis = 70, easing = QuickActionsInEasing)
+        }
+      },
+      label = "quickActionsSection3Progress",
+    ) { target ->
+      if (target) 1f else 0f
+    }
   val sectionBounce1 by
     transition.animateFloat(
       transitionSpec = {
@@ -308,6 +329,7 @@ internal fun FreeCanvasQuickActionsMenu(
           .fillMaxSize()
           .onSizeChanged { size ->
             if (size.width > 0) containerWidthPx = size.width
+            if (size.height > 0) containerHeightPx = size.height
           }
           .then(
             if (visible) {
@@ -355,6 +377,15 @@ internal fun FreeCanvasQuickActionsMenu(
             }
       ) {
         CompositionLocalProvider(LocalLayoutDirection provides appLayoutDirection) {
+          val maxMenuHeightDp =
+            if (containerHeightPx > 0) {
+              with(density) {
+                (containerHeightPx - anchorY - minEdgePx).coerceAtLeast(160).toDp()
+              }
+            } else {
+              520.dp
+            }
+          val scrollState = rememberScrollState()
           Surface(
             shape = menuShape,
             color = Color.Transparent,
@@ -363,6 +394,7 @@ internal fun FreeCanvasQuickActionsMenu(
             shadowElevation = if (blurEnabled) 0.dp else 10.dp,
             modifier =
               Modifier.widthIn(min = 164.dp, max = 204.dp)
+                .heightIn(max = maxMenuHeightDp)
                 .testTag("free_canvas_quick_actions_menu"),
           ) {
             Column(
@@ -371,9 +403,10 @@ internal fun FreeCanvasQuickActionsMenu(
                   backdrop = backdrop,
                   enabled = blurEnabled,
                   shape = menuShape,
-                  scrollOffsetProvider = scrollOffsetProvider,
+                  scrollOffsetProvider = { scrollOffsetProvider() + scrollState.value },
                 )
                   .background(menuTint)
+                  .verticalScroll(scrollState)
                   .padding(horizontal = 10.dp, vertical = 10.dp),
               verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -481,6 +514,47 @@ internal fun FreeCanvasQuickActionsMenu(
                   },
                 )
               }
+
+              // Category 4: Bookmarks
+              Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier =
+                  Modifier.graphicsLayer {
+                    val a = (if (isInfiniteCanvas) section3Progress else section2Progress).coerceIn(0f, 1f)
+                    val b = sectionBounce1.coerceIn(0f, 1.18f)
+                    alpha = a
+                    translationY = (1f - b) * -itemLiftPx * 1.2f
+                    scaleX = 0.91f + 0.09f * b
+                    scaleY = 0.91f + 0.09f * b
+                  },
+              ) {
+                HorizontalDivider(
+                  color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                )
+                QuickActionCategoryHeader(
+                  icon = Icons.Rounded.Bookmarks,
+                  title = stringResource(R.string.free_canvas_save_info_bookmarks),
+                )
+                bookmarks.forEach { bookmark ->
+                  QuickActionBookmarkButton(
+                    label = bookmark.name,
+                    testTag = "quick_actions_bookmark_item_${bookmark.id}",
+                    onClick = {
+                      onDismiss()
+                      onJumpToBookmark(bookmark)
+                    },
+                  )
+                }
+                QuickActionMenuButton(
+                  icon = Icons.Rounded.Add,
+                  label = stringResource(R.string.quick_actions_add_bookmark),
+                  testTag = "quick_actions_add_bookmark_button",
+                  onClick = {
+                    onDismiss()
+                    onAddBookmark()
+                  },
+                )
+              }
             }
           }
         }
@@ -574,3 +648,42 @@ private fun QuickActionMenuButton(
   }
 }
 
+@Composable
+private fun QuickActionBookmarkButton(
+  label: String,
+  testTag: String,
+  onClick: () -> Unit,
+) {
+  val interaction = remember { MutableInteractionSource() }
+  val tactile = rememberTactileMotion(interaction, pressedScale = 0.95f)
+  Surface(
+    onClick = {
+      tactile.triggerClickBounce()
+      onClick()
+    },
+    interactionSource = interaction,
+    shape = CircleShape,
+    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.80f),
+    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)),
+    shadowElevation = 0.dp,
+    modifier =
+      Modifier.fillMaxWidth()
+        .tactileScale(tactile)
+        .testTag(testTag),
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.Start,
+    ) {
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}

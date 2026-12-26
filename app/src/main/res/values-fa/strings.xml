@@ -485,4 +485,7 @@
     <string name="canvas_section_infinite">بوم بی‌نهایت</string>
     <string name="infinite_canvas_viewpoint_marker_title">نشانگر تغییر نما</string>
     <string name="infinite_canvas_viewpoint_marker_subtitle">هنگام جابه‌جایی در بوم بی‌نهایت، کادر خاکستری محوشونده‌ای از نمای قبلی را نمایش می‌دهد</string>
+
+    <!-- Version 2.4.4: Quick Actions Bookmarks -->
+    <string name="quick_actions_add_bookmark">افزودن نشانک</string>
 </resources>

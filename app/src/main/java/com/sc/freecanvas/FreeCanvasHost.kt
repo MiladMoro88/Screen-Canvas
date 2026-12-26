@@ -3223,6 +3223,18 @@ private fun FreeCanvasWorkspace(
 
       // Quick Actions Dropdown Menu (blurs canvas + overlay + topbar; outside taps pass straight through)
       if (quickActionsActive) {
+        val qaActiveSlotIdx =
+          uiState.activeSaveSlotId
+            ?.let { id -> uiState.saveSlots.indexOfFirst { it.id == id } }
+            ?.takeIf { it >= 0 }
+        val qaActiveSlot = qaActiveSlotIdx?.let { uiState.saveSlots[it] }
+        val qaBookmarks =
+          when {
+            uiState.isPdfViewMode -> uiState.pdfViewBookmarks
+            qaActiveSlot != null -> qaActiveSlot.bookmarks
+            else -> uiState.temporaryBookmarks
+          }
+        val qaIsInfiniteMode = !uiState.isPdfViewMode && uiState.isInfiniteCanvas
         FreeCanvasQuickActionsMenu(
           visible = showQuickActionsMenu,
           visibleState = quickActionsVisibleState,
@@ -3263,6 +3275,66 @@ private fun FreeCanvasWorkspace(
           },
           onInsertImage = {
             repository.showHudMessage(context.getString(R.string.quick_actions_coming_soon_toast))
+          },
+          bookmarks = qaBookmarks,
+          onJumpToBookmark = { bookmark ->
+            if (qaIsInfiniteMode || bookmark.isCoordinate) {
+              if (repository.jumpToCoordinate(bookmark.coordX, bookmark.coordY, animate = true)) {
+                repository.showHudMessage(
+                  context.getString(
+                    R.string.free_canvas_save_info_jumped_coord_toast,
+                    bookmark.coordX,
+                    bookmark.coordY,
+                  )
+                )
+              }
+            } else {
+              if (repository.jumpToPage(bookmark.pageNumber)) {
+                repository.showHudMessage(
+                  context.getString(
+                    R.string.free_canvas_save_info_jumped_page_toast,
+                    bookmark.pageNumber,
+                  )
+                )
+              }
+            }
+          },
+          onAddBookmark = {
+            if (qaIsInfiniteMode) {
+              val (cx, cy) = repository.currentInfiniteViewportCenterCoord(uiState)
+              val added = repository.toggleBookmarkForInfiniteCoord(cx, cy)
+              repository.showHudMessage(
+                context.getString(
+                  if (added) R.string.free_canvas_save_info_bookmark_coord_added_toast
+                  else R.string.free_canvas_save_info_bookmark_coord_removed_toast,
+                  cx,
+                  cy,
+                )
+              )
+            } else {
+              val pageMetrics =
+                (uiState.activePdfDocument
+                  ?: uiState.effectivePagedLayout?.toPdfDocumentEquivalent(uiState.seamlessPages))
+                  ?.let { doc ->
+                    computePdfScrollMetrics(
+                      doc = doc,
+                      panOffset = uiState.panOffset,
+                      zoom = uiState.zoom,
+                      viewportSize = uiState.viewportSize,
+                      minZoom = uiState.minZoom,
+                      maxZoom = uiState.maxZoom,
+                    )
+                  }
+              val currentPage = pageMetrics?.currentPage ?: 1
+              val added = repository.toggleBookmarkForActivePage(currentPage)
+              repository.showHudMessage(
+                context.getString(
+                  if (added) R.string.free_canvas_save_info_bookmark_added_toast
+                  else R.string.free_canvas_save_info_bookmark_removed_toast,
+                  currentPage,
+                )
+              )
+            }
           },
         )
       }

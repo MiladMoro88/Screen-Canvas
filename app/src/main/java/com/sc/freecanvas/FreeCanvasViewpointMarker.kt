@@ -26,11 +26,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
-internal const val VIEWPOINT_MARKER_IDLE_DELAY_MS = 650L
-internal const val VIEWPOINT_MARKER_FADE_IN_MS = 140
-internal const val VIEWPOINT_MARKER_FADE_OUT_MS = 380
+internal const val VIEWPOINT_MARKER_STOP_DEBOUNCE_MS = 90L
+internal const val VIEWPOINT_MARKER_FADE_IN_MS = 300
+internal const val VIEWPOINT_MARKER_FADE_OUT_MS = 300
 private val VIEWPOINT_MARKER_GRAY = Color(0xFF8E9299)
 
 internal fun computeViewpointMarkerWorldRect(
@@ -65,6 +66,10 @@ internal fun projectWorldRectToScreen(
  * Non-blocking overlay for Infinite Canvases that captures the initial viewport rectangle in world
  * coordinates when viewpoint movement begins, then renders a fading soft gray blurry border around
  * where that previous viewport went as the user pans, zooms, centers, or jumps to a bookmark.
+ *
+ * Fade-in starts immediately when movement begins and completes in [VIEWPOINT_MARKER_FADE_IN_MS]
+ * (300ms) uninterrupted across continuous pan/zoom frames; fade-out starts as soon as movement
+ * stops and completes in [VIEWPOINT_MARKER_FADE_OUT_MS] (300ms).
  */
 @Composable
 internal fun FreeCanvasViewpointMarkerOverlay(
@@ -82,6 +87,7 @@ internal fun FreeCanvasViewpointMarkerOverlay(
   var lastRenderScale by remember { mutableFloatStateOf(renderScale) }
   var lastViewportSize by remember { mutableStateOf(viewportSize) }
   var anchorWorldRect by remember { mutableStateOf<Rect?>(null) }
+  var isMoving by remember { mutableStateOf(false) }
   var movementTick by remember { mutableLongStateOf(0L) }
   val markerAlpha = remember { Animatable(0f) }
 
@@ -97,6 +103,7 @@ internal fun FreeCanvasViewpointMarkerOverlay(
     if (!enabled || !isInfiniteCanvas) {
       hasInitialized = false
       anchorWorldRect = null
+      isMoving = false
       lastPanOffset = panOffset
       lastRenderScale = renderScale
       lastViewportSize = viewportSize
@@ -146,34 +153,43 @@ internal fun FreeCanvasViewpointMarkerOverlay(
     lastPanOffset = panOffset
     lastRenderScale = renderScale
     lastViewportSize = viewportSize
+    isMoving = true
     movementTick += 1L
   }
 
-  LaunchedEffect(anchorWorldRect, enabled, isInfiniteCanvas) {
-    if (enabled && isInfiniteCanvas && anchorWorldRect != null) {
-      markerAlpha.animateTo(
-        targetValue = 1f,
-        animationSpec = tween(durationMillis = VIEWPOINT_MARKER_FADE_IN_MS, easing = FastOutSlowInEasing),
-      )
-    }
+  // Detects movement end without touching markerAlpha, so continuous pan/zoom frames never cancel
+  // or restart the active 300ms fade-in animation.
+  LaunchedEffect(movementTick, isMoving, enabled, isInfiniteCanvas) {
+    if (!enabled || !isInfiniteCanvas || !isMoving) return@LaunchedEffect
+    delay(VIEWPOINT_MARKER_STOP_DEBOUNCE_MS)
+    isMoving = false
   }
 
-  LaunchedEffect(movementTick, enabled, isInfiniteCanvas) {
-    if (!enabled || !isInfiniteCanvas || movementTick == 0L || anchorWorldRect == null) {
+  // Single alpha driver: starts immediately at movement start/stop and completes in 300ms.
+  LaunchedEffect(isMoving, enabled, isInfiniteCanvas) {
+    if (!enabled || !isInfiniteCanvas) {
+      markerAlpha.snapTo(0f)
+      anchorWorldRect = null
       return@LaunchedEffect
     }
-    if (markerAlpha.value < 1f && markerAlpha.value > 0f) {
+    if (isMoving) {
+      val remainingMs =
+        (VIEWPOINT_MARKER_FADE_IN_MS * (1f - markerAlpha.value)).roundToInt()
+          .coerceIn(1, VIEWPOINT_MARKER_FADE_IN_MS)
       markerAlpha.animateTo(
         targetValue = 1f,
-        animationSpec = tween(durationMillis = VIEWPOINT_MARKER_FADE_IN_MS, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = remainingMs, easing = FastOutSlowInEasing),
       )
+    } else if (anchorWorldRect != null) {
+      val remainingMs =
+        (VIEWPOINT_MARKER_FADE_OUT_MS * markerAlpha.value).roundToInt()
+          .coerceIn(1, VIEWPOINT_MARKER_FADE_OUT_MS)
+      markerAlpha.animateTo(
+        targetValue = 0f,
+        animationSpec = tween(durationMillis = remainingMs, easing = FastOutSlowInEasing),
+      )
+      anchorWorldRect = null
     }
-    delay(VIEWPOINT_MARKER_IDLE_DELAY_MS)
-    markerAlpha.animateTo(
-      targetValue = 0f,
-      animationSpec = tween(durationMillis = VIEWPOINT_MARKER_FADE_OUT_MS, easing = FastOutSlowInEasing),
-    )
-    anchorWorldRect = null
   }
 
   val activeAnchor = anchorWorldRect

@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.4.3` |
-| **Version Code** | `94` |
+| **Version Name** | `2.4.4` |
+| **Version Code** | `95` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.4.3.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.4.4.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -492,6 +492,7 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - **`ReleaseV236RobolectricTest.kt`**: Covers `2.3.6`: title-free `AppLanguageSection`, `FreeCanvasFontOption.RUBIK` light-as-normal / regular-as-bold mapping, `detectTextLayoutDirection` / `wrapWithStrongBidiIsolate` first-strong-character bidi rules, `detectSystemDefaultLanguage` Persian detection, localized gesture finger groups/triggers/actions, and Persian Quick Settings tile / shortcut strings.
 - **`ReleaseV237RobolectricTest.kt`**: Covers `2.3.7`: localized `gestures_active_count` badge rendering in Persian (`GesturesSection`) and `MainActivity` handling `CONFIG_LOCALE` / `CONFIG_LAYOUT_DIRECTION` to avoid recreation flash on language switch.
 - **`ReleaseV238RobolectricTest.kt`**: Covers `2.3.8`: collision-free dynamic shortcuts localization (`dyn_launch_overlay`, `dyn_open_free_canvas`, `open_water_canvas`), `resolveOrientationFromDisplay` & `classifySensorOrientation` angle hysteresis, `AppLanguageSection` localized `"App Language"` / `"زبان برنامه"` header, `FREE_CANVAS_MIN_ZOOM = 0.125f`, `unit_px_value` formatting (`px` / `پیکسل`), and vertical `FreeCanvasToolOverlay` remaining on-screen in Persian RTL.
+- **`ReleaseV244RobolectricTest.kt`**: Covers `2.4.4`: exact `300ms` Viewpoint Marker fade-in/fade-out constants, Quick Actions **Bookmarks** section with icon-free dimmer bookmark buttons + **Add Bookmark** button (empty and populated states), and EN/FA `quick_actions_add_bookmark` parity.
 - **`ReleaseV243RobolectricTest.kt`**: Covers `2.4.3`: `viewpointChangeMarkerEnabled` default/toggle/reset, `appendPageAfter` protection of user-appended pages (including JSON metadata round-trip, shifting on leading trim, non-protected auto-add trimming, and `clearCanvas` reset), `computeViewpointMarkerWorldRect` / `projectWorldRectToScreen` projection math, `InfiniteCanvasSubsectionHeader` & `InfiniteCanvasViewpointMarkerToggleSection` rendering, and EN/FA string parity.
 - **`ReleaseV242RobolectricTest.kt`**: Covers `2.4.2`: animated empty-page trim fade flags and pan/zoom targets, Infinite Canvas coordinate bookmark rounding/toggle/rename/teleport/transfer-on-save, DCF XML coordinate bookmark round-trip, Save Info temporary save label & coordinate tag UI, Quick Actions `>= 10px` gap below top bar, and high-contrast Paged Canvas button rendering.
 - **`ReleaseV241RobolectricTest.kt`**: Covers `2.4.1`: Infinite Canvas initial center == `Center Viewpoint` target `(viewportWidth / 2f, viewportHeight / 2f)` across zoom levels (`0.25x`–`10x`), manual pan/zoom cancellation of pending animated pan, `pagedCanvasStrokeRenderPageSpan` border/multi-page live rendering bounds, leading/trailing/combined empty page trimming with stroke/text/bookmark/pan/pending-restore shifts, preservation of middle empty pages, all-empty collapse to 1 page, undo/redo bounds restoration after leading trim, compact pill `FreeCanvasQuickActionsMenu` rendering, and `FreeCanvasNewDialog` paged button rendering.
@@ -499,8 +500,13 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 
 ---
 
-## 8. 🗂️ Version History Summary (2.4.3 → 2.0.0-beta6)
+## 8. 🗂️ Version History Summary (2.4.4 → 2.0.0-beta6)
 
+- **2.4.4** (`versionCode = 95`):
+  - Removed the `1.5.dp` underline from `SettingTitleRow` (`SettingsSections.kt`) so only Settings Group Title Headers (`AppearanceSubsectionHeader` and `SubsectionHeader`) display underlines.
+  - Refactored `FreeCanvasViewpointMarkerOverlay` into a decoupled `isMoving` state driver with `VIEWPOINT_MARKER_FADE_IN_MS = 300`, `VIEWPOINT_MARKER_FADE_OUT_MS = 300`, and `VIEWPOINT_MARKER_STOP_DEBOUNCE_MS = 90L` so fade-in starts immediately on movement and runs uninterrupted across continuous pan/zoom frames, and fade-out completes in `300ms` once movement stops.
+  - Added a **Bookmarks** category (`Icons.Rounded.Bookmarks`) at the bottom of `FreeCanvasQuickActionsMenu` with vertical scrolling (`heightIn(max = ...)`), dimmer icon-free `QuickActionBookmarkButton` pills (jumping to pages/coordinates identically to Save Info), and a normal `Add Bookmark` (`Icons.Rounded.Add`) pill button wired to the same `toggleBookmarkForActivePage` / `toggleBookmarkForInfiniteCoord` repository actions.
+  - Matched **Save Now** inside `FreeCanvasSaveInfoModal` to the other Save Info action buttons (`RoundedCornerShape(16.dp)`, `PaddingValues(horizontal = 16.dp, vertical = 12.dp)`, `SingleLineAutoSizeText` with `FontWeight.Bold`).
 - **2.4.3** (`versionCode = 94`):
   - Added `InfiniteCanvasSubsectionHeader` (`Icons.Rounded.AllInclusive`) and `InfiniteCanvasViewpointMarkerToggleSection` (`Icons.Rounded.CropFree`, DataStore key `free_canvas_viewpoint_change_marker`, default `false`) between General and Paged Canvas across `FreeCanvasSettingsModal`, `MainMenuSettingsCard`, and `MainMenuSettingsSearch` with EN/FA parity.
   - Added `FreeCanvasViewpointMarkerOverlay` (`FreeCanvasViewpointMarker.kt`), capturing the initial world viewport rect at movement onset on Infinite Canvases and rendering a layered translucent gray blurry border that tracks viewpoint changes (with a `10.dp` minimum size floor when zoomed far out), fades in on movement, and fades out smoothly after `650ms` idle.

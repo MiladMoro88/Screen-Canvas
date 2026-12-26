@@ -485,4 +485,7 @@
     <string name="canvas_section_infinite">Infinite Canvas</string>
     <string name="infinite_canvas_viewpoint_marker_title">Viewpoint Change Marker</string>
     <string name="infinite_canvas_viewpoint_marker_subtitle">Show a fading gray border marking your previous viewport while moving around an infinite canvas</string>
+
+    <!-- Version 2.4.4: Quick Actions Bookmarks -->
+    <string name="quick_actions_add_bookmark">Add Bookmark</string>
 </resources>

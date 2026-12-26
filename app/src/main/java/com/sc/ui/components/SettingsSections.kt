@@ -607,33 +607,20 @@ internal fun SettingTitleRow(
   icon: ImageVector,
   title: String,
 ) {
-  val titleColor = MaterialTheme.colorScheme.onSurface
-  Column(
-    modifier = Modifier.width(IntrinsicSize.Max),
-    verticalArrangement = Arrangement.spacedBy(4.dp),
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
   ) {
-    Row(
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      Icon(
-        imageVector = icon,
-        contentDescription = null,
-        tint = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.size(20.dp),
-      )
-      Text(
-        text = title,
-        style = MaterialTheme.typography.titleMedium,
-        color = titleColor,
-      )
-    }
-    Box(
-      modifier =
-        Modifier.fillMaxWidth()
-          .height(1.5.dp)
-          .clip(CircleShape)
-          .background(titleColor.copy(alpha = 0.65f))
+    Icon(
+      imageVector = icon,
+      contentDescription = null,
+      tint = MaterialTheme.colorScheme.primary,
+      modifier = Modifier.size(20.dp),
+    )
+    Text(
+      text = title,
+      style = MaterialTheme.typography.titleMedium,
+      color = MaterialTheme.colorScheme.onSurface,
     )
   }
 }
