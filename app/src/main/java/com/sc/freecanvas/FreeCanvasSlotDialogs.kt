@@ -657,11 +657,16 @@ internal fun FreeCanvasNewDialog(
         val infiniteContent = MaterialTheme.colorScheme.onTertiaryContainer
         val pagedContainer =
           androidx.compose.ui.graphics.lerp(
+            MaterialTheme.colorScheme.primaryContainer,
             MaterialTheme.colorScheme.tertiaryContainer,
-            MaterialTheme.colorScheme.surfaceContainerHighest,
-            0.38f,
+            0.35f,
           )
-        val pagedContent = MaterialTheme.colorScheme.onTertiaryContainer
+        val pagedContent =
+          androidx.compose.ui.graphics.lerp(
+            MaterialTheme.colorScheme.onPrimaryContainer,
+            MaterialTheme.colorScheme.onTertiaryContainer,
+            0.35f,
+          )
 
         val newInfiniteInteraction = remember { MutableInteractionSource() }
         val newInfiniteTactile = rememberTactileMotion(newInfiniteInteraction, pressedScale = 0.95f)

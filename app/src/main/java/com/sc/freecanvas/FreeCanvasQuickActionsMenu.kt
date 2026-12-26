@@ -6,9 +6,9 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddBox
@@ -37,8 +38,6 @@ import androidx.compose.material.icons.rounded.FilterCenterFocus
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.PostAdd
 import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -84,7 +83,7 @@ private val QuickActionsOutEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 private val QuickActionsInEasing = CubicBezierEasing(0.32f, 0f, 0.58f, 1f)
 
 /**
- * Compact anchored Quick Actions dropdown shown on long-press of the Free Canvas top bar title.
+ * Compact anchored Quick Actions dropdown shown on click of the Free Canvas top bar title.
  *
  * Uses a non-consuming [PointerEventPass.Initial] observer so tapping outside closes the menu
  * while passing the touch straight through to the underlying canvas, overlay, or top bar.
@@ -124,36 +123,101 @@ internal fun FreeCanvasQuickActionsMenu(
 
   var menuBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
 
-  val transition = updateTransition(transitionState = visibleState, label = "quickActionsTransition")
+  val transition = rememberTransition(transitionState = visibleState, label = "quickActionsTransition")
   val panelProgress by
     transition.animateFloat(
       transitionSpec = {
         if (targetState) {
-          spring(dampingRatio = 0.84f, stiffness = 460f)
+          spring(
+            dampingRatio = 0.54f,
+            stiffness = 360f,
+            visibilityThreshold = 0.001f,
+          )
         } else {
-          tween(durationMillis = 155, easing = QuickActionsInEasing)
+          tween(durationMillis = 145, easing = QuickActionsInEasing)
         }
       },
       label = "quickActionsPanelProgress",
     ) { target ->
       if (target) 1f else 0f
     }
-  val contentAlpha by
+  val panelAlpha by
     transition.animateFloat(
       transitionSpec = {
         if (targetState) {
-          tween(durationMillis = 180, delayMillis = 45, easing = QuickActionsOutEasing)
+          tween(durationMillis = 135, easing = QuickActionsOutEasing)
         } else {
-          tween(durationMillis = 95, easing = QuickActionsInEasing)
+          tween(durationMillis = 120, easing = QuickActionsInEasing)
         }
       },
-      label = "quickActionsContentAlpha",
+      label = "quickActionsPanelAlpha",
+    ) { target ->
+      if (target) 1f else 0f
+    }
+  val section0Progress by
+    transition.animateFloat(
+      transitionSpec = {
+        if (targetState) {
+          spring(
+            dampingRatio = 0.62f,
+            stiffness = 420f,
+            visibilityThreshold = 0.001f,
+          )
+        } else {
+          tween(durationMillis = 85, easing = QuickActionsInEasing)
+        }
+      },
+      label = "quickActionsSection0Progress",
+    ) { target ->
+      if (target) 1f else 0f
+    }
+  val section1Progress by
+    transition.animateFloat(
+      transitionSpec = {
+        if (targetState) {
+          tween(durationMillis = 220, delayMillis = 45, easing = QuickActionsOutEasing)
+        } else {
+          tween(durationMillis = 80, easing = QuickActionsInEasing)
+        }
+      },
+      label = "quickActionsSection1Progress",
+    ) { target ->
+      if (target) 1f else 0f
+    }
+  val section2Progress by
+    transition.animateFloat(
+      transitionSpec = {
+        if (targetState) {
+          tween(durationMillis = 240, delayMillis = 85, easing = QuickActionsOutEasing)
+        } else {
+          tween(durationMillis = 75, easing = QuickActionsInEasing)
+        }
+      },
+      label = "quickActionsSection2Progress",
+    ) { target ->
+      if (target) 1f else 0f
+    }
+  val sectionBounce1 by
+    transition.animateFloat(
+      transitionSpec = {
+        if (targetState) {
+          spring(
+            dampingRatio = 0.56f,
+            stiffness = 380f,
+            visibilityThreshold = 0.001f,
+          )
+        } else {
+          tween(durationMillis = 90, easing = QuickActionsInEasing)
+        }
+      },
+      label = "quickActionsSectionBounce1",
     ) { target ->
       if (target) 1f else 0f
     }
 
-  val slideOffsetPx = with(density) { 14.dp.toPx() }
-  val origin = if (isLandscape) TransformOrigin(0f, 0.15f) else TransformOrigin(0.15f, 0f)
+  val slideOffsetPx = with(density) { 22.dp.toPx() }
+  val itemLiftPx = with(density) { 10.dp.toPx() }
+  val origin = if (isLandscape) TransformOrigin(0f, 0.12f) else TransformOrigin(0.14f, 0f)
 
   val anchorX =
     if (isLandscape) {
@@ -219,17 +283,17 @@ internal fun FreeCanvasQuickActionsMenu(
               menuBoundsInRoot = coords.boundsInRoot()
             }
             .graphicsLayer {
-              val p = panelProgress.coerceIn(0f, 1.05f)
+              val p = panelProgress.coerceIn(-0.04f, 1.24f)
               transformOrigin = origin
-              alpha = (panelProgress.coerceIn(0f, 1f) * 1.15f).coerceIn(0f, 1f)
+              alpha = panelAlpha.coerceIn(0f, 1f)
               if (isLandscape) {
                 translationX = (1f - p) * -slideOffsetPx
-                scaleX = 0.82f + 0.18f * p
-                scaleY = 0.90f + 0.10f * p
+                scaleX = 0.70f + 0.30f * p
+                scaleY = 0.80f + 0.20f * p
               } else {
                 translationY = (1f - p) * -slideOffsetPx
-                scaleX = 0.90f + 0.10f * p
-                scaleY = 0.72f + 0.28f * p
+                scaleX = 0.84f + 0.16f * p
+                scaleY = 0.62f + 0.38f * p
               }
             }
       ) {
@@ -241,7 +305,7 @@ internal fun FreeCanvasQuickActionsMenu(
             tonalElevation = if (blurEnabled) 0.dp else 6.dp,
             shadowElevation = if (blurEnabled) 0.dp else 10.dp,
             modifier =
-              Modifier.widthIn(min = 210.dp, max = 248.dp)
+              Modifier.widthIn(min = 164.dp, max = 204.dp)
                 .testTag("free_canvas_quick_actions_menu"),
           ) {
             Column(
@@ -253,97 +317,113 @@ internal fun FreeCanvasQuickActionsMenu(
                   scrollOffsetProvider = scrollOffsetProvider,
                 )
                   .background(menuTint)
-                  .padding(horizontal = 12.dp, vertical = 12.dp)
-                  .graphicsLayer { alpha = contentAlpha.coerceIn(0f, 1f) },
-              verticalArrangement = Arrangement.spacedBy(8.dp),
+                  .padding(horizontal = 10.dp, vertical = 10.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
               // Category 1: Save
-              QuickActionCategoryHeader(
-                icon = Icons.Rounded.Save,
-                title = stringResource(R.string.quick_actions_category_save),
-              )
-              if (!isPdfViewMode) {
-                val saveInteraction = remember { MutableInteractionSource() }
-                val saveTactile = rememberTactileMotion(saveInteraction, pressedScale = 0.96f)
-                Button(
-                  onClick = {
-                    saveTactile.triggerClickBounce()
-                    onDismiss()
-                    onSaveNow()
+              Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier =
+                  Modifier.graphicsLayer {
+                    val p = section0Progress.coerceIn(0f, 1.18f)
+                    alpha = section0Progress.coerceIn(0f, 1f)
+                    translationY = (1f - p) * -itemLiftPx
+                    scaleX = 0.92f + 0.08f * p
+                    scaleY = 0.92f + 0.08f * p
                   },
-                  interactionSource = saveInteraction,
-                  shape = RoundedCornerShape(14.dp),
-                  contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                  modifier =
-                    Modifier.fillMaxWidth()
-                      .heightIn(min = 48.dp)
-                      .tactileScale(saveTactile)
-                      .testTag("quick_actions_save_now_button"),
-                ) {
-                  Icon(
-                    imageVector = Icons.Rounded.Save,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                  )
-                  Spacer(modifier = Modifier.width(8.dp))
-                  Text(
-                    text = stringResource(R.string.free_canvas_save_now),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+              ) {
+                QuickActionCategoryHeader(
+                  icon = Icons.Rounded.Save,
+                  title = stringResource(R.string.quick_actions_category_save),
+                )
+                if (!isPdfViewMode) {
+                  QuickActionMenuButton(
+                    icon = Icons.Rounded.Save,
+                    label = stringResource(R.string.free_canvas_save_now),
+                    testTag = "quick_actions_save_now_button",
+                    isPrimary = true,
+                    onClick = {
+                      onDismiss()
+                      onSaveNow()
+                    },
                   )
                 }
               }
 
               // Category 2: Viewpoint (ONLY on Infinite Canvas)
               if (isInfiniteCanvas) {
+                Column(
+                  verticalArrangement = Arrangement.spacedBy(6.dp),
+                  modifier =
+                    Modifier.graphicsLayer {
+                      val a = section1Progress.coerceIn(0f, 1f)
+                      val b = sectionBounce1.coerceIn(0f, 1.18f)
+                      alpha = a
+                      translationY = (1f - b) * -itemLiftPx
+                      scaleX = 0.92f + 0.08f * b
+                      scaleY = 0.92f + 0.08f * b
+                    },
+                ) {
+                  HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                  )
+                  QuickActionCategoryHeader(
+                    icon = Icons.Rounded.FilterCenterFocus,
+                    title = stringResource(R.string.quick_actions_category_viewpoint),
+                  )
+                  QuickActionMenuButton(
+                    icon = Icons.Rounded.MyLocation,
+                    label = stringResource(R.string.quick_actions_center_viewpoint),
+                    testTag = "quick_actions_center_viewpoint_button",
+                    onClick = {
+                      onDismiss()
+                      onCenterViewpoint()
+                    },
+                  )
+                }
+              }
+
+              // Category 3: Insert
+              Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier =
+                  Modifier.graphicsLayer {
+                    val a = (if (isInfiniteCanvas) section2Progress else section1Progress).coerceIn(0f, 1f)
+                    val b = sectionBounce1.coerceIn(0f, 1.18f)
+                    alpha = a
+                    translationY = (1f - b) * -itemLiftPx * 1.15f
+                    scaleX = 0.91f + 0.09f * b
+                    scaleY = 0.91f + 0.09f * b
+                  },
+              ) {
                 HorizontalDivider(
                   color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                 )
                 QuickActionCategoryHeader(
-                  icon = Icons.Rounded.FilterCenterFocus,
-                  title = stringResource(R.string.quick_actions_category_viewpoint),
+                  icon = Icons.Rounded.AddBox,
+                  title = stringResource(R.string.quick_actions_category_insert),
                 )
+                if (isPagedCanvas) {
+                  QuickActionMenuButton(
+                    icon = Icons.Rounded.PostAdd,
+                    label = stringResource(R.string.quick_actions_append_page),
+                    testTag = "quick_actions_append_page_button",
+                    onClick = {
+                      onDismiss()
+                      onAppendPage()
+                    },
+                  )
+                }
                 QuickActionMenuButton(
-                  icon = Icons.Rounded.MyLocation,
-                  label = stringResource(R.string.quick_actions_center_viewpoint),
-                  testTag = "quick_actions_center_viewpoint_button",
+                  icon = Icons.Rounded.AddPhotoAlternate,
+                  label = stringResource(R.string.quick_actions_insert_image),
+                  testTag = "quick_actions_insert_image_button",
                   onClick = {
                     onDismiss()
-                    onCenterViewpoint()
+                    onInsertImage()
                   },
                 )
               }
-
-              // Category 3: Insert
-              HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-              )
-              QuickActionCategoryHeader(
-                icon = Icons.Rounded.AddBox,
-                title = stringResource(R.string.quick_actions_category_insert),
-              )
-              if (isPagedCanvas) {
-                QuickActionMenuButton(
-                  icon = Icons.Rounded.PostAdd,
-                  label = stringResource(R.string.quick_actions_append_page),
-                  testTag = "quick_actions_append_page_button",
-                  onClick = {
-                    onDismiss()
-                    onAppendPage()
-                  },
-                )
-              }
-              QuickActionMenuButton(
-                icon = Icons.Rounded.AddPhotoAlternate,
-                label = stringResource(R.string.quick_actions_insert_image),
-                testTag = "quick_actions_insert_image_button",
-                onClick = {
-                  onDismiss()
-                  onInsertImage()
-                },
-              )
             }
           }
         }
@@ -384,41 +464,55 @@ private fun QuickActionMenuButton(
   icon: ImageVector,
   label: String,
   testTag: String,
+  isPrimary: Boolean = false,
   onClick: () -> Unit,
 ) {
   val interaction = remember { MutableInteractionSource() }
-  val tactile = rememberTactileMotion(interaction, pressedScale = 0.96f)
-  FilledTonalButton(
+  val tactile = rememberTactileMotion(interaction, pressedScale = 0.95f)
+  val containerColor =
+    if (isPrimary) MaterialTheme.colorScheme.primary
+    else MaterialTheme.colorScheme.secondaryContainer
+  val contentColor =
+    if (isPrimary) MaterialTheme.colorScheme.onPrimary
+    else MaterialTheme.colorScheme.onSecondaryContainer
+  val border =
+    if (isPrimary) null
+    else BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f))
+  Surface(
     onClick = {
       tactile.triggerClickBounce()
       onClick()
     },
     interactionSource = interaction,
-    shape = RoundedCornerShape(14.dp),
-    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+    shape = CircleShape,
+    color = containerColor,
+    contentColor = contentColor,
+    border = border,
+    shadowElevation = if (isPrimary) 2.dp else 3.dp,
     modifier =
       Modifier.fillMaxWidth()
-        .heightIn(min = 48.dp)
         .tactileScale(tactile)
         .testTag(testTag),
   ) {
     Row(
-      modifier = Modifier.fillMaxWidth(),
+      modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      horizontalArrangement = if (isPrimary) Arrangement.Center else Arrangement.Start,
     ) {
       Icon(
         imageVector = icon,
         contentDescription = null,
-        modifier = Modifier.size(18.dp),
+        modifier = Modifier.size(16.dp),
       )
+      Spacer(modifier = Modifier.width(6.dp))
       Text(
         text = label,
         style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = if (isPrimary) FontWeight.SemiBold else FontWeight.Bold,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
     }
   }
 }
+

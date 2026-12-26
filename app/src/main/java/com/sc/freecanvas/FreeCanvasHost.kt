@@ -1962,23 +1962,37 @@ private fun FreeCanvasWorkspace(
     showQuickActionsMenu = false
   }
   LaunchedEffect(uiState.pendingAnimatedPanToken) {
-    val target = uiState.pendingAnimatedPanTarget
     val token = uiState.pendingAnimatedPanToken
-    if (target != null && token > 0L) {
-      val anim = Animatable(uiState.panOffset, Offset.VectorConverter)
+    val latestInitial = repository.state.value
+    val target = latestInitial.pendingAnimatedPanTarget
+    if (target != null && token > 0L && latestInitial.pendingAnimatedPanToken == token) {
+      val distance = (target - latestInitial.panOffset).getDistance()
+      if (distance < 0.25f) {
+        repository.setPanOffsetExact(target)
+        repository.consumeAnimatedPanTarget(token)
+        return@LaunchedEffect
+      }
+      val durationMs = (360f + (distance / 2400f).coerceIn(0f, 1f) * 240f).roundToInt()
+      val anim = Animatable(latestInitial.panOffset, Offset.VectorConverter)
       try {
         anim.animateTo(
           targetValue = target,
           animationSpec =
-            spring(
-              dampingRatio = 0.86f,
-              stiffness = 380f,
-              visibilityThreshold = Offset(0.5f, 0.5f),
+            tween(
+              durationMillis = durationMs,
+              easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f),
             ),
         ) {
+          val live = repository.state.value
+          if (live.pendingAnimatedPanToken != token || live.pendingAnimatedPanTarget == null) {
+            return@animateTo
+          }
           repository.setPanOffsetExact(value)
         }
-        repository.setPanOffsetExact(target)
+        val finalLive = repository.state.value
+        if (finalLive.pendingAnimatedPanToken == token && finalLive.pendingAnimatedPanTarget != null) {
+          repository.setPanOffsetExact(finalLive.pendingAnimatedPanTarget)
+        }
       } finally {
         repository.consumeAnimatedPanTarget(token)
       }
@@ -2499,13 +2513,23 @@ private fun FreeCanvasWorkspace(
   }
 
   var workspaceRootPosInRoot by remember { mutableStateOf(Offset.Zero) }
+  var lastMeasuredWorkspaceSize by remember { mutableStateOf(IntSize.Zero) }
   var overlayPillBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+
+  LaunchedEffect(reportViewportSize, lastMeasuredWorkspaceSize) {
+    if (reportViewportSize && lastMeasuredWorkspaceSize.width > 0 && lastMeasuredWorkspaceSize.height > 0) {
+      repository.updateViewportSize(lastMeasuredWorkspaceSize)
+    }
+  }
 
   Box(
     modifier =
       Modifier.fillMaxSize()
         .onGloballyPositioned { workspaceRootPosInRoot = it.positionInRoot() }
         .onSizeChanged { size: IntSize ->
+          if (size.width > 0 && size.height > 0) {
+            lastMeasuredWorkspaceSize = size
+          }
           if (reportViewportSize) {
             repository.updateViewportSize(size)
           }
@@ -2974,20 +2998,21 @@ private fun FreeCanvasWorkspace(
             isLandscape = renderedTopBarLandscape,
             titleText = topBarTitle,
             isPdfViewMode = uiState.isPdfViewMode,
-            isTitleClickable = hasSaveInfoTarget,
+            isTitleClickable = true,
+            isTitleLongClickable = hasSaveInfoTarget,
             interactionEnabled = topBarInteractionEnabled,
             onTitleClick = {
+              openPopover = OverlayPopover.NONE
+              repository.commitOrClearTextFocus()
+              showQuickActionsMenu = !showQuickActionsMenu
+            },
+            onTitleLongClick = {
               showQuickActionsMenu = false
               if (hasSaveInfoTarget) {
                 openPopover = OverlayPopover.NONE
                 repository.commitOrClearTextFocus()
                 showSaveInfoModal = true
               }
-            },
-            onTitleLongClick = {
-              openPopover = OverlayPopover.NONE
-              repository.commitOrClearTextFocus()
-              showQuickActionsMenu = !showQuickActionsMenu
             },
             onTitleAnchorPositioned = { rect ->
               titleAnchorRectInRoot = rect
@@ -3186,11 +3211,14 @@ private fun FreeCanvasWorkspace(
             }
           },
           onCenterViewpoint = {
+            if (lastMeasuredWorkspaceSize.width > 0 && lastMeasuredWorkspaceSize.height > 0) {
+              repository.updateViewportSize(lastMeasuredWorkspaceSize)
+            }
             repository.centerViewpoint(animate = true)
           },
           onAppendPage = {
             val currentIdx = repository.currentVisiblePagedCanvasPageIndex()
-            if (repository.appendPageAfter(currentIdx) != null) {
+            if (repository.appendPageAfter(currentIdx) >= 0) {
               repository.showHudMessage(
                 context.getString(R.string.quick_actions_page_appended_toast)
               )
@@ -4161,6 +4189,7 @@ private fun FreeCanvasTopBar(
   titleText: String,
   isPdfViewMode: Boolean = false,
   isTitleClickable: Boolean = false,
+  isTitleLongClickable: Boolean = isTitleClickable,
   interactionEnabled: Boolean = true,
   onTitleClick: () -> Unit = {},
   onTitleLongClick: () -> Unit = {},
@@ -4210,7 +4239,7 @@ private fun FreeCanvasTopBar(
       targetValue = if (showTitleHighlight) 1f else 0f,
       animationSpec =
         tween(
-          durationMillis = if (showTitleHighlight) 130 else 220,
+          durationMillis = if (showTitleHighlight) 110 else 240,
           easing = FastOutSlowInEasing,
         ),
       label = "freeCanvasTopBarTitleHighlightAlpha",
@@ -4290,12 +4319,20 @@ private fun FreeCanvasTopBar(
                     }
                   },
                   onLongClick = {
-                    topBarView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                    onTitleLongClick()
+                    if (isTitleLongClickable) {
+                      titleTactile.triggerClickBounce()
+                      animScope.launch {
+                        titleFlashHold = true
+                        delay(140L)
+                        titleFlashHold = false
+                      }
+                      topBarView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                      onTitleLongClick()
+                    }
                   },
                 )
                 .then(
-                  if (isTitleClickable) {
+                  if (isTitleLongClickable) {
                     Modifier.semantics { contentDescription = saveInfoCd }
                       .testTag("free_canvas_topbar_save_info_button")
                   } else {
@@ -4536,12 +4573,20 @@ private fun FreeCanvasTopBar(
                   }
                 },
                 onLongClick = {
-                  topBarView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                  onTitleLongClick()
+                  if (isTitleLongClickable) {
+                    titleTactile.triggerClickBounce()
+                    animScope.launch {
+                      titleFlashHold = true
+                      delay(140L)
+                      titleFlashHold = false
+                    }
+                    topBarView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    onTitleLongClick()
+                  }
                 },
               )
               .then(
-                if (isTitleClickable) {
+                if (isTitleLongClickable) {
                   Modifier.semantics { contentDescription = saveInfoCd }
                     .testTag("free_canvas_topbar_save_info_button")
                 } else {

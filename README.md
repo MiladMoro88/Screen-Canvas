@@ -2,7 +2,7 @@
 
 Draw, annotate, highlight, check off tasks, and take notes anywhere on Android — right on top of any app with the floating **Overlay**, or inside **Free Canvas**, an expansive infinite workspace with multi-page PDF annotation, rich text boxes with per-line checkboxes, custom fonts, and portable `.dcf` packages.
 
-> **Latest version:** `2.4.0` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
+> **Latest version:** `2.4.1` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
 > **Developers:** Looking for architecture details, module maps, DataStore keys, signing info, or full engineering history? See **[`README_Technical.md`](./README_Technical.md)**.
 
 ---
@@ -23,7 +23,7 @@ Draw, annotate, highlight, check off tasks, and take notes anywhere on Android �
 
 ## 🚀 Getting Started
 
-1. **Install the APK** — Download `apk/Screen-Canvas-v2.4.0.apk` and install it on Android 7.0 (API 24) or newer.
+1. **Install the APK** — Download `apk/Screen-Canvas-v2.4.1.apk` and install it on Android 7.0 (API 24) or newer.
 2. **Allow Overlay Permission (for Overlay mode)** — Tap **Show Overlay** on the Main Menu and grant *Display over other apps* when prompted. Free Canvas works right away without extra permissions.
 3. **Quick Ways to Launch**
    - **Quick Settings Tile:** Add the *Screen Canvas* tile to your notification shade to toggle the floating overlay from anywhere.
@@ -149,7 +149,15 @@ Every setting in Screen Canvas is listed below. You can also find any option ins
 
 ## 🗒️ Changelog
 
-### 2.4.0 (Latest)
+### 2.4.1 (Latest)
+- **Swapped Top Bar Triggers & Hold Visual:** Clicking the Free Canvas save name/icon now opens **Quick Actions**, while holding (long-pressing) opens **Saves Info** — with a smooth click-style press highlight that stays active until you release and fades out cleanly.
+- **Compact Pill Quick Actions & Bouncier Motion:** Restyled every Quick Actions button as a compact pill with tighter padding, matching the **New** button's color scheme for every button except **Save Now**, paired with a livelier spring bounce and staggered section entrances.
+- **Live Border Drawing on Paged Canvases:** Drawing near or across the border between two or more pages now updates every touched page live during the stroke instead of waiting until you lift your finger.
+- **Brighter Create Paged Canvas Button:** Refreshed the **Paged Canvas** creation button with a brighter, higher-contrast Material You container color distinct from neighboring options.
+- **Automatic Edge Empty-Page Trimming:** Paged canvases now keep at most one consecutive empty page at the beginning or end, trimming extras automatically after erasing, deleting text, clearing, undo/redo, or loading while preserving middle empty pages and anchoring existing drawings.
+- **Zoom-Independent, Smoother Center Viewpoint:** Creating a new Infinite Canvas save and tapping **Center Viewpoint** now both reliably place `(0, 0)` at the exact middle of the screen across every zoom level (including after opening morph animations), with a silky ease-out glide that cancels immediately if you touch the canvas.
+
+### 2.4.0
 - ♾️ **Infinite Canvas Overhaul:** Standard Free Canvases are now truly infinite around `(0, 0)` with no scrollbars. Image exports crop tightly around drawn content and automatically fall back to the current viewport if either side would exceed `8000 px`. PDF export is hidden for infinite canvases.
 - 📄 **Paged Canvas Mode:** Create structured multi-page canvases with **A3**, **A4** (default), or **A5** aspect ratios and a **Rotate** toggle. Drawing is clipped cleanly to each page, **Auto-Add Pages** appends a blank page with a fade-in when drawing or adding text on the last page, and PDF export outputs every page with background, decoration, strokes, and text.
 - 🗂️ **New Canvas Options & Legacy Migration:** The **New** dialog now offers distinct **Create an Infinite Canvas** and **Create a Paged Canvas** buttons (both keep the **Canvas** badge in Saves). Legacy `8000×8000` saves and `.dcf` files automatically migrate to infinite coordinates around `(0, 0)`.

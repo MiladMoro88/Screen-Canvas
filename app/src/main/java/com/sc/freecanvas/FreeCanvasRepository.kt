@@ -809,7 +809,12 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           zoom = current.zoom,
           originCentered = true,
         )
-      if (animate && current.viewportSize.width > 0 && current.viewportSize.height > 0) {
+      if (
+        animate &&
+          current.viewportSize.width > 0 &&
+          current.viewportSize.height > 0 &&
+          (current.panOffset - targetPan).getDistance() >= 0.25f
+      ) {
         current.copy(
           pendingAnimatedPanTarget = targetPan,
           pendingAnimatedPanToken = current.pendingAnimatedPanToken + 1L,
@@ -818,6 +823,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         current.copy(
           panOffset = targetPan,
           pendingAnimatedPanTarget = null,
+          pendingAnimatedPanToken = current.pendingAnimatedPanToken + 1L,
           viewportCentered = current.viewportSize.width > 0 && current.viewportSize.height > 0,
           panZoomRevision = current.panZoomRevision + 1L,
         )
@@ -903,7 +909,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         updatedSlotsSnapshot = nextSlots
         currentDarkTheme = current.isDarkTheme
       }
-      withRecomputedUnsavedChanges(
+      val rawState =
         current.copy(
           pagedLayout = nextLayout,
           strokes = nextStrokes,
@@ -913,7 +919,16 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           lastAutoAddedPageToken = current.lastAutoAddedPageToken + 1L,
           panZoomRevision = current.panZoomRevision + 1L,
         )
-      )
+      val trimmedState = trimPagedCanvasEdgeEmptyPages(rawState)
+      if ((trimmedState.effectivePagedLayout?.safePageCount ?: 1) <= layout.safePageCount) {
+        insertedPageIndex = -1
+        return@update current
+      }
+      if (trimmedState.saveSlots !== current.saveSlots) {
+        updatedSlotsSnapshot = trimmedState.saveSlots
+        currentDarkTheme = current.isDarkTheme
+      }
+      withRecomputedUnsavedChanges(trimmedState)
     }
     updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
     return insertedPageIndex
@@ -937,7 +952,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   fun updateViewportSize(size: IntSize) {
     if (size.width <= 0 || size.height <= 0) return
     _state.update { current ->
-      if (!current.viewportCentered) {
+      if (!current.viewportCentered || current.viewportSize.width <= 0 || current.viewportSize.height <= 0) {
         val pendingRestore = current.pendingRestoreViewport
         val pdfDoc = current.activePdfDocument
         val pagedLayout = current.effectivePagedLayout
@@ -1055,11 +1070,15 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       val span = (maxPanY - minPanY).coerceAtLeast(0f)
       val targetY = maxPanY - clampedFrac * span
       val nextPan = Offset(current.panOffset.x, targetY)
-      if (nextPan == current.panOffset) {
+      if (nextPan == current.panOffset && current.pendingAnimatedPanTarget == null) {
         current
       } else {
         current.copy(
           panOffset = nextPan,
+          pendingAnimatedPanTarget = null,
+          pendingAnimatedPanToken =
+            if (current.pendingAnimatedPanTarget != null) current.pendingAnimatedPanToken + 1L
+            else current.pendingAnimatedPanToken,
           panZoomRevision = current.panZoomRevision + 1,
         )
       }
@@ -1106,13 +1125,17 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           isInfinite = current.isInfiniteCanvas,
           baseScale = current.worldBaseScale,
         )
-      if (nextZoom == current.zoom && nextPan == current.panOffset) {
+      if (nextZoom == current.zoom && nextPan == current.panOffset && current.pendingAnimatedPanTarget == null) {
         current
       } else {
         current.copy(
           panOffset = nextPan,
           zoom = nextZoom,
           viewportCentered = true,
+          pendingAnimatedPanTarget = null,
+          pendingAnimatedPanToken =
+            if (current.pendingAnimatedPanTarget != null) current.pendingAnimatedPanToken + 1L
+            else current.pendingAnimatedPanToken,
           panZoomRevision = current.panZoomRevision + 1,
         )
       }
@@ -2431,6 +2454,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   fun commitOrClearTextFocus() {
     preTransformTextSnapshot = null
     draggingTextPointerView = null
+    var updatedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
+    var currentDarkTheme = false
     _state.update { current ->
       val hadEdit = current.editingTextId != null
       val hadSelection = current.selectedTextId != null
@@ -2473,29 +2498,36 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         } else {
           current.saveSlots
         }
-      withRecomputedUnsavedChanges(
-        current.copy(
-          textItems = cleanedItems,
-          pagedLayout = nextPagedLayout,
-          saveSlots = updatedSlots,
-          lastAutoAddedPageIndex = addedPageIdx ?: current.lastAutoAddedPageIndex,
-          lastAutoAddedPageToken =
-            if (addedPageIdx != null) current.lastAutoAddedPageToken + 1L
-            else current.lastAutoAddedPageToken,
-          selectedTextId = null,
-          editingTextId = null,
-          isDraggingText = false,
-          isTextOverTrash = false,
-          undoHistory =
-            if (shouldPushUndo) {
-              current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline)
-            } else {
-              current.undoHistory
-            },
-          redoHistory = if (shouldPushUndo) emptyList() else current.redoHistory,
+      val nextState =
+        trimPagedCanvasEdgeEmptyPages(
+          current.copy(
+            textItems = cleanedItems,
+            pagedLayout = nextPagedLayout,
+            saveSlots = updatedSlots,
+            lastAutoAddedPageIndex = addedPageIdx ?: current.lastAutoAddedPageIndex,
+            lastAutoAddedPageToken =
+              if (addedPageIdx != null) current.lastAutoAddedPageToken + 1L
+              else current.lastAutoAddedPageToken,
+            selectedTextId = null,
+            editingTextId = null,
+            isDraggingText = false,
+            isTextOverTrash = false,
+            undoHistory =
+              if (shouldPushUndo) {
+                current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline)
+              } else {
+                current.undoHistory
+              },
+            redoHistory = if (shouldPushUndo) emptyList() else current.redoHistory,
+          )
         )
-      )
+      if (nextState.saveSlots !== current.saveSlots) {
+        updatedSlotsSnapshot = nextState.saveSlots
+        currentDarkTheme = current.isDarkTheme
+      }
+      withRecomputedUnsavedChanges(nextState)
     }
+    updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
   }
 
   fun updateTextTrashBounds(centerInWorkspaceView: Offset, radiusPx: Float) {
@@ -2730,24 +2762,26 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     draggingTextPointerView = null
     val baseline = preTransformTextSnapshot
     preTransformTextSnapshot = null
+    var updatedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
+    var currentDarkTheme = false
     _state.update { current ->
       val selectedId = current.selectedTextId
       val selectedItem =
         if (selectedId != null) current.textItems.firstOrNull { it.id == selectedId } else null
       val shouldDelete =
         allowTrashDelete && current.isDraggingText && current.isTextOverTrash && selectedItem != null
-      if (shouldDelete) {
-        val trashTargetView = resolveTrashZone(current)?.first
-        val trashTargetWorld = trashTargetView?.let { current.viewToCanvas(it) }
-        val remaining = current.textItems.filterNot { it.id == selectedItem.id }
-        val animEntry =
-          FreeCanvasDeletingText(
-            animId = nextDeletingTextAnimId++,
-            item = selectedItem,
-            targetWorldPos = trashTargetWorld,
-          )
-        val shouldPushUndo = baseline != null && selectedItem.text.isNotBlank()
-        withRecomputedUnsavedChanges(
+      val rawNext =
+        if (shouldDelete) {
+          val trashTargetView = resolveTrashZone(current)?.first
+          val trashTargetWorld = trashTargetView?.let { current.viewToCanvas(it) }
+          val remaining = current.textItems.filterNot { it.id == selectedItem.id }
+          val animEntry =
+            FreeCanvasDeletingText(
+              animId = nextDeletingTextAnimId++,
+              item = selectedItem,
+              targetWorldPos = trashTargetWorld,
+            )
+          val shouldPushUndo = baseline != null && selectedItem.text.isNotBlank()
           current.copy(
             textItems = remaining,
             selectedTextId = null,
@@ -2763,10 +2797,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               },
             redoHistory = if (shouldPushUndo) emptyList() else current.redoHistory,
           )
-        )
-      } else {
-        val changed = baseline != null && current.textItems != baseline
-        withRecomputedUnsavedChanges(
+        } else {
+          val changed = baseline != null && current.textItems != baseline
           current.copy(
             isDraggingText = false,
             isTextOverTrash = false,
@@ -2778,9 +2810,15 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               },
             redoHistory = if (changed) emptyList() else current.redoHistory,
           )
-        )
+        }
+      val trimmedNext = trimPagedCanvasEdgeEmptyPages(rawNext)
+      if (trimmedNext.saveSlots !== current.saveSlots) {
+        updatedSlotsSnapshot = trimmedNext.saveSlots
+        currentDarkTheme = current.isDarkTheme
       }
+      withRecomputedUnsavedChanges(trimmedNext)
     }
+    updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
   }
 
   fun cancelSelectedTextDrag() {
@@ -3081,6 +3119,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       activeStrokeStartedFromEdge = false
       val nowMs = System.currentTimeMillis()
       lastCommittedEdgeStrokeId = null
+      var updatedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
+      var currentDarkTheme = false
       _state.update { current ->
         val deletedAny = preSnapshot != null && current.strokes.size < preSnapshot.size
         lastCommittedEdgePreEraseStrokes =
@@ -3094,20 +3134,27 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         ) {
           return@update current
         }
-        withRecomputedUnsavedChanges(
-          current.copy(
-            undoHistory =
-              if (preSnapshot != null && deletedAny) {
-                current.undoHistory + FreeCanvasHistorySnapshot(preSnapshot, current.textItems)
-              } else {
-                current.undoHistory
-              },
-            redoHistory = if (deletedAny) emptyList() else current.redoHistory,
-            activeStroke = null,
-            eraserCursorCanvasPosition = null,
+        val nextState =
+          trimPagedCanvasEdgeEmptyPages(
+            current.copy(
+              undoHistory =
+                if (preSnapshot != null && deletedAny) {
+                  current.undoHistory + FreeCanvasHistorySnapshot(preSnapshot, current.textItems)
+                } else {
+                  current.undoHistory
+                },
+              redoHistory = if (deletedAny) emptyList() else current.redoHistory,
+              activeStroke = null,
+              eraserCursorCanvasPosition = null,
+            )
           )
-        )
+        if (nextState.saveSlots !== current.saveSlots) {
+          updatedSlotsSnapshot = nextState.saveSlots
+          currentDarkTheme = current.isDarkTheme
+        }
+        withRecomputedUnsavedChanges(nextState)
       }
+      updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
       return
     }
 
@@ -3120,6 +3167,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     activeStrokeStartedFromEdge = false
     lastCommittedEdgePreEraseStrokes = null
     val nowMs = System.currentTimeMillis()
+    var updatedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
+    var currentDarkTheme = false
     _state.update { current ->
       val active = current.activeStroke ?: return@update current
       lastCommittedEdgeStrokeId =
@@ -3157,23 +3206,30 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         } else {
           current.saveSlots
         }
-      withRecomputedUnsavedChanges(
-        current.copy(
-          undoHistory =
-            current.undoHistory + FreeCanvasHistorySnapshot(undoBaseStrokes, current.textItems),
-          strokes = nextStrokes,
-          pagedLayout = nextPagedLayout,
-          saveSlots = updatedSlots,
-          lastAutoAddedPageIndex = addedPageIdx ?: current.lastAutoAddedPageIndex,
-          lastAutoAddedPageToken =
-            if (addedPageIdx != null) current.lastAutoAddedPageToken + 1L
-            else current.lastAutoAddedPageToken,
-          redoHistory = emptyList(),
-          activeStroke = null,
-          eraserCursorCanvasPosition = null,
+      val nextState =
+        trimPagedCanvasEdgeEmptyPages(
+          current.copy(
+            undoHistory =
+              current.undoHistory + FreeCanvasHistorySnapshot(undoBaseStrokes, current.textItems),
+            strokes = nextStrokes,
+            pagedLayout = nextPagedLayout,
+            saveSlots = updatedSlots,
+            lastAutoAddedPageIndex = addedPageIdx ?: current.lastAutoAddedPageIndex,
+            lastAutoAddedPageToken =
+              if (addedPageIdx != null) current.lastAutoAddedPageToken + 1L
+              else current.lastAutoAddedPageToken,
+            redoHistory = emptyList(),
+            activeStroke = null,
+            eraserCursorCanvasPosition = null,
+          )
         )
-      )
+      if (nextState.saveSlots !== current.saveSlots) {
+        updatedSlotsSnapshot = nextState.saveSlots
+        currentDarkTheme = current.isDarkTheme
+      }
+      withRecomputedUnsavedChanges(nextState)
     }
+    updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
   }
 
   fun refineActiveStroke(): Boolean {
@@ -3313,11 +3369,13 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   fun undo() {
     clearEraseTracking()
     commitOrClearTextFocus()
+    var updatedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
+    var currentDarkTheme = false
     _state.update { current ->
       if (current.undoHistory.isEmpty()) return@update current
       val previousSnap = current.undoHistory.last()
       val redoSnap = FreeCanvasHistorySnapshot(current.strokes, current.textItems)
-      withRecomputedUnsavedChanges(
+      val restored =
         current.copy(
           strokes = previousSnap.strokes,
           textItems = previousSnap.textItems,
@@ -3329,18 +3387,26 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           eraserCursorCanvasPosition = null,
           shapeCorrectionSparkle = null,
         )
-      )
+      val normalized = trimPagedCanvasEdgeEmptyPages(normalizePagedCanvasBoundsForHistoryRestore(restored))
+      if (normalized.saveSlots !== current.saveSlots) {
+        updatedSlotsSnapshot = normalized.saveSlots
+        currentDarkTheme = current.isDarkTheme
+      }
+      withRecomputedUnsavedChanges(normalized)
     }
+    updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
   }
 
   fun redo() {
     clearEraseTracking()
     commitOrClearTextFocus()
+    var updatedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
+    var currentDarkTheme = false
     _state.update { current ->
       if (current.redoHistory.isEmpty()) return@update current
       val restoredSnap = current.redoHistory.last()
       val undoSnap = FreeCanvasHistorySnapshot(current.strokes, current.textItems)
-      withRecomputedUnsavedChanges(
+      val restored =
         current.copy(
           strokes = restoredSnap.strokes,
           textItems = restoredSnap.textItems,
@@ -3352,8 +3418,14 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           eraserCursorCanvasPosition = null,
           shapeCorrectionSparkle = null,
         )
-      )
+      val normalized = trimPagedCanvasEdgeEmptyPages(normalizePagedCanvasBoundsForHistoryRestore(restored))
+      if (normalized.saveSlots !== current.saveSlots) {
+        updatedSlotsSnapshot = normalized.saveSlots
+        currentDarkTheme = current.isDarkTheme
+      }
+      withRecomputedUnsavedChanges(normalized)
     }
+    updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
   }
 
   fun clearCanvas() {
@@ -3361,24 +3433,33 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     preEditTextSnapshot = null
     preTransformTextSnapshot = null
     draggingTextPointerView = null
+    var updatedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
+    var currentDarkTheme = false
     _state.update { current ->
-      withRecomputedUnsavedChanges(
-        current.copy(
-          strokes = emptyList(),
-          textItems = emptyList(),
-          selectedTextId = null,
-          editingTextId = null,
-          isDraggingText = false,
-          isTextOverTrash = false,
-          deletingText = null,
-          undoHistory = emptyList(),
-          redoHistory = emptyList(),
-          activeStroke = null,
-          eraserCursorCanvasPosition = null,
-          shapeCorrectionSparkle = null,
+      val cleared =
+        trimPagedCanvasEdgeEmptyPages(
+          current.copy(
+            strokes = emptyList(),
+            textItems = emptyList(),
+            selectedTextId = null,
+            editingTextId = null,
+            isDraggingText = false,
+            isTextOverTrash = false,
+            deletingText = null,
+            undoHistory = emptyList(),
+            redoHistory = emptyList(),
+            activeStroke = null,
+            eraserCursorCanvasPosition = null,
+            shapeCorrectionSparkle = null,
+          )
         )
-      )
+      if (cleared.saveSlots !== current.saveSlots) {
+        updatedSlotsSnapshot = cleared.saveSlots
+        currentDarkTheme = current.isDarkTheme
+      }
+      withRecomputedUnsavedChanges(cleared)
     }
+    updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
   }
 
   fun resetCanvasSession() {
@@ -3693,6 +3774,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         viewportCentered = hasViewport,
         pendingRestoreViewport = null,
         pendingAnimatedPanTarget = null,
+        pendingAnimatedPanToken = current.pendingAnimatedPanToken + 1L,
         panZoomRevision = current.panZoomRevision + 1,
         eraserCursorCanvasPosition = null,
         shapeCorrectionSparkle = null,
@@ -3765,6 +3847,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         viewportCentered = hasViewport,
         pendingRestoreViewport = null,
         pendingAnimatedPanTarget = null,
+        pendingAnimatedPanToken = current.pendingAnimatedPanToken + 1L,
         panZoomRevision = current.panZoomRevision + 1,
         eraserCursorCanvasPosition = null,
         shapeCorrectionSparkle = null,
@@ -3901,30 +3984,32 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           current.activePdfDocument == null &&
             current.preserveCanvasBackground &&
             activeSlot.hasSavedBackground
-        current.copy(
-          strokes = normalizedStrokes,
-          textItems = normalizedTextItems,
-          selectedTextId = null,
-          editingTextId = null,
-          isDraggingText = false,
-          isTextOverTrash = false,
-          deletingText = null,
-          hasUnsavedChanges = false,
-          undoHistory = emptyList(),
-          redoHistory = emptyList(),
-          activeStroke = null,
-          eraserCursorCanvasPosition = null,
-          shapeCorrectionSparkle = null,
-          lightBackgroundColor =
-            if (applySlotBackground) activeSlot.lightBackgroundColor else current.lightBackgroundColor,
-          darkBackgroundColor =
-            if (applySlotBackground) activeSlot.darkBackgroundColor else current.darkBackgroundColor,
-          activeBackgroundOverride =
-            if (applySlotBackground) activeSlot.activeBackgroundOverride else current.activeBackgroundOverride,
-          pageDecoration =
-            if (applySlotBackground) activeSlot.pageDecoration else current.pageDecoration,
-          pageDecorationType =
-            if (applySlotBackground) activeSlot.pageDecorationType else current.pageDecorationType,
+        trimPagedCanvasEdgeEmptyPages(
+          current.copy(
+            strokes = normalizedStrokes,
+            textItems = normalizedTextItems,
+            selectedTextId = null,
+            editingTextId = null,
+            isDraggingText = false,
+            isTextOverTrash = false,
+            deletingText = null,
+            hasUnsavedChanges = false,
+            undoHistory = emptyList(),
+            redoHistory = emptyList(),
+            activeStroke = null,
+            eraserCursorCanvasPosition = null,
+            shapeCorrectionSparkle = null,
+            lightBackgroundColor =
+              if (applySlotBackground) activeSlot.lightBackgroundColor else current.lightBackgroundColor,
+            darkBackgroundColor =
+              if (applySlotBackground) activeSlot.darkBackgroundColor else current.darkBackgroundColor,
+            activeBackgroundOverride =
+              if (applySlotBackground) activeSlot.activeBackgroundOverride else current.activeBackgroundOverride,
+            pageDecoration =
+              if (applySlotBackground) activeSlot.pageDecoration else current.pageDecoration,
+            pageDecorationType =
+              if (applySlotBackground) activeSlot.pageDecorationType else current.pageDecorationType,
+          )
         )
       } else {
         current.copy(
@@ -4439,44 +4524,56 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             )
           centeredPan to FREE_CANVAS_DEFAULT_ZOOM
         }
-      current.copy(
-        saveSlots = nextSaveSlots,
-        strokes = loadedStrokes,
-        textItems = loadedTextItems,
-        selectedTextId = null,
-        editingTextId = null,
-        isDraggingText = false,
-        isTextOverTrash = false,
-        deletingText = null,
-        activeSaveSlotId = slot.id,
-        isActiveSlotAutoSaveEligible = true,
-        hasUnsavedChanges = false,
-        canvasType = loadedCanvasType,
-        pagedLayout = loadedPagedLayout,
-        lastAutoAddedPageIndex = null,
-        activePdfDocument = loadedPdfDoc,
-        isPdfViewMode = false,
-        pdfViewDisplayName = null,
-        pdfViewStoragePath = null,
-        pdfViewBookmarks = emptyList(),
-        isTouchMode = current.isTouchMode,
-        undoHistory = emptyList(),
-        redoHistory = emptyList(),
-        activeStroke = null,
-        eraserCursorCanvasPosition = null,
-        shapeCorrectionSparkle = null,
-        lightBackgroundColor = nextLightBg,
-        darkBackgroundColor = nextDarkBg,
-        activeBackgroundOverride = nextOverrideBg,
-        pageDecoration = nextDecoration,
-        pageDecorationType = nextDecorationType,
-        panOffset = initialPan,
-        zoom = initialZoom,
-        viewportCentered = hasViewport,
-        pendingRestoreViewport = nextPendingViewport,
-        pendingAnimatedPanTarget = null,
-        panZoomRevision = current.panZoomRevision + 1,
-      )
+      val loadedState =
+        current.copy(
+          saveSlots = nextSaveSlots,
+          strokes = loadedStrokes,
+          textItems = loadedTextItems,
+          selectedTextId = null,
+          editingTextId = null,
+          isDraggingText = false,
+          isTextOverTrash = false,
+          deletingText = null,
+          activeSaveSlotId = slot.id,
+          isActiveSlotAutoSaveEligible = true,
+          hasUnsavedChanges = false,
+          canvasType = loadedCanvasType,
+          pagedLayout = loadedPagedLayout,
+          lastAutoAddedPageIndex = null,
+          activePdfDocument = loadedPdfDoc,
+          isPdfViewMode = false,
+          pdfViewDisplayName = null,
+          pdfViewStoragePath = null,
+          pdfViewBookmarks = emptyList(),
+          isTouchMode = current.isTouchMode,
+          undoHistory = emptyList(),
+          redoHistory = emptyList(),
+          activeStroke = null,
+          eraserCursorCanvasPosition = null,
+          shapeCorrectionSparkle = null,
+          lightBackgroundColor = nextLightBg,
+          darkBackgroundColor = nextDarkBg,
+          activeBackgroundOverride = nextOverrideBg,
+          pageDecoration = nextDecoration,
+          pageDecorationType = nextDecorationType,
+          panOffset = initialPan,
+          zoom = initialZoom,
+          viewportCentered = hasViewport,
+          pendingRestoreViewport = nextPendingViewport,
+          pendingAnimatedPanTarget = null,
+          pendingAnimatedPanToken = current.pendingAnimatedPanToken + 1L,
+          panZoomRevision = current.panZoomRevision + 1,
+        )
+      val trimmedLoaded =
+        trimPagedCanvasEdgeEmptyPages(
+          state = loadedState,
+          preservePanAnchoring = hasViewport && nextPendingViewport == null,
+        )
+      if (trimmedLoaded.saveSlots !== nextSaveSlots) {
+        prunedSlotsSnapshot = trimmedLoaded.saveSlots
+        currentDarkTheme = current.isDarkTheme
+      }
+      trimmedLoaded
     }
     prunedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
     if (persistedOverrideWasApplied) {
@@ -4560,6 +4657,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           viewportCentered = hasViewport,
           pendingRestoreViewport = null,
           pendingAnimatedPanTarget = null,
+          pendingAnimatedPanToken = current.pendingAnimatedPanToken + 1L,
           panZoomRevision = current.panZoomRevision + 1,
         )
       } else {

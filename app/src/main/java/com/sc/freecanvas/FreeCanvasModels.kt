@@ -775,3 +775,327 @@ internal fun computeFreeCanvasCenteredPan(
   } else {
     Offset.Zero
   }
+
+private fun pagedCanvasStrokePageSpan(
+  stroke: DrawingStroke,
+  layout: FreeCanvasPagedLayout,
+): IntRange? {
+  if (stroke.isEraser || stroke.points.isEmpty()) return null
+  var minY = Float.POSITIVE_INFINITY
+  var maxY = Float.NEGATIVE_INFINITY
+  for (pt in stroke.points) {
+    if (!pt.y.isFinite()) continue
+    if (pt.y < minY) minY = pt.y
+    if (pt.y > maxY) maxY = pt.y
+  }
+  if (!minY.isFinite() || !maxY.isFinite()) return null
+  val first = layout.pageIndexAtDocY(minY)
+  val last = layout.pageIndexAtDocY(maxY)
+  return minOf(first, last)..maxOf(first, last)
+}
+
+/**
+ * Computes the inclusive page index range touched by a stroke when rendered (including half-width
+ * bleed padding matching canvas culling), clamped to [minPageIndex]..[maxPageIndex].
+ */
+internal fun pagedCanvasStrokeRenderPageSpan(
+  stroke: DrawingStroke,
+  layout: FreeCanvasPagedLayout,
+  minPageIndex: Int = 0,
+  maxPageIndex: Int = layout.safePageCount - 1,
+): IntRange? {
+  if (stroke.points.isEmpty() || layout.pageHeight <= 0f) return null
+  val pad = stroke.strokeWidthPx.coerceAtLeast(1f) * 0.7f + 8f
+  var minY = Float.POSITIVE_INFINITY
+  var maxY = Float.NEGATIVE_INFINITY
+  for (pt in stroke.points) {
+    if (!pt.y.isFinite()) continue
+    if (pt.y < minY) minY = pt.y
+    if (pt.y > maxY) maxY = pt.y
+  }
+  if (!minY.isFinite() || !maxY.isFinite()) return null
+  val strokeFirst = layout.pageIndexAtDocY(minY - pad)
+  val strokeLast = layout.pageIndexAtDocY(maxY + pad)
+  val clampedMin = minPageIndex.coerceIn(0, layout.safePageCount - 1)
+  val clampedMax = maxPageIndex.coerceIn(clampedMin, layout.safePageCount - 1)
+  val start = maxOf(minOf(strokeFirst, strokeLast), clampedMin)
+  val end = minOf(maxOf(strokeFirst, strokeLast), clampedMax)
+  return if (start <= end) start..end else null
+}
+
+private fun shiftHistorySnapshotsVertically(
+  history: List<FreeCanvasHistorySnapshot>,
+  deltaY: Float,
+): List<FreeCanvasHistorySnapshot> {
+  if (deltaY == 0f || history.isEmpty()) return history
+  return history.map { snap ->
+    snap.copy(
+      strokes =
+        snap.strokes.map { stroke ->
+          stroke.copy(points = stroke.points.map { pt -> Offset(pt.x, pt.y + deltaY) })
+        },
+      textItems =
+        snap.textItems.map { item -> item.copy(centerY = item.centerY + deltaY) },
+    )
+  }
+}
+
+private fun shiftSlotMetadataAndBookmarks(
+  saveSlots: List<FreeCanvasSaveSlot>,
+  activeSlotId: Long?,
+  nextLayout: FreeCanvasPagedLayout,
+  pageIndexDelta: Int,
+): List<FreeCanvasSaveSlot> {
+  if (activeSlotId == null) return saveSlots
+  val newMeta = buildCanvasSchemaMetadataJson(FreeCanvasType.PAGED, nextLayout)
+  return saveSlots.map { slot ->
+    if (slot.id != activeSlotId) {
+      slot
+    } else {
+      val shiftedBookmarks =
+        if (pageIndexDelta == 0) {
+          slot.bookmarks.filter { it.pageNumber in 1..nextLayout.safePageCount }
+        } else {
+          slot.bookmarks.mapNotNull { bm ->
+            val shifted = bm.pageNumber + pageIndexDelta
+            if (shifted in 1..nextLayout.safePageCount) bm.copy(pageNumber = shifted) else null
+          }
+        }
+      slot.copy(
+        schemaMetadataJson = newMeta,
+        bookmarks = shiftedBookmarks,
+      )
+    }
+  }
+}
+
+/**
+ * Expands a paged canvas if restored undo/redo items lie above page 0 (negative Y after an earlier
+ * leading trim) or below the current last page (after an earlier trailing trim).
+ */
+internal fun normalizePagedCanvasBoundsForHistoryRestore(
+  state: FreeCanvasUiState,
+): FreeCanvasUiState {
+  if (!state.isPagedCanvas || state.activePdfDocument != null) return state
+  val layout = state.effectivePagedLayout ?: return state
+  val pageH = layout.pageHeight
+  if (pageH <= 0f) return state
+  var minY = 0f
+  var maxY = 0f
+  var hasAny = false
+  for (stroke in state.strokes) {
+    if (stroke.isEraser) continue
+    for (pt in stroke.points) {
+      if (!pt.y.isFinite()) continue
+      if (!hasAny || pt.y < minY) minY = pt.y
+      if (!hasAny || pt.y > maxY) maxY = pt.y
+      hasAny = true
+    }
+  }
+  for (item in state.textItems) {
+    if (item.text.isBlank() && !item.checkboxEveryLine) continue
+    if (!item.centerY.isFinite()) continue
+    if (!hasAny || item.centerY < minY) minY = item.centerY
+    if (!hasAny || item.centerY > maxY) maxY = item.centerY
+    hasAny = true
+  }
+  if (!hasAny) return state
+  val prependPages =
+    if (minY < 0f) kotlin.math.ceil((-minY / pageH).toDouble()).toInt().coerceAtLeast(0) else 0
+  val shiftedMaxY = maxY + prependPages * pageH
+  val requiredPageForMax = kotlin.math.floor(shiftedMaxY / pageH).toInt().coerceAtLeast(0) + 1
+  val expandedCount = maxOf(layout.safePageCount + prependPages, requiredPageForMax)
+  if (prependPages == 0 && expandedCount == layout.safePageCount) return state
+
+  val shiftDocY = prependPages * pageH
+  val nextLayout = layout.copy(pageCount = expandedCount)
+  val nextStrokes =
+    if (shiftDocY == 0f) state.strokes
+    else state.strokes.map { s -> s.copy(points = s.points.map { Offset(it.x, it.y + shiftDocY) }) }
+  val nextTexts =
+    if (shiftDocY == 0f) state.textItems
+    else state.textItems.map { it.copy(centerY = it.centerY + shiftDocY) }
+  val nextUndo = shiftHistorySnapshotsVertically(state.undoHistory, shiftDocY)
+  val nextRedo = shiftHistorySnapshotsVertically(state.redoHistory, shiftDocY)
+  val visShiftY = prependPages * (pageH + layout.pageGap(state.seamlessPages))
+  val rawPanY = state.panOffset.y - visShiftY * state.renderScale
+  val nextPan =
+    clampFreeCanvasPan(
+      pan = Offset(state.panOffset.x, rawPanY),
+      zoom = state.zoom,
+      viewportSize = state.viewportSize,
+      canvasWidth = nextLayout.pageWidth,
+      canvasHeight = nextLayout.visualTotalHeight(state.seamlessPages),
+      minZoom = state.minZoom,
+      maxZoom = state.maxZoom,
+      isPdf = true,
+      isInfinite = false,
+      baseScale = 1f,
+    )
+  val nextSlots =
+    shiftSlotMetadataAndBookmarks(
+      saveSlots = state.saveSlots,
+      activeSlotId = state.activeSaveSlotId,
+      nextLayout = nextLayout,
+      pageIndexDelta = prependPages,
+    )
+  return state.copy(
+    pagedLayout = nextLayout,
+    strokes = nextStrokes,
+    textItems = nextTexts,
+    undoHistory = nextUndo,
+    redoHistory = nextRedo,
+    saveSlots = nextSlots,
+    panOffset = nextPan,
+    panZoomRevision = state.panZoomRevision + 1L,
+  )
+}
+
+/**
+ * Ensures at most ONE empty page remains at the beginning (leading) and at most ONE empty page
+ * remains at the end (trailing) of a paged canvas. Middle empty pages are left untouched.
+ * If all pages are empty, keeps exactly one page.
+ */
+internal fun trimPagedCanvasEdgeEmptyPages(
+  state: FreeCanvasUiState,
+  preservePanAnchoring: Boolean = true,
+): FreeCanvasUiState {
+  if (!state.isPagedCanvas || state.activePdfDocument != null) return state
+  val layout = state.effectivePagedLayout ?: return state
+  val pageCount = layout.safePageCount
+  if (pageCount <= 1) return state
+  val pageH = layout.pageHeight
+  if (pageH <= 0f) return state
+
+  val hasContent = BooleanArray(pageCount)
+  for (stroke in state.strokes) {
+    val span = pagedCanvasStrokePageSpan(stroke, layout) ?: continue
+    for (idx in span) {
+      if (idx in hasContent.indices) hasContent[idx] = true
+    }
+  }
+  for (item in state.textItems) {
+    val countsAsContent =
+      item.text.isNotBlank() || item.checkboxEveryLine || item.id == state.editingTextId
+    if (!countsAsContent) continue
+    val pageIdx = layout.pageIndexAtDocY(item.centerY)
+    if (pageIdx in hasContent.indices) hasContent[pageIdx] = true
+  }
+
+  val firstNonEmpty = hasContent.indexOfFirst { it }
+  val lastNonEmpty = hasContent.indexOfLast { it }
+  val newStart: Int
+  val newEnd: Int
+  val allEmpty = firstNonEmpty < 0
+  if (allEmpty) {
+    newStart = 0
+    newEnd = 0
+  } else {
+    newStart = (firstNonEmpty - 1).coerceAtLeast(0)
+    newEnd = (lastNonEmpty + 1).coerceAtMost(pageCount - 1)
+  }
+  if (newStart == 0 && newEnd == pageCount - 1) return state
+
+  val newPageCount = (newEnd - newStart + 1).coerceAtLeast(1)
+  val nextLayout = layout.copy(pageCount = newPageCount)
+  val shiftDocY = if (newStart > 0) -newStart * pageH else 0f
+  val newMaxDocY = nextLayout.canonicalTotalHeight
+
+  val nextStrokes =
+    if (allEmpty) {
+      emptyList()
+    } else if (newStart > 0) {
+      state.strokes.mapNotNull { stroke ->
+        val shiftedPoints = stroke.points.map { pt -> Offset(pt.x, pt.y + shiftDocY) }
+        if (stroke.isEraser && shiftedPoints.none { it.y in 0f..newMaxDocY }) {
+          null
+        } else {
+          stroke.copy(points = shiftedPoints)
+        }
+      }
+    } else {
+      state.strokes.filterNot { stroke ->
+        stroke.isEraser && stroke.points.none { it.y in 0f..newMaxDocY }
+      }
+    }
+
+  val nextTexts =
+    if (allEmpty) {
+      state.textItems.filter { it.id == state.editingTextId }
+    } else if (newStart > 0) {
+      state.textItems.map { item -> item.copy(centerY = item.centerY + shiftDocY) }
+    } else {
+      state.textItems
+    }
+
+  val nextUndo = shiftHistorySnapshotsVertically(state.undoHistory, shiftDocY)
+  val nextRedo = shiftHistorySnapshotsVertically(state.redoHistory, shiftDocY)
+
+  val nextSlots =
+    shiftSlotMetadataAndBookmarks(
+      saveSlots = state.saveSlots,
+      activeSlotId = state.activeSaveSlotId,
+      nextLayout = nextLayout,
+      pageIndexDelta = -newStart,
+    )
+
+  val nextZoom: Float
+  val nextPan: Offset
+  if (allEmpty && preservePanAnchoring && state.viewportSize.width > 0 && state.viewportSize.height > 0) {
+    val equivDoc = nextLayout.toPdfDocumentEquivalent(state.seamlessPages)
+    val (fitPan, fitZoom) = computePdfInitialPanAndZoom(equivDoc, state.viewportSize)
+    nextPan = fitPan
+    nextZoom = fitZoom
+  } else {
+    val visShiftY = newStart * (pageH + layout.pageGap(state.seamlessPages))
+    val rawPanY =
+      if (preservePanAnchoring) state.panOffset.y + visShiftY * state.renderScale
+      else state.panOffset.y
+    nextZoom = state.zoom
+    nextPan =
+      clampFreeCanvasPan(
+        pan = Offset(state.panOffset.x, rawPanY),
+        zoom = nextZoom,
+        viewportSize = state.viewportSize,
+        canvasWidth = nextLayout.pageWidth,
+        canvasHeight = nextLayout.visualTotalHeight(state.seamlessPages),
+        minZoom = state.minZoom,
+        maxZoom = state.maxZoom,
+        isPdf = true,
+        isInfinite = false,
+        baseScale = 1f,
+      )
+  }
+
+  val adjustedLastAutoAdded =
+    state.lastAutoAddedPageIndex?.let { oldIdx ->
+      val shifted = oldIdx - newStart
+      if (shifted in 0 until newPageCount) shifted else null
+    }
+
+  val adjustedPendingRestore =
+    state.pendingRestoreViewport?.let { pending ->
+      if (newStart <= 0 || allEmpty) {
+        pending
+      } else {
+        val pendingScale = if (pending.zoom.isFinite() && pending.zoom > 0f) pending.zoom else 1f
+        val visShiftY = newStart * (pageH + layout.pageGap(state.seamlessPages))
+        pending.copy(panY = pending.panY + visShiftY * pendingScale)
+      }
+    }
+
+  return state.copy(
+    pagedLayout = nextLayout,
+    strokes = nextStrokes,
+    textItems = nextTexts,
+    undoHistory = nextUndo,
+    redoHistory = nextRedo,
+    saveSlots = nextSlots,
+    panOffset = nextPan,
+    zoom = nextZoom,
+    pendingRestoreViewport = adjustedPendingRestore,
+    lastAutoAddedPageIndex = adjustedLastAutoAdded,
+    panZoomRevision = state.panZoomRevision + 1L,
+  )
+}
+

@@ -71,6 +71,7 @@ import com.sc.freecanvas.FreeCanvasTextItem
 import com.sc.freecanvas.FreeCanvasTextPalette
 import com.sc.freecanvas.ImportedFontFamily
 import com.sc.freecanvas.drawSingleFreeCanvasTextItemOnAndroidCanvas
+import com.sc.freecanvas.pagedCanvasStrokeRenderPageSpan
 import java.util.IdentityHashMap
 import kotlin.math.abs
 import kotlin.math.acos
@@ -421,21 +422,33 @@ fun FreeCanvasStrokesCanvas(
                 activePathCache = activePathCache,
               )
             } else if (pagedLayout != null) {
-              val pageIdx =
-                active.points.firstOrNull()?.let { pagedLayout.pageIndexAtDocY(it.y) } ?: 0
               val pageGap = pagedLayout.pageGap(seamlessPages)
+              val pageW = pagedLayout.pageWidth
               val pageH = pagedLayout.pageHeight
-              val visTopPage = pageIdx * (pageH + pageGap)
-              val gapShiftY = pageIdx * pageGap
-              clipRect(0f, visTopPage, pagedLayout.pageWidth, visTopPage + pageH) {
-                withTransform({ translate(left = 0f, top = gapShiftY) }) {
-                  drawSingleStroke(
-                    drawScope = this,
-                    stroke = active,
-                    colorOverride = null,
-                    pathCache = null,
-                    activePathCache = activePathCache,
-                  )
+              val firstVisPage = pagedLayout.pageIndexAtVisualY(rawVisTop - 48f, seamlessPages)
+              val lastVisPage = pagedLayout.pageIndexAtVisualY(rawVisBottom + 48f, seamlessPages)
+              val span =
+                pagedCanvasStrokeRenderPageSpan(
+                  stroke = active,
+                  layout = pagedLayout,
+                  minPageIndex = firstVisPage,
+                  maxPageIndex = lastVisPage,
+                )
+              if (span != null) {
+                for (pageIdx in span) {
+                  val visTopPage = pageIdx * (pageH + pageGap)
+                  val gapShiftY = pageIdx * pageGap
+                  clipRect(0f, visTopPage, pageW, visTopPage + pageH) {
+                    withTransform({ translate(left = 0f, top = gapShiftY) }) {
+                      drawSingleStroke(
+                        drawScope = this,
+                        stroke = active,
+                        colorOverride = null,
+                        pathCache = null,
+                        activePathCache = activePathCache,
+                      )
+                    }
+                  }
                 }
               }
             }

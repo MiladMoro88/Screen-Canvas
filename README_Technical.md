@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.4.0` |
-| **Version Code** | `91` |
+| **Version Name** | `2.4.1` |
+| **Version Code** | `92` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.4.0.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.4.1.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -492,12 +492,20 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - **`ReleaseV236RobolectricTest.kt`**: Covers `2.3.6`: title-free `AppLanguageSection`, `FreeCanvasFontOption.RUBIK` light-as-normal / regular-as-bold mapping, `detectTextLayoutDirection` / `wrapWithStrongBidiIsolate` first-strong-character bidi rules, `detectSystemDefaultLanguage` Persian detection, localized gesture finger groups/triggers/actions, and Persian Quick Settings tile / shortcut strings.
 - **`ReleaseV237RobolectricTest.kt`**: Covers `2.3.7`: localized `gestures_active_count` badge rendering in Persian (`GesturesSection`) and `MainActivity` handling `CONFIG_LOCALE` / `CONFIG_LAYOUT_DIRECTION` to avoid recreation flash on language switch.
 - **`ReleaseV238RobolectricTest.kt`**: Covers `2.3.8`: collision-free dynamic shortcuts localization (`dyn_launch_overlay`, `dyn_open_free_canvas`, `open_water_canvas`), `resolveOrientationFromDisplay` & `classifySensorOrientation` angle hysteresis, `AppLanguageSection` localized `"App Language"` / `"زبان برنامه"` header, `FREE_CANVAS_MIN_ZOOM = 0.125f`, `unit_px_value` formatting (`px` / `پیکسل`), and vertical `FreeCanvasToolOverlay` remaining on-screen in Persian RTL.
+- **`ReleaseV241RobolectricTest.kt`**: Covers `2.4.1`: Infinite Canvas initial center == `Center Viewpoint` target `(viewportWidth / 2f, viewportHeight / 2f)` across zoom levels (`0.25x`–`10x`), manual pan/zoom cancellation of pending animated pan, `pagedCanvasStrokeRenderPageSpan` border/multi-page live rendering bounds, leading/trailing/combined empty page trimming with stroke/text/bookmark/pan/pending-restore shifts, preservation of middle empty pages, all-empty collapse to 1 page, undo/redo bounds restoration after leading trim, compact pill `FreeCanvasQuickActionsMenu` rendering, and `FreeCanvasNewDialog` paged button rendering.
 - **`ReleaseV240RobolectricTest.kt`**: Covers `2.4.0`: legacy `(-4000, -4000)` origin/pan migration idempotency, Infinite Canvas `8000 px` export crop vs viewport fallback, Infinite Canvas PDF export rejection, Paged Canvas preset/rotation & canonical-vs-visual seamless gap isolation, multi-page PDF export page splitting, dual `Create an Infinite/Paged Canvas` buttons in `FreeCanvasNewDialog`, conditional PDF hiding in `FreeCanvasExportFormatDialog`, and `FreeCanvasQuickActionsMenu` canvas-type section visibility.
 
 ---
 
-## 8. 🗂️ Version History Summary (2.4.0 → 2.0.0-beta6)
+## 8. 🗂️ Version History Summary (2.4.1 → 2.0.0-beta6)
 
+- **2.4.1** (`versionCode = 92`):
+  - **Quick Actions Restyle & Animation (`FreeCanvasQuickActionsMenu.kt`)**: Migrated deprecated `updateTransition` to `rememberTransition`, boosted spring bounce (`dampingRatio = 0.54f`, `stiffness = 360f`) with natural overshoot, expanded scale/slide ranges, added staggered section entrance animations, switched all buttons to compact `CircleShape` pills (`widthIn(164.dp, 204.dp)`, tighter padding, M3 `Surface(onClick)` preserving `48.dp` touch targets), kept `Save Now` primary, and styled remaining buttons to match Main Menu `New` (`secondaryContainer` / `onSecondaryContainer` / `secondary` `0.22f` border / `3.dp` elevation).
+  - **Top Bar Trigger Swap & Hold Visual (`FreeCanvasHost.kt`)**: Swapped `FreeCanvasTopBar` title/icon triggers so click toggles **Quick Actions** (`isTitleClickable = true`) and long-press opens **Saves Info** (`isTitleLongClickable = hasSaveInfoTarget`); enabled `titleTactile` + `titleHighlightAlpha` (`110ms` press-in / `240ms` fade-out) for both clicks and holds across landscape and portrait bars, keeping the highlight lit until release.
+  - **Paged Canvas Live Border Stroke Rendering (`FreeCanvasModels.kt`, `DrawingCanvasView.kt`)**: Added `pagedCanvasStrokeRenderPageSpan` (matching `strokeIntersectsRect` half-width bleed padding) and updated the `activeIsTopmost` paged branch in `FreeCanvasStrokesCanvas` to render active strokes clipped across every visible spanned page instead of only `active.points.firstOrNull()`'s page.
+  - **Create Paged Canvas Button Color (`FreeCanvasSlotDialogs.kt`)**: Replaced dim `lerp(tertiaryContainer, surfaceContainerHighest, 0.38f)` with a bright `lerp(primaryContainer, tertiaryContainer, 0.35f)` container and matching blended content color.
+  - **Edge Empty-Page Trimming (`FreeCanvasModels.kt`, `FreeCanvasRepository.kt`)**: Added `trimPagedCanvasEdgeEmptyPages` and `normalizePagedCanvasBoundsForHistoryRestore` enforcing at most 1 consecutive leading/trailing empty page across erasing, text commit/delete/transform, undo/redo, clear, append, discard, and slot load, shifting strokes, text, bookmarks, history snapshots, pan offset, and pending restore viewport while preserving middle empty pages.
+  - **Zoom-Independent Centering & Smooth Animation (`FreeCanvasHost.kt`, `FreeCanvasRepository.kt`)**: Tracked `lastMeasuredWorkspaceSize` so `updateViewportSize` fires once `reportViewportSize` becomes `true` after opening morphs and right before `centerViewpoint`; read live `repository.state.value` inside `LaunchedEffect(uiState.pendingAnimatedPanToken)` with a silky distance-adaptive `tween` (`360–600ms`, `CubicBezierEasing(0.16f, 1f, 0.3f, 1f)`), snapped when `< 0.25f`, canceled pending animated pans on manual pan/zoom or scrollbar scrub, guarded zero-size centered updates, bumped `pendingAnimatedPanToken` when clearing pending targets on slot switches/resets, and ensured `originCentered = true` at every infinite-canvas centering call site.
 - **2.4.0** (`versionCode = 91`):
   - **Infinite & Paged Canvas Models + Legacy Migration (`FreeCanvasModels.kt`, `FreeCanvasDcf.kt`, `FreeCanvasRepositoryPersistence.kt`, `FreeCanvasRepository.kt`)**: Added `FreeCanvasType` (`INFINITE`, `PAGED`), `FreeCanvasPagePreset` (`A3`, `A4`, `A5`), and `FreeCanvasPagedLayout` with canonical zero-gap document coordinates and client-side visual gap (`48f` separated / `0f` seamless). Migrated legacy non-PDF, non-paged saves and `.dcf` imports by `(-4000f, -4000f)` (adjusting saved pan by `+4000f * renderScale`) guarded by `migratedInfiniteOrigin = true`. Enforced per-page stroke locking/clamping, auto-add page on last-page stroke/text commit (`autoAddPagesEnabled`), `appendPageAfter`, and animated `centerViewpoint`.
   - **Canvas Rendering & Text Mapping (`DrawingCanvasView.kt`, `FreeCanvasText.kt`)**: Removed sheet bounds/clipping on Infinite Canvas; added per-page shadow/border/decoration/clipping, seamless outer-only borders, and `320ms` fade-in animation for auto-added pages on Paged Canvas. Mapped text overlays, drag/delete animations, and editing anchors via `docYToVisualY`.
