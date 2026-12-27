@@ -37,7 +37,7 @@ const val DCF_METADATA_ENTRY_NAME = "metadata.xml"
 const val DCF_BOOKMARKS_ENTRY_NAME = "bookmarks.xml"
 const val DCF_XML_ENTRY_NAME = "modifications.xml"
 const val DCF_ICON_ENTRY_NAME = "icon.png"
-const val DCF_XML_VERSION = 1
+const val DCF_XML_VERSION = 2
 
 data class EmbeddedDcfFontFile(
   val entryPath: String,
@@ -76,6 +76,7 @@ data class FreeCanvasDcfSlotPayload(
   val name: String,
   val strokes: List<DrawingStroke>,
   val textItems: List<FreeCanvasTextItem> = emptyList(),
+  val imageItems: List<FreeCanvasImageItem> = emptyList(),
   val lightBackgroundColor: Color = FreeCanvasBackgroundPresets.defaultLightColor,
   val darkBackgroundColor: Color = FreeCanvasBackgroundPresets.defaultDarkColor,
   val activeBackgroundOverride: Color? = null,
@@ -91,6 +92,7 @@ data class FreeCanvasDcfSlotPayload(
   val bookmarks: List<FreeCanvasBookmark> = emptyList(),
   val embeddedPdfBytes: ByteArray? = null,
   val embeddedPdfTempFilePath: String? = null,
+  val embeddedImages: Map<String, ByteArray> = emptyMap(),
 ) {
   fun toSaveSlot(id: Long = 0L): FreeCanvasSaveSlot =
     FreeCanvasSaveSlot(
@@ -98,6 +100,7 @@ data class FreeCanvasDcfSlotPayload(
       name = name,
       strokes = strokes,
       textItems = textItems,
+      imageItems = imageItems,
       lightBackgroundColor = lightBackgroundColor,
       darkBackgroundColor = darkBackgroundColor,
       activeBackgroundOverride = activeBackgroundOverride,
@@ -119,6 +122,7 @@ data class FreeCanvasDcfSlotPayload(
     return name == other.name &&
       strokes == other.strokes &&
       textItems == other.textItems &&
+      imageItems == other.imageItems &&
       lightBackgroundColor == other.lightBackgroundColor &&
       darkBackgroundColor == other.darkBackgroundColor &&
       activeBackgroundOverride == other.activeBackgroundOverride &&
@@ -133,13 +137,16 @@ data class FreeCanvasDcfSlotPayload(
       schemaMetadataJson == other.schemaMetadataJson &&
       bookmarks == other.bookmarks &&
       (embeddedPdfBytes contentEquals other.embeddedPdfBytes) &&
-      embeddedPdfTempFilePath == other.embeddedPdfTempFilePath
+      embeddedPdfTempFilePath == other.embeddedPdfTempFilePath &&
+      embeddedImages.keys == other.embeddedImages.keys &&
+      embeddedImages.all { (k, v) -> v contentEquals other.embeddedImages[k] }
   }
 
   override fun hashCode(): Int {
     var result = name.hashCode()
     result = 31 * result + strokes.hashCode()
     result = 31 * result + textItems.hashCode()
+    result = 31 * result + imageItems.hashCode()
     result = 31 * result + lightBackgroundColor.hashCode()
     result = 31 * result + darkBackgroundColor.hashCode()
     result = 31 * result + (activeBackgroundOverride?.hashCode() ?: 0)
@@ -155,6 +162,7 @@ data class FreeCanvasDcfSlotPayload(
     result = 31 * result + bookmarks.hashCode()
     result = 31 * result + (embeddedPdfBytes?.contentHashCode() ?: 0)
     result = 31 * result + (embeddedPdfTempFilePath?.hashCode() ?: 0)
+    result = 31 * result + embeddedImages.size
     return result
   }
 }
@@ -188,6 +196,10 @@ internal fun migrateLegacyCanvasSlotToInfinite(slot: FreeCanvasSaveSlot): FreeCa
     slot.textItems.map { item ->
       item.copy(centerX = item.centerX + dx, centerY = item.centerY + dy)
     }
+  val shiftedImages =
+    slot.imageItems.map { item ->
+      item.copy(centerX = item.centerX + dx, centerY = item.centerY + dy)
+    }
   val safeZoom =
     if (slot.viewportZoom.isFinite() && slot.viewportZoom > 0f) slot.viewportZoom
     else FREE_CANVAS_DEFAULT_ZOOM
@@ -207,6 +219,7 @@ internal fun migrateLegacyCanvasSlotToInfinite(slot: FreeCanvasSaveSlot): FreeCa
   return slot.copy(
     strokes = shiftedStrokes,
     textItems = shiftedTexts,
+    imageItems = shiftedImages,
     viewportPanX = newPanX,
     viewportPanY = newPanY,
     schemaMetadataJson = newMeta,
@@ -222,6 +235,7 @@ internal fun migrateLegacyDcfPayloadToInfinite(
   return payload.copy(
     strokes = migrated.strokes,
     textItems = migrated.textItems,
+    imageItems = migrated.imageItems,
     viewportPanX = migrated.viewportPanX,
     viewportPanY = migrated.viewportPanY,
     schemaMetadataJson = migrated.schemaMetadataJson,
@@ -407,23 +421,106 @@ object FreeCanvasDcfCodec {
     return parsed
   }
 
+  fun encodeImageItemToJson(item: FreeCanvasImageItem): JSONObject {
+    val crop = item.sanitizedCrop()
+    return JSONObject().apply {
+      put("id", item.id)
+      put("fileId", FreeCanvasImageStorage.sanitizeFileId(item.imageFileId))
+      put("cx", item.centerX.toDouble())
+      put("cy", item.centerY.toDouble())
+      put("widthWorld", item.safeWidthWorld.toDouble())
+      put("heightWorld", item.safeHeightWorld.toDouble())
+      if (crop.left > 0f) put("cropLeft", crop.left.toDouble())
+      if (crop.top > 0f) put("cropTop", crop.top.toDouble())
+      if (crop.right > 0f) put("cropRight", crop.right.toDouble())
+      if (crop.bottom > 0f) put("cropBottom", crop.bottom.toDouble())
+      put("rotationDeg", item.rotationDegrees.toDouble())
+      put("roundedCorners", item.roundedCorners)
+      if (item.zOrder > 0L) put("zOrder", item.zOrder)
+    }
+  }
+
+  fun decodeImageItemsArray(
+    imagesArr: JSONArray?,
+    onAllocateImageId: (parsedId: Long) -> Long = { it },
+  ): List<FreeCanvasImageItem> {
+    if (imagesArr == null) return emptyList()
+    val parsed = ArrayList<FreeCanvasImageItem>(imagesArr.length())
+    for (i in 0 until imagesArr.length()) {
+      val obj = imagesArr.optJSONObject(i) ?: continue
+      val rawFileId = obj.optString("fileId", "").trim()
+      if (rawFileId.isBlank()) continue
+      val rawId = obj.optLong("id", (i + 1).toLong())
+      val id = onAllocateImageId(rawId)
+      val cx = obj.optDouble("cx", FREE_CANVAS_WORLD_WIDTH * 0.5).toFloat()
+      val cy = obj.optDouble("cy", FREE_CANVAS_WORLD_HEIGHT * 0.5).toFloat()
+      val widthWorld = obj.optDouble("widthWorld", 320.0).toFloat()
+      val heightWorld = obj.optDouble("heightWorld", 240.0).toFloat()
+      val cropLeft = obj.optDouble("cropLeft", 0.0).toFloat()
+      val cropTop = obj.optDouble("cropTop", 0.0).toFloat()
+      val cropRight = obj.optDouble("cropRight", 0.0).toFloat()
+      val cropBottom = obj.optDouble("cropBottom", 0.0).toFloat()
+      val rotationDeg = obj.optDouble("rotationDeg", 0.0).toFloat()
+      val roundedCorners = obj.optBoolean("roundedCorners", true)
+      val zOrder = obj.optLong("zOrder", 0L).coerceAtLeast(0L)
+      if (cx.isFinite() && cy.isFinite() && widthWorld.isFinite() && heightWorld.isFinite()) {
+        val crop = FreeCanvasImageItem.sanitizeImageCrop(cropLeft, cropTop, cropRight, cropBottom)
+        parsed.add(
+          FreeCanvasImageItem(
+            id = id,
+            imageFileId = FreeCanvasImageStorage.sanitizeFileId(rawFileId),
+            centerX = cx,
+            centerY = cy,
+            widthWorld =
+              widthWorld.coerceIn(FREE_CANVAS_IMAGE_MIN_WORLD_SIZE, FREE_CANVAS_IMAGE_MAX_WORLD_SIZE),
+            heightWorld =
+              heightWorld.coerceIn(FREE_CANVAS_IMAGE_MIN_WORLD_SIZE, FREE_CANVAS_IMAGE_MAX_WORLD_SIZE),
+            cropLeft = crop.left,
+            cropTop = crop.top,
+            cropRight = crop.right,
+            cropBottom = crop.bottom,
+            rotationDegrees = if (rotationDeg.isFinite()) rotationDeg else 0f,
+            roundedCorners = roundedCorners,
+            zOrder = zOrder,
+          )
+        )
+      }
+    }
+    return parsed
+  }
+
   fun normalizeInterleavedZOrders(
     strokes: List<DrawingStroke>,
     textItems: List<FreeCanvasTextItem>,
   ): Pair<List<DrawingStroke>, List<FreeCanvasTextItem>> {
-    val allPositive = strokes.all { it.zOrder > 0L } && textItems.all { it.zOrder > 0L }
-    if (allPositive) return strokes to textItems
-    var cursor = maxOf(strokes.maxOfOrNull { it.zOrder } ?: 0L, textItems.maxOfOrNull { it.zOrder } ?: 0L)
+    val (ns, nt, _) = normalizeInterleavedZOrdersAll(strokes, textItems, emptyList())
+    return ns to nt
+  }
+
+  fun normalizeInterleavedZOrdersAll(
+    strokes: List<DrawingStroke>,
+    textItems: List<FreeCanvasTextItem>,
+    imageItems: List<FreeCanvasImageItem>,
+  ): Triple<List<DrawingStroke>, List<FreeCanvasTextItem>, List<FreeCanvasImageItem>> {
+    val allPositive =
+      strokes.all { it.zOrder > 0L } &&
+        textItems.all { it.zOrder > 0L } &&
+        imageItems.all { it.zOrder > 0L }
+    if (allPositive) return Triple(strokes, textItems, imageItems)
+    var cursor =
+      maxOf(
+        strokes.maxOfOrNull { it.zOrder } ?: 0L,
+        textItems.maxOfOrNull { it.zOrder } ?: 0L,
+        imageItems.maxOfOrNull { it.zOrder } ?: 0L,
+      )
     if (cursor < 0L) cursor = 0L
     val normalizedStrokes =
-      strokes.map { s ->
-        if (s.zOrder > 0L) s else s.copy(zOrder = ++cursor)
-      }
+      strokes.map { s -> if (s.zOrder > 0L) s else s.copy(zOrder = ++cursor) }
     val normalizedTexts =
-      textItems.map { t ->
-        if (t.zOrder > 0L) t else t.copy(zOrder = ++cursor)
-      }
-    return normalizedStrokes to normalizedTexts
+      textItems.map { t -> if (t.zOrder > 0L) t else t.copy(zOrder = ++cursor) }
+    val normalizedImages =
+      imageItems.map { img -> if (img.zOrder > 0L) img else img.copy(zOrder = ++cursor) }
+    return Triple(normalizedStrokes, normalizedTexts, normalizedImages)
   }
 
   fun encodeDcfMetadataXml(
@@ -703,6 +800,29 @@ object FreeCanvasDcfCodec {
         append("</textElement>\n")
       }
       append("  </textElements>\n")
+
+      if (slot.imageItems.isNotEmpty()) {
+        append("  <imageElements>\n")
+        slot.imageItems.forEach { img ->
+          val crop = img.sanitizedCrop()
+          append("    <imageElement")
+          appendAttr("id", img.id.toString())
+          appendAttr("fileId", FreeCanvasImageStorage.sanitizeFileId(img.imageFileId))
+          appendAttr("cx", img.centerX.toString())
+          appendAttr("cy", img.centerY.toString())
+          appendAttr("widthWorld", img.safeWidthWorld.toString())
+          appendAttr("heightWorld", img.safeHeightWorld.toString())
+          if (crop.left > 0f) appendAttr("cropLeft", crop.left.toString())
+          if (crop.top > 0f) appendAttr("cropTop", crop.top.toString())
+          if (crop.right > 0f) appendAttr("cropRight", crop.right.toString())
+          if (crop.bottom > 0f) appendAttr("cropBottom", crop.bottom.toString())
+          appendAttr("rotationDeg", img.rotationDegrees.toString())
+          appendAttr("roundedCorners", img.roundedCorners.toString())
+          if (img.zOrder > 0L) appendAttr("zOrder", img.zOrder.toString())
+          append(" />\n")
+        }
+        append("  </imageElements>\n")
+      }
       append("</modifications>\n")
     }
   }
@@ -715,6 +835,7 @@ object FreeCanvasDcfCodec {
     pdfBytesProvider: ((pdfFileId: String) -> ByteArray?)? = null,
     importedFonts: List<ImportedFontFamily> = emptyList(),
     fontBytesProvider: ((familyId: String, variantFileName: String) -> ByteArray?)? = null,
+    imageBytesProvider: ((imageFileId: String) -> ByteArray?)? = null,
     iconBytesProvider: (() -> ByteArray?)? = null,
     onProgress: ((Float) -> Unit)? = null,
   ) {
@@ -880,6 +1001,29 @@ object FreeCanvasDcfCodec {
           }
         }
       }
+      if (imageBytesProvider != null && slot.imageItems.isNotEmpty()) {
+        val seenImages = HashSet<String>()
+        slot.imageItems.forEach { img ->
+          val safeFileId = FreeCanvasImageStorage.sanitizeFileId(img.imageFileId)
+          if (safeFileId !in seenImages) {
+            val imgBytes = runCatching { imageBytesProvider(safeFileId) }.getOrNull()
+            if (imgBytes != null && imgBytes.isNotEmpty()) {
+              seenImages.add(safeFileId)
+              val crc = CRC32().apply { update(imgBytes) }
+              val entry =
+                ZipEntry("${FreeCanvasImageStorage.DCF_IMAGES_DIR_PATH}$safeFileId").apply {
+                  method = ZipEntry.STORED
+                  size = imgBytes.size.toLong()
+                  compressedSize = imgBytes.size.toLong()
+                  this.crc = crc.value
+                }
+              zos.putNextEntry(entry)
+              zos.write(imgBytes)
+              zos.closeEntry()
+            }
+          }
+        }
+      }
       zos.finish()
     }
     onProgress?.invoke(1.0f)
@@ -891,6 +1035,7 @@ object FreeCanvasDcfCodec {
     pdfBytesProvider: ((pdfFileId: String) -> ByteArray?)? = null,
     importedFonts: List<ImportedFontFamily> = emptyList(),
     fontBytesProvider: ((familyId: String, variantFileName: String) -> ByteArray?)? = null,
+    imageBytesProvider: ((imageFileId: String) -> ByteArray?)? = null,
     iconBytesProvider: (() -> ByteArray?)? = null,
   ): ByteArray {
     val baos = ByteArrayOutputStream()
@@ -901,6 +1046,7 @@ object FreeCanvasDcfCodec {
       pdfBytesProvider = pdfBytesProvider,
       importedFonts = importedFonts,
       fontBytesProvider = fontBytesProvider,
+      imageBytesProvider = imageBytesProvider,
       iconBytesProvider = iconBytesProvider,
     )
     return baos.toByteArray()
@@ -943,6 +1089,7 @@ object FreeCanvasDcfCodec {
     val version: Int,
     val strokes: List<DrawingStroke>,
     val textItems: List<FreeCanvasTextItem>,
+    val imageItems: List<FreeCanvasImageItem>,
     val xmlImageCount: Int,
   )
 
@@ -1235,6 +1382,7 @@ object FreeCanvasDcfCodec {
       var currentStrokePoints: MutableList<Offset>? = null
 
       val parsedTexts = ArrayList<FreeCanvasTextItem>()
+      val parsedImages = ArrayList<FreeCanvasImageItem>()
       var xmlImageCount = 0
 
       var eventType = parser.eventType
@@ -1360,7 +1508,78 @@ object FreeCanvasDcfCodec {
                 }
               }
               "image", "imageElement" -> {
-                xmlImageCount++
+                val rawFileId =
+                  parser.getAttributeValue(null, "fileId")
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() }
+                if (rawFileId == null) {
+                  xmlImageCount++
+                } else {
+                  val rawId =
+                    parser.getAttributeValue(null, "id")?.toLongOrNull()
+                      ?: (parsedImages.size + 1).toLong()
+                  val cx =
+                    parser.getAttributeValue(null, "cx")?.toFloatOrNull()
+                      ?: (FREE_CANVAS_WORLD_WIDTH * 0.5f)
+                  val cy =
+                    parser.getAttributeValue(null, "cy")?.toFloatOrNull()
+                      ?: (FREE_CANVAS_WORLD_HEIGHT * 0.5f)
+                  val widthWorld =
+                    parser.getAttributeValue(null, "widthWorld")?.toFloatOrNull() ?: 320f
+                  val heightWorld =
+                    parser.getAttributeValue(null, "heightWorld")?.toFloatOrNull() ?: 240f
+                  val cropLeft =
+                    parser.getAttributeValue(null, "cropLeft")?.toFloatOrNull() ?: 0f
+                  val cropTop =
+                    parser.getAttributeValue(null, "cropTop")?.toFloatOrNull() ?: 0f
+                  val cropRight =
+                    parser.getAttributeValue(null, "cropRight")?.toFloatOrNull() ?: 0f
+                  val cropBottom =
+                    parser.getAttributeValue(null, "cropBottom")?.toFloatOrNull() ?: 0f
+                  val rotationDeg =
+                    parser.getAttributeValue(null, "rotationDeg")?.toFloatOrNull() ?: 0f
+                  val roundedCorners =
+                    parser.getAttributeValue(null, "roundedCorners")?.toBooleanStrictOrNull() ?: true
+                  val zOrder =
+                    (parser.getAttributeValue(null, "zOrder")?.toLongOrNull() ?: 0L)
+                      .coerceAtLeast(0L)
+                  if (
+                    cx.isFinite() &&
+                      cy.isFinite() &&
+                      widthWorld.isFinite() &&
+                      heightWorld.isFinite()
+                  ) {
+                    val crop =
+                      FreeCanvasImageItem.sanitizeImageCrop(cropLeft, cropTop, cropRight, cropBottom)
+                    parsedImages.add(
+                      FreeCanvasImageItem(
+                        id = rawId,
+                        imageFileId = FreeCanvasImageStorage.sanitizeFileId(rawFileId),
+                        centerX = cx,
+                        centerY = cy,
+                        widthWorld =
+                          widthWorld.coerceIn(
+                            FREE_CANVAS_IMAGE_MIN_WORLD_SIZE,
+                            FREE_CANVAS_IMAGE_MAX_WORLD_SIZE,
+                          ),
+                        heightWorld =
+                          heightWorld.coerceIn(
+                            FREE_CANVAS_IMAGE_MIN_WORLD_SIZE,
+                            FREE_CANVAS_IMAGE_MAX_WORLD_SIZE,
+                          ),
+                        cropLeft = crop.left,
+                        cropTop = crop.top,
+                        cropRight = crop.right,
+                        cropBottom = crop.bottom,
+                        rotationDegrees = if (rotationDeg.isFinite()) rotationDeg else 0f,
+                        roundedCorners = roundedCorners,
+                        zOrder = zOrder,
+                      )
+                    )
+                  } else {
+                    xmlImageCount++
+                  }
+                }
               }
             }
           }
@@ -1391,13 +1610,14 @@ object FreeCanvasDcfCodec {
 
       if (!sawModificationsRoot) return null
 
-      val (normalizedStrokes, normalizedTexts) =
-        normalizeInterleavedZOrders(parsedStrokes, parsedTexts)
+      val (normalizedStrokes, normalizedTexts, normalizedImages) =
+        normalizeInterleavedZOrdersAll(parsedStrokes, parsedTexts, parsedImages)
 
       ModificationsDecodeOutput(
         version = version,
         strokes = normalizedStrokes,
         textItems = normalizedTexts,
+        imageItems = normalizedImages,
         xmlImageCount = xmlImageCount,
       )
     }.getOrNull()
@@ -1607,6 +1827,7 @@ object FreeCanvasDcfCodec {
     var preferredPdfTempFile: File? = null
     var fallbackPdfTempFile: File? = null
     val embeddedFonts = ArrayList<EmbeddedDcfFontFile>()
+    val embeddedImages = LinkedHashMap<String, ByteArray>()
     var imageAssetsCount = 0
 
     private fun copyStreamToTempPdfFile(stream: InputStream): File? {
@@ -1728,8 +1949,13 @@ object FreeCanvasDcfCodec {
             }
           }
           lowerPath.startsWith("assets/images/") || lowerPath.contains("/assets/images/") -> {
-            if (hasAnyStreamByte(openStream())) {
+            val bytes = openStream().readBytes()
+            if (bytes.isNotEmpty()) {
               imageAssetsCount++
+              val fileName = FreeCanvasImageStorage.sanitizeFileId(cleanPath.substringAfterLast('/'))
+              if (fileName.isNotBlank() && bytes.size <= FREE_CANVAS_IMAGE_MAX_IMPORT_BYTES) {
+                embeddedImages[fileName] = bytes
+              }
             }
           }
         }
@@ -1768,6 +1994,7 @@ object FreeCanvasDcfCodec {
             version = decodedMeta.version,
             strokes = emptyList(),
             textItems = emptyList(),
+            imageItems = emptyList(),
             xmlImageCount = 0,
           )
         }
@@ -1780,6 +2007,7 @@ object FreeCanvasDcfCodec {
           name = decodedMeta.resolvedName,
           strokes = decodedMods.strokes,
           textItems = decodedMods.textItems,
+          imageItems = decodedMods.imageItems,
           lightBackgroundColor = decodedMeta.lightBg,
           darkBackgroundColor = decodedMeta.darkBg,
           activeBackgroundOverride = decodedMeta.overrideBg,
@@ -1793,6 +2021,7 @@ object FreeCanvasDcfCodec {
           updatedAtMs = decodedMeta.updatedAtMs,
           schemaMetadataJson = decodedMeta.schemaMetadataJson,
           bookmarks = decodedBookmarks,
+          embeddedImages = embeddedImages,
         )
       val migratedPayload = migrateLegacyDcfPayloadToInfinite(basePayload)
       val payloadWithPdf =
@@ -1806,7 +2035,8 @@ object FreeCanvasDcfCodec {
       val effectiveVersion = maxOf(decodedMeta.version, decodedMods.version)
       val hasUnsupportedImages =
         effectiveVersion >= 2 &&
-          (decodedMeta.xmlImageCount + decodedMods.xmlImageCount > 0 || imageAssetsCount > 0)
+          (decodedMeta.xmlImageCount + decodedMods.xmlImageCount > 0 ||
+            (imageAssetsCount > 0 && decodedMods.imageItems.isEmpty()))
       return FreeCanvasDcfPackage(
         payloads = listOf(payloadWithPdf),
         embeddedFonts = embeddedFonts,

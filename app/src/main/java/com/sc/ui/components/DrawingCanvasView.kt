@@ -62,7 +62,9 @@ import com.sc.freecanvas.FREE_CANVAS_WORLD_HEIGHT
 import com.sc.freecanvas.FREE_CANVAS_WORLD_WIDTH
 import com.sc.freecanvas.FreeCanvasBackgroundPresets
 import com.sc.freecanvas.FreeCanvasFontOption
+import com.sc.freecanvas.FreeCanvasImageItem
 import com.sc.freecanvas.FreeCanvasPageDecoration
+import com.sc.freecanvas.drawSingleFreeCanvasImageItemOnAndroidCanvas
 import com.sc.freecanvas.FreeCanvasPageDecorationType
 import com.sc.freecanvas.FreeCanvasPagedLayout
 import com.sc.freecanvas.FreeCanvasPdfBitmapCache
@@ -163,6 +165,8 @@ fun FreeCanvasStrokesCanvas(
   panOffset: Offset,
   zoom: Float,
   textItems: List<FreeCanvasTextItem> = emptyList(),
+  imageItems: List<FreeCanvasImageItem> = emptyList(),
+  imageBitmapProvider: ((String) -> android.graphics.Bitmap?)? = null,
   editingTextId: Long? = null,
   textPaletteColors: List<Color?> = FreeCanvasTextPalette.defaultPaletteColors,
   importedFonts: List<ImportedFontFamily> = emptyList(),
@@ -224,7 +228,7 @@ fun FreeCanvasStrokesCanvas(
           .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
     ) {
       if (!shaderWarmup.isWarmed && size.width > 4f && size.height > 4f) {
-        if (strokes.isEmpty() && textItems.isEmpty()) {
+        if (strokes.isEmpty() && textItems.isEmpty() && imageItems.isEmpty()) {
           finishedContentLayer.record(size = IntSize(2, 2)) {}
           drawLayer(finishedContentLayer)
         }
@@ -262,14 +266,15 @@ fun FreeCanvasStrokesCanvas(
 
       val activeIsTopmost =
         activeStroke == null ||
-          textItems.none {
+          (textItems.none {
             (it.text.isNotEmpty() || it.checkboxEveryLine) &&
               it.id != editingTextId &&
               it.zOrder > activeStroke.zOrder
-          }
+          } && imageItems.none { it.zOrder > activeStroke.zOrder })
       val hasFinishedContent =
         strokes.isNotEmpty() ||
-          textItems.any { (it.text.isNotEmpty() || it.checkboxEveryLine) && it.id != editingTextId }
+          textItems.any { (it.text.isNotEmpty() || it.checkboxEveryLine) && it.id != editingTextId } ||
+          imageItems.isNotEmpty()
 
       if (activeIsTopmost) {
         if (hasFinishedContent) {
@@ -287,6 +292,7 @@ fun FreeCanvasStrokesCanvas(
             finishedCacheKey.matches(
               strokes = strokes,
               textItems = textItems,
+              imageItems = imageItems,
               editingTextId = editingTextId,
               canvasBackgroundColor = canvasBackgroundColor,
               panOffset = panOffset,
@@ -314,6 +320,8 @@ fun FreeCanvasStrokesCanvas(
                     strokes = strokes,
                     activeStroke = null,
                     textItems = textItems,
+                    imageItems = imageItems,
+                    imageBitmapProvider = imageBitmapProvider,
                     canvasBackgroundColor = canvasBackgroundColor,
                     context = context,
                     editingTextId = editingTextId,
@@ -352,6 +360,8 @@ fun FreeCanvasStrokesCanvas(
                           strokes = strokes,
                           activeStroke = null,
                           textItems = textItems,
+                          imageItems = imageItems,
+                          imageBitmapProvider = imageBitmapProvider,
                           canvasBackgroundColor = canvasBackgroundColor,
                           context = context,
                           editingTextId = editingTextId,
@@ -374,6 +384,8 @@ fun FreeCanvasStrokesCanvas(
                     strokes = strokes,
                     activeStroke = null,
                     textItems = textItems,
+                    imageItems = imageItems,
+                    imageBitmapProvider = imageBitmapProvider,
                     canvasBackgroundColor = canvasBackgroundColor,
                     context = context,
                     editingTextId = editingTextId,
@@ -393,6 +405,7 @@ fun FreeCanvasStrokesCanvas(
             finishedCacheKey.update(
               strokes = strokes,
               textItems = textItems,
+              imageItems = imageItems,
               editingTextId = editingTextId,
               canvasBackgroundColor = canvasBackgroundColor,
               panOffset = panOffset,
@@ -474,6 +487,8 @@ fun FreeCanvasStrokesCanvas(
               strokes = strokes,
               activeStroke = activeStroke,
               textItems = textItems,
+              imageItems = imageItems,
+              imageBitmapProvider = imageBitmapProvider,
               canvasBackgroundColor = canvasBackgroundColor,
               context = context,
               editingTextId = editingTextId,
@@ -513,6 +528,8 @@ fun FreeCanvasStrokesCanvas(
                     strokes = strokes,
                     activeStroke = activeStroke,
                     textItems = textItems,
+                    imageItems = imageItems,
+                    imageBitmapProvider = imageBitmapProvider,
                     canvasBackgroundColor = canvasBackgroundColor,
                     context = context,
                     editingTextId = editingTextId,
@@ -536,6 +553,8 @@ fun FreeCanvasStrokesCanvas(
               strokes = strokes,
               activeStroke = activeStroke,
               textItems = textItems,
+              imageItems = imageItems,
+              imageBitmapProvider = imageBitmapProvider,
               canvasBackgroundColor = canvasBackgroundColor,
               context = context,
               editingTextId = editingTextId,
@@ -1376,6 +1395,7 @@ private class FreeCanvasFinishedContentCacheKey {
   private var valid: Boolean = false
   private var strokes: List<DrawingStroke> = emptyList()
   private var textItems: List<FreeCanvasTextItem> = emptyList()
+  private var imageItems: List<FreeCanvasImageItem> = emptyList()
   private var editingTextId: Long? = null
   private var canvasBackgroundColor: Color = Color.Unspecified
   private var panOffset: Offset = Offset.Unspecified
@@ -1394,6 +1414,7 @@ private class FreeCanvasFinishedContentCacheKey {
   fun matches(
     strokes: List<DrawingStroke>,
     textItems: List<FreeCanvasTextItem>,
+    imageItems: List<FreeCanvasImageItem>,
     editingTextId: Long?,
     canvasBackgroundColor: Color,
     panOffset: Offset,
@@ -1412,6 +1433,7 @@ private class FreeCanvasFinishedContentCacheKey {
     return valid &&
       this.strokes === strokes &&
       this.textItems === textItems &&
+      this.imageItems === imageItems &&
       this.editingTextId == editingTextId &&
       this.canvasBackgroundColor == canvasBackgroundColor &&
       this.panOffset == panOffset &&
@@ -1431,6 +1453,7 @@ private class FreeCanvasFinishedContentCacheKey {
   fun update(
     strokes: List<DrawingStroke>,
     textItems: List<FreeCanvasTextItem>,
+    imageItems: List<FreeCanvasImageItem>,
     editingTextId: Long?,
     canvasBackgroundColor: Color,
     panOffset: Offset,
@@ -1449,6 +1472,7 @@ private class FreeCanvasFinishedContentCacheKey {
     this.valid = true
     this.strokes = strokes
     this.textItems = textItems
+    this.imageItems = imageItems
     this.editingTextId = editingTextId
     this.canvasBackgroundColor = canvasBackgroundColor
     this.panOffset = panOffset
@@ -1701,6 +1725,24 @@ internal fun drawStrokeList(
   }
 }
 
+private sealed interface InterleavedOverlayItem {
+  val zOrder: Long
+  val sortKind: Int
+  val id: Long
+
+  data class Text(val item: FreeCanvasTextItem) : InterleavedOverlayItem {
+    override val zOrder: Long get() = item.zOrder
+    override val sortKind: Int get() = 1
+    override val id: Long get() = item.id
+  }
+
+  data class Img(val item: FreeCanvasImageItem) : InterleavedOverlayItem {
+    override val zOrder: Long get() = item.zOrder
+    override val sortKind: Int get() = 2
+    override val id: Long get() = item.id
+  }
+}
+
 internal fun drawInterleavedFreeCanvasContent(
   drawScope: DrawScope,
   strokes: List<DrawingStroke>,
@@ -1721,6 +1763,8 @@ internal fun drawInterleavedFreeCanvasContent(
   worldHeight: Float = FREE_CANVAS_WORLD_HEIGHT,
   pdfDocument: FreeCanvasPdfDocument? = null,
   pdfPageBitmapProvider: ((Int) -> android.graphics.Bitmap?)? = null,
+  imageItems: List<FreeCanvasImageItem> = emptyList(),
+  imageBitmapProvider: ((String) -> android.graphics.Bitmap?)? = null,
 ) {
   var hasAnyVisibleText = false
   for (i in textItems.indices) {
@@ -1730,8 +1774,9 @@ internal fun drawInterleavedFreeCanvasContent(
       break
     }
   }
+  val hasAnyImages = imageItems.isNotEmpty()
 
-  if (!hasAnyVisibleText) {
+  if (!hasAnyVisibleText && !hasAnyImages) {
     if (strokes.isNotEmpty()) {
       drawStrokeList(drawScope, strokes, pathCache, cullBounds = cullBounds)
     }
@@ -1747,10 +1792,19 @@ internal fun drawInterleavedFreeCanvasContent(
     return
   }
 
-  val visibleTexts =
-    textItems
-      .filter { (it.text.isNotEmpty() || it.checkboxEveryLine) && (editingTextId == null || it.id != editingTextId) }
-      .sortedWith(compareBy<FreeCanvasTextItem> { it.zOrder }.thenBy { it.id })
+  val overlayItems = ArrayList<InterleavedOverlayItem>(textItems.size + imageItems.size)
+  for (i in textItems.indices) {
+    val t = textItems[i]
+    if ((t.text.isNotEmpty() || t.checkboxEveryLine) && (editingTextId == null || t.id != editingTextId)) {
+      overlayItems.add(InterleavedOverlayItem.Text(t))
+    }
+  }
+  for (i in imageItems.indices) {
+    overlayItems.add(InterleavedOverlayItem.Img(imageItems[i]))
+  }
+  overlayItems.sortWith(
+    compareBy<InterleavedOverlayItem> { it.zOrder }.thenBy { it.sortKind }.thenBy { it.id }
+  )
 
   val combinedRaw =
     if (activeStroke != null) strokes + activeStroke else strokes
@@ -1766,17 +1820,17 @@ internal fun drawInterleavedFreeCanvasContent(
   val allErasers = orderedStrokes.filter { it.isEraser }
   val layerBounds = cullBounds ?: Rect(0f, 0f, worldWidth, worldHeight)
 
-  for (bandIndex in 0..visibleTexts.size) {
-    val prevZ = if (bandIndex == 0) Long.MIN_VALUE else visibleTexts[bandIndex - 1].zOrder
-    val nextZ = if (bandIndex < visibleTexts.size) visibleTexts[bandIndex].zOrder else Long.MAX_VALUE
+  for (bandIndex in 0..overlayItems.size) {
+    val prevZ = if (bandIndex == 0) Long.MIN_VALUE else overlayItems[bandIndex - 1].zOrder
+    val nextZ = if (bandIndex < overlayItems.size) overlayItems[bandIndex].zOrder else Long.MAX_VALUE
     val bandStrokes =
       orderedStrokes.filter { stroke ->
         (bandIndex == 0 || stroke.zOrder > prevZ) &&
-          (bandIndex == visibleTexts.size || stroke.zOrder <= nextZ)
+          (bandIndex == overlayItems.size || stroke.zOrder <= nextZ)
       }
     if (bandStrokes.any { !it.isEraser }) {
       val laterErasers =
-        if (bandIndex < visibleTexts.size && allErasers.isNotEmpty()) {
+        if (bandIndex < overlayItems.size && allErasers.isNotEmpty()) {
           allErasers.filter { it.zOrder > nextZ }
         } else {
           emptyList()
@@ -1818,22 +1872,38 @@ internal fun drawInterleavedFreeCanvasContent(
       }
     }
 
-    if (bandIndex < visibleTexts.size) {
-      val textItem = visibleTexts[bandIndex]
-      drawScope.drawIntoCanvas { canvas ->
-        drawSingleFreeCanvasTextItemOnAndroidCanvas(
-          canvas = canvas.nativeCanvas,
-          item = textItem,
-          canvasBackgroundColor = canvasBackgroundColor,
-          context = context,
-          textPaletteColors = textPaletteColors,
-          importedFonts = importedFonts,
-          fallbackFontOption = defaultTextFont,
-          fallbackCustomFontId = defaultCustomFontId,
-          checkboxCheckedLineStyle = checkboxCheckedLineStyle,
-          pdfDocument = pdfDocument,
-          pdfPageBitmapProvider = pdfPageBitmapProvider,
-        )
+    if (bandIndex < overlayItems.size) {
+      when (val overlay = overlayItems[bandIndex]) {
+        is InterleavedOverlayItem.Text -> {
+          drawScope.drawIntoCanvas { canvas ->
+            drawSingleFreeCanvasTextItemOnAndroidCanvas(
+              canvas = canvas.nativeCanvas,
+              item = overlay.item,
+              canvasBackgroundColor = canvasBackgroundColor,
+              context = context,
+              textPaletteColors = textPaletteColors,
+              importedFonts = importedFonts,
+              fallbackFontOption = defaultTextFont,
+              fallbackCustomFontId = defaultCustomFontId,
+              checkboxCheckedLineStyle = checkboxCheckedLineStyle,
+              pdfDocument = pdfDocument,
+              pdfPageBitmapProvider = pdfPageBitmapProvider,
+            )
+          }
+        }
+        is InterleavedOverlayItem.Img -> {
+          val imgItem = overlay.item
+          if (cullBounds == null || imgItem.worldBounds(includeCrop = true).overlaps(cullBounds)) {
+            val bitmap = imageBitmapProvider?.invoke(imgItem.imageFileId)
+            drawScope.drawIntoCanvas { canvas ->
+              drawSingleFreeCanvasImageItemOnAndroidCanvas(
+                canvas = canvas.nativeCanvas,
+                item = imgItem,
+                bitmap = bitmap,
+              )
+            }
+          }
+        }
       }
     }
   }

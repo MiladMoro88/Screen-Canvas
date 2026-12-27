@@ -2,7 +2,7 @@
 
 Draw, annotate, highlight, check off tasks, and take notes anywhere on Android — right on top of any app with the floating **Overlay**, or inside **Free Canvas**, an expansive infinite workspace with multi-page PDF annotation, rich text boxes with per-line checkboxes, custom fonts, and portable `.dcf` packages.
 
-> **Latest version:** `2.4.6` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
+> **Latest version:** `2.5.0` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
 > **Developers:** Looking for architecture details, module maps, DataStore keys, signing info, or full engineering history? See **[`README_Technical.md`](./README_Technical.md)**.
 
 ---
@@ -11,20 +11,22 @@ Draw, annotate, highlight, check off tasks, and take notes anywhere on Android �
 
 - **Floating System-Wide Overlay** — Sketch, underline, highlight, and point over any app, video, browser, or presentation.
 - **Pass-Through Touch Mode** — Switch seamlessly between drawing and interacting with the app underneath while keeping your notes visible.
-- **Infinite & Paged Free Canvas** — Choose either a truly **Infinite Canvas** centered on `(0, 0)` (with no scrollbars, coordinate bookmarks, **Center Viewpoint**, and an optional fading **Viewpoint Change Marker**) or a **Paged Canvas** (`A5`/`A4`/`A3` presets, portrait/landscape rotation, optional **Seamless** stacking, **Auto-Add Pages**, and smart empty-edge trimming that preserves manually appended pages).
-- **Quick Actions & Save Info** — Tap the top bar title for a compact **Quick Actions** menu (Save Now / **Import To Edit** in view-only PDF mode, Center Viewpoint, Append Page, Insert Image, and live **Bookmarks** with **Add/Remove Bookmark** toggle); hold the title for **Save Info** (renaming, temporary save indicator, export, bookmark management, and **Import To Edit** in view-only PDF mode).
+- **Images in Free Canvas** — Insert images straight from Android's zero-permission Photo Picker at the center of your viewport, move/pinch/rotate/delete them with the exact same controls and dashed selection border as text boxes, interleave them naturally with strokes and text, and **long-press any image** to open **Image Settings** with non-destructive 4-side swipe cropping (showing trimmed areas dimmed outside the frame) and a **Rounded Corners** toggle.
+- **System-Wide Drag & Drop** — Drag PDFs, `.dcf` canvas packages, images, Settings XML backups, or custom fonts straight over Screen Canvas from another app. A smart parser identifies each file and opens a review popup so you can import them immediately (or drop an image straight onto an editable Free Canvas at the exact drop point).
+- **Infinite & Paged Free Canvas** — Choose either a truly **Infinite Canvas** centered on `(0, 0)` (with no scrollbars, coordinate bookmarks, **Center Viewpoint**, and an optional fading **Viewpoint Change Marker**) or a **Paged Canvas** (`A5`/`A4`/`A3` presets, portrait/landscape rotation, optional **Seamless** stacking, **Auto-Add Pages**, and **Auto-Remove Empty Pages** that protects manually appended pages).
+- **Quick Actions & Save Info** — Tap the top bar title for a compact **Quick Actions** menu (Save Now / **Import To Edit** in view-only PDF mode, Center Viewpoint, Append Page, Insert Image, and compact **Bookmarks** with **Add/Remove Bookmark** toggle); hold the title for **Save Info** (renaming, temporary save indicator, export, bookmark management, and **Import To Edit** in view-only PDF mode).
 - **Smart Checklists & Rich Text** — Place, move, rotate, resize, and format text boxes with bold, italic, underline, strikethrough, adaptive colors, custom fonts, and **per-textbox line checkboxes** (`Squiggly`, `Straight`, or `Dashed` checked styles).
 - **Multi-Page PDF Annotation** — Open, view read-only, or edit PDFs directly with sharp zooming, page bookmarks, auto-hiding scrollbar, and `.pdf` export (not available on Infinite Canvases).
 - **Smart Shape Auto-Correction** — Draw a rough line, arrow, checkmark, triangle, rectangle, circle, ellipse, star, heart, or polygon and hold still briefly to snap it into a clean (or filled!) shape.
 - **Smart Floating Toolbar & Bubble** — Starts centered on the screen, remembers where you dragged it per orientation during your session, supports **double-tap collapse**, and optionally **auto-collapses** into a compact bubble after 5 seconds of inactivity.
-- **Fast Startup & Version-Validated Cache** — Keeps a lightweight warm cache (Main Menu icons, drawables, theme colors, default font, save index, and compact PDF thumbnails) while shedding full-resolution PDF pages and native renderers in the background; validates cached data against the app version automatically.
+- **Fast Startup & Version-Validated Cache** — Keeps a lightweight warm cache (Main Menu icons, drawables, theme colors, default font, save index, and compact PDF thumbnails) while shedding full-resolution PDF pages, image bitmaps, and native renderers in the background; validates cached data against the app version automatically.
 - **Material You, Blur & Searchable Settings** — Adaptive light/dark themes, expressive spring animations, live or snapshot-tracked frosted-glass blur, **Sync Settings**, **XML Import/Export**, **App Language** (`English` / `فارسی` RTL), and instant settings search.
 
 ---
 
 ## 🚀 Getting Started
 
-1. **Install the APK** — Download `apk/Screen-Canvas-v2.4.6.apk` and install it on Android 7.0 (API 24) or newer.
+1. **Install the APK** — Download `apk/Screen-Canvas-v2.5.0.apk` and install it on Android 7.0 (API 24) or newer.
 2. **Allow Overlay Permission (for Overlay mode)** — Tap **Show Overlay** on the Main Menu and grant *Display over other apps* when prompted. Free Canvas works right away without extra permissions.
 3. **Quick Ways to Launch**
    - **Quick Settings Tile:** Add the *Screen Canvas* tile to your notification shade to toggle the floating overlay from anywhere.
@@ -154,7 +156,15 @@ Every setting in Screen Canvas is listed below. You can also find any option ins
 
 ## 🗒️ Changelog
 
-### 2.4.6 (Latest)
+### 2.5.0 (Latest)
+- **Images in Free Canvas:** Quick Actions **Insert Image** now opens Android's zero-permission Photo Picker and places the chosen image at the center of your viewport. Selected images use the exact same dashed border, drag-to-move, 2-finger pinch/rotate, drag-to-trash, and undo/redo controls as text boxes, and interleave naturally with strokes and text by drawing order.
+- **Image Settings Modal:** Hold any placed image to open **Image Settings** with a large aspect-ratio-matched preview, direct 4-side edge swipe cropping (non-destructive — trimmed areas stay visible outside the crop border under a dimmed scrim), **Reset Crop**, **Delete Image**, and a **Rounded Corners** checkbox (default **On**, updating both preview and placed canvas image).
+- **DCF v2 Image Storage & Export:** Placed images persist under `free_canvas_images/` locally and export/import seamlessly inside `.dcf` archives under `Assets/Images/` (with DCF XML bumped to `version="2"`).
+- **Auto-Remove Empty Pages Toggle:** Added **Auto-Remove Empty Pages** (default **On**) directly under **Auto-Add Pages** in Paged Canvas settings, Free Canvas Settings, Main Menu Settings, and Settings Search.
+- **Quick Actions Bookmark Spacing:** Tightened the gap between the last bookmark button and the **Add/Remove Bookmark** button while keeping it clearly larger than the spacing between bookmark pills.
+- **System-Wide Drag & Drop:** Added Android drag-and-drop support across the entire app for PDFs, `.dcf` packages, images (dropped straight at the drop coordinates on an editable Free Canvas, or offering *Open Canvas & Insert* outside one), Settings XML backups, and custom fonts — with a live dashed hover overlay, MIME/extension/magic-byte/ZIP classification, and a Material 3 confirmation popup GUI.
+
+### 2.4.6
 - **View-Only PDF Actions in Quick Actions & Save Info** — Added **Import To Edit** (matching the top bar action) under **Save** in Quick Actions and in place of **Save Now** inside Save Info when viewing a PDF in read-only mode, while hiding the **Insert** category (including *Insert Image*) in view-only mode.
 - **Left-Aligned Primary Quick Actions Buttons** — Left-aligned the icon and text of **Save Now** and **Import To Edit** inside Quick Actions to match the rest of the menu.
 - **Smart Bookmark Toggle & Tighter Bookmark Spacing** — In Quick Actions, **Add Bookmark** automatically changes to **Remove Bookmark** whenever the current page or coordinate is already bookmarked, and spacing between bookmarked page pills is noticeably tighter.

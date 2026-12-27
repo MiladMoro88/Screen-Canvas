@@ -55,6 +55,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
 
   private var nextStrokeId = 1L
   private var nextTextId = 1L
+  private var nextImageId = 1L
   private var nextZOrder = 1L
   private var nextSparkleId = 1L
   private var nextGestureFeedbackId = 1L
@@ -79,6 +80,10 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   private var rawSelectedTextRotationDeg = 0f
   private var preEditTextSnapshot: List<FreeCanvasTextItem>? = null
   private var preTransformTextSnapshot: List<FreeCanvasTextItem>? = null
+  private var preTransformImageSnapshot: List<FreeCanvasImageItem>? = null
+  private var preCropImageSnapshot: List<FreeCanvasImageItem>? = null
+  private var rawSelectedImageRotationDeg = 0f
+  private var draggingImagePointerView: Offset? = null
   private var prePlacedSliderSnapshot: List<FreeCanvasTextItem>? = null
   private var nextDeletingTextAnimId = 1L
   private var trashDropCenterView: Offset? = null
@@ -138,6 +143,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           val savedPageRotated = prefs[FreeCanvasPrefKeys.PAGE_ROTATED]
           val savedSeamlessPages = prefs[FreeCanvasPrefKeys.SEAMLESS_PAGES]
           val savedAutoAddPages = prefs[FreeCanvasPrefKeys.AUTO_ADD_PAGES]
+          val savedAutoRemoveEmptyPages = prefs[FreeCanvasPrefKeys.AUTO_REMOVE_EMPTY_PAGES]
           val savedViewpointChangeMarker = prefs[FreeCanvasPrefKeys.VIEWPOINT_CHANGE_MARKER]
           val savedBrush =
             prefs[FreeCanvasPrefKeys.BRUSH_THICKNESS]?.coerceIn(
@@ -243,7 +249,10 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               onTextIdObserved = { rawTextId ->
                 if (rawTextId >= nextTextId) nextTextId = rawTextId + 1L
               },
-              onZOrderSync = { s, t -> syncNextZOrderFromContent(s, t) },
+              onImageIdObserved = { rawImageId ->
+                if (rawImageId >= nextImageId) nextImageId = rawImageId + 1L
+              },
+              onZOrderSync = { s, t, imgs -> syncNextZOrderFromContent(s, t, imgs) },
             )
           loadedSaveSlots.forEach { slot ->
             slot.bookmarks.forEach { bm ->
@@ -349,6 +358,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               pageRotated = savedPageRotated ?: current.pageRotated,
               seamlessPages = savedSeamlessPages ?: current.seamlessPages,
               autoAddPagesEnabled = savedAutoAddPages ?: current.autoAddPagesEnabled,
+              autoRemoveEmptyPagesEnabled =
+                savedAutoRemoveEmptyPages ?: current.autoRemoveEmptyPagesEnabled,
               viewpointChangeMarkerEnabled =
                 savedViewpointChangeMarker ?: current.viewpointChangeMarkerEnabled,
               saveSlots = syncedSlots,
@@ -800,6 +811,21 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       scope.launch {
         ctx.freeCanvasDataStore.edit { prefs ->
           prefs[FreeCanvasPrefKeys.AUTO_ADD_PAGES] = enabled
+        }
+      }
+    }
+  }
+
+  fun setAutoRemoveEmptyPagesEnabled(enabled: Boolean) {
+    _state.update { current ->
+      val updated = current.copy(autoRemoveEmptyPagesEnabled = enabled)
+      if (enabled) trimPagedCanvasEdgeEmptyPages(updated, animateTrimTransition = true)
+      else updated
+    }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.freeCanvasDataStore.edit { prefs ->
+          prefs[FreeCanvasPrefKeys.AUTO_REMOVE_EMPTY_PAGES] = enabled
         }
       }
     }
@@ -1329,6 +1355,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       if (it.isPdfViewMode) return@update it
       it.copy(
         selectedTool = tool,
+        selectedImageId = null,
+        isDraggingImage = false,
+        isImageOverTrash = false,
         isTouchMode = false,
         eraserCursorCanvasPosition = null,
       )
@@ -1363,6 +1392,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           previousToolBeforeTouch = state.selectedTool,
           eraserCursorCanvasPosition = null,
           activeStroke = null,
+          selectedImageId = null,
+          isDraggingImage = false,
+          isImageOverTrash = false,
         )
       }
     }
@@ -1387,6 +1419,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           previousToolBeforeTouch = state.selectedTool,
           eraserCursorCanvasPosition = null,
           activeStroke = null,
+          selectedImageId = null,
+          isDraggingImage = false,
+          isImageOverTrash = false,
         )
       }
     }
@@ -2055,7 +2090,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         withRecomputedUnsavedChanges(
           current.copy(
             undoHistory =
-              current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
+              current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline, current.imageItems),
             redoHistory = emptyList(),
           )
         )
@@ -2123,7 +2158,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         current.copy(
           textItems = updated,
           undoHistory =
-            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
+            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline, current.imageItems),
           redoHistory = emptyList(),
         )
       )
@@ -2153,7 +2188,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         current.copy(
           textItems = updated,
           undoHistory =
-            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
+            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline, current.imageItems),
           redoHistory = emptyList(),
         )
       )
@@ -2183,7 +2218,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         current.copy(
           textItems = updated,
           undoHistory =
-            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
+            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline, current.imageItems),
           redoHistory = emptyList(),
         )
       )
@@ -2203,7 +2238,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         current.copy(
           textItems = updated,
           undoHistory =
-            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
+            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline, current.imageItems),
           redoHistory = emptyList(),
         )
       )
@@ -2223,7 +2258,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         current.copy(
           textItems = updated,
           undoHistory =
-            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
+            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline, current.imageItems),
           redoHistory = emptyList(),
         )
       )
@@ -2243,7 +2278,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         current.copy(
           textItems = updated,
           undoHistory =
-            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
+            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline, current.imageItems),
           redoHistory = emptyList(),
         )
       )
@@ -2272,7 +2307,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         current.copy(
           textItems = updated,
           undoHistory =
-            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
+            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline, current.imageItems),
           redoHistory = emptyList(),
         )
       )
@@ -2297,7 +2332,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         current.copy(
           textItems = updated,
           undoHistory =
-            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
+            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline, current.imageItems),
           redoHistory = emptyList(),
         )
       )
@@ -2319,7 +2354,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         current.copy(
           textItems = updated,
           undoHistory =
-            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline),
+            current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline, current.imageItems),
           redoHistory = emptyList(),
         )
       )
@@ -2347,7 +2382,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           deletingText = animEntry,
           undoHistory =
             if (shouldPushUndo) {
-              current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline)
+              current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline, current.imageItems)
             } else {
               current.undoHistory
             },
@@ -2442,6 +2477,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       rawSelectedTextRotationDeg = target.rotationDegrees
       current.copy(
         selectedTextId = target.id,
+        selectedImageId = null,
+        isDraggingImage = false,
+        isImageOverTrash = false,
         editingTextId = null,
         isDraggingText = false,
         isTextOverTrash = false,
@@ -2586,7 +2624,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             isTextOverTrash = false,
             undoHistory =
               if (shouldPushUndo) {
-                current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline)
+                current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline, current.imageItems)
               } else {
                 current.undoHistory
               },
@@ -2702,7 +2740,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         val editChanged = editBaseline != null && current.textItems != editBaseline
         preEditTextSnapshot = null
         if (editChanged && target.text.isNotBlank()) {
-          nextUndo = current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, editBaseline)
+          nextUndo = current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, editBaseline, current.imageItems)
           nextRedo = emptyList()
         }
       }
@@ -2864,7 +2902,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             deletingText = animEntry,
             undoHistory =
               if (shouldPushUndo) {
-                current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline)
+                current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline, current.imageItems)
               } else {
                 current.undoHistory
               },
@@ -2877,7 +2915,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             isTextOverTrash = false,
             undoHistory =
               if (changed) {
-                current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline)
+                current.undoHistory + FreeCanvasHistorySnapshot(current.strokes, baseline, current.imageItems)
               } else {
                 current.undoHistory
               },
@@ -2919,6 +2957,501 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         current
       }
     }
+  }
+
+  // ==================== Free Canvas Image Operations (v2.5.0) ====================
+
+  private fun computeIsImageOverTrash(
+    current: FreeCanvasUiState,
+    item: FreeCanvasImageItem,
+    pointerView: Offset?,
+  ): Boolean {
+    val (trashCenter, trashRadius) = resolveTrashZone(current) ?: return false
+    val safeZoom = current.renderScale
+    val visCenter = item.visibleCenterWorld()
+    val itemVisY =
+      current.effectivePagedLayout?.docYToVisualY(visCenter.y, current.seamlessPages)
+        ?: visCenter.y
+    val imageCenterView =
+      Offset(
+        x = visCenter.x * safeZoom + current.panOffset.x,
+        y = itemVisY * safeZoom + current.panOffset.y,
+      )
+    val hitRadius = (trashRadius * 1.48f).coerceAtLeast(trashRadius + 24f)
+    if ((imageCenterView - trashCenter).getDistance() <= hitRadius) {
+      return true
+    }
+    if (pointerView != null && (pointerView - trashCenter).getDistance() <= hitRadius) {
+      return true
+    }
+    return false
+  }
+
+  fun addImageAtViewportCenter(
+    imageFileId: String,
+    naturalWidthPx: Int,
+    naturalHeightPx: Int,
+    overrideViewPoint: Offset? = null,
+  ): Long? {
+    if (_state.value.isPdfViewMode) return null
+    val safeFileId = FreeCanvasImageStorage.sanitizeFileId(imageFileId)
+    var createdId: Long? = null
+    var updatedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
+    var currentDarkTheme = false
+    _state.update { current ->
+      val safeZoom = current.renderScale.coerceAtLeast(0.01f)
+      val vpCenterView =
+        if (overrideViewPoint != null && overrideViewPoint.x.isFinite() && overrideViewPoint.y.isFinite()) {
+          overrideViewPoint
+        } else if (current.viewportSize.width > 0 && current.viewportSize.height > 0) {
+          Offset(current.viewportSize.width * 0.5f, current.viewportSize.height * 0.5f)
+        } else {
+          Offset.Zero
+        }
+      val worldCenter =
+        if (overrideViewPoint != null && overrideViewPoint.x.isFinite() && overrideViewPoint.y.isFinite()) {
+          current.viewToCanvas(vpCenterView)
+        } else if (current.viewportSize.width > 0 && current.viewportSize.height > 0) {
+          current.viewToCanvas(vpCenterView)
+        } else if (current.isInfiniteCanvas) {
+          Offset.Zero
+        } else {
+          Offset(current.worldWidth * 0.5f, current.worldHeight * 0.5f)
+        }
+      val (initW, initH) =
+        FreeCanvasImageItem.computeInitialWorldSize(
+          naturalWidthPx = naturalWidthPx,
+          naturalHeightPx = naturalHeightPx,
+          viewportWidthPx = current.viewportSize.width,
+          viewportHeightPx = current.viewportSize.height,
+          renderScale = safeZoom,
+          pagedPageWidth = current.effectivePagedLayout?.pageWidth,
+        )
+      val newId = nextImageId++
+      createdId = newId
+      val zOrder = allocateNextZOrderLocked(current.strokes, current.textItems, current.imageItems)
+      val newItem =
+        FreeCanvasImageItem(
+          id = newId,
+          imageFileId = safeFileId,
+          centerX = worldCenter.x,
+          centerY = worldCenter.y,
+          widthWorld = initW,
+          heightWorld = initH,
+          roundedCorners = true,
+          zOrder = zOrder,
+        )
+      val undoSnap =
+        FreeCanvasHistorySnapshot(current.strokes, current.textItems, current.imageItems)
+      val shouldAutoAdd =
+        current.isPagedCanvas &&
+          current.autoAddPagesEnabled &&
+          current.effectivePagedLayout?.let { layout ->
+            layout.pageIndexAtDocY(worldCenter.y) == layout.safePageCount - 1
+          } == true
+      val nextPagedLayout =
+        if (shouldAutoAdd) {
+          current.effectivePagedLayout?.let { it.copy(pageCount = it.safePageCount + 1) }
+        } else {
+          current.pagedLayout
+        }
+      val addedPageIdx = if (shouldAutoAdd) (nextPagedLayout?.safePageCount ?: 1) - 1 else null
+      val updatedSlots =
+        if (shouldAutoAdd && nextPagedLayout != null && current.activeSaveSlotId != null) {
+          val newMeta = buildCanvasSchemaMetadataJson(FreeCanvasType.PAGED, nextPagedLayout)
+          current.saveSlots.map { s ->
+            if (s.id == current.activeSaveSlotId) s.copy(schemaMetadataJson = newMeta) else s
+          }
+        } else {
+          current.saveSlots
+        }
+      val nextState =
+        trimPagedCanvasEdgeEmptyPages(
+          current.copy(
+            imageItems = current.imageItems + newItem,
+            selectedImageId = newId,
+            selectedTextId = null,
+            editingTextId = null,
+            isDraggingImage = false,
+            isImageOverTrash = false,
+            isDraggingText = false,
+            isTextOverTrash = false,
+            activeStroke = null,
+            eraserCursorCanvasPosition = null,
+            pagedLayout = nextPagedLayout,
+            saveSlots = updatedSlots,
+            lastAutoAddedPageIndex = addedPageIdx ?: current.lastAutoAddedPageIndex,
+            lastAutoAddedPageToken =
+              if (addedPageIdx != null) current.lastAutoAddedPageToken + 1L
+              else current.lastAutoAddedPageToken,
+            undoHistory = current.undoHistory + undoSnap,
+            redoHistory = emptyList(),
+          ),
+          animateTrimTransition = true,
+        )
+      if (nextState.saveSlots !== current.saveSlots) {
+        updatedSlotsSnapshot = nextState.saveSlots
+        currentDarkTheme = current.isDarkTheme
+      }
+      withRecomputedUnsavedChanges(nextState)
+    }
+    updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
+    return createdId
+  }
+
+  fun selectImage(id: Long?) {
+    if (id == null) {
+      _state.update { current ->
+        if (current.selectedImageId == null && !current.isDraggingImage && !current.isImageOverTrash) {
+          current
+        } else {
+          current.copy(
+            selectedImageId = null,
+            isDraggingImage = false,
+            isImageOverTrash = false,
+          )
+        }
+      }
+      return
+    }
+    commitOrClearTextFocus()
+    preTransformImageSnapshot = null
+    draggingImagePointerView = null
+    _state.update { current ->
+      val target = current.imageItems.firstOrNull { it.id == id } ?: return@update current
+      rawSelectedImageRotationDeg = target.rotationDegrees
+      current.copy(
+        selectedImageId = target.id,
+        selectedTextId = null,
+        editingTextId = null,
+        isDraggingText = false,
+        isTextOverTrash = false,
+        isDraggingImage = false,
+        isImageOverTrash = false,
+        activeStroke = null,
+        eraserCursorCanvasPosition = null,
+      )
+    }
+  }
+
+  fun beginSingleFingerImageDrag(imageId: Long, initialPointerView: Offset? = null) {
+    commitOrClearTextFocus()
+    draggingImagePointerView = initialPointerView
+    _state.update { current ->
+      val target = current.imageItems.firstOrNull { it.id == imageId } ?: return@update current
+      preTransformImageSnapshot = current.imageItems.toList()
+      rawSelectedImageRotationDeg = target.rotationDegrees
+      val overTrash = computeIsImageOverTrash(current, target, initialPointerView)
+      current.copy(
+        selectedImageId = target.id,
+        selectedTextId = null,
+        editingTextId = null,
+        activeStroke = null,
+        eraserCursorCanvasPosition = null,
+        isDraggingImage = true,
+        isImageOverTrash = overTrash,
+      )
+    }
+  }
+
+  fun dragSelectedImageByViewDelta(panDeltaView: Offset, pointerView: Offset? = null) {
+    transformSelectedImage(
+      panDeltaView = panDeltaView,
+      scaleFactor = 1f,
+      rotationDeltaDeg = 0f,
+      pointerView = pointerView,
+      markDragging = true,
+    )
+  }
+
+  fun beginSelectedImageTransform() {
+    val current = _state.value
+    val targetId = current.selectedImageId ?: return
+    val item = current.imageItems.firstOrNull { it.id == targetId } ?: return
+    preTransformImageSnapshot = current.imageItems.toList()
+    rawSelectedImageRotationDeg = item.rotationDegrees
+    draggingImagePointerView = null
+  }
+
+  fun transformSelectedImage(
+    panDeltaView: Offset,
+    scaleFactor: Float,
+    rotationDeltaDeg: Float,
+    pointerView: Offset? = null,
+    markDragging: Boolean = false,
+  ) {
+    val safeDx = if (panDeltaView.x.isFinite()) panDeltaView.x else 0f
+    val safeDy = if (panDeltaView.y.isFinite()) panDeltaView.y else 0f
+    val safeScale = if (scaleFactor.isFinite() && scaleFactor > 0f) scaleFactor else 1f
+    val safeRotDelta = if (rotationDeltaDeg.isFinite()) rotationDeltaDeg else 0f
+    if (pointerView != null && pointerView.x.isFinite() && pointerView.y.isFinite()) {
+      draggingImagePointerView = pointerView
+    }
+    _state.update { current ->
+      val targetId = current.selectedImageId ?: return@update current
+      val safeZoom = current.renderScale
+      rawSelectedImageRotationDeg += safeRotDelta
+      val nextRot = snapTextRotationFourAxes(rawSelectedImageRotationDeg, thresholdDeg = 8f)
+      var movedTarget: FreeCanvasImageItem? = null
+      val updatedItems =
+        current.imageItems.map { item ->
+          if (item.id != targetId) {
+            item
+          } else {
+            val safePanX = if (current.panOffset.x.isFinite()) current.panOffset.x else 0f
+            val safePanY = if (current.panOffset.y.isFinite()) current.panOffset.y else 0f
+            val maxInfiniteCoord = 1_000_000_000f
+            val paged = current.effectivePagedLayout
+            val minX =
+              when {
+                current.isInfiniteCanvas -> -maxInfiniteCoord
+                current.isViewingPdf && current.viewportSize.width > 0 ->
+                  minOf(0f, (-safePanX) / safeZoom)
+                else -> 0f
+              }
+            val maxX =
+              when {
+                current.isInfiniteCanvas -> maxInfiniteCoord
+                paged != null -> paged.pageWidth
+                current.isViewingPdf && current.viewportSize.width > 0 ->
+                  maxOf(current.worldWidth, (current.viewportSize.width.toFloat() - safePanX) / safeZoom)
+                else -> current.worldWidth
+              }
+            val minY =
+              when {
+                current.isInfiniteCanvas -> -maxInfiniteCoord
+                current.isViewingPdf && current.viewportSize.height > 0 ->
+                  minOf(0f, (-safePanY) / safeZoom)
+                else -> 0f
+              }
+            val maxY =
+              when {
+                current.isInfiniteCanvas -> maxInfiniteCoord
+                paged != null -> paged.canonicalTotalHeight
+                current.isViewingPdf && current.viewportSize.height > 0 ->
+                  maxOf(current.worldHeight, (current.viewportSize.height.toFloat() - safePanY) / safeZoom)
+                else -> current.worldHeight
+              }
+            val nextX = (item.centerX + safeDx / safeZoom).coerceIn(minX, maxX)
+            val nextY = (item.centerY + safeDy / safeZoom).coerceIn(minY, maxY)
+            val aspect = (item.safeWidthWorld / item.safeHeightWorld).coerceIn(0.05f, 20f)
+            val nextW =
+              (item.safeWidthWorld * safeScale)
+                .coerceIn(FREE_CANVAS_IMAGE_MIN_WORLD_SIZE, FREE_CANVAS_IMAGE_MAX_WORLD_SIZE)
+            val nextH =
+              (nextW / aspect)
+                .coerceIn(FREE_CANVAS_IMAGE_MIN_WORLD_SIZE, FREE_CANVAS_IMAGE_MAX_WORLD_SIZE)
+            item.copy(
+              centerX = nextX,
+              centerY = nextY,
+              widthWorld = nextW,
+              heightWorld = nextH,
+              rotationDegrees = nextRot,
+            ).also { movedTarget = it }
+          }
+        }
+      val nextDragging = current.isDraggingImage || markDragging
+      val activeMoved = movedTarget
+      val nextOverTrash =
+        if (nextDragging && activeMoved != null) {
+          computeIsImageOverTrash(current, activeMoved, draggingImagePointerView)
+        } else {
+          false
+        }
+      current.copy(
+        imageItems = updatedItems,
+        isDraggingImage = nextDragging,
+        isImageOverTrash = nextOverTrash,
+      )
+    }
+  }
+
+  fun endSelectedImageTransform(allowTrashDelete: Boolean = true) {
+    draggingImagePointerView = null
+    val baseline = preTransformImageSnapshot
+    preTransformImageSnapshot = null
+    var updatedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
+    var currentDarkTheme = false
+    _state.update { current ->
+      val selectedId = current.selectedImageId
+      val selectedItem =
+        if (selectedId != null) current.imageItems.firstOrNull { it.id == selectedId } else null
+      val shouldDelete =
+        allowTrashDelete &&
+          current.isDraggingImage &&
+          current.isImageOverTrash &&
+          selectedItem != null
+      val rawNext =
+        if (shouldDelete) {
+          val remaining = current.imageItems.filterNot { it.id == selectedItem.id }
+          val undoBase = baseline ?: current.imageItems
+          current.copy(
+            imageItems = remaining,
+            selectedImageId = null,
+            isDraggingImage = false,
+            isImageOverTrash = false,
+            undoHistory =
+              current.undoHistory +
+                FreeCanvasHistorySnapshot(current.strokes, current.textItems, undoBase),
+            redoHistory = emptyList(),
+          )
+        } else {
+          val changed = baseline != null && current.imageItems != baseline
+          current.copy(
+            isDraggingImage = false,
+            isImageOverTrash = false,
+            undoHistory =
+              if (changed) {
+                current.undoHistory +
+                  FreeCanvasHistorySnapshot(current.strokes, current.textItems, baseline)
+              } else {
+                current.undoHistory
+              },
+            redoHistory = if (changed) emptyList() else current.redoHistory,
+          )
+        }
+      val trimmedNext = trimPagedCanvasEdgeEmptyPages(rawNext, animateTrimTransition = true)
+      if (trimmedNext.saveSlots !== current.saveSlots) {
+        updatedSlotsSnapshot = trimmedNext.saveSlots
+        currentDarkTheme = current.isDarkTheme
+      }
+      withRecomputedUnsavedChanges(trimmedNext)
+    }
+    updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
+  }
+
+  fun cancelSelectedImageDrag() {
+    draggingImagePointerView = null
+    val baseline = preTransformImageSnapshot
+    preTransformImageSnapshot = null
+    _state.update { current ->
+      if (!current.isDraggingImage && !current.isImageOverTrash && baseline == null) {
+        current
+      } else {
+        current.copy(
+          imageItems = baseline ?: current.imageItems,
+          isDraggingImage = false,
+          isImageOverTrash = false,
+        )
+      }
+    }
+  }
+
+  fun beginImageCropChange(imageId: Long) {
+    val current = _state.value
+    if (current.imageItems.any { it.id == imageId }) {
+      preCropImageSnapshot = current.imageItems.toList()
+    }
+  }
+
+  fun updateImageCrop(
+    imageId: Long,
+    cropLeft: Float,
+    cropTop: Float,
+    cropRight: Float,
+    cropBottom: Float,
+  ) {
+    _state.update { current ->
+      val updated =
+        current.imageItems.map { item ->
+          if (item.id == imageId) {
+            item.withCrop(cropLeft, cropTop, cropRight, cropBottom)
+          } else {
+            item
+          }
+        }
+      withRecomputedUnsavedChanges(current.copy(imageItems = updated))
+    }
+  }
+
+  fun endImageCropChange() {
+    val baseline = preCropImageSnapshot
+    preCropImageSnapshot = null
+    if (baseline == null) return
+    _state.update { current ->
+      if (current.imageItems == baseline) {
+        current
+      } else {
+        withRecomputedUnsavedChanges(
+          current.copy(
+            undoHistory =
+              current.undoHistory +
+                FreeCanvasHistorySnapshot(current.strokes, current.textItems, baseline),
+            redoHistory = emptyList(),
+          )
+        )
+      }
+    }
+  }
+
+  fun resetImageCrop(imageId: Long) {
+    _state.update { current ->
+      val target = current.imageItems.firstOrNull { it.id == imageId } ?: return@update current
+      if (!target.hasCrop) return@update current
+      val baseline = current.imageItems.toList()
+      val updated =
+        current.imageItems.map { item ->
+          if (item.id == imageId) item.withCrop(0f, 0f, 0f, 0f) else item
+        }
+      withRecomputedUnsavedChanges(
+        current.copy(
+          imageItems = updated,
+          undoHistory =
+            current.undoHistory +
+              FreeCanvasHistorySnapshot(current.strokes, current.textItems, baseline),
+          redoHistory = emptyList(),
+        )
+      )
+    }
+  }
+
+  fun setImageRoundedCorners(imageId: Long, rounded: Boolean) {
+    _state.update { current ->
+      val target = current.imageItems.firstOrNull { it.id == imageId } ?: return@update current
+      if (target.roundedCorners == rounded) return@update current
+      val baseline = current.imageItems.toList()
+      val updated =
+        current.imageItems.map { item ->
+          if (item.id == imageId) item.copy(roundedCorners = rounded) else item
+        }
+      withRecomputedUnsavedChanges(
+        current.copy(
+          imageItems = updated,
+          undoHistory =
+            current.undoHistory +
+              FreeCanvasHistorySnapshot(current.strokes, current.textItems, baseline),
+          redoHistory = emptyList(),
+        )
+      )
+    }
+  }
+
+  fun deleteImage(imageId: Long) {
+    var updatedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
+    var currentDarkTheme = false
+    _state.update { current ->
+      if (current.imageItems.none { it.id == imageId }) return@update current
+      val baseline = current.imageItems.toList()
+      val remaining = current.imageItems.filterNot { it.id == imageId }
+      val rawNext =
+        current.copy(
+          imageItems = remaining,
+          selectedImageId = if (current.selectedImageId == imageId) null else current.selectedImageId,
+          isDraggingImage = false,
+          isImageOverTrash = false,
+          undoHistory =
+            current.undoHistory +
+              FreeCanvasHistorySnapshot(current.strokes, current.textItems, baseline),
+          redoHistory = emptyList(),
+        )
+      val trimmedNext = trimPagedCanvasEdgeEmptyPages(rawNext, animateTrimTransition = true)
+      if (trimmedNext.saveSlots !== current.saveSlots) {
+        updatedSlotsSnapshot = trimmedNext.saveSlots
+        currentDarkTheme = current.isDarkTheme
+      }
+      withRecomputedUnsavedChanges(trimmedNext)
+    }
+    updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
   }
 
   fun markActiveStrokeStartedFromEdge(nowMs: Long = System.currentTimeMillis()) {
@@ -3212,7 +3745,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             current.copy(
               undoHistory =
                 if (preSnapshot != null && deletedAny) {
-                  current.undoHistory + FreeCanvasHistorySnapshot(preSnapshot, current.textItems)
+                  current.undoHistory +
+                    FreeCanvasHistorySnapshot(preSnapshot, current.textItems, current.imageItems)
                 } else {
                   current.undoHistory
                 },
@@ -3284,7 +3818,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         trimPagedCanvasEdgeEmptyPages(
           current.copy(
             undoHistory =
-              current.undoHistory + FreeCanvasHistorySnapshot(undoBaseStrokes, current.textItems),
+              current.undoHistory +
+                FreeCanvasHistorySnapshot(undoBaseStrokes, current.textItems, current.imageItems),
             strokes = nextStrokes,
             pagedLayout = nextPagedLayout,
             saveSlots = updatedSlots,
@@ -3449,12 +3984,14 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     _state.update { current ->
       if (current.undoHistory.isEmpty()) return@update current
       val previousSnap = current.undoHistory.last()
-      val redoSnap = FreeCanvasHistorySnapshot(current.strokes, current.textItems)
+      val redoSnap = FreeCanvasHistorySnapshot(current.strokes, current.textItems, current.imageItems)
       val restored =
         current.copy(
           strokes = previousSnap.strokes,
           textItems = previousSnap.textItems,
+          imageItems = previousSnap.imageItems,
           selectedTextId = null,
+          selectedImageId = null,
           editingTextId = null,
           undoHistory = current.undoHistory.dropLast(1),
           redoHistory = current.redoHistory + redoSnap,
@@ -3484,12 +4021,14 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     _state.update { current ->
       if (current.redoHistory.isEmpty()) return@update current
       val restoredSnap = current.redoHistory.last()
-      val undoSnap = FreeCanvasHistorySnapshot(current.strokes, current.textItems)
+      val undoSnap = FreeCanvasHistorySnapshot(current.strokes, current.textItems, current.imageItems)
       val restored =
         current.copy(
           strokes = restoredSnap.strokes,
           textItems = restoredSnap.textItems,
+          imageItems = restoredSnap.imageItems,
           selectedTextId = null,
+          selectedImageId = null,
           editingTextId = null,
           undoHistory = current.undoHistory + undoSnap,
           redoHistory = current.redoHistory.dropLast(1),
@@ -3515,7 +4054,10 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     clearEraseTracking()
     preEditTextSnapshot = null
     preTransformTextSnapshot = null
+    preTransformImageSnapshot = null
+    preCropImageSnapshot = null
     draggingTextPointerView = null
+    draggingImagePointerView = null
     var updatedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
     var currentDarkTheme = false
     _state.update { current ->
@@ -3524,10 +4066,14 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           current.copy(
             strokes = emptyList(),
             textItems = emptyList(),
+            imageItems = emptyList(),
             selectedTextId = null,
+            selectedImageId = null,
             editingTextId = null,
             isDraggingText = false,
             isTextOverTrash = false,
+            isDraggingImage = false,
+            isImageOverTrash = false,
             deletingText = null,
             undoHistory = emptyList(),
             redoHistory = emptyList(),
@@ -3556,10 +4102,14 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       it.copy(
         strokes = emptyList(),
         textItems = emptyList(),
+        imageItems = emptyList(),
         selectedTextId = null,
+        selectedImageId = null,
         editingTextId = null,
         isDraggingText = false,
         isTextOverTrash = false,
+        isDraggingImage = false,
+        isImageOverTrash = false,
         deletingText = null,
         activeSaveSlotId = null,
         isActiveSlotAutoSaveEligible = false,
@@ -3638,17 +4188,23 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
 
   private fun isEmptyNonPdfSlot(slot: FreeCanvasSaveSlot): Boolean {
     if (slot.isPdfDocument) return false
-    return slot.strokes.isEmpty() && slot.textItems.none { it.text.isNotBlank() }
+    return slot.strokes.isEmpty() &&
+      slot.imageItems.isEmpty() &&
+      slot.textItems.none { it.text.isNotBlank() }
   }
 
   private fun isEmptyCanvasSaveToPruneOnUnload(
     slot: FreeCanvasSaveSlot,
     liveStrokes: List<DrawingStroke>,
     liveTextItems: List<FreeCanvasTextItem>,
+    liveImageItems: List<FreeCanvasImageItem> = emptyList(),
   ): Boolean {
     if (slot.isPdfDocument) return false
     val savedEmpty = isEmptyNonPdfSlot(slot)
-    val liveEmpty = liveStrokes.isEmpty() && liveTextItems.none { it.text.isNotBlank() }
+    val liveEmpty =
+      liveStrokes.isEmpty() &&
+        liveImageItems.isEmpty() &&
+        liveTextItems.none { it.text.isNotBlank() }
     return savedEmpty && liveEmpty
   }
 
@@ -3781,7 +4337,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       if (previousActiveId != null) {
         val activeSlot = targetList.firstOrNull { it.id == previousActiveId }
         if (activeSlot != null &&
-          isEmptyCanvasSaveToPruneOnUnload(activeSlot, current.strokes, current.textItems)
+          isEmptyCanvasSaveToPruneOnUnload(activeSlot, current.strokes, current.textItems, current.imageItems)
         ) {
           targetList.removeAll { it.id == previousActiveId }
         }
@@ -3892,7 +4448,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       if (previousActiveId != null) {
         val activeSlot = targetList.firstOrNull { it.id == previousActiveId }
         if (activeSlot != null &&
-          isEmptyCanvasSaveToPruneOnUnload(activeSlot, current.strokes, current.textItems)
+          isEmptyCanvasSaveToPruneOnUnload(activeSlot, current.strokes, current.textItems, current.imageItems)
         ) {
           targetList.removeAll { it.id == previousActiveId }
           nextSlots = targetList.toList()
@@ -4066,15 +4622,19 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       val activeSlot =
         current.activeSaveSlotId?.let { id -> current.saveSlots.firstOrNull { it.id == id } }
       if (activeSlot != null) {
-        val (normalizedStrokes, normalizedTextItems) =
-          FreeCanvasDcfCodec.normalizeInterleavedZOrders(
+        val (normalizedStrokes, normalizedTextItems, normalizedImageItems) =
+          FreeCanvasDcfCodec.normalizeInterleavedZOrdersAll(
             activeSlot.strokes.map { s -> s.copy(points = s.points.toList()) },
             activeSlot.textItems.map { item ->
               if (item.id >= nextTextId) nextTextId = item.id + 1L
               item
             },
+            activeSlot.imageItems.map { img ->
+              if (img.id >= nextImageId) nextImageId = img.id + 1L
+              img
+            },
           )
-        syncNextZOrderFromContent(normalizedStrokes, normalizedTextItems)
+        syncNextZOrderFromContent(normalizedStrokes, normalizedTextItems, normalizedImageItems)
         val applySlotBackground =
           current.activePdfDocument == null &&
             current.preserveCanvasBackground &&
@@ -4083,10 +4643,14 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           current.copy(
             strokes = normalizedStrokes,
             textItems = normalizedTextItems,
+            imageItems = normalizedImageItems,
             selectedTextId = null,
+            selectedImageId = null,
             editingTextId = null,
             isDraggingText = false,
             isTextOverTrash = false,
+            isDraggingImage = false,
+            isImageOverTrash = false,
             deletingText = null,
             hasUnsavedChanges = false,
             undoHistory = emptyList(),
@@ -4242,6 +4806,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         existingSlot.copy(
           strokes = snapshotStrokes,
           textItems = snapshotTextItems,
+          imageItems = current.imageItems.toList(),
           lightBackgroundColor = slotLightBg,
           darkBackgroundColor = slotDarkBg,
           activeBackgroundOverride = slotOverrideBg,
@@ -4341,6 +4906,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       existingSlot.copy(
         strokes = snapshotStrokes,
         textItems = snapshotTextItems,
+        imageItems = snapshot.imageItems.toList(),
         lightBackgroundColor =
           if (preserveBg) snapshot.lightBackgroundColor else existingSlot.lightBackgroundColor,
         darkBackgroundColor =
@@ -4416,6 +4982,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             name = resolvedName,
             strokes = snapshotStrokes,
             textItems = snapshotTextItems,
+            imageItems = current.imageItems.toList(),
             lightBackgroundColor = slotLightBg,
             darkBackgroundColor = slotDarkBg,
             activeBackgroundOverride = slotOverrideBg,
@@ -4435,6 +5002,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             name = resolvedName,
             strokes = snapshotStrokes,
             textItems = snapshotTextItems,
+            imageItems = current.imageItems.toList(),
             lightBackgroundColor = slotLightBg,
             darkBackgroundColor = slotDarkBg,
             activeBackgroundOverride = slotOverrideBg,
@@ -4509,7 +5077,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       if (previousActiveId != null && previousActiveId != slot.id) {
         val activeSlot = mutableSlots.firstOrNull { it.id == previousActiveId }
         if (activeSlot != null &&
-          isEmptyCanvasSaveToPruneOnUnload(activeSlot, current.strokes, current.textItems)
+          isEmptyCanvasSaveToPruneOnUnload(activeSlot, current.strokes, current.textItems, current.imageItems)
         ) {
           mutableSlots.removeAll { it.id == previousActiveId }
           nextSaveSlots = mutableSlots.toList()
@@ -4517,17 +5085,22 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           currentDarkTheme = current.isDarkTheme
         }
       }
-      val (normalizedStrokes, normalizedTextItems) =
-        FreeCanvasDcfCodec.normalizeInterleavedZOrders(
+      val (normalizedStrokes, normalizedTextItems, normalizedImageItems) =
+        FreeCanvasDcfCodec.normalizeInterleavedZOrdersAll(
           slot.strokes.map { s -> s.copy(points = s.points.toList()) },
           slot.textItems.map { item ->
             if (item.id >= nextTextId) nextTextId = item.id + 1L
             item
           },
+          slot.imageItems.map { img ->
+            if (img.id >= nextImageId) nextImageId = img.id + 1L
+            img
+          },
         )
-      syncNextZOrderFromContent(normalizedStrokes, normalizedTextItems)
+      syncNextZOrderFromContent(normalizedStrokes, normalizedTextItems, normalizedImageItems)
       val loadedStrokes = normalizedStrokes
       val loadedTextItems = normalizedTextItems
+      val loadedImageItems = normalizedImageItems
       val loadedPdfDoc = FreeCanvasPdfDocument.parseFromSchemaMetadataJson(slot.schemaMetadataJson)
       val loadedPagedLayout =
         if (loadedPdfDoc == null) FreeCanvasPagedLayout.parseFromSchemaMetadataJson(slot.schemaMetadataJson)
@@ -4628,10 +5201,14 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           saveSlots = nextSaveSlots,
           strokes = loadedStrokes,
           textItems = loadedTextItems,
+          imageItems = loadedImageItems,
           selectedTextId = null,
+          selectedImageId = null,
           editingTextId = null,
           isDraggingText = false,
           isTextOverTrash = false,
+          isDraggingImage = false,
+          isImageOverTrash = false,
           deletingText = null,
           activeSaveSlotId = slot.id,
           isActiveSlotAutoSaveEligible = true,
@@ -5653,7 +6230,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         if (openFirst && current.activeSaveSlotId != null) {
           val activeSlot = targetList.firstOrNull { it.id == current.activeSaveSlotId }
           if (activeSlot != null &&
-            isEmptyCanvasSaveToPruneOnUnload(activeSlot, current.strokes, current.textItems)
+            isEmptyCanvasSaveToPruneOnUnload(activeSlot, current.strokes, current.textItems, current.imageItems)
           ) {
             targetList.removeAll { it.id == current.activeSaveSlotId }
           }
@@ -5739,11 +6316,36 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             }
           val remappedTextItems =
             payload.textItems.map { item -> item.copy(id = nextTextId++) }
+          val imageIdRemap = HashMap<String, String>()
+          val ctxForImages = appContext
+          if (ctxForImages != null && payload.embeddedImages.isNotEmpty()) {
+            payload.embeddedImages.forEach { (origFileId, bytes) ->
+              if (bytes.isNotEmpty()) {
+                val safeOrig = FreeCanvasImageStorage.sanitizeFileId(origFileId)
+                val ext = FreeCanvasImageStorage.detectExtension(null, bytes)
+                val newFileId =
+                  "img_${java.util.UUID.randomUUID().toString().replace("-", "").take(16)}.$ext"
+                runCatching {
+                  FreeCanvasImageStorage.writeImageBytes(ctxForImages.filesDir, newFileId, bytes)
+                  imageIdRemap[safeOrig] = newFileId
+                }
+              }
+            }
+          }
+          val remappedImageItems =
+            payload.imageItems.map { img ->
+              val safeOrig = FreeCanvasImageStorage.sanitizeFileId(img.imageFileId)
+              img.copy(
+                id = nextImageId++,
+                imageFileId = imageIdRemap[safeOrig] ?: safeOrig,
+              )
+            }
           val newSlot =
             payload.toSaveSlot(id = nextSaveSlotId++).copy(
               name = resolvedName,
               strokes = remappedStrokes,
               textItems = remappedTextItems,
+              imageItems = remappedImageItems,
               updatedAtMs =
                 if (payload.updatedAtMs > 0L) payload.updatedAtMs else System.currentTimeMillis(),
               schemaMetadataJson = resolvedSchemaJson,
@@ -5784,7 +6386,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         importedFonts = current.importedFonts,
         strokes = current.strokes,
         textItems = current.textItems,
+        imageItems = current.imageItems,
         selectedTextId = current.selectedTextId,
+        selectedImageId = current.selectedImageId,
         editingTextId = current.editingTextId,
         undoHistory = current.undoHistory,
         redoHistory = current.redoHistory,
@@ -6099,19 +6703,22 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   private fun allocateNextZOrderLocked(
     strokes: List<DrawingStroke>,
     textItems: List<FreeCanvasTextItem>,
+    imageItems: List<FreeCanvasImageItem> = _state.value.imageItems,
   ): Long {
-    syncNextZOrderFromContent(strokes, textItems)
+    syncNextZOrderFromContent(strokes, textItems, imageItems)
     return nextZOrder++
   }
 
   private fun syncNextZOrderFromContent(
     strokes: List<DrawingStroke>,
     textItems: List<FreeCanvasTextItem>,
+    imageItems: List<FreeCanvasImageItem> = emptyList(),
   ) {
     val maxExisting =
       maxOf(
         strokes.maxOfOrNull { it.zOrder } ?: 0L,
         textItems.maxOfOrNull { it.zOrder } ?: 0L,
+        imageItems.maxOfOrNull { it.zOrder } ?: 0L,
       )
     if (maxExisting >= nextZOrder) {
       nextZOrder = maxExisting + 1L
@@ -6129,10 +6736,18 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       state.activeSaveSlotId?.let { activeId -> state.saveSlots.firstOrNull { it.id == activeId } }
     val baseStrokes = activeSlot?.strokes ?: emptyList()
     val baseTexts = activeSlot?.textItems?.filter { it.text.isNotBlank() } ?: emptyList()
+    val baseImages = activeSlot?.imageItems ?: emptyList()
     val curStrokes = state.strokes
     val curTexts = state.textItems.filter { it.text.isNotBlank() }
+    val curImages = state.imageItems
 
-    if (baseTexts.isEmpty() && curTexts.isEmpty() && baseStrokes.none { !it.isEraser }) {
+    if (
+      baseTexts.isEmpty() &&
+        curTexts.isEmpty() &&
+        baseImages.isEmpty() &&
+        curImages.isEmpty() &&
+        baseStrokes.none { !it.isEraser }
+    ) {
       if (curStrokes.none { !it.isEraser }) {
         return false
       }
@@ -6141,12 +6756,16 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       }
     }
 
-    if (curStrokes.size != baseStrokes.size || curTexts.size != baseTexts.size) {
+    if (
+      curStrokes.size != baseStrokes.size ||
+        curTexts.size != baseTexts.size ||
+        curImages.size != baseImages.size
+    ) {
       return true
     }
 
-    val curElements = buildCanonicalSortedElements(curStrokes, curTexts)
-    val baseElements = buildCanonicalSortedElements(baseStrokes, baseTexts)
+    val curElements = buildCanonicalSortedElements(curStrokes, curTexts, curImages)
+    val baseElements = buildCanonicalSortedElements(baseStrokes, baseTexts, baseImages)
     if (curElements.size != baseElements.size) return true
 
     for (i in curElements.indices) {
@@ -6167,15 +6786,21 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     data class TextElem(val item: FreeCanvasTextItem) : CanonicalCanvasElement {
       override val zOrder: Long get() = item.zOrder
     }
+
+    data class ImageElem(val item: FreeCanvasImageItem) : CanonicalCanvasElement {
+      override val zOrder: Long get() = item.zOrder
+    }
   }
 
   private fun buildCanonicalSortedElements(
     strokes: List<DrawingStroke>,
     texts: List<FreeCanvasTextItem>,
+    images: List<FreeCanvasImageItem> = emptyList(),
   ): List<CanonicalCanvasElement> {
-    val list = ArrayList<CanonicalCanvasElement>(strokes.size + texts.size)
+    val list = ArrayList<CanonicalCanvasElement>(strokes.size + texts.size + images.size)
     strokes.forEach { list.add(CanonicalCanvasElement.StrokeElem(it)) }
     texts.forEach { list.add(CanonicalCanvasElement.TextElem(it)) }
+    images.forEach { list.add(CanonicalCanvasElement.ImageElem(it)) }
     list.sortBy { it.zOrder }
     return list
   }
@@ -6215,6 +6840,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           ta.isStrikethrough == tb.isStrikethrough &&
           ta.checkboxEveryLine == tb.checkboxEveryLine &&
           ta.checkedLineIndices == tb.checkedLineIndices
+      }
+      a is CanonicalCanvasElement.ImageElem && b is CanonicalCanvasElement.ImageElem -> {
+        a.item == b.item
       }
       else -> false
     }

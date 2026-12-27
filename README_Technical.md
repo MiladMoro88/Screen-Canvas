@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.4.6` |
-| **Version Code** | `97` |
+| **Version Name** | `2.5.0` |
+| **Version Code** | `98` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.4.6.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.5.0.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -496,6 +496,7 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - **`ReleaseV236RobolectricTest.kt`**: Covers `2.3.6`: title-free `AppLanguageSection`, `FreeCanvasFontOption.RUBIK` light-as-normal / regular-as-bold mapping, `detectTextLayoutDirection` / `wrapWithStrongBidiIsolate` first-strong-character bidi rules, `detectSystemDefaultLanguage` Persian detection, localized gesture finger groups/triggers/actions, and Persian Quick Settings tile / shortcut strings.
 - **`ReleaseV237RobolectricTest.kt`**: Covers `2.3.7`: localized `gestures_active_count` badge rendering in Persian (`GesturesSection`) and `MainActivity` handling `CONFIG_LOCALE` / `CONFIG_LAYOUT_DIRECTION` to avoid recreation flash on language switch.
 - **`ReleaseV238RobolectricTest.kt`**: Covers `2.3.8`: collision-free dynamic shortcuts localization (`dyn_launch_overlay`, `dyn_open_free_canvas`, `open_water_canvas`), `resolveOrientationFromDisplay` & `classifySensorOrientation` angle hysteresis, `AppLanguageSection` localized `"App Language"` / `"زبان برنامه"` header, `FREE_CANVAS_MIN_ZOOM = 0.125f`, `unit_px_value` formatting (`px` / `پیکسل`), and vertical `FreeCanvasToolOverlay` remaining on-screen in Persian RTL.
+- **`ReleaseV250RobolectricTest.kt`**: Covers `2.5.0`: `FreeCanvasImageItem` crop clamping, corner radius toggle, and hit-testing; `FreeCanvasImageStorage` path sanitization, dimension reads, caching, and background memory trim; `.dcf` v2 `Assets/Images/` round-trip without false unsupported-image flags; `autoRemoveEmptyPagesEnabled` default & edge-trim guard; `FreeCanvasImageSettingsModal` **Rounded Corners** toggle; Quick Actions **Insert Image** trigger; and `AppDropParser` classification/size formatting plus `AppDragDropPopupModal` rendering & import confirmation.
 - **`ReleaseV246RobolectricTest.kt`**: Covers `2.4.6`: view-only PDF Quick Actions (**Import To Edit** shown, **Save Now** & **Insert** hidden), view-only PDF Save Info (**Import To Edit** shown, **Save Now** hidden), **Add Bookmark** / **Remove Bookmark** toggle state, Water Canvas **Easy** never oscillating, **Medium** oscillating slowly/small starting at L56+, **Hard/Extreme/Impossible** preserving full oscillation, lossless difficulty rescaling, and high-level obstacle air-gap enforcement.
 - **`ReleaseV245RobolectricTest.kt`**: Covers `2.4.5`: `AppCacheManager` metadata creation and version-change invalidation, `FreeCanvasSaveIndexCache` version validation and `schemaMetadataJson` / coordinate-bookmark signature hashing, `FastStartupService` lightweight prewarm bounds (`<= 6` thumbnails, `<= 4` imported fonts), `MainMenuUiCache`, and compact Quick Actions rendering.
 - **`ReleaseV244RobolectricTest.kt`**: Covers `2.4.4`: exact `300ms` Viewpoint Marker fade-in/fade-out constants, Quick Actions **Bookmarks** section with icon-free dimmer bookmark buttons + **Add Bookmark** button (empty and populated states), and EN/FA `quick_actions_add_bookmark` parity.
@@ -506,8 +507,14 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 
 ---
 
-## 8. 🗂️ Version History Summary (2.4.6 → 2.0.0-beta6)
+## 8. 🗂️ Version History Summary (2.5.0 → 2.0.0-beta6)
 
+- **2.5.0** (`versionCode = 98`):
+  - **Images in Free Canvas (`FreeCanvasImage.kt`, `FreeCanvasImageSettingsModal.kt`, `DrawingCanvasView.kt`, `FreeCanvasTouchView.kt`, `FreeCanvasHost.kt`, `FreeCanvasRepository.kt`)**: Zero-permission Photo Picker (`ActivityResultContracts.PickVisualMedia` with `ImageOnly`) places images at viewport center (or exact drop coordinates) using textbox-parity selection, dashed border (`#2563EB` α0.88 light / `#93C5FD` α0.92 dark), drag/pinch/rotate, floating trash delete, and full undo/redo. Interleaved via unified `InterleavedOverlayItem` sorted by `(zOrder, sortKind, id)` alongside strokes and text items (preserving `laterErasers` isolation). Long-press opens `FreeCanvasImageSettingsModal` with aspect-ratio-matched preview, non-destructive 4-side edge swipe cropping (EvenOdd dimmed scrim showing cut-off region outside border), **Reset Crop**, **Delete Image**, and **Rounded Corners** checkbox (default ON). Wired into `FreeCanvasExport.kt`, `FreeCanvasSlotDialogs.kt`, and `FreeCanvasPdfIncrementalExporter.kt`.
+  - **Local Image Storage & DCF v2 (`FreeCanvasImageStorage`, `FreeCanvasDcf.kt`, `AppCacheManager.kt`)**: Persists images in `filesDir/free_canvas_images/` with memory-only trimming on background events; bundles images under `Assets/Images/` inside `.dcf` v2 ZIP packages with `<imageElements>` XML while keeping `hasUnsupportedImages` warning exclusively for legacy placeholder `<image />` entries lacking `fileId`.
+  - **Auto-Remove Empty Pages Toggle (`FreeCanvasModels.kt`, `FreeCanvasSettingsModal.kt`, `MainMenuSettingsCard.kt`, `MainMenuSettingsSearch.kt`, `FreeCanvasRepository.kt`)**: Added default-ON `autoRemoveEmptyPagesEnabled` under Paged Canvas settings directly beneath **Auto-Add Pages**, guarding `trimPagedCanvasEdgeEmptyPages(...)` (while continuing to protect user-appended pages when ON).
+  - **Quick Actions Bookmark Spacing (`FreeCanvasQuickActionsMenu.kt`)**: Set `3.dp` spacing between bookmark pills and `6.dp` gap before the **Add/Remove Bookmark** button.
+  - **System-Wide Drag & Drop (`AppDragAndDrop.kt`, `ScreenCanvasScreen.kt`, `MainActivity.kt`)**: Added root `Modifier.dragAndDropTarget` with `Activity.requestDragAndDropPermissions`, `AppDropParser` (MIME, extension, magic bytes, and ZIP entry inspection for `PDF`, `DCF`, `IMAGE`, `SETTINGS_XML`, `FONT`, and `UNSUPPORTED`), live-blurred `AppDragDropHoverOverlay`, and snapshot-tracked `AppDragDropPopupModal` dispatching Settings XML, Custom Fonts, Images (at drop coordinates on editable Free Canvas or *Open Canvas & Insert* outside), DCF packages, and staged PDF URIs. Full EN/FA string parity (`drag_drop_*`).
 - **2.4.6** (`versionCode = 97`):
   - **View-Only PDF Quick Actions & Save Info (`FreeCanvasQuickActionsMenu.kt`, `FreeCanvasSaveInfoModal.kt`, `FreeCanvasHost.kt`)**: Added **Import To Edit** (`quick_actions_import_to_edit_button` / `save_info_import_to_edit_button`) calling `repository.importCurrentPdfViewToEditableSlot(context)` identically to the top bar, hid the **Insert** category (including *Insert Image* & *Append Page*) inside Quick Actions during view-only PDF mode, left-aligned all `QuickActionMenuButton` rows (`Save Now` and `Import To Edit`), swapped **Add Bookmark** to **Remove Bookmark** (`Icons.Rounded.BookmarkRemove`) when `isCurrentBookmarked` is true, and tightened vertical spacing between bookmarked page pills (`LocalMinimumInteractiveComponentSize provides Dp.Unspecified` + `spacedBy(3.dp)`).
   - **Water Canvas High-Level Spacing & Moving Box Difficulty (`WaterCanvasLevelGenerator.kt`, `WaterCanvasModels.kt`)**: Added `baseOscillationAmplitude` / `baseOscillationSpeedRadPerSec` on `TargetCatchBox` and `resolveOscillationForDifficulty(...)` (**Easy**: never moves; **Medium**: slow/small `36..60 px` / `0.45..0.78 rad/s` starting at L56+; **Hard/Extreme/Impossible**: unchanged); reserved full sweep during obstacle generation; raised surface-to-surface obstacle air gaps (`74..98 px` seg/curve, `72 px` circle-to-seg, `84 px` circle-to-circle, `38 px` corridor clearance) and stopped relaxing spacing on curved arcs.

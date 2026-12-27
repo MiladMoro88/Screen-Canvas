@@ -48,12 +48,14 @@ internal fun FreeCanvasTouchSurface(
   onUserActivity: () -> Unit = {},
   onGestureAction: (MultiTouchAsyncGesture) -> Unit,
   onLongPressTextItem: (Long) -> Unit = {},
+  onLongPressImageItem: (Long) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val latestTouchDown = rememberUpdatedState(onCanvasTouchDown)
   val latestUserActivity = rememberUpdatedState(onUserActivity)
   val latestGestureAction = rememberUpdatedState(onGestureAction)
   val latestLongPressText = rememberUpdatedState(onLongPressTextItem)
+  val latestLongPressImage = rememberUpdatedState(onLongPressImageItem)
 
   AndroidView(
     factory = { ctx ->
@@ -64,6 +66,7 @@ internal fun FreeCanvasTouchSurface(
         onUserActivity = { latestUserActivity.value() },
         onGestureAction = { gesture -> latestGestureAction.value(gesture) },
         onLongPressTextItem = { textId -> latestLongPressText.value(textId) },
+        onLongPressImageItem = { imageId -> latestLongPressImage.value(imageId) },
       ).apply {
         setStatusBarHidden(isStatusBarHidden)
         onSystemBarRevealTokenChanged(systemBarRevealToken)
@@ -85,6 +88,7 @@ internal class FreeCanvasTouchContainer(
   private val onUserActivity: () -> Unit = {},
   private val onGestureAction: (MultiTouchAsyncGesture) -> Unit,
   private val onLongPressTextItem: (Long) -> Unit = {},
+  private val onLongPressImageItem: (Long) -> Unit = {},
 ) : FrameLayout(context) {
 
   init {
@@ -251,6 +255,12 @@ internal class FreeCanvasTouchContainer(
   private var lastTappedTextViewPt: Offset = Offset.Zero
   private val textLongPressTimeoutMs =
     ViewConfiguration.getLongPressTimeout().toLong().coerceIn(350L, 650L)
+  private var hitImageIdOnDown: Long? = null
+  private var hitImageWasSelectedOnDown: Boolean = false
+  private var suppressStrokeForImageTap: Boolean = false
+  private var trackingSingleImageDrag: Boolean = false
+  private var triggeredImageLongPress: Boolean = false
+  private var prevSingleImageViewPt: Offset = Offset.Zero
 
   private var navPointerId0: Int = -1
   private var navPointerId1: Int = -1
@@ -261,6 +271,8 @@ internal class FreeCanvasTouchContainer(
   private var trackingTwoFingerNav: Boolean = false
   private var trackingTwoFingerText: Boolean = false
   private var twoFingerTextMovedPastSlop: Boolean = false
+  private var trackingTwoFingerImage: Boolean = false
+  private var twoFingerImageMovedPastSlop: Boolean = false
 
   private val doubleTapTimeoutMs =
     ViewConfiguration.getDoubleTapTimeout().toLong().coerceIn(220L, 420L)
@@ -339,6 +351,24 @@ internal class FreeCanvasTouchContainer(
     }
   }
 
+  private val imageLongPressRunnable = Runnable {
+    val targetId = hitImageIdOnDown
+    if (
+      targetId != null &&
+        !movedPastSlopSinceDown &&
+        !trackingSingleImageDrag &&
+        multiTouchTracker.maxPointerCount <= 1 &&
+        !multiTouchTracker.chordConsumed
+    ) {
+      triggeredImageLongPress = true
+      hitImageIdOnDown = null
+      suppressStrokeForImageTap = true
+      performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+      repository.selectImage(targetId)
+      onLongPressImageItem(targetId)
+    }
+  }
+
   private fun scheduleHoldCheck() {
     holdHandler.removeCallbacks(holdRefineRunnable)
     holdHandler.postDelayed(holdRefineRunnable, SHAPE_CORRECTION_HOLD_MS)
@@ -355,6 +385,15 @@ internal class FreeCanvasTouchContainer(
 
   private fun cancelTextLongPressCheck() {
     holdHandler.removeCallbacks(textLongPressRunnable)
+  }
+
+  private fun scheduleImageLongPressCheck() {
+    holdHandler.removeCallbacks(imageLongPressRunnable)
+    holdHandler.postDelayed(imageLongPressRunnable, textLongPressTimeoutMs)
+  }
+
+  private fun cancelImageLongPressCheck() {
+    holdHandler.removeCallbacks(imageLongPressRunnable)
   }
 
   private fun stopTouchNavFling() {
@@ -391,8 +430,12 @@ internal class FreeCanvasTouchContainer(
   private fun cancelSingleStrokeTracking() {
     cancelHoldCheck()
     cancelTextLongPressCheck()
+    cancelImageLongPressCheck()
     if (trackingSingleTextDrag) {
       repository.cancelSelectedTextDrag()
+    }
+    if (trackingSingleImageDrag) {
+      repository.cancelSelectedImageDrag()
     }
     bufferingTopEdgeSwipe = false
     topEdgeBufferPoints.clear()
@@ -406,6 +449,12 @@ internal class FreeCanvasTouchContainer(
     trackingSingleTextDrag = false
     triggeredTextLongPress = false
     prevSingleTextViewPt = Offset.Zero
+    hitImageIdOnDown = null
+    hitImageWasSelectedOnDown = false
+    suppressStrokeForImageTap = false
+    trackingSingleImageDrag = false
+    triggeredImageLongPress = false
+    prevSingleImageViewPt = Offset.Zero
   }
 
   private fun isStatusBarCurrentlyHidden(): Boolean =
@@ -446,6 +495,9 @@ internal class FreeCanvasTouchContainer(
     if (trackingTwoFingerText) {
       repository.endSelectedTextTransform(allowTrashDelete = allowTrashDelete)
     }
+    if (trackingTwoFingerImage) {
+      repository.endSelectedImageTransform(allowTrashDelete = allowTrashDelete)
+    }
     navPointerId0 = -1
     navPointerId1 = -1
     startNavCentroid = Offset.Zero
@@ -455,6 +507,8 @@ internal class FreeCanvasTouchContainer(
     trackingTwoFingerNav = false
     trackingTwoFingerText = false
     twoFingerTextMovedPastSlop = false
+    trackingTwoFingerImage = false
+    twoFingerImageMovedPastSlop = false
   }
 
   internal fun handleStatusBarVisibilityChanged(statusBarsVisible: Boolean) {
@@ -749,6 +803,11 @@ internal class FreeCanvasTouchContainer(
         repository.endSelectedTextTransform(allowTrashDelete = false)
         trackingSingleTextDrag = false
       }
+      if (trackingSingleImageDrag) {
+        // Transition seamlessly from 1-finger move to 2-finger pinch/rotate on the same image
+        repository.endSelectedImageTransform(allowTrashDelete = false)
+        trackingSingleImageDrag = false
+      }
       cancelSingleStrokeTracking()
       resetTouchNavSingleFingerState(clearDoubleTapHistory = true)
       stopTouchNavFling()
@@ -793,6 +852,7 @@ internal class FreeCanvasTouchContainer(
 
         val stateNow = repository.state.value
         val hadTextFocus = stateNow.selectedTextId != null || stateNow.editingTextId != null
+        val hadImageFocus = stateNow.selectedImageId != null
         val worldPtOnDown = stateNow.viewToCanvas(startPt)
         val hitCheckbox =
           if (stateNow.textItems.isNotEmpty()) {
@@ -812,9 +872,14 @@ internal class FreeCanvasTouchContainer(
           hitCheckboxTargetOnDown = hitCheckbox
           hitTextIdOnDown = null
           hitTextWasSelectedOnDown = false
+          hitImageIdOnDown = null
+          hitImageWasSelectedOnDown = false
           suppressStrokeForTextTap = true
+          suppressStrokeForImageTap = false
           trackingSingleTextDrag = false
+          trackingSingleImageDrag = false
           triggeredTextLongPress = false
+          triggeredImageLongPress = false
           trackingSingleStroke = false
           shapeCorrectedThisStroke = false
           holdAnchorPoint = null
@@ -835,13 +900,49 @@ internal class FreeCanvasTouchContainer(
           } else {
             null
           }
+        val hitImage =
+          if (stateNow.imageItems.isNotEmpty()) {
+            hitTestImageItemsWorld(
+              items = stateNow.imageItems,
+              worldPt = worldPtOnDown,
+              zoom = stateNow.renderScale,
+            )
+          } else {
+            null
+          }
+        val pickImage =
+          hitImage != null &&
+            (hitItem == null || hitImage.zOrder > hitItem.zOrder)
+        if (pickImage && hitImage != null) {
+          hitImageIdOnDown = hitImage.id
+          hitImageWasSelectedOnDown = hitImage.id == stateNow.selectedImageId
+          hitTextIdOnDown = null
+          hitTextWasSelectedOnDown = false
+          suppressStrokeForTextTap = false
+          suppressStrokeForImageTap = true
+          trackingSingleTextDrag = false
+          trackingSingleImageDrag = false
+          triggeredTextLongPress = false
+          triggeredImageLongPress = false
+          prevSingleImageViewPt = startPt
+          trackingSingleStroke = false
+          shapeCorrectedThisStroke = false
+          holdAnchorPoint = null
+          scheduleImageLongPressCheck()
+          return true
+        }
         if (hitItem != null) {
           hitTextIdOnDown = hitItem.id
           hitTextWasSelectedOnDown =
             (hitItem.id == stateNow.selectedTextId) || (hitItem.id == stateNow.editingTextId)
+          hitImageIdOnDown = null
+          hitImageWasSelectedOnDown = false
           suppressStrokeForTextTap = true
+          suppressStrokeForImageTap = false
           trackingSingleTextDrag = false
+          trackingSingleImageDrag = false
           triggeredTextLongPress = false
+          triggeredImageLongPress = false
           prevSingleTextViewPt = startPt
           trackingSingleStroke = false
           shapeCorrectedThisStroke = false
@@ -849,12 +950,21 @@ internal class FreeCanvasTouchContainer(
           scheduleTextLongPressCheck()
           return true
         }
-        if (hadTextFocus) {
-          repository.commitOrClearTextFocus()
+        if (hadTextFocus || hadImageFocus) {
+          if (hadTextFocus) {
+            repository.commitOrClearTextFocus()
+          }
+          if (hadImageFocus) {
+            repository.selectImage(null)
+          }
           hitTextIdOnDown = null
           hitTextWasSelectedOnDown = false
+          hitImageIdOnDown = null
+          hitImageWasSelectedOnDown = false
           suppressStrokeForTextTap = true
+          suppressStrokeForImageTap = false
           trackingSingleTextDrag = false
+          trackingSingleImageDrag = false
           trackingSingleStroke = false
           shapeCorrectedThisStroke = false
           holdAnchorPoint = null
@@ -863,8 +973,12 @@ internal class FreeCanvasTouchContainer(
 
         hitTextIdOnDown = null
         hitTextWasSelectedOnDown = false
+        hitImageIdOnDown = null
+        hitImageWasSelectedOnDown = false
         suppressStrokeForTextTap = false
+        suppressStrokeForImageTap = false
         trackingSingleTextDrag = false
+        trackingSingleImageDrag = false
         val bufferTopZonePx = maxOf(topBarPullZonePx, currentStatusBarTopPx.toFloat() + 8f * density)
         if (isStatusBarCurrentlyHidden() && startPt.y <= bufferTopZonePx) {
           bufferingTopEdgeSwipe = true
@@ -916,11 +1030,42 @@ internal class FreeCanvasTouchContainer(
           if (!movedPastSlopSinceDown && (currentPt - downViewPt).getDistance() > touchSlopPx) {
             movedPastSlopSinceDown = true
             cancelTextLongPressCheck()
-            if (triggeredTextLongPress) {
+            cancelImageLongPressCheck()
+            if (triggeredTextLongPress || triggeredImageLongPress) {
               return true
             }
+            val touchedImageId = hitImageIdOnDown
             val touchedTextId = hitTextIdOnDown
             if (
+              touchedImageId != null &&
+                !trackingSingleImageDrag &&
+                ev.pointerCount == 1 &&
+                multiTouchTracker.maxPointerCount <= 1 &&
+                !multiTouchTracker.chordConsumed
+            ) {
+              if (hitImageWasSelectedOnDown) {
+                trackingSingleImageDrag = true
+                prevSingleImageViewPt = downViewPt
+                repository.beginSingleFingerImageDrag(touchedImageId, initialPointerView = currentPt)
+              } else {
+                // Unselected image: dragging with one finger draws using the active tool
+                hitImageIdOnDown = null
+                hitImageWasSelectedOnDown = false
+                suppressStrokeForImageTap = false
+                val stateNow = repository.state.value
+                if (stateNow.selectedTextId != null || stateNow.editingTextId != null) {
+                  repository.commitOrClearTextFocus()
+                }
+                if (stateNow.selectedImageId != null) {
+                  repository.selectImage(null)
+                }
+                trackingSingleStroke = true
+                shapeCorrectedThisStroke = false
+                holdAnchorPoint = downViewPt
+                repository.startStrokeAtViewPoint(downViewPt)
+                scheduleHoldCheck()
+              }
+            } else if (
               touchedTextId != null &&
                 !trackingSingleTextDrag &&
                 ev.pointerCount == 1 &&
@@ -940,18 +1085,31 @@ internal class FreeCanvasTouchContainer(
                 if (stateNow.selectedTextId != null || stateNow.editingTextId != null) {
                   repository.commitOrClearTextFocus()
                 }
+                if (stateNow.selectedImageId != null) {
+                  repository.selectImage(null)
+                }
                 trackingSingleStroke = true
                 shapeCorrectedThisStroke = false
                 holdAnchorPoint = downViewPt
                 repository.startStrokeAtViewPoint(downViewPt)
                 scheduleHoldCheck()
               }
-            } else if (suppressStrokeForTextTap && touchedTextId == null) {
-              // If user touched empty space after text focus and dragged past slop, start stroke cleanly
+            } else if (
+              (suppressStrokeForTextTap && touchedTextId == null) ||
+                (suppressStrokeForImageTap && touchedImageId == null)
+            ) {
+              // If user touched empty space after focus and dragged past slop, start stroke cleanly
               suppressStrokeForTextTap = false
+              suppressStrokeForImageTap = false
             }
           }
-          if (triggeredTextLongPress) {
+          if (triggeredTextLongPress || triggeredImageLongPress) {
+            return true
+          }
+          if (trackingSingleImageDrag) {
+            val deltaView = currentPt - prevSingleImageViewPt
+            prevSingleImageViewPt = currentPt
+            repository.dragSelectedImageByViewDelta(deltaView, pointerView = currentPt)
             return true
           }
           if (trackingSingleTextDrag) {
@@ -961,7 +1119,7 @@ internal class FreeCanvasTouchContainer(
             return true
           }
         }
-        if (suppressStrokeForTextTap) {
+        if (suppressStrokeForTextTap || suppressStrokeForImageTap) {
           return true
         }
         if (
@@ -1014,6 +1172,7 @@ internal class FreeCanvasTouchContainer(
       MotionEvent.ACTION_UP -> {
         cancelHoldCheck()
         cancelTextLongPressCheck()
+        cancelImageLongPressCheck()
         resetTwoFingerNav()
         if (suppressRemainingGestureUntilUp) {
           suppressRemainingGestureUntilUp = false
@@ -1039,14 +1198,30 @@ internal class FreeCanvasTouchContainer(
           }
           return true
         }
-        if (triggeredTextLongPress) {
+        if (triggeredTextLongPress || triggeredImageLongPress) {
           triggeredTextLongPress = false
+          triggeredImageLongPress = false
           hitTextIdOnDown = null
           hitTextWasSelectedOnDown = false
+          hitImageIdOnDown = null
+          hitImageWasSelectedOnDown = false
           suppressStrokeForTextTap = false
+          suppressStrokeForImageTap = false
           movedPastSlopSinceDown = false
           holdAnchorPoint = null
           shapeCorrectedThisStroke = false
+          return true
+        }
+        if (trackingSingleImageDrag) {
+          trackingSingleImageDrag = false
+          prevSingleImageViewPt = Offset.Zero
+          hitImageIdOnDown = null
+          hitImageWasSelectedOnDown = false
+          suppressStrokeForImageTap = false
+          movedPastSlopSinceDown = false
+          holdAnchorPoint = null
+          shapeCorrectedThisStroke = false
+          repository.endSelectedImageTransform(allowTrashDelete = true)
           return true
         }
         if (trackingSingleTextDrag) {
@@ -1063,9 +1238,14 @@ internal class FreeCanvasTouchContainer(
         }
         val tappedCheckbox = hitCheckboxTargetOnDown
         hitCheckboxTargetOnDown = null
+        val tappedImageId = hitImageIdOnDown
         val tappedTextId = hitTextIdOnDown
         val wasTapOnCheckbox =
           tappedCheckbox != null &&
+            !movedPastSlopSinceDown &&
+            multiTouchTracker.maxPointerCount <= 1
+        val wasTapOnImage =
+          tappedImageId != null &&
             !movedPastSlopSinceDown &&
             multiTouchTracker.maxPointerCount <= 1
         val wasTapOnText =
@@ -1074,7 +1254,10 @@ internal class FreeCanvasTouchContainer(
             multiTouchTracker.maxPointerCount <= 1
         hitTextIdOnDown = null
         hitTextWasSelectedOnDown = false
+        hitImageIdOnDown = null
+        hitImageWasSelectedOnDown = false
         suppressStrokeForTextTap = false
+        suppressStrokeForImageTap = false
         movedPastSlopSinceDown = false
         holdAnchorPoint = null
         shapeCorrectedThisStroke = false
@@ -1082,6 +1265,11 @@ internal class FreeCanvasTouchContainer(
         if (wasTapOnCheckbox && tappedCheckbox != null) {
           performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
           repository.toggleTextItemCheckboxLine(tappedCheckbox.first, tappedCheckbox.second)
+          return true
+        }
+
+        if (wasTapOnImage && tappedImageId != null) {
+          repository.selectImage(tappedImageId)
           return true
         }
 
@@ -1169,6 +1357,16 @@ internal class FreeCanvasTouchContainer(
       )
   }
 
+  private fun shouldEngageSelectedImage(pt0: Offset, pt1: Offset, centroid: Offset): Boolean {
+    val stateNow = repository.state.value
+    val selectedId = stateNow.selectedImageId ?: return false
+    val selectedItem = stateNow.imageItems.firstOrNull { it.id == selectedId } ?: return false
+    val padWorld = (22f / stateNow.renderScale.coerceAtLeast(0.05f)).coerceAtLeast(16f)
+    return selectedItem.containsPoint(stateNow.viewToCanvas(centroid), hitPaddingWorld = padWorld) ||
+      selectedItem.containsPoint(stateNow.viewToCanvas(pt0), hitPaddingWorld = padWorld) ||
+      selectedItem.containsPoint(stateNow.viewToCanvas(pt1), hitPaddingWorld = padWorld)
+  }
+
   private fun handleTwoFingerTransform(ev: MotionEvent) {
     when (ev.actionMasked) {
       MotionEvent.ACTION_POINTER_DOWN -> {
@@ -1187,12 +1385,14 @@ internal class FreeCanvasTouchContainer(
         prevNavSpan = hypot(x1 - x0, y1 - y0)
         prevNavAngleDeg = computeTwoFingerAngleDeg(x0, y0, x1, y1)
         trackingTwoFingerNav = true
-        trackingTwoFingerText = shouldEngageSelectedText(pt0, pt1, centroid)
+        trackingTwoFingerImage = shouldEngageSelectedImage(pt0, pt1, centroid)
+        trackingTwoFingerText = !trackingTwoFingerImage && shouldEngageSelectedText(pt0, pt1, centroid)
         twoFingerTextMovedPastSlop = false
-        if (trackingTwoFingerText) {
-          repository.beginSelectedTextTransform()
-        } else {
-          onUserActivity()
+        twoFingerImageMovedPastSlop = false
+        when {
+          trackingTwoFingerImage -> repository.beginSelectedImageTransform()
+          trackingTwoFingerText -> repository.beginSelectedTextTransform()
+          else -> onUserActivity()
         }
       }
       MotionEvent.ACTION_MOVE -> {
@@ -1218,9 +1418,13 @@ internal class FreeCanvasTouchContainer(
           prevNavSpan = span
           prevNavAngleDeg = angleDeg
           trackingTwoFingerNav = true
-          trackingTwoFingerText = shouldEngageSelectedText(pt0, pt1, centroid)
+          trackingTwoFingerImage = shouldEngageSelectedImage(pt0, pt1, centroid)
+          trackingTwoFingerText = !trackingTwoFingerImage && shouldEngageSelectedText(pt0, pt1, centroid)
           twoFingerTextMovedPastSlop = false
-          if (trackingTwoFingerText) {
+          twoFingerImageMovedPastSlop = false
+          if (trackingTwoFingerImage) {
+            repository.beginSelectedImageTransform()
+          } else if (trackingTwoFingerText) {
             repository.beginSelectedTextTransform()
           }
           return
@@ -1232,7 +1436,25 @@ internal class FreeCanvasTouchContainer(
           } else {
             1f
           }
-        if (trackingTwoFingerText) {
+        if (trackingTwoFingerImage) {
+          if (!twoFingerImageMovedPastSlop && (centroid - startNavCentroid).getDistance() > touchSlopPx) {
+            twoFingerImageMovedPastSlop = true
+          }
+          var rotDelta = angleDeg - prevNavAngleDeg
+          while (rotDelta > 180f) rotDelta -= 360f
+          while (rotDelta < -180f) rotDelta += 360f
+          if (abs(rotDelta) > 45f) rotDelta = 0f
+          if (panDelta != Offset.Zero || zoomFactor != 1f || abs(rotDelta) > 0.01f) {
+            repository.transformSelectedImage(
+              panDeltaView = panDelta,
+              scaleFactor = zoomFactor,
+              rotationDeltaDeg = rotDelta,
+              pointerView = centroid,
+              markDragging = twoFingerImageMovedPastSlop,
+            )
+          }
+          prevNavAngleDeg = angleDeg
+        } else if (trackingTwoFingerText) {
           if (!twoFingerTextMovedPastSlop && (centroid - startNavCentroid).getDistance() > touchSlopPx) {
             twoFingerTextMovedPastSlop = true
           }

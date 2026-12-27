@@ -652,6 +652,9 @@ class MainActivity : ComponentActivity() {
               }
             }
           },
+          onStageDroppedPdfUris = { pdfUris ->
+            viewModel.stageIncomingPdfUris(applicationContext, pdfUris)
+          },
           freeCanvasRepository = viewModel.freeCanvasRepository,
           waterCanvasRepository = viewModel.waterCanvasRepository,
         )

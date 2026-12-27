@@ -111,6 +111,23 @@ internal object FreeCanvasSaveIndexCache {
       }
     }
 
+    mixInt(slot.imageItems.size)
+    for (img in slot.imageItems) {
+      mixLong(img.id)
+      mixLong(img.zOrder)
+      mixString(img.imageFileId)
+      mixInt(img.centerX.toRawBits())
+      mixInt(img.centerY.toRawBits())
+      mixInt(img.widthWorld.toRawBits())
+      mixInt(img.heightWorld.toRawBits())
+      mixInt(img.cropLeft.toRawBits())
+      mixInt(img.cropTop.toRawBits())
+      mixInt(img.cropRight.toRawBits())
+      mixInt(img.cropBottom.toRawBits())
+      mixInt(img.rotationDegrees.toRawBits())
+      mixInt(if (img.roundedCorners) 1 else 0)
+    }
+
     mixInt(slot.bookmarks.size)
     for (bm in slot.bookmarks) {
       mixLong(bm.id)

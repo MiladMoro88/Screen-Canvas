@@ -492,4 +492,36 @@
     <!-- Version 2.4.6: View-Only Import To Edit & Remove Bookmark -->
     <string name="quick_actions_import_to_edit">وارد کردن برای ویرایش</string>
     <string name="quick_actions_remove_bookmark">حذف نشانک</string>
+
+    <!-- Version 2.5.0: Free Canvas Images & Auto-Remove Empty Pages -->
+    <string name="paged_canvas_auto_remove_title">حذف خودکار صفحات خالی</string>
+    <string name="paged_canvas_auto_remove_subtitle">حذف خودکار صفحات خالی متوالی در ابتدا و انتهای سند</string>
+    <string name="image_settings_title">تنظیمات تصویر</string>
+    <string name="image_settings_rounded_corners">گوشه‌های گرد</string>
+    <string name="image_settings_crop_hint">برای برش تصویر، هر یک از لبه‌ها را به داخل یا خارج بکشید</string>
+    <string name="image_settings_reset_crop">بازنشانی برش</string>
+    <string name="image_settings_delete">حذف تصویر</string>
+    <string name="image_import_failed_toast">وارد کردن تصویر انتخاب‌شده ناموفق بود</string>
+
+    <!-- Version 2.5.0: Drag & Drop Import -->
+    <string name="drag_drop_hover_title">برای وارد کردن رها کنید</string>
+    <string name="drag_drop_hover_subtitle_app">فایل‌های PDF، بسته بوم DCF، فایل XML تنظیمات یا فونت را رها کنید</string>
+    <string name="drag_drop_hover_subtitle_canvas">تصویر را روی بوم رها کنید یا فایل PDF، DCF، تنظیمات XML یا فونت</string>
+    <string name="drag_drop_popup_title">فایل‌های رهاشده</string>
+    <string name="drag_drop_popup_subtitle_single">پیش از وارد کردن، فایل شناسایی‌شده را بررسی کنید</string>
+    <string name="drag_drop_popup_subtitle_multi">%1$d مورد شناسایی شد — نحوه وارد کردن را انتخاب کنید</string>
+    <string name="drag_drop_kind_pdf">سند PDF</string>
+    <string name="drag_drop_kind_dcf">بسته بوم (.dcf)</string>
+    <string name="drag_drop_kind_image">تصویر</string>
+    <string name="drag_drop_kind_settings_xml">تنظیمات XML</string>
+    <string name="drag_drop_kind_font">فونت سفارشی</string>
+    <string name="drag_drop_kind_unsupported">فایل پشتیبانی‌نشده</string>
+    <string name="drag_drop_action_import">وارد کردن</string>
+    <string name="drag_drop_action_import_all">وارد کردن همه (%1$d)</string>
+    <string name="drag_drop_action_insert_image">درج روی بوم</string>
+    <string name="drag_drop_action_open_canvas_insert">باز کردن بوم و درج</string>
+    <string name="drag_drop_action_dismiss">بستن</string>
+    <string name="drag_drop_image_outside_canvas_hint">تصاویر روی بوم آزاد قابل ویرایش درج می‌شوند. برای قرار دادن این تصویر بوم آزاد را باز کنید.</string>
+    <string name="drag_drop_no_supported_hint">هیچ فایل پشتیبانی‌شده‌ای از Screen Canvas در این مورد یافت نشد.</string>
+    <string name="drag_drop_unknown_file">فایل رهاشده</string>
 </resources>

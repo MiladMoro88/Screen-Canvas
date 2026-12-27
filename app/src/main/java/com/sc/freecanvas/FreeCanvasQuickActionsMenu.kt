@@ -570,40 +570,61 @@ internal fun FreeCanvasQuickActionsMenu(
                   CompositionLocalProvider(
                     LocalMinimumInteractiveComponentSize provides Dp.Unspecified
                   ) {
-                    Column(
-                      modifier = Modifier.fillMaxWidth(),
-                      verticalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                      bookmarks.forEach { bookmark ->
-                        QuickActionBookmarkButton(
-                          label = bookmark.name,
-                          testTag = "quick_actions_bookmark_item_${bookmark.id}",
-                          onClick = {
-                            onDismiss()
-                            onJumpToBookmark(bookmark)
-                          },
-                        )
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                      Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                      ) {
+                        bookmarks.forEach { bookmark ->
+                          QuickActionBookmarkButton(
+                            label = bookmark.name,
+                            testTag = "quick_actions_bookmark_item_${bookmark.id}",
+                            onClick = {
+                              onDismiss()
+                              onJumpToBookmark(bookmark)
+                            },
+                          )
+                        }
                       }
+                      Spacer(modifier = Modifier.height(6.dp))
+                      QuickActionMenuButton(
+                        icon =
+                          if (isCurrentBookmarked) Icons.Rounded.BookmarkRemove
+                          else Icons.Rounded.Add,
+                        label =
+                          stringResource(
+                            if (isCurrentBookmarked) R.string.quick_actions_remove_bookmark
+                            else R.string.quick_actions_add_bookmark
+                          ),
+                        testTag =
+                          if (isCurrentBookmarked) "quick_actions_remove_bookmark_button"
+                          else "quick_actions_add_bookmark_button",
+                        onClick = {
+                          onDismiss()
+                          onAddBookmark()
+                        },
+                      )
                     }
                   }
+                } else {
+                  QuickActionMenuButton(
+                    icon =
+                      if (isCurrentBookmarked) Icons.Rounded.BookmarkRemove
+                      else Icons.Rounded.Add,
+                    label =
+                      stringResource(
+                        if (isCurrentBookmarked) R.string.quick_actions_remove_bookmark
+                        else R.string.quick_actions_add_bookmark
+                      ),
+                    testTag =
+                      if (isCurrentBookmarked) "quick_actions_remove_bookmark_button"
+                      else "quick_actions_add_bookmark_button",
+                    onClick = {
+                      onDismiss()
+                      onAddBookmark()
+                    },
+                  )
                 }
-                QuickActionMenuButton(
-                  icon =
-                    if (isCurrentBookmarked) Icons.Rounded.BookmarkRemove
-                    else Icons.Rounded.Add,
-                  label =
-                    stringResource(
-                      if (isCurrentBookmarked) R.string.quick_actions_remove_bookmark
-                      else R.string.quick_actions_add_bookmark
-                    ),
-                  testTag =
-                    if (isCurrentBookmarked) "quick_actions_remove_bookmark_button"
-                    else "quick_actions_add_bookmark_button",
-                  onClick = {
-                    onDismiss()
-                    onAddBookmark()
-                  },
-                )
               }
             }
           }

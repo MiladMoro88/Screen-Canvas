@@ -613,6 +613,10 @@ private fun renderSlotToBitmapInternal(
                 strokes = strokesForRender,
                 activeStroke = null,
                 textItems = visibleTextItemsForRender,
+                imageItems = slot.imageItems,
+                imageBitmapProvider = { fileId ->
+                  context?.let { FreeCanvasImageStorage.decodeBitmapCached(it, fileId) }
+                },
                 canvasBackgroundColor = bgColor,
                 context = context,
                 textPaletteColors = textPaletteColors,
@@ -924,6 +928,10 @@ internal fun renderSlotToFullResPngBitmap(
                 strokes = stripStrokes,
                 activeStroke = null,
                 textItems = visibleTextItemsForRender,
+                imageItems = slot.imageItems,
+                imageBitmapProvider = { fileId ->
+                  context?.let { FreeCanvasImageStorage.decodeBitmapCached(it, fileId) }
+                },
                 canvasBackgroundColor = bgColor,
                 context = context,
                 textPaletteColors = textPaletteColors,
@@ -1088,6 +1096,9 @@ internal fun exportFreeCanvasSlotToDcf(
             .takeIf { it.isFile && it.canRead() }
             ?.let { file -> runCatching { file.readBytes() }.getOrNull() }
         },
+        imageBytesProvider = { imageFileId ->
+          FreeCanvasImageStorage.readImageBytes(context.filesDir, imageFileId)
+        },
         iconBytesProvider = {
           if (slot.isPdfDocument) {
             generatePdfDcfIconPngBytes(context, slot, uiState) ?: readFallbackPdfIconBytes(context)
@@ -1116,6 +1127,7 @@ internal data class CanvasPdfExportPage(
   val strokes: List<DrawingStroke>,
   val textItems: List<FreeCanvasTextItem>,
   val isPagedCanvas: Boolean = false,
+  val imageItems: List<FreeCanvasImageItem> = emptyList(),
 ) {
   fun resolvedBackgroundColor(isDarkTheme: Boolean): Color =
     activeBackgroundOverride ?: if (isDarkTheme) darkBackgroundColor else lightBackgroundColor
@@ -1181,7 +1193,13 @@ internal fun buildCanvasPdfExportPages(
             item.centerX in pLeft..pRight && item.centerY in pTop..pBottom
           }
         }
-      val (normStrokes, normTexts) = FreeCanvasDcfCodec.normalizeInterleavedZOrders(pageStrokes, pageTexts)
+      val pageImages =
+        slot.imageItems.filter { item ->
+          val b = item.worldBounds(includeCrop = true)
+          b.right >= pLeft && b.left <= pRight && b.bottom >= pTop && b.top <= pBottom
+        }
+      val (normStrokes, normTexts, normImages) =
+        FreeCanvasDcfCodec.normalizeInterleavedZOrdersAll(pageStrokes, pageTexts, pageImages)
       pages.add(
         CanvasPdfExportPage(
           pageIndex = i,
@@ -1198,6 +1216,7 @@ internal fun buildCanvasPdfExportPages(
           strokes = normStrokes,
           textItems = normTexts,
           isPagedCanvas = true,
+          imageItems = normImages,
         )
       )
     }
@@ -1513,6 +1532,10 @@ private fun renderCanvasPdfExportStripToBitmap(
               strokes = stripStrokes,
               activeStroke = null,
               textItems = page.textItems,
+              imageItems = page.imageItems,
+              imageBitmapProvider = { fileId ->
+                context?.let { FreeCanvasImageStorage.decodeBitmapCached(it, fileId) }
+              },
               canvasBackgroundColor = bgColor,
               context = context,
               textPaletteColors = textPaletteColors,
@@ -1871,7 +1894,12 @@ internal fun writeAnnotatedPdfSlotToStream(
       pageStrokes.filter { stroke ->
         strokeIntersectsWorldRect(stroke, page.left, stripWorldTop, page.right, stripWorldBottom)
       }
-    if (stripStrokes.isNotEmpty() || pageTexts.isNotEmpty()) {
+    val pageImages =
+      slot.imageItems.filter { item ->
+        val b = item.worldBounds(includeCrop = true)
+        b.right >= page.left && b.left <= page.right && b.bottom >= stripWorldTop && b.top <= stripWorldBottom
+      }
+    if (stripStrokes.isNotEmpty() || pageTexts.isNotEmpty() || pageImages.isNotEmpty()) {
       val contentBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
       try {
         val drawScope = CanvasDrawScope()
@@ -1890,6 +1918,10 @@ internal fun writeAnnotatedPdfSlotToStream(
               strokes = stripStrokes,
               activeStroke = null,
               textItems = pageTexts,
+              imageItems = pageImages,
+              imageBitmapProvider = { fileId ->
+                context?.let { FreeCanvasImageStorage.decodeBitmapCached(it, fileId) }
+              },
               canvasBackgroundColor = bgColor,
               context = context,
               textPaletteColors = uiState.textPaletteColors,
@@ -1953,6 +1985,7 @@ internal fun writeAnnotatedPdfSlotToStream(
           context = context,
           uiState = uiState,
           onProgress = onProgress,
+          imageItems = slot.imageItems,
         )
       }.getOrDefault(false)
     if (incrementalOk) return

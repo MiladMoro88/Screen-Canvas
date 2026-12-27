@@ -11,6 +11,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -1783,6 +1784,31 @@ private fun FreeCanvasWorkspace(
   var pendingDeleteFont by remember { mutableStateOf<ImportedFontFamily?>(null) }
   var lastPendingDeleteFont by remember { mutableStateOf<ImportedFontFamily?>(null) }
   var editingPlacedTextId by remember { mutableStateOf<Long?>(null) }
+  var editingImageId by remember { mutableStateOf<Long?>(null) }
+  val imageBitmapProvider =
+    remember(context) {
+      { fileId: String -> FreeCanvasImageStorage.decodeBitmapCached(context, fileId) }
+    }
+  val insertImagePickerLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+      if (uri != null) {
+        coroutineScope.launch {
+          val imported =
+            withContext(Dispatchers.IO) {
+              FreeCanvasImageStorage.importImageFromUri(context, uri)
+            }
+          if (imported != null) {
+            repository.addImageAtViewportCenter(
+              imageFileId = imported.imageFileId,
+              naturalWidthPx = imported.naturalWidthPx,
+              naturalHeightPx = imported.naturalHeightPx,
+            )
+          } else {
+            repository.showHudMessage(context.getString(R.string.image_import_failed_toast))
+          }
+        }
+      }
+    }
   var pendingShareResult by remember { mutableStateOf<FreeCanvasExportResult?>(null) }
   var lastShareResult by remember { mutableStateOf<FreeCanvasExportResult?>(null) }
   var pendingPdfExportConfirm by remember { mutableStateOf<Pair<FreeCanvasSaveSlot, FreeCanvasUiState>?>(null) }
@@ -1956,6 +1982,7 @@ private fun FreeCanvasWorkspace(
       showSaveModal = false
       showQuickActionsMenu = false
       editingPlacedTextId = null
+      editingImageId = null
     }
   }
   LaunchedEffect(renderedTopBarLandscape) {
@@ -2030,6 +2057,13 @@ private fun FreeCanvasWorkspace(
       editingPlacedTextId = null
     }
   }
+  val activeImageItem =
+    editingImageId?.let { targetId -> uiState.imageItems.firstOrNull { it.id == targetId } }
+  LaunchedEffect(editingImageId, activeImageItem) {
+    if (editingImageId != null && activeImageItem == null) {
+      editingImageId = null
+    }
+  }
 
   val settingsVisibleState = remember { MutableTransitionState(false) }
   settingsVisibleState.targetState = showSettingsModal
@@ -2047,6 +2081,8 @@ private fun FreeCanvasWorkspace(
   deleteFontVisibleState.targetState = pendingDeleteFont != null && showSettingsModal
   val placedTextVisibleState = remember { MutableTransitionState(false) }
   placedTextVisibleState.targetState = editingPlacedTextId != null && activePlacedTextItem != null
+  val imageSettingsVisibleState = remember { MutableTransitionState(false) }
+  imageSettingsVisibleState.targetState = editingImageId != null && activeImageItem != null
   val openPdfViewOnlyUnsavedVisibleState = remember { MutableTransitionState(false) }
   openPdfViewOnlyUnsavedVisibleState.targetState = pendingOpenPdfViewOnlySlotId != null
   val pdfExportConfirmVisibleState = remember { MutableTransitionState(false) }
@@ -2074,6 +2110,8 @@ private fun FreeCanvasWorkspace(
     deleteFontVisibleState.currentState || deleteFontVisibleState.targetState
   val placedTextModalActive =
     placedTextVisibleState.currentState || placedTextVisibleState.targetState
+  val imageSettingsModalActive =
+    imageSettingsVisibleState.currentState || imageSettingsVisibleState.targetState
   val openPdfViewOnlyUnsavedActive =
     openPdfViewOnlyUnsavedVisibleState.currentState ||
       openPdfViewOnlyUnsavedVisibleState.targetState
@@ -2094,6 +2132,7 @@ private fun FreeCanvasWorkspace(
       editingPaletteTarget != null ||
       pendingDeleteFont != null ||
       editingPlacedTextId != null ||
+      editingImageId != null ||
       pendingOpenPdfViewOnlySlotId != null ||
       openPopover != OverlayPopover.NONE
   LaunchedEffect(hasInnerOverlay) { onInnerOverlayStateChanged(hasInnerOverlay) }
@@ -2199,7 +2238,8 @@ private fun FreeCanvasWorkspace(
         pendingOpenPdfViewOnlySlotId == null &&
         !showGestureConfigurator &&
         editingPaletteTarget == null &&
-        editingPlacedTextId == null
+        editingPlacedTextId == null &&
+        editingImageId == null
   ) {
     openPopover = OverlayPopover.NONE
   }
@@ -2213,6 +2253,17 @@ private fun FreeCanvasWorkspace(
   ) {
     repository.commitPlacedTextSliderEdit()
     editingPlacedTextId = null
+  }
+  BackHandler(
+    enabled =
+      editingImageId != null &&
+        editingPlacedTextId == null &&
+        editingPaletteTarget == null &&
+        !showGestureConfigurator &&
+        !showAdaptiveTextColorInfo
+  ) {
+    repository.endImageCropChange()
+    editingImageId = null
   }
 
   val blurActive = !disableBlur
@@ -2434,7 +2485,8 @@ private fun FreeCanvasWorkspace(
       (gestureVisibleState.currentState != gestureVisibleState.targetState) ||
       (deleteFontVisibleState.currentState != deleteFontVisibleState.targetState) ||
       deleteFontBackProgress.isRunning ||
-      (placedTextVisibleState.currentState != placedTextVisibleState.targetState)
+      (placedTextVisibleState.currentState != placedTextVisibleState.targetState) ||
+      (imageSettingsVisibleState.currentState != imageSettingsVisibleState.targetState)
   LaunchedEffect(blurActive, stackedOverlayTransitioning) {
     if (blurActive && stackedOverlayTransitioning) {
       while (true) {
@@ -2476,8 +2528,10 @@ private fun FreeCanvasWorkspace(
     }
   }
 
-  LaunchedEffect(uiState.isDraggingText, uiState.isTextOverTrash) {
-    if (uiState.isDraggingText && uiState.isTextOverTrash) {
+  val isDraggingAnyObject = uiState.isDraggingText || uiState.isDraggingImage
+  val isAnyObjectOverTrash = uiState.isTextOverTrash || uiState.isImageOverTrash
+  LaunchedEffect(isDraggingAnyObject, isAnyObjectOverTrash) {
+    if (isDraggingAnyObject && isAnyObjectOverTrash) {
       view.performHapticFeedback(AppHaptics.clickConstant())
     }
   }
@@ -2589,6 +2643,7 @@ private fun FreeCanvasWorkspace(
                     saveInfoModalActive ||
                     shareModalActive ||
                     placedTextModalActive ||
+                    imageSettingsModalActive ||
                     colorPickerActive ||
                     gestureModalActive ||
                     deleteFontActive ||
@@ -2617,6 +2672,8 @@ private fun FreeCanvasWorkspace(
             panOffset = uiState.panOffset,
             zoom = uiState.renderScale,
             textItems = uiState.textItems,
+            imageItems = uiState.imageItems,
+            imageBitmapProvider = imageBitmapProvider,
             editingTextId = uiState.editingTextId,
             textPaletteColors = uiState.textPaletteColors,
             importedFonts = uiState.importedFonts,
@@ -2634,6 +2691,16 @@ private fun FreeCanvasWorkspace(
             lastTrimFadeToken = uiState.lastTrimFadeToken,
             minZoom = uiState.minZoom * uiState.worldBaseScale,
             checkboxCheckedLineStyle = uiState.checkboxCheckedLineStyle,
+          )
+
+          FreeCanvasImageSelectionOverlay(
+            imageItems = uiState.imageItems,
+            selectedImageId = uiState.selectedImageId,
+            canvasBackgroundColor = uiState.canvasBackgroundColor,
+            pagedLayout = uiState.effectivePagedLayout,
+            seamlessPages = uiState.seamlessPages,
+            panOffset = uiState.panOffset,
+            zoom = uiState.renderScale,
           )
 
           FreeCanvasTextLayer(
@@ -2762,7 +2829,15 @@ private fun FreeCanvasWorkspace(
           onLongPressTextItem = { textId ->
             if (!uiState.isPdfViewMode) {
               openPopover = OverlayPopover.NONE
+              editingImageId = null
               editingPlacedTextId = textId
+            }
+          },
+          onLongPressImageItem = { imageId ->
+            if (!uiState.isPdfViewMode) {
+              openPopover = OverlayPopover.NONE
+              editingPlacedTextId = null
+              editingImageId = imageId
             }
           },
           onGestureAction = { gesture ->
@@ -3089,9 +3164,9 @@ private fun FreeCanvasWorkspace(
           )
         }
 
-        // Floating hovering trash circle when dragging a text box
+        // Floating hovering trash circle when dragging a text box or image
         AnimatedVisibility(
-          visible = uiState.isDraggingText,
+          visible = isDraggingAnyObject,
           enter =
             fadeIn(tween(160, easing = LinearOutSlowInEasing)) +
               scaleIn(
@@ -3123,7 +3198,7 @@ private fun FreeCanvasWorkspace(
         ) {
           val trashHoverScale by
             animateFloatAsState(
-              targetValue = if (uiState.isTextOverTrash) 1.18f else 1f,
+              targetValue = if (isAnyObjectOverTrash) 1.18f else 1f,
               animationSpec =
                 spring(
                   dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -3132,7 +3207,7 @@ private fun FreeCanvasWorkspace(
               label = "freeCanvasTextTrashScale",
             )
           val trashBgTarget =
-            if (uiState.isTextOverTrash) {
+            if (isAnyObjectOverTrash) {
               MaterialTheme.colorScheme.errorContainer
             } else {
               MaterialTheme.colorScheme.surfaceContainerHigh
@@ -3149,7 +3224,7 @@ private fun FreeCanvasWorkspace(
           val trashBorderColor by
             animateColorAsState(
               targetValue =
-                if (uiState.isTextOverTrash) {
+                if (isAnyObjectOverTrash) {
                   MaterialTheme.colorScheme.error
                 } else {
                   MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
@@ -3160,7 +3235,7 @@ private fun FreeCanvasWorkspace(
           val trashIconTint by
             animateColorAsState(
               targetValue =
-                if (uiState.isTextOverTrash) {
+                if (isAnyObjectOverTrash) {
                   MaterialTheme.colorScheme.onErrorContainer
                 } else {
                   MaterialTheme.colorScheme.onSurfaceVariant
@@ -3179,7 +3254,7 @@ private fun FreeCanvasWorkspace(
               color = Color.Transparent,
               shadowElevation = if (!disableBlur && canvasBackdrop != null) 0.dp else 8.dp,
               tonalElevation = if (!disableBlur && canvasBackdrop != null) 0.dp else 6.dp,
-              border = BorderStroke(if (uiState.isTextOverTrash) 2.dp else 1.25.dp, trashBorderColor),
+              border = BorderStroke(if (isAnyObjectOverTrash) 2.dp else 1.25.dp, trashBorderColor),
               modifier =
                 Modifier.size(64.dp)
                   .onGloballyPositioned { coords ->
@@ -3313,7 +3388,11 @@ private fun FreeCanvasWorkspace(
             }
           },
           onInsertImage = {
-            repository.showHudMessage(context.getString(R.string.quick_actions_coming_soon_toast))
+            if (!uiState.isPdfViewMode) {
+              insertImagePickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+              )
+            }
           },
           bookmarks = qaBookmarks,
           isCurrentBookmarked = qaIsCurrentBookmarked,
@@ -3364,266 +3443,87 @@ private fun FreeCanvasWorkspace(
         )
       }
 
-      // Separate Free Canvas Settings Modal blurs everything underneath it (canvas + tool overlay + top bar)
-      if (settingsModalActive) {
-        FreeCanvasSettingsModal(
-          visible = showSettingsModal,
-          visibleState = settingsVisibleState,
-          uiState = uiState,
-          disableBlur = disableBlur,
-          canvasBackdrop = settingsBackdrop,
-          isChildModalOpen =
-            pendingDeleteFont != null ||
-              showGestureConfigurator ||
-              showAdaptiveTextColorInfo ||
-              editingPaletteTarget != null,
-          onDismiss = { showSettingsModal = false },
-          onSelectCanvasBackground = repository::selectPresetBackgroundColor,
-          onOpenCustomBackgroundPicker = {
-            val themeDefault =
-              if (uiState.isDarkTheme) FreeCanvasBackgroundPresets.defaultDarkColor
-              else FreeCanvasBackgroundPresets.defaultLightColor
-            editingPaletteTarget =
-              PaletteEditTarget.CanvasBackground(
-                initialColor = uiState.canvasBackgroundColor,
-                defaultColor = themeDefault,
-              )
-          },
-          onSelectPageDecoration = repository::setPageDecoration,
-          onSelectPageDecorationType = repository::setPageDecorationType,
-          onSelectPagePreset = repository::setPagePreset,
-          onTogglePageRotated = repository::setPageRotated,
-          onSelectSeamlessPages = repository::setSeamlessPages,
-          onToggleAutoAddPages = repository::setAutoAddPagesEnabled,
-          onToggleViewpointChangeMarker = repository::setViewpointChangeMarkerEnabled,
-          onSelectDirection = repository::setOverlayDirection,
-          onToggleHorizontalLtr = repository::setHorizontalLeftToRight,
-          onSelectSize = repository::setOverlaySize,
-          onSelectTransparency = repository::setOverlayTransparency,
-          onToggleDoubleClickToCollapse = repository::setDoubleClickToCollapseEnabled,
-          onToggleAutoCollapseOverlay = repository::setAutoCollapseOverlayEnabled,
-          onBrushSizeChange = repository::setAppBrushThickness,
-          onClickBrushPaletteSlot = { slotIndex ->
-            editingPaletteTarget = PaletteEditTarget.Brush(slotIndex)
-          },
-          onLongPressBrushPaletteSlot = { slotIndex ->
-            uiState.paletteColors.getOrNull(slotIndex)?.let(repository::selectColor)
-          },
-          onHighlightSizeChange = repository::setAppHighlightThickness,
-          onHighlightOpacityChange = repository::setAppHighlightOpacity,
-          onClickHighlightPaletteSlot = { slotIndex ->
-            editingPaletteTarget = PaletteEditTarget.Highlight(slotIndex)
-          },
-          onLongPressHighlightPaletteSlot = { slotIndex ->
-            uiState.highlightPaletteColors.getOrNull(slotIndex)?.let(repository::selectHighlightColor)
-          },
-          onTextFontSizeChange = repository::setTextFontSize,
-          onClickTextPaletteSlot = { slotIndex ->
-            if (slotIndex == 0) {
-              showAdaptiveTextColorInfo = true
-            } else {
-              editingPaletteTarget =
-                PaletteEditTarget.TextPalette(
-                  slotIndex = slotIndex,
-                  autoContrastColor =
-                    FreeCanvasTextPalette.resolveContrastAutoColor(uiState.canvasBackgroundColor),
-                )
-            }
-          },
-          onLongPressTextPaletteSlot = repository::setTextColorIndex,
-          onSelectCheckboxCheckedLineStyle = repository::setCheckboxCheckedLineStyle,
-          onSelectTextFont = repository::setDefaultFontSelection,
-          onImportFontClick = { importFontsLauncher.launch(arrayOf("*/*")) },
-          onRequestDeleteImportedFont = { font -> pendingDeleteFont = font },
-          onEraserSizeChange = repository::setAppEraserThickness,
-          onToggleStrokeEraser = repository::setStrokeEraserEnabled,
-          onToggleRelativeSizeScaling = repository::setRelativeSizeScaling,
-          onBrowseExportLocation = {
-            val initialUri = uiState.exportTreeUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
-            exportFolderLauncher.launch(initialUri)
-          },
-          onResetExportLocation = { repository.setExportLocation(null, null) },
-          onToggleAutoSave = repository::setAutoSaveEnabled,
-          onToggleAutoSaveManualSavesOnly = repository::setAutoSaveManualSavesOnly,
-          onToggleSaveViewpointLocation = repository::setSaveViewpointLocationEnabled,
-          onTogglePreserveCanvasBackground = repository::setPreserveCanvasBackground,
-          onOpenGestureConfigurator = { showGestureConfigurator = true },
-          onToggleShapeAutoCorrection = repository::setShapeAutoCorrectionEnabled,
-          onToggleAlignToEightAxis = repository::setAlignToEightAxisEnabled,
-        )
-      }
+      FreeCanvasWorkspaceSettingsAndItemModals(
+        settingsModalActive = settingsModalActive,
+        showSettingsModal = showSettingsModal,
+        settingsVisibleState = settingsVisibleState,
+        placedTextModalActive = placedTextModalActive,
+        editingPlacedTextId = editingPlacedTextId,
+        activePlacedTextItem = activePlacedTextItem,
+        placedTextVisibleState = placedTextVisibleState,
+        imageSettingsModalActive = imageSettingsModalActive,
+        editingImageId = editingImageId,
+        activeImageItem = activeImageItem,
+        imageSettingsVisibleState = imageSettingsVisibleState,
+        imageBitmapProvider = imageBitmapProvider,
+        uiState = uiState,
+        disableBlur = disableBlur,
+        settingsBackdrop = settingsBackdrop,
+        isChildModalOpen =
+          pendingDeleteFont != null ||
+            showGestureConfigurator ||
+            showAdaptiveTextColorInfo ||
+            editingPaletteTarget != null,
+        repository = repository,
+        onDismissSettings = { showSettingsModal = false },
+        onSetEditingPaletteTarget = { editingPaletteTarget = it },
+        onShowAdaptiveTextColorInfo = { showAdaptiveTextColorInfo = true },
+        onImportFontsClick = { importFontsLauncher.launch(arrayOf("*/*")) },
+        onRequestDeleteImportedFont = { pendingDeleteFont = it },
+        onBrowseExportLocation = {
+          val initialUri = uiState.exportTreeUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
+          exportFolderLauncher.launch(initialUri)
+        },
+        onOpenGestureConfigurator = { showGestureConfigurator = true },
+        onDismissPlacedText = {
+          repository.commitPlacedTextSliderEdit()
+          editingPlacedTextId = null
+        },
+        onDismissImageSettings = {
+          repository.endImageCropChange()
+          editingImageId = null
+        },
+        onClearEditingImageId = { editingImageId = null },
+      )
 
-      if (placedTextModalActive) {
-        FreeCanvasPlacedTextModal(
-          visible = editingPlacedTextId != null && activePlacedTextItem != null,
-          visibleState = placedTextVisibleState,
-          item = activePlacedTextItem,
-          textPaletteColors = uiState.textPaletteColors,
-          canvasBackgroundColor = uiState.canvasBackgroundColor,
-          pageDecoration = uiState.pageDecoration,
-          pageDecorationType = uiState.pageDecorationType,
-          importedFonts = uiState.importedFonts,
-          defaultTextFont = uiState.defaultTextFont,
-          defaultCustomFontId = uiState.defaultCustomFontId,
-          checkboxCheckedLineStyle = uiState.checkboxCheckedLineStyle,
-          disableBlur = disableBlur,
-          canvasBackdrop = settingsBackdrop,
-          onDismiss = {
-            repository.commitPlacedTextSliderEdit()
-            editingPlacedTextId = null
-          },
-          onFontSizeSliderStart = repository::beginPlacedTextSliderEdit,
-          onFontSizeChange = repository::updatePlacedTextFontSize,
-          onFontSizeSliderEnd = repository::commitPlacedTextSliderEdit,
-          onSelectFont = repository::updatePlacedTextFontSelection,
-          onToggleBold = repository::togglePlacedTextBold,
-          onToggleItalic = repository::togglePlacedTextItalic,
-          onToggleUnderline = repository::togglePlacedTextUnderline,
-          onToggleStrikethrough = repository::togglePlacedTextStrikethrough,
-          onToggleCheckboxEveryLine = repository::togglePlacedTextCheckboxEveryLine,
-          onUnavailableStyleClick = repository::showHudMessage,
-          onSelectPaletteColor = repository::updatePlacedTextPaletteColor,
-          onOpenCustomColorPicker = { item ->
-            editingPaletteTarget =
-              PaletteEditTarget.PlacedTextCustom(
-                textId = item.id,
-                initialColor =
-                  item.resolvedColor(uiState.canvasBackgroundColor, uiState.textPaletteColors),
-                defaultColor =
-                  FreeCanvasTextPalette.resolveContrastAutoColor(uiState.canvasBackgroundColor),
-              )
-          },
-          onDeleteText = repository::deletePlacedTextItem,
-        )
-      }
-
-      if (saveModalActive) {
-        FreeCanvasSaveModal(
-          visible = showSaveModal,
-          visibleState = saveVisibleState,
-          uiState = uiState,
-          activeImportKind = activeImportKind,
-          disableBlur = disableBlur,
-          canvasBackdrop = settingsBackdrop,
-          onDismiss = { if (activeImportKind == FreeCanvasImportKind.NONE) showSaveModal = false },
-          onSaveToSlot = { slotIndex, customName ->
-            val saved = repository.saveToSlot(slotIndex, customName)
-            showSaveModal = false
-            val slotLabel =
-              saved?.name
-                ?: customName
-                ?: context.getString(R.string.free_canvas_slot_default_name, slotIndex + 1)
-            repository.showHudMessage(
-              context.getString(R.string.free_canvas_saved_toast, slotLabel)
-            )
-          },
-          onSaveActiveSlot = { slotIndex ->
-            repository.saveToSlot(slotIndex, null)
-            showSaveModal = false
-            repository.showHudMessage(context.getString(R.string.free_canvas_saved_active_toast))
-          },
-          onLoadSlot = { slotIndex ->
-            val loaded = repository.loadFromSlot(slotIndex)
-            showSaveModal = false
-            val slotLabel =
-              loaded?.name
-                ?: context.getString(R.string.free_canvas_slot_default_name, slotIndex + 1)
-            repository.showHudMessage(
-              context.getString(R.string.free_canvas_loaded_toast, slotLabel)
-            )
-          },
-          onSaveChangesAndLoadSlot = { targetSlotId ->
-            val loaded = repository.saveCurrentCanvasAndLoadSlot(targetSlotId)
-            showSaveModal = false
-            if (loaded != null) {
-              repository.showHudMessage(
-                context.getString(R.string.free_canvas_loaded_toast, loaded.name)
-              )
-            }
-          },
-          onExportSlotAsImage = { slotIndex ->
-            val prepared = repository.prepareSlotSnapshotForExport(slotIndex)
-            val slot = prepared?.first
-            val stateSnapshot = prepared?.second ?: uiState
-            showSaveModal = false
-            if (slot != null) {
-              launchExportImage(slot, stateSnapshot)
-            }
-          },
-          onExportSlotAsPdf = { slotIndex ->
-            val prepared = repository.prepareSlotSnapshotForExport(slotIndex)
-            val slot = prepared?.first
-            val stateSnapshot = prepared?.second ?: uiState
-            showSaveModal = false
-            if (slot != null) {
-              if (slot.isPdfDocument) {
-                val payload = slot to stateSnapshot
-                lastPdfExportConfirm = payload
-                pendingPdfExportConfirm = payload
-              } else {
-                launchExportPdf(slot, stateSnapshot)
-              }
-            }
-          },
-          onExportSlotAsFile = { slotIndex ->
-            val prepared = repository.prepareSlotSnapshotForExport(slotIndex)
-            val slot = prepared?.first
-            val stateSnapshot = prepared?.second ?: uiState
-            showSaveModal = false
-            if (slot != null) {
-              launchExportFile(slot, stateSnapshot)
-            }
-          },
-          onNewInfiniteCanvas = {
-            repository.createNewInfiniteCanvasSlot()
-            showSaveModal = false
-          },
-          onNewPagedCanvas = {
-            repository.createNewPagedCanvasSlot()
-            showSaveModal = false
-          },
-          onResetDiscardChanges = {
-            repository.resetToEmptyCanvas()
-            showSaveModal = false
-          },
-          onResetSaveAndDiscard = {
-            val saved = repository.saveChangesAndResetToEmptyCanvas()
-            showSaveModal = false
-            if (saved) {
-              repository.showHudMessage(context.getString(R.string.free_canvas_saved_active_toast))
-            }
-          },
-          onImportPdfClick = {
-            if (activeImportKind == FreeCanvasImportKind.NONE) {
-              importPdfLauncher.launch(arrayOf("application/pdf"))
-            }
-          },
-          onImportDcfClick = {
-            if (activeImportKind == FreeCanvasImportKind.NONE) {
-              importDcfLauncher.launch(arrayOf("*/*"))
-            }
-          },
-          onDeleteSlot = { slotIndex ->
-            val deleted = repository.deleteSaveSlot(slotIndex)
-            val slotLabel =
-              deleted?.name
-                ?: context.getString(R.string.free_canvas_slot_default_name, slotIndex + 1)
-            repository.showHudMessage(
-              context.getString(R.string.free_canvas_deleted_toast, slotLabel)
-            )
-          },
-          onRenameSlot = repository::renameSaveSlot,
-          onOpenPdfSlotAsViewOnly = { targetSlotId ->
-            showSaveModal = false
-            if (uiState.hasUnsavedChanges) {
-              lastOpenPdfViewOnlySlotId = targetSlotId
-              pendingOpenPdfViewOnlySlotId = targetSlotId
-            } else {
-              repository.openSavedPdfSlotInViewMode(targetSlotId)
-            }
-          },
-        )
-      }
+      FreeCanvasWorkspaceSaveModalHost(
+        saveModalActive = saveModalActive,
+        showSaveModal = showSaveModal,
+        saveVisibleState = saveVisibleState,
+        uiState = uiState,
+        activeImportKind = activeImportKind,
+        disableBlur = disableBlur,
+        settingsBackdrop = settingsBackdrop,
+        context = context,
+        repository = repository,
+        onDismissSaveModal = { showSaveModal = false },
+        onLaunchExportImage = launchExportImage,
+        onLaunchExportPdf = launchExportPdf,
+        onLaunchExportFile = launchExportFile,
+        onRequestPdfExportConfirm = { payload ->
+          lastPdfExportConfirm = payload
+          pendingPdfExportConfirm = payload
+        },
+        onImportPdfClick = {
+          if (activeImportKind == FreeCanvasImportKind.NONE) {
+            importPdfLauncher.launch(arrayOf("application/pdf"))
+          }
+        },
+        onImportDcfClick = {
+          if (activeImportKind == FreeCanvasImportKind.NONE) {
+            importDcfLauncher.launch(arrayOf("*/*"))
+          }
+        },
+        onOpenPdfSlotAsViewOnly = { targetSlotId ->
+          showSaveModal = false
+          if (uiState.hasUnsavedChanges) {
+            lastOpenPdfViewOnlySlotId = targetSlotId
+            pendingOpenPdfViewOnlySlotId = targetSlotId
+          } else {
+            repository.openSavedPdfSlotInViewMode(targetSlotId)
+          }
+        },
+      )
 
       if (openPdfViewOnlyUnsavedActive) {
         val activeSlotIdx =
@@ -4374,6 +4274,314 @@ private fun FreeCanvasWorkspace(
 
     // Unsaved Close Confirm dialog is now hosted at FreeCanvasHost level for 70%/30% back choreography
   }
+}
+
+@Composable
+private fun FreeCanvasWorkspaceSettingsAndItemModals(
+  settingsModalActive: Boolean,
+  showSettingsModal: Boolean,
+  settingsVisibleState: MutableTransitionState<Boolean>,
+  placedTextModalActive: Boolean,
+  editingPlacedTextId: Long?,
+  activePlacedTextItem: FreeCanvasTextItem?,
+  placedTextVisibleState: MutableTransitionState<Boolean>,
+  imageSettingsModalActive: Boolean,
+  editingImageId: Long?,
+  activeImageItem: FreeCanvasImageItem?,
+  imageSettingsVisibleState: MutableTransitionState<Boolean>,
+  imageBitmapProvider: (String) -> android.graphics.Bitmap?,
+  uiState: FreeCanvasUiState,
+  disableBlur: Boolean,
+  settingsBackdrop: BackdropCaptureState?,
+  isChildModalOpen: Boolean,
+  repository: FreeCanvasRepository,
+  onDismissSettings: () -> Unit,
+  onSetEditingPaletteTarget: (PaletteEditTarget?) -> Unit,
+  onShowAdaptiveTextColorInfo: () -> Unit,
+  onImportFontsClick: () -> Unit,
+  onRequestDeleteImportedFont: (ImportedFontFamily) -> Unit,
+  onBrowseExportLocation: () -> Unit,
+  onOpenGestureConfigurator: () -> Unit,
+  onDismissPlacedText: () -> Unit,
+  onDismissImageSettings: () -> Unit,
+  onClearEditingImageId: () -> Unit,
+) {
+  if (settingsModalActive) {
+    FreeCanvasSettingsModal(
+      visible = showSettingsModal,
+      visibleState = settingsVisibleState,
+      uiState = uiState,
+      disableBlur = disableBlur,
+      canvasBackdrop = settingsBackdrop,
+      isChildModalOpen = isChildModalOpen,
+      onDismiss = onDismissSettings,
+      onSelectCanvasBackground = repository::selectPresetBackgroundColor,
+      onOpenCustomBackgroundPicker = {
+        val themeDefault =
+          if (uiState.isDarkTheme) FreeCanvasBackgroundPresets.defaultDarkColor
+          else FreeCanvasBackgroundPresets.defaultLightColor
+        onSetEditingPaletteTarget(
+          PaletteEditTarget.CanvasBackground(
+            initialColor = uiState.canvasBackgroundColor,
+            defaultColor = themeDefault,
+          )
+        )
+      },
+      onSelectPageDecoration = repository::setPageDecoration,
+      onSelectPageDecorationType = repository::setPageDecorationType,
+      onSelectPagePreset = repository::setPagePreset,
+      onTogglePageRotated = repository::setPageRotated,
+      onSelectSeamlessPages = repository::setSeamlessPages,
+      onToggleAutoAddPages = repository::setAutoAddPagesEnabled,
+      onToggleAutoRemoveEmptyPages = repository::setAutoRemoveEmptyPagesEnabled,
+      onToggleViewpointChangeMarker = repository::setViewpointChangeMarkerEnabled,
+      onSelectDirection = repository::setOverlayDirection,
+      onToggleHorizontalLtr = repository::setHorizontalLeftToRight,
+      onSelectSize = repository::setOverlaySize,
+      onSelectTransparency = repository::setOverlayTransparency,
+      onToggleDoubleClickToCollapse = repository::setDoubleClickToCollapseEnabled,
+      onToggleAutoCollapseOverlay = repository::setAutoCollapseOverlayEnabled,
+      onBrushSizeChange = repository::setAppBrushThickness,
+      onClickBrushPaletteSlot = { slotIndex ->
+        onSetEditingPaletteTarget(PaletteEditTarget.Brush(slotIndex))
+      },
+      onLongPressBrushPaletteSlot = { slotIndex ->
+        uiState.paletteColors.getOrNull(slotIndex)?.let(repository::selectColor)
+      },
+      onHighlightSizeChange = repository::setAppHighlightThickness,
+      onHighlightOpacityChange = repository::setAppHighlightOpacity,
+      onClickHighlightPaletteSlot = { slotIndex ->
+        onSetEditingPaletteTarget(PaletteEditTarget.Highlight(slotIndex))
+      },
+      onLongPressHighlightPaletteSlot = { slotIndex ->
+        uiState.highlightPaletteColors.getOrNull(slotIndex)?.let(repository::selectHighlightColor)
+      },
+      onTextFontSizeChange = repository::setTextFontSize,
+      onClickTextPaletteSlot = { slotIndex ->
+        if (slotIndex == 0) {
+          onShowAdaptiveTextColorInfo()
+        } else {
+          onSetEditingPaletteTarget(
+            PaletteEditTarget.TextPalette(
+              slotIndex = slotIndex,
+              autoContrastColor =
+                FreeCanvasTextPalette.resolveContrastAutoColor(uiState.canvasBackgroundColor),
+            )
+          )
+        }
+      },
+      onLongPressTextPaletteSlot = repository::setTextColorIndex,
+      onSelectCheckboxCheckedLineStyle = repository::setCheckboxCheckedLineStyle,
+      onSelectTextFont = repository::setDefaultFontSelection,
+      onImportFontClick = onImportFontsClick,
+      onRequestDeleteImportedFont = onRequestDeleteImportedFont,
+      onEraserSizeChange = repository::setAppEraserThickness,
+      onToggleStrokeEraser = repository::setStrokeEraserEnabled,
+      onToggleRelativeSizeScaling = repository::setRelativeSizeScaling,
+      onBrowseExportLocation = onBrowseExportLocation,
+      onResetExportLocation = { repository.setExportLocation(null, null) },
+      onToggleAutoSave = repository::setAutoSaveEnabled,
+      onToggleAutoSaveManualSavesOnly = repository::setAutoSaveManualSavesOnly,
+      onToggleSaveViewpointLocation = repository::setSaveViewpointLocationEnabled,
+      onTogglePreserveCanvasBackground = repository::setPreserveCanvasBackground,
+      onOpenGestureConfigurator = onOpenGestureConfigurator,
+      onToggleShapeAutoCorrection = repository::setShapeAutoCorrectionEnabled,
+      onToggleAlignToEightAxis = repository::setAlignToEightAxisEnabled,
+    )
+  }
+
+  if (placedTextModalActive) {
+    FreeCanvasPlacedTextModal(
+      visible = editingPlacedTextId != null && activePlacedTextItem != null,
+      visibleState = placedTextVisibleState,
+      item = activePlacedTextItem,
+      textPaletteColors = uiState.textPaletteColors,
+      canvasBackgroundColor = uiState.canvasBackgroundColor,
+      pageDecoration = uiState.pageDecoration,
+      pageDecorationType = uiState.pageDecorationType,
+      importedFonts = uiState.importedFonts,
+      defaultTextFont = uiState.defaultTextFont,
+      defaultCustomFontId = uiState.defaultCustomFontId,
+      checkboxCheckedLineStyle = uiState.checkboxCheckedLineStyle,
+      disableBlur = disableBlur,
+      canvasBackdrop = settingsBackdrop,
+      onDismiss = onDismissPlacedText,
+      onFontSizeSliderStart = repository::beginPlacedTextSliderEdit,
+      onFontSizeChange = repository::updatePlacedTextFontSize,
+      onFontSizeSliderEnd = repository::commitPlacedTextSliderEdit,
+      onSelectFont = repository::updatePlacedTextFontSelection,
+      onToggleBold = repository::togglePlacedTextBold,
+      onToggleItalic = repository::togglePlacedTextItalic,
+      onToggleUnderline = repository::togglePlacedTextUnderline,
+      onToggleStrikethrough = repository::togglePlacedTextStrikethrough,
+      onToggleCheckboxEveryLine = repository::togglePlacedTextCheckboxEveryLine,
+      onUnavailableStyleClick = repository::showHudMessage,
+      onSelectPaletteColor = repository::updatePlacedTextPaletteColor,
+      onOpenCustomColorPicker = { item ->
+        onSetEditingPaletteTarget(
+          PaletteEditTarget.PlacedTextCustom(
+            textId = item.id,
+            initialColor =
+              item.resolvedColor(uiState.canvasBackgroundColor, uiState.textPaletteColors),
+            defaultColor =
+              FreeCanvasTextPalette.resolveContrastAutoColor(uiState.canvasBackgroundColor),
+          )
+        )
+      },
+      onDeleteText = repository::deletePlacedTextItem,
+    )
+  }
+
+  if (imageSettingsModalActive) {
+    FreeCanvasImageSettingsModal(
+      visible = editingImageId != null && activeImageItem != null,
+      visibleState = imageSettingsVisibleState,
+      item = activeImageItem,
+      disableBlur = disableBlur,
+      canvasBackdrop = settingsBackdrop,
+      bitmapProvider = imageBitmapProvider,
+      onDismiss = onDismissImageSettings,
+      onCropChangeStart = repository::beginImageCropChange,
+      onCropChange = repository::updateImageCrop,
+      onCropChangeEnd = repository::endImageCropChange,
+      onRoundedCornersChange = repository::setImageRoundedCorners,
+      onResetCrop = repository::resetImageCrop,
+      onDeleteImage = { id ->
+        onClearEditingImageId()
+        repository.deleteImage(id)
+      },
+    )
+  }
+}
+
+@Composable
+private fun FreeCanvasWorkspaceSaveModalHost(
+  saveModalActive: Boolean,
+  showSaveModal: Boolean,
+  saveVisibleState: MutableTransitionState<Boolean>,
+  uiState: FreeCanvasUiState,
+  activeImportKind: FreeCanvasImportKind,
+  disableBlur: Boolean,
+  settingsBackdrop: BackdropCaptureState?,
+  context: android.content.Context,
+  repository: FreeCanvasRepository,
+  onDismissSaveModal: () -> Unit,
+  onLaunchExportImage: (FreeCanvasSaveSlot, FreeCanvasUiState) -> Unit,
+  onLaunchExportPdf: (FreeCanvasSaveSlot, FreeCanvasUiState) -> Unit,
+  onLaunchExportFile: (FreeCanvasSaveSlot, FreeCanvasUiState) -> Unit,
+  onRequestPdfExportConfirm: (Pair<FreeCanvasSaveSlot, FreeCanvasUiState>) -> Unit,
+  onImportPdfClick: () -> Unit,
+  onImportDcfClick: () -> Unit,
+  onOpenPdfSlotAsViewOnly: (Long) -> Unit,
+) {
+  if (!saveModalActive) return
+  FreeCanvasSaveModal(
+    visible = showSaveModal,
+    visibleState = saveVisibleState,
+    uiState = uiState,
+    activeImportKind = activeImportKind,
+    disableBlur = disableBlur,
+    canvasBackdrop = settingsBackdrop,
+    onDismiss = { if (activeImportKind == FreeCanvasImportKind.NONE) onDismissSaveModal() },
+    onSaveToSlot = { slotIndex, customName ->
+      val saved = repository.saveToSlot(slotIndex, customName)
+      onDismissSaveModal()
+      val slotLabel =
+        saved?.name
+          ?: customName
+          ?: context.getString(R.string.free_canvas_slot_default_name, slotIndex + 1)
+      repository.showHudMessage(
+        context.getString(R.string.free_canvas_saved_toast, slotLabel)
+      )
+    },
+    onSaveActiveSlot = { slotIndex ->
+      repository.saveToSlot(slotIndex, null)
+      onDismissSaveModal()
+      repository.showHudMessage(context.getString(R.string.free_canvas_saved_active_toast))
+    },
+    onLoadSlot = { slotIndex ->
+      val loaded = repository.loadFromSlot(slotIndex)
+      onDismissSaveModal()
+      val slotLabel =
+        loaded?.name
+          ?: context.getString(R.string.free_canvas_slot_default_name, slotIndex + 1)
+      repository.showHudMessage(
+        context.getString(R.string.free_canvas_loaded_toast, slotLabel)
+      )
+    },
+    onSaveChangesAndLoadSlot = { targetSlotId ->
+      val loaded = repository.saveCurrentCanvasAndLoadSlot(targetSlotId)
+      onDismissSaveModal()
+      if (loaded != null) {
+        repository.showHudMessage(
+          context.getString(R.string.free_canvas_loaded_toast, loaded.name)
+        )
+      }
+    },
+    onExportSlotAsImage = { slotIndex ->
+      val prepared = repository.prepareSlotSnapshotForExport(slotIndex)
+      val slot = prepared?.first
+      val stateSnapshot = prepared?.second ?: uiState
+      onDismissSaveModal()
+      if (slot != null) {
+        onLaunchExportImage(slot, stateSnapshot)
+      }
+    },
+    onExportSlotAsPdf = { slotIndex ->
+      val prepared = repository.prepareSlotSnapshotForExport(slotIndex)
+      val slot = prepared?.first
+      val stateSnapshot = prepared?.second ?: uiState
+      onDismissSaveModal()
+      if (slot != null) {
+        if (slot.isPdfDocument) {
+          onRequestPdfExportConfirm(slot to stateSnapshot)
+        } else {
+          onLaunchExportPdf(slot, stateSnapshot)
+        }
+      }
+    },
+    onExportSlotAsFile = { slotIndex ->
+      val prepared = repository.prepareSlotSnapshotForExport(slotIndex)
+      val slot = prepared?.first
+      val stateSnapshot = prepared?.second ?: uiState
+      onDismissSaveModal()
+      if (slot != null) {
+        onLaunchExportFile(slot, stateSnapshot)
+      }
+    },
+    onNewInfiniteCanvas = {
+      repository.createNewInfiniteCanvasSlot()
+      onDismissSaveModal()
+    },
+    onNewPagedCanvas = {
+      repository.createNewPagedCanvasSlot()
+      onDismissSaveModal()
+    },
+    onResetDiscardChanges = {
+      repository.resetToEmptyCanvas()
+      onDismissSaveModal()
+    },
+    onResetSaveAndDiscard = {
+      val saved = repository.saveChangesAndResetToEmptyCanvas()
+      onDismissSaveModal()
+      if (saved) {
+        repository.showHudMessage(context.getString(R.string.free_canvas_saved_active_toast))
+      }
+    },
+    onImportPdfClick = onImportPdfClick,
+    onImportDcfClick = onImportDcfClick,
+    onDeleteSlot = { slotIndex ->
+      val deleted = repository.deleteSaveSlot(slotIndex)
+      val slotLabel =
+        deleted?.name
+          ?: context.getString(R.string.free_canvas_slot_default_name, slotIndex + 1)
+      repository.showHudMessage(
+        context.getString(R.string.free_canvas_deleted_toast, slotLabel)
+      )
+    },
+    onRenameSlot = repository::renameSaveSlot,
+    onOpenPdfSlotAsViewOnly = onOpenPdfSlotAsViewOnly,
+  )
 }
 
 @OptIn(ExperimentalFoundationApi::class)

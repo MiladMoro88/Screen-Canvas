@@ -272,6 +272,7 @@ enum class CheckboxCheckedLineStyle {
 data class FreeCanvasHistorySnapshot(
   val strokes: List<DrawingStroke>,
   val textItems: List<FreeCanvasTextItem> = emptyList(),
+  val imageItems: List<FreeCanvasImageItem> = emptyList(),
 )
 
 data class FreeCanvasDeletingText(
@@ -296,6 +297,7 @@ data class FreeCanvasSaveSlot(
   val name: String,
   val strokes: List<DrawingStroke>,
   val textItems: List<FreeCanvasTextItem> = emptyList(),
+  val imageItems: List<FreeCanvasImageItem> = emptyList(),
   val lightBackgroundColor: Color = FreeCanvasBackgroundPresets.defaultLightColor,
   val darkBackgroundColor: Color = FreeCanvasBackgroundPresets.defaultDarkColor,
   val activeBackgroundOverride: Color? = null,
@@ -406,11 +408,15 @@ data class FreeCanvasUiState(
   val pageDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
   val strokes: List<DrawingStroke> = emptyList(),
   val textItems: List<FreeCanvasTextItem> = emptyList(),
+  val imageItems: List<FreeCanvasImageItem> = emptyList(),
   val selectedTextId: Long? = null,
+  val selectedImageId: Long? = null,
   val editingTextId: Long? = null,
   val textFocusRequestToken: Long = 0L,
   val isDraggingText: Boolean = false,
   val isTextOverTrash: Boolean = false,
+  val isDraggingImage: Boolean = false,
+  val isImageOverTrash: Boolean = false,
   val deletingText: FreeCanvasDeletingText? = null,
   val textFontSizeWorld: Float = FreeCanvasTextPalette.DEFAULT_FONT_SIZE_WORLD,
   val selectedTextColorIndex: Int = 0,
@@ -436,6 +442,7 @@ data class FreeCanvasUiState(
   val pageRotated: Boolean = false,
   val seamlessPages: Boolean = false,
   val autoAddPagesEnabled: Boolean = true,
+  val autoRemoveEmptyPagesEnabled: Boolean = true,
   val viewpointChangeMarkerEnabled: Boolean = false,
   val lastAutoAddedPageIndex: Int? = null,
   val lastAutoAddedPageToken: Long = 0L,
@@ -609,6 +616,7 @@ data class FreeCanvasUiState(
     get() =
       strokes.isNotEmpty() ||
         activeStroke != null ||
+        imageItems.isNotEmpty() ||
         textItems.any { it.text.isNotEmpty() || it.id == selectedTextId || it.id == editingTextId }
 
   fun viewToCanvas(viewPoint: Offset): Offset {
@@ -873,6 +881,8 @@ private fun shiftHistorySnapshotsVertically(
         },
       textItems =
         snap.textItems.map { item -> item.copy(centerY = item.centerY + deltaY) },
+      imageItems =
+        snap.imageItems.map { item -> item.copy(centerY = item.centerY + deltaY) },
     )
   }
 }
@@ -936,6 +946,13 @@ internal fun normalizePagedCanvasBoundsForHistoryRestore(
     if (!hasAny || item.centerY > maxY) maxY = item.centerY
     hasAny = true
   }
+  for (img in state.imageItems) {
+    val b = img.worldBounds(includeCrop = true)
+    if (!b.top.isFinite() || !b.bottom.isFinite()) continue
+    if (!hasAny || b.top < minY) minY = b.top
+    if (!hasAny || b.bottom > maxY) maxY = b.bottom
+    hasAny = true
+  }
   if (!hasAny) return state
   val prependPages =
     if (minY < 0f) kotlin.math.ceil((-minY / pageH).toDouble()).toInt().coerceAtLeast(0) else 0
@@ -952,6 +969,9 @@ internal fun normalizePagedCanvasBoundsForHistoryRestore(
   val nextTexts =
     if (shiftDocY == 0f) state.textItems
     else state.textItems.map { it.copy(centerY = it.centerY + shiftDocY) }
+  val nextImages =
+    if (shiftDocY == 0f) state.imageItems
+    else state.imageItems.map { it.copy(centerY = it.centerY + shiftDocY) }
   val nextUndo = shiftHistorySnapshotsVertically(state.undoHistory, shiftDocY)
   val nextRedo = shiftHistorySnapshotsVertically(state.redoHistory, shiftDocY)
   val visShiftY = prependPages * (pageH + layout.pageGap(state.seamlessPages))
@@ -980,6 +1000,7 @@ internal fun normalizePagedCanvasBoundsForHistoryRestore(
     pagedLayout = nextLayout,
     strokes = nextStrokes,
     textItems = nextTexts,
+    imageItems = nextImages,
     undoHistory = nextUndo,
     redoHistory = nextRedo,
     saveSlots = nextSlots,
@@ -998,6 +1019,7 @@ internal fun trimPagedCanvasEdgeEmptyPages(
   preservePanAnchoring: Boolean = true,
   animateTrimTransition: Boolean = false,
 ): FreeCanvasUiState {
+  if (!state.autoRemoveEmptyPagesEnabled) return state
   if (!state.isPagedCanvas || state.activePdfDocument != null) return state
   val layout = state.effectivePagedLayout ?: return state
   val pageCount = layout.safePageCount
@@ -1018,6 +1040,15 @@ internal fun trimPagedCanvasEdgeEmptyPages(
     if (!countsAsContent) continue
     val pageIdx = layout.pageIndexAtDocY(item.centerY)
     if (pageIdx in hasContent.indices) hasContent[pageIdx] = true
+  }
+  for (img in state.imageItems) {
+    val b = img.worldBounds(includeCrop = true)
+    if (!b.top.isFinite() || !b.bottom.isFinite()) continue
+    val first = layout.pageIndexAtDocY(b.top)
+    val last = layout.pageIndexAtDocY(b.bottom)
+    for (idx in minOf(first, last)..maxOf(first, last)) {
+      if (idx in hasContent.indices) hasContent[idx] = true
+    }
   }
 
   for (idx in layout.userAppendedPages) {
@@ -1078,6 +1109,15 @@ internal fun trimPagedCanvasEdgeEmptyPages(
       state.textItems.map { item -> item.copy(centerY = item.centerY + shiftDocY) }
     } else {
       state.textItems
+    }
+
+  val nextImages =
+    if (allEmpty) {
+      emptyList()
+    } else if (newStart > 0) {
+      state.imageItems.map { item -> item.copy(centerY = item.centerY + shiftDocY) }
+    } else {
+      state.imageItems
     }
 
   val nextUndo = shiftHistorySnapshotsVertically(state.undoHistory, shiftDocY)
@@ -1157,6 +1197,7 @@ internal fun trimPagedCanvasEdgeEmptyPages(
     pagedLayout = nextLayout,
     strokes = nextStrokes,
     textItems = nextTexts,
+    imageItems = nextImages,
     undoHistory = nextUndo,
     redoHistory = nextRedo,
     saveSlots = nextSlots,

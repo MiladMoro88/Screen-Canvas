@@ -2,6 +2,7 @@ package com.sc
 
 import android.content.Context
 import com.sc.freecanvas.FreeCanvasFontStorage
+import com.sc.freecanvas.FreeCanvasImageStorage
 import com.sc.freecanvas.FreeCanvasPdfBitmapCache
 import com.sc.freecanvas.FreeCanvasPdfStorage
 import com.sc.freecanvas.FreeCanvasSaveIndexCache
@@ -253,8 +254,10 @@ object AppCacheManager {
     runCatching {
       FreeCanvasPdfBitmapCache.trimForBackground(keepThumbnails = keepLightweightWarmCache)
     }
+    runCatching { com.sc.freecanvas.FreeCanvasImageStorage.trimForBackground() }
     if (!keepLightweightWarmCache) {
       runCatching { FreeCanvasFontStorage.clearCaches() }
+      runCatching { FreeCanvasImageStorage.clearMemoryCache() }
       runCatching { MainMenuUiCache.clearDrawables() }
       warmedFastStartupVersionKey = null
     }

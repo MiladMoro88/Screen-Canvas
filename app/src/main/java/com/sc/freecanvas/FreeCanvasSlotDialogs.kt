@@ -232,7 +232,16 @@ internal fun FreeCanvasSlotPreview(
               ?.filter { it.text.isNotEmpty() && it.centerY <= bandBot + 64f }
               .orEmpty()
           }
-        if (strokesToRender.isNotEmpty() || page0TextItems.isNotEmpty()) {
+        val page0ImageItems =
+          remember(slot?.imageItems, pdfPage0) {
+            val nextTop = pdfDoc.pages.getOrNull(1)?.top
+            val bandBot =
+              if (nextTop != null) (pdfPage0.bottom + nextTop) * 0.5f else pdfPage0.bottom
+            slot?.imageItems
+              ?.filter { it.worldBounds(includeCrop = true).top <= bandBot + 64f }
+              .orEmpty()
+          }
+        if (strokesToRender.isNotEmpty() || page0TextItems.isNotEmpty() || page0ImageItems.isNotEmpty()) {
           Canvas(
             modifier =
               Modifier.fillMaxSize()
@@ -254,6 +263,10 @@ internal fun FreeCanvasSlotPreview(
                 strokes = strokesToRender,
                 activeStroke = null,
                 textItems = page0TextItems,
+                imageItems = page0ImageItems,
+                imageBitmapProvider = { fileId ->
+                  FreeCanvasImageStorage.decodeBitmapCached(context, fileId, maxDimPx = 512)
+                },
                 canvasBackgroundColor = bgColor,
                 context = context,
                 textPaletteColors = textPaletteColors,
@@ -443,7 +456,10 @@ internal fun FreeCanvasSlotPreview(
     val previewTextItems =
       if (pdfDoc == null) slot?.textItems?.filter { it.text.isNotEmpty() }.orEmpty()
       else emptyList()
-    if (pdfDoc == null && (strokesToRender.isNotEmpty() || previewTextItems.isNotEmpty())) {
+    val previewImageItems =
+      if (pdfDoc == null) slot?.imageItems.orEmpty()
+      else emptyList()
+    if (pdfDoc == null && (strokesToRender.isNotEmpty() || previewTextItems.isNotEmpty() || previewImageItems.isNotEmpty())) {
       Canvas(
         modifier =
           Modifier.fillMaxSize()
@@ -460,6 +476,10 @@ internal fun FreeCanvasSlotPreview(
             strokes = strokesToRender,
             activeStroke = null,
             textItems = previewTextItems,
+            imageItems = previewImageItems,
+            imageBitmapProvider = { fileId ->
+              FreeCanvasImageStorage.decodeBitmapCached(context, fileId, maxDimPx = 512)
+            },
             canvasBackgroundColor = bgColor,
             context = context,
             textPaletteColors = textPaletteColors,

@@ -199,11 +199,19 @@ internal object FreeCanvasPdfIncrementalExporter {
     context: Context?,
     uiState: FreeCanvasUiState,
     onProgress: ((Float) -> Unit)? = null,
+    imageItems: List<FreeCanvasImageItem> = emptyList(),
   ): Boolean {
     if (!pdfFile.isFile || pdfFile.length() <= 0L) return false
 
     val modifiedEntries =
-      perPageContent.filter { (_, strokes, texts) -> strokes.isNotEmpty() || texts.isNotEmpty() }
+      perPageContent.filter { (page, strokes, texts) ->
+        strokes.isNotEmpty() ||
+          texts.isNotEmpty() ||
+          imageItems.any { item ->
+            val b = item.worldBounds(includeCrop = true)
+            b.right >= page.left && b.left <= page.right && b.bottom >= page.top && b.top <= page.bottom
+          }
+      }
 
     // Pure passthrough when no page has annotations: stream file bytes directly in <50ms.
     if (modifiedEntries.isEmpty()) {
@@ -356,6 +364,7 @@ internal object FreeCanvasPdfIncrementalExporter {
           bgColor = bgColor,
           context = context,
           uiState = uiState,
+          imageItems = imageItems,
         )
       if (overlay != null) {
         val (widthPx, heightPx, rgbDeflated, alphaDeflated) = overlay
@@ -507,6 +516,7 @@ internal object FreeCanvasPdfIncrementalExporter {
     bgColor: Color,
     context: Context?,
     uiState: FreeCanvasUiState,
+    imageItems: List<FreeCanvasImageItem> = emptyList(),
   ): OverlayStreamData? {
     val cropW = page.width.coerceAtLeast(1f)
     val cropH = page.height.coerceAtLeast(1f)
@@ -529,11 +539,20 @@ internal object FreeCanvasPdfIncrementalExporter {
           scale(scaleX = scale, scaleY = scale, pivot = Offset.Zero)
           translate(left = -page.left, top = -page.top)
         }) {
+          val pageImages =
+            imageItems.filter { item ->
+              val b = item.worldBounds(includeCrop = true)
+              b.right >= page.left && b.left <= page.right && b.bottom >= page.top && b.top <= page.bottom
+            }
           drawInterleavedFreeCanvasContent(
             drawScope = this,
             strokes = pageStrokes,
             activeStroke = null,
             textItems = pageTexts,
+            imageItems = pageImages,
+            imageBitmapProvider = { fileId ->
+              context?.let { FreeCanvasImageStorage.decodeBitmapCached(it, fileId) }
+            },
             canvasBackgroundColor = bgColor,
             context = context,
             textPaletteColors = uiState.textPaletteColors,

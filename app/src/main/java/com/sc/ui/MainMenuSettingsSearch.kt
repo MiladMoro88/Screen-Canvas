@@ -50,6 +50,7 @@ import com.sc.freecanvas.ImportedFontFamily
 import com.sc.freecanvas.InfiniteCanvasViewpointMarkerToggleSection
 import com.sc.freecanvas.PageDecorationSection
 import com.sc.freecanvas.PagedCanvasAutoAddToggleSection
+import com.sc.freecanvas.PagedCanvasAutoRemoveToggleSection
 import com.sc.freecanvas.PagedCanvasSeparationSection
 import com.sc.freecanvas.PagedCanvasSizeSection
 import com.sc.freecanvas.PreserveCanvasBackgroundSection
@@ -116,6 +117,7 @@ internal data class MenuSettingsCallbacks(
   val onToggleFreeCanvasPageRotated: (Boolean) -> Unit = {},
   val onSelectFreeCanvasSeamlessPages: (Boolean) -> Unit = {},
   val onToggleFreeCanvasAutoAddPages: (Boolean) -> Unit = {},
+  val onToggleFreeCanvasAutoRemoveEmptyPages: (Boolean) -> Unit = {},
   val onToggleFreeCanvasViewpointChangeMarker: (Boolean) -> Unit = {},
   val onSelectFreeCanvasDirection: (OverlayDirection) -> Unit,
   val onToggleFreeCanvasHorizontalLtr: (Boolean) -> Unit,
@@ -276,6 +278,8 @@ internal fun rememberFilteredMainMenuSettings(
   val pagedLayoutTitle = stringResource(R.string.paged_canvas_page_layout_title)
   val pagedAutoAddTitle = stringResource(R.string.paged_canvas_auto_add_title)
   val pagedAutoAddSub = stringResource(R.string.paged_canvas_auto_add_subtitle)
+  val pagedAutoRemoveTitle = stringResource(R.string.paged_canvas_auto_remove_title)
+  val pagedAutoRemoveSub = stringResource(R.string.paged_canvas_auto_remove_subtitle)
   val textSizeTitle = stringResource(R.string.text_font_size_label)
   val textPalTitle = stringResource(R.string.text_palette_title)
   val textPalSub = stringResource(R.string.text_palette_subtitle)
@@ -720,6 +724,20 @@ internal fun rememberFilteredMainMenuSettings(
           PagedCanvasAutoAddToggleSection(
             enabled = freeCanvasState.autoAddPagesEnabled,
             onToggle = callbacks.onToggleFreeCanvasAutoAddPages,
+          )
+        }
+      )
+      add(
+        MainMenuSettingSearchItem(
+          id = "fc_paged_auto_remove",
+          breadcrumb = "$freeCanvasBreadcrumbPrefix > $grpCanvas > $canvasSubPaged",
+          title = pagedAutoRemoveTitle,
+          subtitle = pagedAutoRemoveSub,
+          keywords = "paged canvas auto remove delete empty pages trim beginning end",
+        ) {
+          PagedCanvasAutoRemoveToggleSection(
+            enabled = freeCanvasState.autoRemoveEmptyPagesEnabled,
+            onToggle = callbacks.onToggleFreeCanvasAutoRemoveEmptyPages,
           )
         }
       )

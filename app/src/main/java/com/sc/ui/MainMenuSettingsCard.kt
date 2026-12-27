@@ -97,6 +97,7 @@ import com.sc.freecanvas.InfiniteCanvasSubsectionHeader
 import com.sc.freecanvas.InfiniteCanvasViewpointMarkerToggleSection
 import com.sc.freecanvas.PageDecorationSection
 import com.sc.freecanvas.PagedCanvasAutoAddToggleSection
+import com.sc.freecanvas.PagedCanvasAutoRemoveToggleSection
 import com.sc.freecanvas.PagedCanvasSeparationSection
 import com.sc.freecanvas.PagedCanvasSizeSection
 import com.sc.freecanvas.PagedCanvasSubsectionHeader
@@ -1103,6 +1104,11 @@ private fun FreeCanvasCanvasSubgroup(
     PagedCanvasAutoAddToggleSection(
       enabled = freeCanvasState.autoAddPagesEnabled,
       onToggle = callbacks.onToggleFreeCanvasAutoAddPages,
+    )
+    SettingsDivider()
+    PagedCanvasAutoRemoveToggleSection(
+      enabled = freeCanvasState.autoRemoveEmptyPagesEnabled,
+      onToggle = callbacks.onToggleFreeCanvasAutoRemoveEmptyPages,
     )
   }
 }

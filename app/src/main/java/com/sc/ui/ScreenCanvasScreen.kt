@@ -1,9 +1,11 @@
 package com.sc.ui
 
+import android.app.Activity
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.SystemClock
+import android.view.DragAndDropPermissions
 import android.view.HapticFeedbackConstants
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -33,8 +35,13 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
+import com.sc.freecanvas.FreeCanvasImageStorage
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -83,6 +90,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -202,6 +210,7 @@ fun ScreenCanvasScreen(
   onDismissExternalPdfChoice: () -> Unit = {},
   onChooseViewExternalPdf: () -> Unit = {},
   onChooseEditExternalPdf: () -> Unit = {},
+  onStageDroppedPdfUris: (suspend (List<Uri>) -> Boolean)? = null,
   freeCanvasUiState: FreeCanvasUiState? = null,
   freeCanvasRepository: FreeCanvasRepository? = null,
   waterCanvasUiState: WaterCanvasUiState? = null,
@@ -223,6 +232,17 @@ fun ScreenCanvasScreen(
   var showImportExportDialog by remember { mutableStateOf(false) }
   var showAdaptiveTextColorInfo by remember { mutableStateOf(false) }
   var pendingSettingsImportErrors by remember { mutableStateOf<List<SettingsImportError>?>(null) }
+  var isDragHoveringFiles by remember { mutableStateOf(false) }
+  var pendingDropBatch by remember { mutableStateOf<ParsedDropBatch?>(null) }
+  var lastDropBatch by remember { mutableStateOf<ParsedDropBatch?>(null) }
+  if (pendingDropBatch != null) {
+    lastDropBatch = pendingDropBatch
+  }
+  var isProcessingDropImport by remember { mutableStateOf(false) }
+  var activeDropPermissions by remember { mutableStateOf<DragAndDropPermissions?>(null) }
+  val dropPopupVisibleState = remember { MutableTransitionState(false) }
+  dropPopupVisibleState.targetState = pendingDropBatch != null
+  val dropPopupActive = dropPopupVisibleState.currentState || dropPopupVisibleState.targetState
   var lastSettingsImportErrors by remember { mutableStateOf<List<SettingsImportError>>(emptyList()) }
   if (pendingSettingsImportErrors != null) {
     lastSettingsImportErrors = pendingSettingsImportErrors!!
@@ -909,6 +929,8 @@ fun ScreenCanvasScreen(
         onToggleFreeCanvasPageRotated = effectiveFreeCanvasRepo::setPageRotated,
         onSelectFreeCanvasSeamlessPages = effectiveFreeCanvasRepo::setSeamlessPages,
         onToggleFreeCanvasAutoAddPages = effectiveFreeCanvasRepo::setAutoAddPagesEnabled,
+        onToggleFreeCanvasAutoRemoveEmptyPages =
+          effectiveFreeCanvasRepo::setAutoRemoveEmptyPagesEnabled,
         onToggleFreeCanvasViewpointChangeMarker =
           effectiveFreeCanvasRepo::setViewpointChangeMarkerEnabled,
         onSelectFreeCanvasDirection = effectiveFreeCanvasRepo::setOverlayDirection,
@@ -1396,6 +1418,62 @@ fun ScreenCanvasScreen(
       }
     }
 
+  val latestFreeCanvasVisibleForDrop by rememberUpdatedState(freeCanvasVisible)
+  val latestIsPdfViewModeForDrop by rememberUpdatedState(mainMenuFreeCanvasState.isPdfViewMode)
+  val rootDragAndDropTarget =
+    remember(context, menuScope) {
+      object : DragAndDropTarget {
+        override fun onStarted(event: DragAndDropEvent) {
+          isDragHoveringFiles = true
+        }
+
+        override fun onEntered(event: DragAndDropEvent) {
+          isDragHoveringFiles = true
+        }
+
+        override fun onExited(event: DragAndDropEvent) {
+          isDragHoveringFiles = false
+        }
+
+        override fun onEnded(event: DragAndDropEvent) {
+          isDragHoveringFiles = false
+        }
+
+        override fun onDrop(event: DragAndDropEvent): Boolean {
+          isDragHoveringFiles = false
+          val androidEvent = event.toAndroidDragEvent()
+          val clipData = androidEvent.clipData ?: return false
+          if (clipData.itemCount <= 0) return false
+          val dropPos = Offset(androidEvent.x, androidEvent.y)
+          val onEditableCanvas = latestFreeCanvasVisibleForDrop && !latestIsPdfViewModeForDrop
+          val perms =
+            runCatching {
+              (context as? Activity)?.requestDragAndDropPermissions(androidEvent)
+            }.getOrNull()
+          activeDropPermissions?.let { runCatching { it.release() } }
+          activeDropPermissions = perms
+          menuScope.launch {
+            val batch =
+              withContext(Dispatchers.IO) {
+                AppDropParser.parseClipData(
+                  context = context,
+                  clipData = clipData,
+                  dropPositionInRoot = dropPos,
+                  droppedOnEditableFreeCanvas = onEditableCanvas,
+                )
+              }
+            if (batch.items.isNotEmpty()) {
+              pendingDropBatch = batch
+            } else {
+              activeDropPermissions?.let { runCatching { it.release() } }
+              activeDropPermissions = null
+            }
+          }
+          return true
+        }
+      }
+    }
+
   CompositionLocalProvider(
     LocalBlurEnabled provides !uiState.disableBlur,
     LocalEnhancedBlurEnabled provides uiState.enhancedBlurEnabled,
@@ -1410,7 +1488,13 @@ fun ScreenCanvasScreen(
             .onSizeChanged {
               rootWidthPx = it.width
               rootHeightPx = it.height
-            },
+            }
+            .dragAndDropTarget(
+              shouldStartDragAndDrop = { event ->
+                event.toAndroidDragEvent().clipDescription != null
+              },
+              target = rootDragAndDropTarget,
+            ),
     ) {
       val defaultBringIntoViewSpec = LocalBringIntoViewSpec.current
       val stickyTopBringIntoViewSpec =
@@ -2649,6 +2733,208 @@ fun ScreenCanvasScreen(
             onChooseEdit = onChooseEditExternalPdf,
           )
         }
+      }
+
+      AppDragDropHoverOverlay(
+        visible = isDragHoveringFiles,
+        isOverEditableFreeCanvas = freeCanvasVisible && !mainMenuFreeCanvasState.isPdfViewMode,
+        disableBlur = uiState.disableBlur,
+        backdrop = screenBackdrop,
+      )
+
+      if (dropPopupActive) {
+        val dismissDropPopup: () -> Unit = {
+          if (!isProcessingDropImport) {
+            pendingDropBatch = null
+            activeDropPermissions?.let { runCatching { it.release() } }
+            activeDropPermissions = null
+          }
+        }
+        AppDragDropPopupModal(
+          visible = pendingDropBatch != null,
+          visibleState = dropPopupVisibleState,
+          batch = pendingDropBatch ?: lastDropBatch,
+          isProcessing = isProcessingDropImport,
+          disableBlur = uiState.disableBlur,
+          backdrop = screenBackdrop,
+          onDismiss = dismissDropPopup,
+          onConfirmImport = { batch ->
+            if (!isProcessingDropImport) {
+              isProcessingDropImport = true
+              menuScope.launch {
+                try {
+                  // 1. Settings XML
+                  for (xmlItem in batch.settingsXmlItems) {
+                    val xmlText =
+                      withContext(Dispatchers.IO) {
+                        runCatching {
+                          context.contentResolver.openInputStream(xmlItem.uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                            it.readText()
+                          }
+                        }.getOrNull()
+                      }
+                    if (xmlText == null) {
+                      pendingSettingsImportErrors =
+                        listOf(SettingsImportError("file", xmlItem.displayName, "Could not read XML file"))
+                    } else {
+                      val result = withContext(Dispatchers.IO) { parseAndValidateSettingsXml(xmlText) }
+                      if (result.appliedCount > 0) {
+                        applyValidatedSettingsImport(
+                          result = result,
+                          callbacks = menuSettingsCallbacks,
+                          onSetSyncSettingsEnabled = onSetSyncSettingsEnabled,
+                          onSelectOverlayColor = onSelectOverlayColor,
+                          onSelectOverlayHighlightColor = onSelectOverlayHighlightColor,
+                          onUpdateOverlayPaletteColor = onUpdatePaletteColor,
+                          onUpdateOverlayHighlightPaletteColor = onUpdateHighlightPaletteColor,
+                          onSaveOverlayGestureBindings = onSaveGestureBindings,
+                          currentOverlayGestures = uiState.gestureBindings,
+                          freeCanvasRepo = effectiveFreeCanvasRepo,
+                        )
+                      }
+                      if (result.errors.isNotEmpty()) {
+                        pendingSettingsImportErrors = result.errors
+                      } else {
+                        Toast.makeText(
+                          context,
+                          context.getString(R.string.settings_import_success, result.appliedCount),
+                          Toast.LENGTH_SHORT,
+                        ).show()
+                      }
+                    }
+                  }
+
+                  // 2. Custom Fonts
+                  if (batch.fontItems.isNotEmpty()) {
+                    val fontUris = batch.fontItems.map { it.uri }
+                    val result = withContext(Dispatchers.IO) { effectiveFreeCanvasRepo.importFonts(fontUris) }
+                    val msg =
+                      when {
+                        result.newlyVisibleFamilies.size == 1 && result.variantOnlyFamilies.isEmpty() ->
+                          context.getString(
+                            R.string.text_imported_font_single_toast,
+                            result.newlyVisibleFamilies.first().displayName,
+                          )
+                        result.newlyVisibleFamilies.size > 1 ->
+                          context.getString(
+                            R.string.text_imported_font_multi_toast,
+                            result.newlyVisibleFamilies.size,
+                          )
+                        result.importedFileCount > 0 ->
+                          context.getString(
+                            R.string.text_imported_font_multi_toast,
+                            result.importedFileCount,
+                          )
+                        else -> context.getString(R.string.text_import_font_failed_toast)
+                      }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                  }
+
+                  // 3. Images (insert onto editable Free Canvas at drop coordinates, or open canvas first)
+                  if (batch.imageItems.isNotEmpty()) {
+                    val needOpenCanvas = !batch.droppedOnEditableFreeCanvas
+                    if (needOpenCanvas) {
+                      onStopActiveOverlay()
+                      if (effectiveFreeCanvasRepo.state.value.isPdfViewMode) {
+                        effectiveFreeCanvasRepo.resetToEmptyCanvas()
+                      }
+                      freeCanvasOpenDirectToken++
+                      freeCanvasVisible = true
+                    }
+                    var failedCount = 0
+                    batch.imageItems.forEachIndexed { idx, imgItem ->
+                      val imported =
+                        withContext(Dispatchers.IO) {
+                          FreeCanvasImageStorage.importImageFromUri(context, imgItem.uri)
+                        }
+                      if (imported != null) {
+                        effectiveFreeCanvasRepo.addImageAtViewportCenter(
+                          imageFileId = imported.imageFileId,
+                          naturalWidthPx = imported.naturalWidthPx,
+                          naturalHeightPx = imported.naturalHeightPx,
+                          overrideViewPoint =
+                            if (!needOpenCanvas && batch.imageItems.size == 1 && idx == 0) {
+                              batch.dropPositionInRoot
+                            } else {
+                              null
+                            },
+                        )
+                      } else {
+                        failedCount++
+                      }
+                    }
+                    if (failedCount > 0) {
+                      Toast.makeText(
+                        context,
+                        context.getString(R.string.image_import_failed_toast),
+                        Toast.LENGTH_SHORT,
+                      ).show()
+                    }
+                  }
+
+                  // 4. DCF Canvas Packages
+                  if (batch.dcfItems.isNotEmpty()) {
+                    val pkgs =
+                      withContext(Dispatchers.IO) {
+                        batch.dcfItems.mapNotNull { item -> readAndDecodeDcfPackageUri(context, item.uri) }
+                      }
+                    if (pkgs.isNotEmpty()) {
+                      showFreeCanvasNewDialog = false
+                      effectiveFreeCanvasRepo.beginDcfPackageImport(
+                        context = context,
+                        packages = pkgs,
+                        openFirst = batch.pdfItems.isEmpty() && batch.imageItems.isEmpty(),
+                      )
+                      onStopActiveOverlay()
+                      freeCanvasOpenDirectToken++
+                      freeCanvasVisible = true
+                    } else {
+                      Toast.makeText(
+                        context,
+                        context.getString(R.string.free_canvas_import_failed_toast),
+                        Toast.LENGTH_SHORT,
+                      ).show()
+                    }
+                  }
+
+                  // 5. PDF Documents
+                  if (batch.pdfItems.isNotEmpty()) {
+                    val pdfUris = batch.pdfItems.map { it.uri }
+                    if (onStageDroppedPdfUris != null) {
+                      val stagedOk = onStageDroppedPdfUris(pdfUris)
+                      if (!stagedOk) {
+                        Toast.makeText(
+                          context,
+                          context.getString(R.string.free_canvas_import_pdf_failed_toast),
+                          Toast.LENGTH_SHORT,
+                        ).show()
+                      }
+                    } else {
+                      val imported = effectiveFreeCanvasRepo.importPdfFromUri(context, pdfUris.first())
+                      if (imported != null) {
+                        showFreeCanvasNewDialog = false
+                        onStopActiveOverlay()
+                        freeCanvasOpenDirectToken++
+                        freeCanvasVisible = true
+                      } else {
+                        Toast.makeText(
+                          context,
+                          context.getString(R.string.free_canvas_import_pdf_failed_toast),
+                          Toast.LENGTH_SHORT,
+                        ).show()
+                      }
+                    }
+                  }
+                } finally {
+                  isProcessingDropImport = false
+                  pendingDropBatch = null
+                  activeDropPermissions?.let { runCatching { it.release() } }
+                  activeDropPermissions = null
+                }
+              }
+            }
+          },
+        )
       }
       }
     }

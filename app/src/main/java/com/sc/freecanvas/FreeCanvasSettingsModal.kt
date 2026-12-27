@@ -66,6 +66,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FormatColorFill
@@ -205,6 +206,7 @@ internal fun FreeCanvasSettingsModal(
   onTogglePageRotated: (Boolean) -> Unit = {},
   onSelectSeamlessPages: (Boolean) -> Unit = {},
   onToggleAutoAddPages: (Boolean) -> Unit = {},
+  onToggleAutoRemoveEmptyPages: (Boolean) -> Unit = {},
   onToggleViewpointChangeMarker: (Boolean) -> Unit = {},
   onSelectDirection: (OverlayDirection) -> Unit,
   onToggleHorizontalLtr: (Boolean) -> Unit,
@@ -551,6 +553,11 @@ internal fun FreeCanvasSettingsModal(
                   PagedCanvasAutoAddToggleSection(
                     enabled = uiState.autoAddPagesEnabled,
                     onToggle = onToggleAutoAddPages,
+                  )
+                  SettingsDivider()
+                  PagedCanvasAutoRemoveToggleSection(
+                    enabled = uiState.autoRemoveEmptyPagesEnabled,
+                    onToggle = onToggleAutoRemoveEmptyPages,
                   )
                 }
 
@@ -2511,6 +2518,29 @@ internal fun PagedCanvasAutoAddToggleSection(
     iconContent = {
       Icon(
         imageVector = Icons.Rounded.PostAdd,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(20.dp),
+      )
+    },
+  )
+}
+
+@Composable
+internal fun PagedCanvasAutoRemoveToggleSection(
+  enabled: Boolean,
+  onToggle: (Boolean) -> Unit,
+) {
+  SettingsToggleCard(
+    title = stringResource(R.string.paged_canvas_auto_remove_title),
+    subtitle = stringResource(R.string.paged_canvas_auto_remove_subtitle),
+    checked = enabled,
+    cardTag = "paged_canvas_auto_remove_card",
+    switchTag = "paged_canvas_auto_remove_switch",
+    onToggle = onToggle,
+    iconContent = {
+      Icon(
+        imageVector = Icons.Rounded.DeleteSweep,
         contentDescription = null,
         tint = MaterialTheme.colorScheme.primary,
         modifier = Modifier.size(20.dp),

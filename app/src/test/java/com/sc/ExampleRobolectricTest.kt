@@ -6514,7 +6514,7 @@ class ExampleRobolectricTest {
         onSlotIdObserved = { if (it > seqMaxSlot) seqMaxSlot = it },
         onStrokeIdObserved = { if (it > seqMaxStroke) seqMaxStroke = it },
         onTextIdObserved = {},
-        onZOrderSync = { _, _ -> },
+        onZOrderSync = { _, _, _ -> },
       )
     var parMaxSlot = 0L
     var parMaxStroke = 0L
@@ -6525,7 +6525,7 @@ class ExampleRobolectricTest {
           onSlotIdObserved = { if (it > parMaxSlot) parMaxSlot = it },
           onStrokeIdObserved = { if (it > parMaxStroke) parMaxStroke = it },
           onTextIdObserved = {},
-          onZOrderSync = { _, _ -> },
+          onZOrderSync = { _, _, _ -> },
         )
       }
     assertEquals(seqParsed.size, parParsed.size)

@@ -79,6 +79,7 @@ internal object FreeCanvasPrefKeys {
   val PAGE_ROTATED = booleanPreferencesKey("free_canvas_page_rotated")
   val SEAMLESS_PAGES = booleanPreferencesKey("free_canvas_seamless_pages")
   val AUTO_ADD_PAGES = booleanPreferencesKey("free_canvas_auto_add_pages")
+  val AUTO_REMOVE_EMPTY_PAGES = booleanPreferencesKey("free_canvas_auto_remove_empty_pages")
   val VIEWPOINT_CHANGE_MARKER = booleanPreferencesKey("free_canvas_viewpoint_change_marker")
 }
 
@@ -166,6 +167,13 @@ internal object FreeCanvasRepositoryPersistence {
         textArr.put(FreeCanvasDcfCodec.encodeTextItemToJson(item))
       }
       obj.put("textElements", textArr)
+      if (slot.imageItems.isNotEmpty()) {
+        val imageArr = JSONArray()
+        slot.imageItems.forEach { img ->
+          imageArr.put(FreeCanvasDcfCodec.encodeImageItemToJson(img))
+        }
+        obj.put("imageElements", imageArr)
+      }
       if (slot.bookmarks.isNotEmpty()) {
         val bookmarksArr = JSONArray()
         slot.bookmarks.forEach { bm ->
@@ -203,6 +211,7 @@ internal object FreeCanvasRepositoryPersistence {
     val maxSlotId: Long,
     val maxStrokeId: Long,
     val maxTextId: Long,
+    val maxImageId: Long,
     val maxZOrder: Long,
   )
 
@@ -210,6 +219,7 @@ internal object FreeCanvasRepositoryPersistence {
     val slotId = obj.optLong("id", (index + 1).toLong())
     var maxStrokeId = 0L
     var maxTextId = 0L
+    var maxImageId = 0L
     val name = obj.optString("name", "Save ${index + 1}").ifBlank { "Save ${index + 1}" }
     val lightBg =
       if (obj.has("lightBg")) Color(obj.getInt("lightBg"))
@@ -251,12 +261,22 @@ internal object FreeCanvasRepositoryPersistence {
         if (rawTextId > maxTextId) maxTextId = rawTextId
         rawTextId
       }
-    val (normalizedSlotStrokes, normalizedSlotTexts) =
-      FreeCanvasDcfCodec.normalizeInterleavedZOrders(parsedStrokes, parsedTextItems)
+    val parsedImageItems =
+      FreeCanvasDcfCodec.decodeImageItemsArray(obj.optJSONArray("imageElements")) { rawImageId ->
+        if (rawImageId > maxImageId) maxImageId = rawImageId
+        rawImageId
+      }
+    val (normalizedSlotStrokes, normalizedSlotTexts, normalizedSlotImages) =
+      FreeCanvasDcfCodec.normalizeInterleavedZOrdersAll(
+        parsedStrokes,
+        parsedTextItems,
+        parsedImageItems,
+      )
     val maxZOrder =
       maxOf(
         normalizedSlotStrokes.maxOfOrNull { it.zOrder } ?: 0L,
         normalizedSlotTexts.maxOfOrNull { it.zOrder } ?: 0L,
+        normalizedSlotImages.maxOfOrNull { it.zOrder } ?: 0L,
       )
     val futureMeta = FreeCanvasDcfCodec.extractFutureSchemaMetadata(obj)
     val parsedBookmarks =
@@ -290,6 +310,7 @@ internal object FreeCanvasRepositoryPersistence {
         name = name,
         strokes = normalizedSlotStrokes,
         textItems = normalizedSlotTexts,
+        imageItems = normalizedSlotImages,
         lightBackgroundColor = lightBg,
         darkBackgroundColor = darkBg,
         activeBackgroundOverride = overrideBg,
@@ -310,6 +331,7 @@ internal object FreeCanvasRepositoryPersistence {
       maxSlotId = slotId,
       maxStrokeId = maxStrokeId,
       maxTextId = maxTextId,
+      maxImageId = maxImageId,
       maxZOrder = maxZOrder,
     )
   }
@@ -319,24 +341,28 @@ internal object FreeCanvasRepositoryPersistence {
     onSlotIdObserved: (Long) -> Unit,
     onStrokeIdObserved: (Long) -> Unit,
     onTextIdObserved: (Long) -> Unit,
-    onZOrderSync: (List<DrawingStroke>, List<FreeCanvasTextItem>) -> Unit,
+    onImageIdObserved: (Long) -> Unit = {},
+    onZOrderSync: (List<DrawingStroke>, List<FreeCanvasTextItem>, List<FreeCanvasImageItem>) -> Unit,
   ): List<FreeCanvasSaveSlot> {
     var maxSlotId = Long.MIN_VALUE
     var maxStrokeId = Long.MIN_VALUE
     var maxTextId = Long.MIN_VALUE
+    var maxImageId = Long.MIN_VALUE
     val slots = ArrayList<FreeCanvasSaveSlot>(parsed.size)
     parsed.forEach { entry ->
       if (entry.maxSlotId > maxSlotId) maxSlotId = entry.maxSlotId
       if (entry.maxStrokeId > maxStrokeId) maxStrokeId = entry.maxStrokeId
       if (entry.maxTextId > maxTextId) maxTextId = entry.maxTextId
+      if (entry.maxImageId > maxImageId) maxImageId = entry.maxImageId
       slots.add(entry.slot)
     }
     if (maxSlotId != Long.MIN_VALUE) onSlotIdObserved(maxSlotId)
     if (maxStrokeId > 0L) onStrokeIdObserved(maxStrokeId)
     if (maxTextId > 0L) onTextIdObserved(maxTextId)
+    if (maxImageId > 0L) onImageIdObserved(maxImageId)
     parsed.maxByOrNull { it.maxZOrder }?.let { top ->
       if (top.maxZOrder > 0L) {
-        onZOrderSync(top.slot.strokes, top.slot.textItems)
+        onZOrderSync(top.slot.strokes, top.slot.textItems, top.slot.imageItems)
       }
     }
     return slots
@@ -347,7 +373,8 @@ internal object FreeCanvasRepositoryPersistence {
     onSlotIdObserved: (Long) -> Unit,
     onStrokeIdObserved: (Long) -> Unit,
     onTextIdObserved: (Long) -> Unit,
-    onZOrderSync: (List<DrawingStroke>, List<FreeCanvasTextItem>) -> Unit,
+    onImageIdObserved: (Long) -> Unit = {},
+    onZOrderSync: (List<DrawingStroke>, List<FreeCanvasTextItem>, List<FreeCanvasImageItem>) -> Unit,
   ): List<FreeCanvasSaveSlot> {
     if (raw.isNullOrBlank()) return emptyList()
     return runCatching {
@@ -379,6 +406,7 @@ internal object FreeCanvasRepositoryPersistence {
         onSlotIdObserved = onSlotIdObserved,
         onStrokeIdObserved = onStrokeIdObserved,
         onTextIdObserved = onTextIdObserved,
+        onImageIdObserved = onImageIdObserved,
         onZOrderSync = onZOrderSync,
       )
     }.getOrDefault(emptyList())
@@ -389,7 +417,8 @@ internal object FreeCanvasRepositoryPersistence {
     onSlotIdObserved: (Long) -> Unit,
     onStrokeIdObserved: (Long) -> Unit,
     onTextIdObserved: (Long) -> Unit,
-    onZOrderSync: (List<DrawingStroke>, List<FreeCanvasTextItem>) -> Unit,
+    onImageIdObserved: (Long) -> Unit = {},
+    onZOrderSync: (List<DrawingStroke>, List<FreeCanvasTextItem>, List<FreeCanvasImageItem>) -> Unit,
   ): List<FreeCanvasSaveSlot> {
     if (raw.isNullOrBlank()) return emptyList()
     return runCatching {
@@ -404,6 +433,7 @@ internal object FreeCanvasRepositoryPersistence {
         onSlotIdObserved = onSlotIdObserved,
         onStrokeIdObserved = onStrokeIdObserved,
         onTextIdObserved = onTextIdObserved,
+        onImageIdObserved = onImageIdObserved,
         onZOrderSync = onZOrderSync,
       )
     }.getOrDefault(emptyList())

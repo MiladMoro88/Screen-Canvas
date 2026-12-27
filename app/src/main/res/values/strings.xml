@@ -492,4 +492,36 @@
     <!-- Version 2.4.6: View-Only Import To Edit & Remove Bookmark -->
     <string name="quick_actions_import_to_edit">Import To Edit</string>
     <string name="quick_actions_remove_bookmark">Remove Bookmark</string>
+
+    <!-- Version 2.5.0: Free Canvas Images & Auto-Remove Empty Pages -->
+    <string name="paged_canvas_auto_remove_title">Auto-Remove Empty Pages</string>
+    <string name="paged_canvas_auto_remove_subtitle">Automatically remove consecutive empty pages at the beginning and end</string>
+    <string name="image_settings_title">Image Settings</string>
+    <string name="image_settings_rounded_corners">Rounded Corners</string>
+    <string name="image_settings_crop_hint">Swipe any side inward or outward to crop the image</string>
+    <string name="image_settings_reset_crop">Reset Crop</string>
+    <string name="image_settings_delete">Delete Image</string>
+    <string name="image_import_failed_toast">Could not import the selected image</string>
+
+    <!-- Version 2.5.0: Drag & Drop Import -->
+    <string name="drag_drop_hover_title">Drop to import</string>
+    <string name="drag_drop_hover_subtitle_app">Drop PDF, DCF canvas, Settings XML, or font files</string>
+    <string name="drag_drop_hover_subtitle_canvas">Drop image onto canvas, or PDF, DCF, Settings XML, or font</string>
+    <string name="drag_drop_popup_title">Dropped Files</string>
+    <string name="drag_drop_popup_subtitle_single">Review the detected file before importing</string>
+    <string name="drag_drop_popup_subtitle_multi">%1$d items detected — choose how to import</string>
+    <string name="drag_drop_kind_pdf">PDF Document</string>
+    <string name="drag_drop_kind_dcf">Canvas Package (.dcf)</string>
+    <string name="drag_drop_kind_image">Image</string>
+    <string name="drag_drop_kind_settings_xml">Settings XML</string>
+    <string name="drag_drop_kind_font">Custom Font</string>
+    <string name="drag_drop_kind_unsupported">Unsupported File</string>
+    <string name="drag_drop_action_import">Import</string>
+    <string name="drag_drop_action_import_all">Import All (%1$d)</string>
+    <string name="drag_drop_action_insert_image">Insert on Canvas</string>
+    <string name="drag_drop_action_open_canvas_insert">Open Canvas &amp; Insert</string>
+    <string name="drag_drop_action_dismiss">Dismiss</string>
+    <string name="drag_drop_image_outside_canvas_hint">Images insert into an editable Free Canvas. Open Free Canvas to place this image.</string>
+    <string name="drag_drop_no_supported_hint">No supported Screen Canvas files were found in this drop.</string>
+    <string name="drag_drop_unknown_file">Dropped file</string>
 </resources>
