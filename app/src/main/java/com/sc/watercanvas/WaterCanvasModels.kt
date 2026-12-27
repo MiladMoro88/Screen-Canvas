@@ -157,6 +157,8 @@ data class TargetCatchBox(
   val oscillationAmplitude: Float = 0f,
   val oscillationSpeedRadPerSec: Float = 0f,
   val oscillationPhaseRad: Float = 0f,
+  val baseOscillationAmplitude: Float = oscillationAmplitude,
+  val baseOscillationSpeedRadPerSec: Float = oscillationSpeedRadPerSec,
 ) {
   val left: Float
     get() = centerX - width * 0.5f

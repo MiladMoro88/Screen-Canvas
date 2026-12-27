@@ -39,13 +39,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddBox
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.BookmarkRemove
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.FilterCenterFocus
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.PostAdd
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -74,6 +78,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -135,6 +140,7 @@ internal fun computeQuickActionsAnchorX(
  * Uses a non-consuming [PointerEventPass.Initial] observer so tapping outside closes the menu
  * while passing the touch straight through to the underlying canvas, overlay, or top bar.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FreeCanvasQuickActionsMenu(
   visible: Boolean,
@@ -151,10 +157,12 @@ internal fun FreeCanvasQuickActionsMenu(
   scrollOffsetProvider: () -> Int,
   onDismiss: () -> Unit,
   onSaveNow: () -> Unit,
+  onImportToEdit: () -> Unit = {},
   onCenterViewpoint: () -> Unit,
   onAppendPage: () -> Unit,
   onInsertImage: () -> Unit,
   bookmarks: List<FreeCanvasBookmark> = emptyList(),
+  isCurrentBookmarked: Boolean = false,
   onJumpToBookmark: (FreeCanvasBookmark) -> Unit = {},
   onAddBookmark: () -> Unit = {},
   modifier: Modifier = Modifier,
@@ -426,7 +434,18 @@ internal fun FreeCanvasQuickActionsMenu(
                   icon = Icons.Rounded.Save,
                   title = stringResource(R.string.quick_actions_category_save),
                 )
-                if (!isPdfViewMode) {
+                if (isPdfViewMode) {
+                  QuickActionMenuButton(
+                    icon = Icons.Rounded.UploadFile,
+                    label = stringResource(R.string.quick_actions_import_to_edit),
+                    testTag = "quick_actions_import_to_edit_button",
+                    isPrimary = true,
+                    onClick = {
+                      onDismiss()
+                      onImportToEdit()
+                    },
+                  )
+                } else {
                   QuickActionMenuButton(
                     icon = Icons.Rounded.Save,
                     label = stringResource(R.string.free_canvas_save_now),
@@ -473,46 +492,53 @@ internal fun FreeCanvasQuickActionsMenu(
                 }
               }
 
-              // Category 3: Insert
-              Column(
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-                modifier =
-                  Modifier.graphicsLayer {
-                    val a = (if (isInfiniteCanvas) section2Progress else section1Progress).coerceIn(0f, 1f)
-                    val b = sectionBounce1.coerceIn(0f, 1.18f)
-                    alpha = a
-                    translationY = (1f - b) * -itemLiftPx * 1.15f
-                    scaleX = 0.91f + 0.09f * b
-                    scaleY = 0.91f + 0.09f * b
-                  },
-              ) {
-                HorizontalDivider(
-                  color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                )
-                QuickActionCategoryHeader(
-                  icon = Icons.Rounded.AddBox,
-                  title = stringResource(R.string.quick_actions_category_insert),
-                )
-                if (isPagedCanvas) {
-                  QuickActionMenuButton(
-                    icon = Icons.Rounded.PostAdd,
-                    label = stringResource(R.string.quick_actions_append_page),
-                    testTag = "quick_actions_append_page_button",
-                    onClick = {
-                      onDismiss()
-                      onAppendPage()
+              // Category 3: Insert (hidden completely in PDF view-only mode)
+              val showAppendPage = isPagedCanvas && !isPdfViewMode
+              val showInsertImage = !isPdfViewMode
+              val showInsertCategory = showAppendPage || showInsertImage
+              if (showInsertCategory) {
+                Column(
+                  verticalArrangement = Arrangement.spacedBy(3.dp),
+                  modifier =
+                    Modifier.graphicsLayer {
+                      val a = (if (isInfiniteCanvas) section2Progress else section1Progress).coerceIn(0f, 1f)
+                      val b = sectionBounce1.coerceIn(0f, 1.18f)
+                      alpha = a
+                      translationY = (1f - b) * -itemLiftPx * 1.15f
+                      scaleX = 0.91f + 0.09f * b
+                      scaleY = 0.91f + 0.09f * b
                     },
+                ) {
+                  HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                   )
+                  QuickActionCategoryHeader(
+                    icon = Icons.Rounded.AddBox,
+                    title = stringResource(R.string.quick_actions_category_insert),
+                  )
+                  if (showAppendPage) {
+                    QuickActionMenuButton(
+                      icon = Icons.Rounded.PostAdd,
+                      label = stringResource(R.string.quick_actions_append_page),
+                      testTag = "quick_actions_append_page_button",
+                      onClick = {
+                        onDismiss()
+                        onAppendPage()
+                      },
+                    )
+                  }
+                  if (showInsertImage) {
+                    QuickActionMenuButton(
+                      icon = Icons.Rounded.AddPhotoAlternate,
+                      label = stringResource(R.string.quick_actions_insert_image),
+                      testTag = "quick_actions_insert_image_button",
+                      onClick = {
+                        onDismiss()
+                        onInsertImage()
+                      },
+                    )
+                  }
                 }
-                QuickActionMenuButton(
-                  icon = Icons.Rounded.AddPhotoAlternate,
-                  label = stringResource(R.string.quick_actions_insert_image),
-                  testTag = "quick_actions_insert_image_button",
-                  onClick = {
-                    onDismiss()
-                    onInsertImage()
-                  },
-                )
               }
 
               // Category 4: Bookmarks
@@ -520,7 +546,12 @@ internal fun FreeCanvasQuickActionsMenu(
                 verticalArrangement = Arrangement.spacedBy(3.dp),
                 modifier =
                   Modifier.graphicsLayer {
-                    val a = (if (isInfiniteCanvas) section3Progress else section2Progress).coerceIn(0f, 1f)
+                    val a =
+                      when {
+                        isInfiniteCanvas && showInsertCategory -> section3Progress
+                        isInfiniteCanvas || showInsertCategory -> section2Progress
+                        else -> section1Progress
+                      }.coerceIn(0f, 1f)
                     val b = sectionBounce1.coerceIn(0f, 1.18f)
                     alpha = a
                     translationY = (1f - b) * -itemLiftPx * 1.2f
@@ -535,20 +566,39 @@ internal fun FreeCanvasQuickActionsMenu(
                   icon = Icons.Rounded.Bookmarks,
                   title = stringResource(R.string.free_canvas_save_info_bookmarks),
                 )
-                bookmarks.forEach { bookmark ->
-                  QuickActionBookmarkButton(
-                    label = bookmark.name,
-                    testTag = "quick_actions_bookmark_item_${bookmark.id}",
-                    onClick = {
-                      onDismiss()
-                      onJumpToBookmark(bookmark)
-                    },
-                  )
+                if (bookmarks.isNotEmpty()) {
+                  CompositionLocalProvider(
+                    LocalMinimumInteractiveComponentSize provides Dp.Unspecified
+                  ) {
+                    Column(
+                      modifier = Modifier.fillMaxWidth(),
+                      verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                      bookmarks.forEach { bookmark ->
+                        QuickActionBookmarkButton(
+                          label = bookmark.name,
+                          testTag = "quick_actions_bookmark_item_${bookmark.id}",
+                          onClick = {
+                            onDismiss()
+                            onJumpToBookmark(bookmark)
+                          },
+                        )
+                      }
+                    }
+                  }
                 }
                 QuickActionMenuButton(
-                  icon = Icons.Rounded.Add,
-                  label = stringResource(R.string.quick_actions_add_bookmark),
-                  testTag = "quick_actions_add_bookmark_button",
+                  icon =
+                    if (isCurrentBookmarked) Icons.Rounded.BookmarkRemove
+                    else Icons.Rounded.Add,
+                  label =
+                    stringResource(
+                      if (isCurrentBookmarked) R.string.quick_actions_remove_bookmark
+                      else R.string.quick_actions_add_bookmark
+                    ),
+                  testTag =
+                    if (isCurrentBookmarked) "quick_actions_remove_bookmark_button"
+                    else "quick_actions_add_bookmark_button",
                   onClick = {
                     onDismiss()
                     onAddBookmark()
@@ -627,9 +677,9 @@ private fun QuickActionMenuButton(
         .testTag(testTag),
   ) {
     Row(
-      modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = if (isPrimary) Arrangement.Center else Arrangement.Start,
+      horizontalArrangement = Arrangement.Start,
     ) {
       Icon(
         imageVector = icon,

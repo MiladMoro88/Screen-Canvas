@@ -488,4 +488,8 @@
 
     <!-- Version 2.4.4: Quick Actions Bookmarks -->
     <string name="quick_actions_add_bookmark">افزودن نشانک</string>
+
+    <!-- Version 2.4.6: View-Only Import To Edit & Remove Bookmark -->
+    <string name="quick_actions_import_to_edit">وارد کردن برای ویرایش</string>
+    <string name="quick_actions_remove_bookmark">حذف نشانک</string>
 </resources>

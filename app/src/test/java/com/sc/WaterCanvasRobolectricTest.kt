@@ -958,8 +958,8 @@ class WaterCanvasRobolectricTest {
           (it.obstacles.isEmpty() && it.curvedObstacles.isEmpty() && it.circles.isEmpty())
       },
     )
-    val l46Level = WaterCanvasLevelGenerator.generateLevel(48, WaterCanvasDifficulty.MEDIUM, levelSeed = 4242L)
-    assertTrue("Level 46+ must enable horizontally oscillating catch box", l46Level.targetBox.isMoving)
+    val l46Level = WaterCanvasLevelGenerator.generateLevel(48, WaterCanvasDifficulty.HARD, levelSeed = 4242L)
+    assertTrue("Level 46+ on Hard must enable horizontally oscillating catch box", l46Level.targetBox.isMoving)
     assertTrue(l46Level.targetBox.sweptMinX >= l46Level.targetBox.width * 0.5f)
     assertTrue(l46Level.targetBox.sweptMaxX <= com.sc.watercanvas.WATER_WORLD_WIDTH - l46Level.targetBox.width * 0.5f)
 

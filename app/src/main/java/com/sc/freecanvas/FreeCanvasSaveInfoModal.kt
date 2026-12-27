@@ -161,6 +161,7 @@ internal fun FreeCanvasSaveInfoModal(
   onRenameBookmark: (bookmarkId: Long, newName: String) -> Unit,
   onDeleteBookmark: (bookmarkId: Long) -> Unit = {},
   onSaveNow: (() -> Unit)? = null,
+  onImportToEdit: (() -> Unit)? = null,
   onDeleteSave: () -> Unit,
 ) {
   val haptics = LocalHapticFeedback.current
@@ -862,6 +863,39 @@ internal fun FreeCanvasSaveInfoModal(
                           Modifier.fillMaxWidth()
                             .padding(top = 2.dp)
                             .testTag("save_info_temporary_save_label"),
+                      )
+                    }
+                  } else if (isPdfViewMode && onImportToEdit != null) {
+                    val importToEditInteraction = remember { MutableInteractionSource() }
+                    val importToEditTactile =
+                      rememberTactileMotion(importToEditInteraction, pressedScale = 0.96f)
+                    Button(
+                      onClick = {
+                        importToEditTactile.triggerClickBounce()
+                        onDismiss()
+                        onImportToEdit()
+                      },
+                      interactionSource = importToEditInteraction,
+                      shape = RoundedCornerShape(16.dp),
+                      contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                      modifier =
+                        Modifier.fillMaxWidth()
+                          .heightIn(min = 48.dp)
+                          .tactileScale(importToEditTactile)
+                          .testTag("save_info_import_to_edit_button"),
+                    ) {
+                      Icon(
+                        imageVector = Icons.Rounded.UploadFile,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                      )
+                      Spacer(modifier = Modifier.width(8.dp))
+                      SingleLineAutoSizeText(
+                        text = stringResource(R.string.quick_actions_import_to_edit),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f, fill = false),
                       )
                     }
                   }

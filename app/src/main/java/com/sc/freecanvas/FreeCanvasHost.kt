@@ -3235,6 +3235,35 @@ private fun FreeCanvasWorkspace(
             else -> uiState.temporaryBookmarks
           }
         val qaIsInfiniteMode = !uiState.isPdfViewMode && uiState.isInfiniteCanvas
+        val (qaCoordX, qaCoordY) =
+          if (qaIsInfiniteMode) repository.currentInfiniteViewportCenterCoord(uiState) else 0 to 0
+        val qaCurrentPage =
+          if (qaIsInfiniteMode) {
+            1
+          } else {
+            val pageMetrics =
+              (uiState.activePdfDocument
+                ?: uiState.effectivePagedLayout?.toPdfDocumentEquivalent(uiState.seamlessPages))
+                ?.let { doc ->
+                  computePdfScrollMetrics(
+                    doc = doc,
+                    panOffset = uiState.panOffset,
+                    zoom = uiState.zoom,
+                    viewportSize = uiState.viewportSize,
+                    minZoom = uiState.minZoom,
+                    maxZoom = uiState.maxZoom,
+                  )
+                }
+            pageMetrics?.currentPage ?: 1
+          }
+        val qaIsCurrentBookmarked =
+          if (qaIsInfiniteMode) {
+            qaBookmarks.any {
+              it.isCoordinate && it.coordX == qaCoordX && it.coordY == qaCoordY
+            }
+          } else {
+            qaBookmarks.any { !it.isCoordinate && it.pageNumber == qaCurrentPage }
+          }
         FreeCanvasQuickActionsMenu(
           visible = showQuickActionsMenu,
           visibleState = quickActionsVisibleState,
@@ -3259,6 +3288,16 @@ private fun FreeCanvasWorkspace(
               )
             }
           },
+          onImportToEdit = {
+            showQuickActionsMenu = false
+            openPopover = OverlayPopover.NONE
+            val imported = repository.importCurrentPdfViewToEditableSlot(context)
+            if (imported != null) {
+              repository.showHudMessage(
+                context.getString(R.string.free_canvas_pdf_view_imported_toast, imported.name)
+              )
+            }
+          },
           onCenterViewpoint = {
             if (lastMeasuredWorkspaceSize.width > 0 && lastMeasuredWorkspaceSize.height > 0) {
               repository.updateViewportSize(lastMeasuredWorkspaceSize)
@@ -3277,6 +3316,7 @@ private fun FreeCanvasWorkspace(
             repository.showHudMessage(context.getString(R.string.quick_actions_coming_soon_toast))
           },
           bookmarks = qaBookmarks,
+          isCurrentBookmarked = qaIsCurrentBookmarked,
           onJumpToBookmark = { bookmark ->
             if (qaIsInfiniteMode || bookmark.isCoordinate) {
               if (repository.jumpToCoordinate(bookmark.coordX, bookmark.coordY, animate = true)) {
@@ -3301,37 +3341,22 @@ private fun FreeCanvasWorkspace(
           },
           onAddBookmark = {
             if (qaIsInfiniteMode) {
-              val (cx, cy) = repository.currentInfiniteViewportCenterCoord(uiState)
-              val added = repository.toggleBookmarkForInfiniteCoord(cx, cy)
+              val added = repository.toggleBookmarkForInfiniteCoord(qaCoordX, qaCoordY)
               repository.showHudMessage(
                 context.getString(
                   if (added) R.string.free_canvas_save_info_bookmark_coord_added_toast
                   else R.string.free_canvas_save_info_bookmark_coord_removed_toast,
-                  cx,
-                  cy,
+                  qaCoordX,
+                  qaCoordY,
                 )
               )
             } else {
-              val pageMetrics =
-                (uiState.activePdfDocument
-                  ?: uiState.effectivePagedLayout?.toPdfDocumentEquivalent(uiState.seamlessPages))
-                  ?.let { doc ->
-                    computePdfScrollMetrics(
-                      doc = doc,
-                      panOffset = uiState.panOffset,
-                      zoom = uiState.zoom,
-                      viewportSize = uiState.viewportSize,
-                      minZoom = uiState.minZoom,
-                      maxZoom = uiState.maxZoom,
-                    )
-                  }
-              val currentPage = pageMetrics?.currentPage ?: 1
-              val added = repository.toggleBookmarkForActivePage(currentPage)
+              val added = repository.toggleBookmarkForActivePage(qaCurrentPage)
               repository.showHudMessage(
                 context.getString(
                   if (added) R.string.free_canvas_save_info_bookmark_added_toast
                   else R.string.free_canvas_save_info_bookmark_removed_toast,
-                  currentPage,
+                  qaCurrentPage,
                 )
               )
             }
@@ -3838,6 +3863,21 @@ private fun FreeCanvasWorkspace(
                 if (saved != null) {
                   repository.showHudMessage(
                     context.getString(R.string.free_canvas_saved_toast, saved.name)
+                  )
+                }
+              }
+            } else {
+              null
+            },
+          onImportToEdit =
+            if (uiState.isPdfViewMode) {
+              {
+                showQuickActionsMenu = false
+                openPopover = OverlayPopover.NONE
+                val imported = repository.importCurrentPdfViewToEditableSlot(context)
+                if (imported != null) {
+                  repository.showHudMessage(
+                    context.getString(R.string.free_canvas_pdf_view_imported_toast, imported.name)
                   )
                 }
               }

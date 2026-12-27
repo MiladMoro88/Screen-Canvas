@@ -9,11 +9,43 @@ import kotlin.random.Random
 
 object WaterCanvasLevelGenerator {
 
+  internal const val MOVING_BOX_FIRST_GROUP_LEVEL = 46
+  internal const val MOVING_BOX_SECOND_GROUP_LEVEL = 56
+  internal const val MIN_OBSTACLE_AIR_GAP_HIGH = 74f
+  internal const val MIN_OBSTACLE_AIR_GAP_MED = 84f
+  internal const val MIN_OBSTACLE_AIR_GAP_LOW = 98f
+  internal const val MIN_CIRCLE_TO_SEG_AIR_GAP = 72f
+  internal const val MIN_CIRCLE_TO_CIRCLE_AIR_GAP = 84f
+
   internal data class ProceduralLayout(
     val obstacles: List<SegmentObstacle>,
     val curvedObstacles: List<CurvedObstacle>,
     val circles: List<CircleObstacle>,
   )
+
+  internal fun resolveOscillationForDifficulty(
+    levelNumber: Int,
+    baseAmplitude: Float,
+    baseSpeedRadPerSec: Float,
+    difficulty: WaterCanvasDifficulty,
+  ): Pair<Float, Float> {
+    if (baseAmplitude <= 0f || baseSpeedRadPerSec <= 0f) return 0f to 0f
+    return when (difficulty) {
+      WaterCanvasDifficulty.EASY -> 0f to 0f
+      WaterCanvasDifficulty.MEDIUM -> {
+        if (levelNumber < MOVING_BOX_SECOND_GROUP_LEVEL) {
+          0f to 0f
+        } else {
+          val slowSmallAmp = (baseAmplitude * 0.42f).coerceIn(36f, 60f)
+          val slowSpeed = (baseSpeedRadPerSec * 0.45f).coerceIn(0.45f, 0.78f)
+          slowSmallAmp to slowSpeed
+        }
+      }
+      WaterCanvasDifficulty.HARD,
+      WaterCanvasDifficulty.EXTREME,
+      WaterCanvasDifficulty.IMPOSSIBLE -> baseAmplitude to baseSpeedRadPerSec
+    }
+  }
 
   fun generateLevel(
     levelNumber: Int,
@@ -33,19 +65,30 @@ object WaterCanvasLevelGenerator {
     val glassHeight = 156f
     val glassCy = if (safeLevel == 1) 235f else rng.nextInt(195, 290).toFloat()
 
-    // Oscillating catch box starting at Level 46 (slow L46..55, faster L56+)
-    val (oscAmp, oscSpeed) =
+    // Raw oscillating catch box profile (group 1: L46..55, intensified group 2: L56+)
+    val (rawOscAmp, rawOscSpeed) =
       when {
-        safeLevel >= 56 -> (100f + rng.nextFloat() * 44f) to (1.42f + rng.nextFloat() * 0.40f)
-        safeLevel >= 46 -> (80f + rng.nextFloat() * 38f) to (0.86f + rng.nextFloat() * 0.28f)
+        safeLevel >= MOVING_BOX_SECOND_GROUP_LEVEL ->
+          (100f + rng.nextFloat() * 44f) to (1.42f + rng.nextFloat() * 0.40f)
+        safeLevel >= MOVING_BOX_FIRST_GROUP_LEVEL ->
+          (80f + rng.nextFloat() * 38f) to (0.86f + rng.nextFloat() * 0.28f)
         else -> 0f to 0f
       }
+    val (difficultyOscAmp, difficultyOscSpeed) =
+      resolveOscillationForDifficulty(
+        levelNumber = safeLevel,
+        baseAmplitude = rawOscAmp,
+        baseSpeedRadPerSec = rawOscSpeed,
+        difficulty = difficulty,
+      )
     val minEdgeMargin = scaledBoxWidth * 0.5f + 36f
+    val maxPossibleAmp = ((WATER_WORLD_WIDTH * 0.5f) - minEdgeMargin).coerceAtLeast(40f)
+    val clampedBaseAmp = if (rawOscAmp > 0f) rawOscAmp.coerceAtMost(maxPossibleAmp) else 0f
     val clampedAmp =
-      if (oscAmp > 0f) oscAmp.coerceAtMost(((WATER_WORLD_WIDTH * 0.5f) - minEdgeMargin).coerceAtLeast(40f))
-      else 0f
-    val minBoxCenter = (minEdgeMargin + clampedAmp).coerceAtMost(WATER_WORLD_WIDTH * 0.5f)
-    val maxBoxCenter = (WATER_WORLD_WIDTH - minEdgeMargin - clampedAmp).coerceAtLeast(minBoxCenter)
+      if (difficultyOscAmp > 0f) difficultyOscAmp.coerceAtMost(maxPossibleAmp) else 0f
+    val minBoxCenter = (minEdgeMargin + clampedBaseAmp).coerceAtMost(WATER_WORLD_WIDTH * 0.5f)
+    val maxBoxCenter =
+      (WATER_WORLD_WIDTH - minEdgeMargin - clampedBaseAmp).coerceAtLeast(minBoxCenter)
 
     // Select glass X and target box X with clean horizontal offset so levels require thoughtful paths
     val glassCx: Float
@@ -86,9 +129,22 @@ object WaterCanvasLevelGenerator {
         height = scaledBoxHeight,
         baseCenterX = boxCenterX,
         oscillationAmplitude = clampedAmp,
-        oscillationSpeedRadPerSec = oscSpeed,
+        oscillationSpeedRadPerSec = difficultyOscSpeed,
         oscillationPhaseRad = 0f,
+        baseOscillationAmplitude = rawOscAmp,
+        baseOscillationSpeedRadPerSec = rawOscSpeed,
       )
+    // Reserve the full potential sweep during obstacle placement so switching to Hard/Extreme/Impossible
+    // mid-level can never push the moving catch box into an obstacle.
+    val layoutSweptBox =
+      if (clampedBaseAmp > clampedAmp) {
+        targetBox.copy(
+          oscillationAmplitude = clampedBaseAmp,
+          oscillationSpeedRadPerSec = rawOscSpeed,
+        )
+      } else {
+        targetBox
+      }
 
     val layout =
       buildProceduralLayout(
@@ -96,7 +152,7 @@ object WaterCanvasLevelGenerator {
         difficulty = difficulty,
         rng = rng,
         glass = glass,
-        targetBox = targetBox,
+        targetBox = layoutSweptBox,
       )
 
     val particles = buildParticlesInsideGlass(glass, WATER_PARTICLE_COUNT)
@@ -126,9 +182,16 @@ object WaterCanvasLevelGenerator {
     val newBoxWidth = (level.baseBoxWidth * difficulty.boxWidthScale).coerceIn(132f, 244f)
     val newBoxHeight = computeTargetCatchBoxHeight(newBoxWidth, base.wallHalfWidth)
     val minEdgeMargin = newBoxWidth * 0.5f + 36f
+    val (resolvedAmp, resolvedSpeed) =
+      resolveOscillationForDifficulty(
+        levelNumber = level.levelNumber,
+        baseAmplitude = base.baseOscillationAmplitude,
+        baseSpeedRadPerSec = base.baseOscillationSpeedRadPerSec,
+        difficulty = difficulty,
+      )
     val clampedAmp =
-      if (base.oscillationAmplitude > 0f) {
-        base.oscillationAmplitude.coerceAtMost(((WATER_WORLD_WIDTH * 0.5f) - minEdgeMargin).coerceAtLeast(40f))
+      if (resolvedAmp > 0f) {
+        resolvedAmp.coerceAtMost(((WATER_WORLD_WIDTH * 0.5f) - minEdgeMargin).coerceAtLeast(40f))
       } else {
         0f
       }
@@ -144,6 +207,7 @@ object WaterCanvasLevelGenerator {
         width = newBoxWidth,
         height = newBoxHeight,
         oscillationAmplitude = clampedAmp,
+        oscillationSpeedRadPerSec = resolvedSpeed,
         oscillationPhaseRad = 0f,
       )
     val newInkLimit = BASE_FIXED_WATER_INK * difficulty.inkMultiplier
@@ -258,12 +322,15 @@ object WaterCanvasLevelGenerator {
         }
       }
 
+    // Centerline-to-centerline clearance accounts for both obstacle half-widths (2 * 14f = 28f)
+    // so water streams of 18px-diameter particles always have generous flowing air gaps even at L56+.
     val minExistingSegDistance =
-      when {
-        obstacleTargetCount >= 7 -> 58f
-        obstacleTargetCount >= 4 -> 72f
-        else -> 92f
-      }
+      (WATER_OBSTACLE_HALF_WIDTH * 2f) +
+        when {
+          obstacleTargetCount >= 7 -> MIN_OBSTACLE_AIR_GAP_HIGH
+          obstacleTargetCount >= 4 -> MIN_OBSTACLE_AIR_GAP_MED
+          else -> MIN_OBSTACLE_AIR_GAP_LOW
+        }
 
     val boxSweptCenter = Vec2(targetBox.baseCenterX, targetBox.bottomY - targetBox.height * 0.5f)
     val funnelOrigin = Vec2(glass.cx, glass.cy + glass.halfH)
@@ -402,7 +469,7 @@ object WaterCanvasLevelGenerator {
         val candidateCurve = CurvedObstacle(arcPts, WATER_OBSTACLE_HALF_WIDTH)
         val curveOk =
           candidateCurve.segments().all { cSeg ->
-            segmentClearsReservedZones(cSeg, allExistingSegs, minExistingSegDistance * 0.85f)
+            segmentClearsReservedZones(cSeg, allExistingSegs, minExistingSegDistance)
           }
         if (curveOk) {
           curveObj = candidateCurve
@@ -452,9 +519,10 @@ object WaterCanvasLevelGenerator {
 
     fun circleApproxSegments(c: CircleObstacle): List<SegmentObstacle> {
       val r = c.radius * 0.72f
+      val halfW = c.radius * 0.28f
       return listOf(
-        SegmentObstacle(Vec2(c.center.x - r, c.center.y), Vec2(c.center.x + r, c.center.y), r * 0.45f),
-        SegmentObstacle(Vec2(c.center.x, c.center.y - r), Vec2(c.center.x, c.center.y + r), r * 0.45f),
+        SegmentObstacle(Vec2(c.center.x - r, c.center.y), Vec2(c.center.x + r, c.center.y), halfW),
+        SegmentObstacle(Vec2(c.center.x, c.center.y - r), Vec2(c.center.x, c.center.y + r), halfW),
       )
     }
 
@@ -481,14 +549,17 @@ object WaterCanvasLevelGenerator {
         continue
       }
 
-      // Clear existing normal obstacles and other circles
+      // Clear existing normal obstacles and other circles with generous particle-flow gaps
       val clearsSegs =
         normalCollisionSegs.all { seg ->
-          pointToSegmentDistance(center, seg.a, seg.b) >= seg.halfWidth + radius + 54f
+          pointToSegmentDistance(center, seg.a, seg.b) >=
+            seg.halfWidth + radius + MIN_CIRCLE_TO_SEG_AIR_GAP
         }
       if (!clearsSegs) continue
       val clearsCircles =
-        circles.all { other -> center.distanceTo(other.center) >= other.radius + radius + 68f }
+        circles.all { other ->
+          center.distanceTo(other.center) >= other.radius + radius + MIN_CIRCLE_TO_CIRCLE_AIR_GAP
+        }
       if (!clearsCircles) continue
 
       val candidate = CircleObstacle(center, radius)
@@ -525,7 +596,7 @@ object WaterCanvasLevelGenerator {
     val goalIdx = waypoints.size
     waypoints.add(goal)
 
-    val clearance = 78f
+    val clearance = 84f
     for (obs in obstacles) {
       val dir = (obs.b - obs.a).normalized()
       val minXObs = minOf(obs.a.x, obs.b.x)
@@ -552,7 +623,7 @@ object WaterCanvasLevelGenerator {
     fun segmentClear(u: Vec2, v: Vec2): Boolean {
       if (v.y + 8f < u.y) return false
       for (obs in obstacles) {
-        if (segmentToSegmentDistance(u, v, obs.a, obs.b) < obs.halfWidth + 24f) {
+        if (segmentToSegmentDistance(u, v, obs.a, obs.b) < obs.halfWidth + 38f) {
           return false
         }
       }

@@ -2,7 +2,7 @@
 
 Draw, annotate, highlight, check off tasks, and take notes anywhere on Android — right on top of any app with the floating **Overlay**, or inside **Free Canvas**, an expansive infinite workspace with multi-page PDF annotation, rich text boxes with per-line checkboxes, custom fonts, and portable `.dcf` packages.
 
-> **Latest version:** `2.4.5` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
+> **Latest version:** `2.4.6` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
 > **Developers:** Looking for architecture details, module maps, DataStore keys, signing info, or full engineering history? See **[`README_Technical.md`](./README_Technical.md)**.
 
 ---
@@ -11,19 +11,20 @@ Draw, annotate, highlight, check off tasks, and take notes anywhere on Android �
 
 - **Floating System-Wide Overlay** — Sketch, underline, highlight, and point over any app, video, browser, or presentation.
 - **Pass-Through Touch Mode** — Switch seamlessly between drawing and interacting with the app underneath while keeping your notes visible.
-- **Free Canvas Infinite Paper** — A huge `8000 × 8000` workspace with smooth pinch-zoom (`0.125×`–`40×`), paper presets, ruled/grid/dot decorations, and persistent saves.
+- **Infinite & Paged Free Canvas** — Choose either a truly **Infinite Canvas** centered on `(0, 0)` (with no scrollbars, coordinate bookmarks, **Center Viewpoint**, and an optional fading **Viewpoint Change Marker**) or a **Paged Canvas** (`A5`/`A4`/`A3` presets, portrait/landscape rotation, optional **Seamless** stacking, **Auto-Add Pages**, and smart empty-edge trimming that preserves manually appended pages).
+- **Quick Actions & Save Info** — Tap the top bar title for a compact **Quick Actions** menu (Save Now / **Import To Edit** in view-only PDF mode, Center Viewpoint, Append Page, Insert Image, and live **Bookmarks** with **Add/Remove Bookmark** toggle); hold the title for **Save Info** (renaming, temporary save indicator, export, bookmark management, and **Import To Edit** in view-only PDF mode).
 - **Smart Checklists & Rich Text** — Place, move, rotate, resize, and format text boxes with bold, italic, underline, strikethrough, adaptive colors, custom fonts, and **per-textbox line checkboxes** (`Squiggly`, `Straight`, or `Dashed` checked styles).
-- **Multi-Page PDF Annotation** — Open, view read-only, or edit PDFs directly with sharp zooming, page bookmarks, auto-hiding scrollbar, and `.pdf` export.
+- **Multi-Page PDF Annotation** — Open, view read-only, or edit PDFs directly with sharp zooming, page bookmarks, auto-hiding scrollbar, and `.pdf` export (not available on Infinite Canvases).
 - **Smart Shape Auto-Correction** — Draw a rough line, arrow, checkmark, triangle, rectangle, circle, ellipse, star, heart, or polygon and hold still briefly to snap it into a clean (or filled!) shape.
 - **Smart Floating Toolbar & Bubble** — Starts centered on the screen, remembers where you dragged it per orientation during your session, supports **double-tap collapse**, and optionally **auto-collapses** into a compact bubble after 5 seconds of inactivity.
-- **Fast Startup** — Keeps a lightweight background service ready so Screen Canvas relaunches quickly (toggleable in **App** settings).
-- **Material You, Blur & Searchable Settings** — Adaptive light/dark themes, expressive spring animations, live or snapshot-tracked frosted-glass blur, **Sync Settings**, **XML Import/Export**, and instant settings search.
+- **Fast Startup & Version-Validated Cache** — Keeps a lightweight warm cache (Main Menu icons, drawables, theme colors, default font, save index, and compact PDF thumbnails) while shedding full-resolution PDF pages and native renderers in the background; validates cached data against the app version automatically.
+- **Material You, Blur & Searchable Settings** — Adaptive light/dark themes, expressive spring animations, live or snapshot-tracked frosted-glass blur, **Sync Settings**, **XML Import/Export**, **App Language** (`English` / `فارسی` RTL), and instant settings search.
 
 ---
 
 ## 🚀 Getting Started
 
-1. **Install the APK** — Download `apk/Screen-Canvas-v2.4.5.apk` and install it on Android 7.0 (API 24) or newer.
+1. **Install the APK** — Download `apk/Screen-Canvas-v2.4.6.apk` and install it on Android 7.0 (API 24) or newer.
 2. **Allow Overlay Permission (for Overlay mode)** — Tap **Show Overlay** on the Main Menu and grant *Display over other apps* when prompted. Free Canvas works right away without extra permissions.
 3. **Quick Ways to Launch**
    - **Quick Settings Tile:** Add the *Screen Canvas* tile to your notification shade to toggle the floating overlay from anywhere.
@@ -47,13 +48,17 @@ The Main Menu organizes everything into four clean cards:
 - **Smart Positioning & Collapse:** Opens centered on the viewport and remembers your last dragged position separately for portrait and landscape during the current session. Drag it anywhere along the edge, double-tap to collapse into a draggable tool bubble, or let it **auto-collapse** after 5 seconds without interaction. Rapid Undo/Redo taps never trigger collapse.
 
 ### 📄 Free Canvas & PDF Studio
+- **Two Canvas Types:**
+  - **Infinite Canvas:** Unbounded workspace centered around `(0, 0)` with no scrollbars, **Center Viewpoint** shortcut in Quick Actions, integer coordinate bookmarks (`(x,y)`), and an optional fading **Viewpoint Change Marker**. Image export crops tightly around drawn content (falling back to the current viewport if either side exceeds `8000 px`).
+  - **Paged Canvas:** Multi-page vector canvas defaulting to **A4** (configurable presets **A5 / A4 / A3**, portrait/landscape rotation, optional **Seamless** stacking, and **Auto-Add Pages**). Drawing stays clipped inside pages, consecutive empty pages at the start/end collapse down to one (leaving manually appended pages untouched), and canvases export cleanly to multi-page `.pdf`.
+- **Quick Actions & Save Info:** Tap the top bar title to open **Quick Actions** (left-aligned Save Now / **Import To Edit** in view-only PDF mode, Center Viewpoint on infinite canvases, Append Page / Insert Image outside view-only mode, compact **Bookmarks** pills, and a smart **Add Bookmark / Remove Bookmark** toggle). Hold the top bar title to open **Save Info** (showing a *Temporary Save* label on unsaved canvases, or **Import To Edit** in place of Save Now on view-only PDFs).
 - **Paper & Patterns:** Choose from 8 paper presets or any custom color, with *Blank*, *Close / Normal / Far Lines*, *Small / Big Grid*, *Dotted*, *Densely Dotted*, *Large Dots*, and *Densely Spaced Large Dots* styles (*Solid*, *Dashed*, or *Dotted* line types).
 - **Text Boxes & Checkboxes:** Tap **Text (T)** to create a box, tap to select, double-tap to edit, drag/pinch/twist to move, resize, or rotate, and drop on the trash circle to delete.
   - Hold the **Text** button in the overlay pill to toggle **Checkbox every line** for new boxes.
   - Hold any placed text box to open its dedicated style menu with **Behavior → Checkbox every line**.
   - Tap a checkbox to check/uncheck just that line without selecting the text box — checked lines draw a toned-down **Squiggly**, **Straight**, or **Dashed** strikethrough.
 - **Touch Mode Persistence:** Switching between saves or creating a new canvas keeps Touch Mode active if you turned it on; picking a drawing tool returns to drawing.
-- **PDF View & Editing:** Choose **View the PDF** (read-only) or **Edit the PDF** when opening external PDFs. Manage named page bookmarks from the clickable top bar title, jump straight to any page, or long-press any saved PDF to open it as **View-Only**.
+- **PDF View & Editing:** Choose **View the PDF** (read-only) or **Edit the PDF** when opening external PDFs. Use **Import To Edit** from the top bar, Quick Actions, or Save Info to turn a view-only PDF into an editable save. Manage named page bookmarks, jump straight to any page, or long-press any saved PDF on the Main Menu to open it as **View-Only**.
 - **Auto Save & Auto-Hide Top Bar:** Active saves auto-save every 30 seconds by default, and the top bar tucks away after 3 seconds of inactivity when enabled.
 
 ### ✨ Smart Shapes, Gestures & Backups
@@ -149,7 +154,14 @@ Every setting in Screen Canvas is listed below. You can also find any option ins
 
 ## 🗒️ Changelog
 
-### 2.4.5 (Latest)
+### 2.4.6 (Latest)
+- **View-Only PDF Actions in Quick Actions & Save Info** — Added **Import To Edit** (matching the top bar action) under **Save** in Quick Actions and in place of **Save Now** inside Save Info when viewing a PDF in read-only mode, while hiding the **Insert** category (including *Insert Image*) in view-only mode.
+- **Left-Aligned Primary Quick Actions Buttons** — Left-aligned the icon and text of **Save Now** and **Import To Edit** inside Quick Actions to match the rest of the menu.
+- **Smart Bookmark Toggle & Tighter Bookmark Spacing** — In Quick Actions, **Add Bookmark** automatically changes to **Remove Bookmark** whenever the current page or coordinate is already bookmarked, and spacing between bookmarked page pills is noticeably tighter.
+- **Water Canvas High-Level Spacing & Moving Box Difficulty** — Increased minimum spacing between straight, curved, and circular obstacles so high-level puzzles stay fair and navigable even on Easy. **Easy** never has a moving catch box; **Medium (Normal)** keeps slow, small horizontal movement starting at the second level group (L56+); **Hard**, **Extreme**, and **Impossible** remain unchanged.
+- **Updated Documentation** — Refreshed `README.md` and `README_Technical.md` to reflect Infinite/Paged canvases, Quick Actions, Viewpoint Change Marker, lightweight Fast Startup caching, Water Canvas tuning, and flexible `.dcf` versioning.
+
+### 2.4.5
 - **Tighter Quick Actions Menu Spacing** — Reduced margins and internal padding between buttons and sections in Quick Actions so the menu feels more compact and easier to scan.
 - **Truly Lightweight Fast Startup Caching** — Fast Startup now keeps a lean warm cache (theme colors, core Main Menu icons/drawables, save index, default font, up to 4 custom fonts, and up to 6 small thumbnails) while releasing full-resolution PDF pages and native PDF renderers when the app moves to the background or memory gets tight.
 - **Version-Validated App & Saves Cache** — Added persistent cache metadata (`app_cache_meta.json`) that validates both normal Main Menu GUI caches and saved-canvas index caches against the current app version, automatically clearing stale cache files and re-caching cleanly after updates.
