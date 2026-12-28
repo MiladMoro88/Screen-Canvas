@@ -39,7 +39,7 @@ jobs:
 
       - name: Decode keystore
         env:
-          KEYSTORS_FILE: ${{ secrets.KEYSTORS_FILE }}
+          KEYSTORE_FILE: ${{ secrets.KEYSTORS_FILE }}
         run: |
           printf '%s' "$KEYSTORS_FILE" | tr -d '\n\r ' | base64 --decode > "$RUNNER_TEMP/release.jks"
 
