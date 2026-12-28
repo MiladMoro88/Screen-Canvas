@@ -41,6 +41,7 @@ jobs:
         env:
           KEYSTORE_FILE: ${{ secrets.KEYSTORE_FILE }}
         run: |
+          echo "KEYSTORE_FILE secret length: ${#KEYSTORE_FILE}"
           printf '%s' "$KEYSTORE_FILE" | tr -d '\n\r ' | base64 --decode > "$RUNNER_TEMP/release.jks"
 
       - name: Verify keystore and passwords (fast check)
@@ -97,6 +98,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.apk.outputs.version }}
-          name: Screen Canvas v${{ steps.apk.outputs.version }}
+          name: v${{ steps.apk.outputs.version }}
+          body: This release is generated automatically. For the changelogs, see [README.md](${{ github.server_url }}/${{ github.repository }}/blob/main/README.md).
           files: ${{ steps.apk.outputs.path }}
-          generate_release_notes: true
+          generate_release_notes: false
