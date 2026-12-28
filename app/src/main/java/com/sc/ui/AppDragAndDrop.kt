@@ -1,9 +1,13 @@
 package com.sc.ui
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.Context
+import android.content.ContextWrapper
 import android.net.Uri
+import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -83,7 +87,12 @@ import com.sc.ui.components.LocalBackdropScrimAlpha
 import com.sc.ui.components.POPUP_BLUR_ACTIVE_ALPHA
 import com.sc.ui.components.liveBackdropBlur
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.InputStream
 import java.util.Locale
+import java.util.UUID
 import java.util.zip.ZipInputStream
 import kotlin.math.min
 
@@ -118,14 +127,71 @@ data class ParsedDropBatch(
   val supportedItems: List<ParsedDropItem> get() = items.filter { it.kind != AppDropFileKind.UNSUPPORTED }
 }
 
+internal tailrec fun Context.findActivity(): Activity? =
+  when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+  }
+
 /**
  * Classifies and parses files received via Android drag-and-drop (`ClipData`) across MIME type,
- * file extension, and magic-byte header inspection.
+ * file extension, MediaStore/Openable metadata, ZIP entries, and magic-byte header inspection.
  */
 object AppDropParser {
 
+  private const val HEADER_SNIFF_BYTES = 8192
+  private const val MAX_ZIP_ENTRIES_SCAN = 128
+  private const val DROP_CACHE_DIR = "dropped_imports"
+
   private val imageExtensions = setOf("png", "jpg", "jpeg", "webp", "bmp", "gif")
   private val fontExtensions = setOf("ttf", "otf", "ttc", "woff", "woff2")
+  private val genericMimeTypes = setOf("*/*", "application/octet-stream", "binary/octet-stream")
+  private val digitsOnlyRegex = Regex("^\\d+$")
+
+  fun clearCachedDropFiles(context: Context) {
+    runCatching {
+      val dir = File(context.cacheDir, DROP_CACHE_DIR)
+      if (dir.exists()) dir.deleteRecursively()
+    }
+  }
+
+  private fun isGenericMime(mime: String?): Boolean {
+    val clean = mime?.trim()?.lowercase(Locale.ROOT).orEmpty()
+    return clean.isEmpty() || clean in genericMimeTypes
+  }
+
+  private fun isBareProviderId(name: String?): Boolean {
+    val clean = name?.trim().orEmpty()
+    if (clean.isEmpty()) return true
+    if (digitsOnlyRegex.matches(clean)) return true
+    val ext = clean.substringAfterLast('.', missingDelimiterValue = "")
+    return clean.contains(':') && (ext.isEmpty() || ext.length > 6 || !ext.all { it.isLetterOrDigit() })
+  }
+
+  private fun hasKnownExtension(name: String): Boolean {
+    val dot = name.lastIndexOf('.')
+    if (dot <= 0 || dot >= name.lastIndex) return false
+    val ext = name.substring(dot + 1).lowercase(Locale.ROOT)
+    return ext.length in 1..6 && ext.all { it.isLetterOrDigit() }
+  }
+
+  private fun stripUtf8Bom(raw: String): String =
+    if (raw.startsWith('\uFEFF')) raw.substring(1) else raw
+
+  private fun looksLikeSettingsXml(headerBytes: ByteArray): Boolean {
+    if (headerBytes.isEmpty()) return false
+    val preview = stripUtf8Bom(runCatching { headerBytes.toString(Charsets.UTF_8) }.getOrDefault("")).trimStart()
+    return preview.contains("<screenCanvasSettings", ignoreCase = true) ||
+      preview.contains("<screen_canvas", ignoreCase = true) ||
+      (preview.startsWith("<?xml", ignoreCase = true) &&
+        (preview.contains("<screenCanvasSettings", ignoreCase = true) ||
+          preview.contains("<settings", ignoreCase = true) ||
+          preview.contains("<app>", ignoreCase = true) ||
+          preview.contains("<overlay>", ignoreCase = true) ||
+          preview.contains("<freeCanvas>", ignoreCase = true) ||
+          preview.contains("<waterCanvas>", ignoreCase = true)))
+  }
 
   fun classifyByMetadataAndMagic(
     displayName: String?,
@@ -134,9 +200,9 @@ object AppDropParser {
     zipEntryNames: Set<String> = emptySet(),
   ): AppDropFileKind {
     val ext = displayName?.substringAfterLast('.', missingDelimiterValue = "")?.lowercase(Locale.ROOT).orEmpty()
-    val mime = mimeType?.lowercase(Locale.ROOT).orEmpty()
+    val mime = mimeType?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT).orEmpty()
 
-    // 1. DCF canvas packages (extension or ZIP containing Screen Canvas XML/JSON)
+    // 1. DCF canvas packages (extension or ZIP containing Screen Canvas XML/JSON/Assets)
     if (ext == "dcf") return AppDropFileKind.DCF
     if (zipEntryNames.isNotEmpty()) {
       val lowerEntries = zipEntryNames.map { it.lowercase(Locale.ROOT) }.toSet()
@@ -146,7 +212,8 @@ object AppDropParser {
             it.endsWith("/metadata.xml") ||
             it == "modifications.xml" ||
             it.endsWith("/modifications.xml") ||
-            it == "content.json"
+            it == "content.json" ||
+            it.startsWith("assets/images/")
         }
       ) {
         return AppDropFileKind.DCF
@@ -155,27 +222,18 @@ object AppDropParser {
 
     // 2. PDF documents
     if (mime == "application/pdf" || ext == "pdf") return AppDropFileKind.PDF
-    if (
-      headerBytes.size >= 4 &&
-        headerBytes[0] == '%'.code.toByte() &&
-        headerBytes[1] == 'P'.code.toByte() &&
-        headerBytes[2] == 'D'.code.toByte() &&
-        headerBytes[3] == 'F'.code.toByte()
-    ) {
-      return AppDropFileKind.PDF
-    }
+    if (isPdfMagic(headerBytes)) return AppDropFileKind.PDF
 
     // 3. Images
     if (mime.startsWith("image/") || ext in imageExtensions) return AppDropFileKind.IMAGE
     if (isImageMagic(headerBytes)) return AppDropFileKind.IMAGE
 
-    // 4. Settings XML
+    // 4. Settings XML (also detect by XML content even with missing extension or generic MIME)
+    if (looksLikeSettingsXml(headerBytes)) return AppDropFileKind.SETTINGS_XML
     if (ext == "xml" || mime == "text/xml" || mime == "application/xml") {
-      val preview = runCatching { headerBytes.toString(Charsets.UTF_8) }.getOrDefault("")
+      val preview = stripUtf8Bom(runCatching { headerBytes.toString(Charsets.UTF_8) }.getOrDefault(""))
       if (
-        preview.contains("<ScreenCanvasSettings", ignoreCase = true) ||
-          preview.contains("<screen_canvas", ignoreCase = true) ||
-          preview.contains("<settings", ignoreCase = true) ||
+        preview.contains("<settings", ignoreCase = true) ||
           preview.contains("<?xml", ignoreCase = true) ||
           ext == "xml"
       ) {
@@ -184,7 +242,13 @@ object AppDropParser {
     }
 
     // 5. Custom Fonts
-    if (ext in fontExtensions || mime.startsWith("font/") || mime == "application/x-font-ttf" || mime == "application/vnd.ms-opentype") {
+    if (
+      ext in fontExtensions ||
+        mime.startsWith("font/") ||
+        mime == "application/x-font-ttf" ||
+        mime == "application/x-font-otf" ||
+        mime == "application/vnd.ms-opentype"
+    ) {
       return AppDropFileKind.FONT
     }
     if (isFontMagic(headerBytes)) return AppDropFileKind.FONT
@@ -192,24 +256,29 @@ object AppDropParser {
     return AppDropFileKind.UNSUPPORTED
   }
 
-  private fun isImageMagic(bytes: ByteArray): Boolean {
+  private fun isPdfMagic(bytes: ByteArray): Boolean =
+    bytes.size >= 4 &&
+      bytes[0] == '%'.code.toByte() &&
+      bytes[1] == 'P'.code.toByte() &&
+      bytes[2] == 'D'.code.toByte() &&
+      bytes[3] == 'F'.code.toByte()
+
+  private fun resolveImageExtensionFromMagic(bytes: ByteArray): String? {
     if (bytes.size >= 8) {
-      // PNG
       if (
         bytes[0] == 0x89.toByte() &&
           bytes[1] == 0x50.toByte() &&
           bytes[2] == 0x4E.toByte() &&
           bytes[3] == 0x47.toByte()
       ) {
-        return true
+        return "png"
       }
-      // GIF
       if (bytes[0] == 'G'.code.toByte() && bytes[1] == 'I'.code.toByte() && bytes[2] == 'F'.code.toByte()) {
-        return true
+        return "gif"
       }
     }
     if (bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()) {
-      return true
+      return "jpg"
     }
     if (
       bytes.size >= 12 &&
@@ -222,29 +291,103 @@ object AppDropParser {
         bytes[10] == 'B'.code.toByte() &&
         bytes[11] == 'P'.code.toByte()
     ) {
-      return true
+      return "webp"
     }
     if (bytes.size >= 2 && bytes[0] == 'B'.code.toByte() && bytes[1] == 'M'.code.toByte()) {
-      return true
+      return "bmp"
     }
-    return false
+    return null
   }
 
-  private fun isFontMagic(bytes: ByteArray): Boolean {
-    if (bytes.size < 4) return false
-    // TrueType 00 01 00 00
+  private fun isImageMagic(bytes: ByteArray): Boolean = resolveImageExtensionFromMagic(bytes) != null
+
+  private fun resolveFontExtensionFromMagic(bytes: ByteArray): String? {
+    if (bytes.size < 4) return null
     if (bytes[0] == 0x00.toByte() && bytes[1] == 0x01.toByte() && bytes[2] == 0x00.toByte() && bytes[3] == 0x00.toByte()) {
-      return true
+      return "ttf"
     }
-    val tag = String(bytes, 0, 4, Charsets.ISO_8859_1)
-    return tag == "OTTO" || tag == "true" || tag == "ttcf" || tag == "wOFF" || tag == "wOF2"
+    return when (String(bytes, 0, 4, Charsets.ISO_8859_1)) {
+      "true" -> "ttf"
+      "OTTO" -> "otf"
+      "ttcf" -> "ttc"
+      "wOFF" -> "woff"
+      "wOF2" -> "woff2"
+      else -> null
+    }
   }
+
+  private fun isFontMagic(bytes: ByteArray): Boolean = resolveFontExtensionFromMagic(bytes) != null
 
   private fun isZipMagic(bytes: ByteArray): Boolean =
     bytes.size >= 4 &&
       bytes[0] == 'P'.code.toByte() &&
       bytes[1] == 'K'.code.toByte() &&
       (bytes[2] == 0x03.toByte() || bytes[2] == 0x05.toByte() || bytes[2] == 0x07.toByte())
+
+  private fun inferExtension(
+    kind: AppDropFileKind,
+    headerBytes: ByteArray,
+    mimeType: String?,
+  ): String? {
+    val cleanMime = mimeType?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
+    val mimeExt =
+      if (!isGenericMime(cleanMime) && cleanMime != null) {
+        runCatching { MimeTypeMap.getSingleton().getExtensionFromMimeType(cleanMime) }
+          .getOrNull()
+          ?.takeIf { it.isNotBlank() }
+      } else {
+        null
+      }
+    return when (kind) {
+      AppDropFileKind.PDF -> "pdf"
+      AppDropFileKind.DCF -> "dcf"
+      AppDropFileKind.SETTINGS_XML -> "xml"
+      AppDropFileKind.IMAGE -> resolveImageExtensionFromMagic(headerBytes) ?: mimeExt ?: "png"
+      AppDropFileKind.FONT -> resolveFontExtensionFromMagic(headerBytes) ?: mimeExt ?: "ttf"
+      AppDropFileKind.UNSUPPORTED -> mimeExt
+    }
+  }
+
+  private fun defaultMimeForKind(kind: AppDropFileKind, ext: String?): String? =
+    when (kind) {
+      AppDropFileKind.PDF -> "application/pdf"
+      AppDropFileKind.DCF -> "application/zip"
+      AppDropFileKind.SETTINGS_XML -> "text/xml"
+      AppDropFileKind.IMAGE ->
+        when (ext?.lowercase(Locale.ROOT)) {
+          "jpg", "jpeg" -> "image/jpeg"
+          "webp" -> "image/webp"
+          "gif" -> "image/gif"
+          "bmp" -> "image/bmp"
+          else -> "image/png"
+        }
+      AppDropFileKind.FONT ->
+        when (ext?.lowercase(Locale.ROOT)) {
+          "otf" -> "font/otf"
+          "woff" -> "font/woff"
+          "woff2" -> "font/woff2"
+          else -> "font/ttf"
+        }
+      AppDropFileKind.UNSUPPORTED -> null
+    }
+
+  private fun sanitizeFileName(name: String): String =
+    name.replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1F]"), "_").trim().trim('.').ifBlank { "dropped_file" }
+
+  private fun readZipEntries(stream: InputStream): Set<String> =
+    runCatching {
+      val names = HashSet<String>()
+      ZipInputStream(stream).use { zis ->
+        var count = 0
+        var entry = zis.nextEntry
+        while (entry != null && count < MAX_ZIP_ENTRIES_SCAN) {
+          names.add(entry.name)
+          count++
+          entry = zis.nextEntry
+        }
+      }
+      names
+    }.getOrNull().orEmpty()
 
   fun parseClipData(
     context: Context,
@@ -255,15 +398,59 @@ object AppDropParser {
     if (clipData == null || clipData.itemCount <= 0) {
       return ParsedDropBatch(emptyList(), dropPositionInRoot, droppedOnEditableFreeCanvas)
     }
-    val seen = HashSet<String>()
-    val parsed = ArrayList<ParsedDropItem>(clipData.itemCount)
-    val fallbackMime =
-      if (clipData.description?.mimeTypeCount == 1) clipData.description.getMimeType(0) else null
+    val uris = ArrayList<Uri>(clipData.itemCount)
     for (i in 0 until clipData.itemCount) {
-      val uri = clipData.getItemAt(i)?.uri ?: continue
+      val item = clipData.getItemAt(i) ?: continue
+      val uri = item.uri ?: item.intent?.data ?: continue
+      uris.add(uri)
+    }
+    val mimeHints =
+      buildList {
+        val desc = clipData.description
+        if (desc != null) {
+          for (i in 0 until desc.mimeTypeCount) {
+            desc.getMimeType(i)?.takeIf { it.isNotBlank() }?.let(::add)
+          }
+        }
+      }
+    return parseUris(
+      context = context,
+      uris = uris,
+      mimeHints = mimeHints,
+      dropPositionInRoot = dropPositionInRoot,
+      droppedOnEditableFreeCanvas = droppedOnEditableFreeCanvas,
+    )
+  }
+
+  fun parseUris(
+    context: Context,
+    uris: List<Uri>,
+    mimeHints: List<String> = emptyList(),
+    dropPositionInRoot: Offset? = null,
+    droppedOnEditableFreeCanvas: Boolean = false,
+  ): ParsedDropBatch {
+    clearCachedDropFiles(context)
+    if (uris.isEmpty()) {
+      return ParsedDropBatch(emptyList(), dropPositionInRoot, droppedOnEditableFreeCanvas)
+    }
+    val seen = HashSet<String>()
+    val parsed = ArrayList<ParsedDropItem>(uris.size)
+    val specificMimeHint = mimeHints.firstOrNull { !isGenericMime(it) }
+    val singleFallbackMime = specificMimeHint ?: mimeHints.firstOrNull { it.isNotBlank() }
+    val dropDir = File(context.cacheDir, DROP_CACHE_DIR)
+    dropDir.mkdirs()
+
+    for (uri in uris) {
       val key = uri.toString()
       if (!seen.add(key)) continue
-      parsed.add(parseSingleUri(context, uri, fallbackMime))
+      parsed.add(
+        parseSingleUri(
+          context = context,
+          uri = uri,
+          fallbackMime = singleFallbackMime,
+          dropDir = dropDir,
+        )
+      )
     }
     return ParsedDropBatch(
       items = parsed,
@@ -272,11 +459,13 @@ object AppDropParser {
     )
   }
 
-  private fun parseSingleUri(
-    context: Context,
-    uri: Uri,
-    fallbackMime: String?,
-  ): ParsedDropItem {
+  private fun queryBestDisplayNameAndSize(context: Context, uri: Uri): Pair<String?, Long?> {
+    if (uri.scheme.equals("file", ignoreCase = true)) {
+      val file = uri.path?.let(::File)
+      if (file != null) {
+        return file.name.takeIf { it.isNotBlank() } to file.length().takeIf { file.exists() }
+      }
+    }
     val resolver = context.contentResolver
     var displayName: String? = null
     var sizeBytes: Long? = null
@@ -287,7 +476,7 @@ object AppDropParser {
             val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
             val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
             if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
-              displayName = cursor.getString(nameIdx)
+              displayName = cursor.getString(nameIdx)?.takeIf { it.isNotBlank() }
             }
             if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
               val s = cursor.getLong(sizeIdx)
@@ -296,73 +485,144 @@ object AppDropParser {
           }
         }
     }
-    val safeName =
-      displayName?.takeIf { it.isNotBlank() }
+    if (isBareProviderId(displayName)) {
+      runCatching {
+        resolver.query(
+          uri,
+          arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.TITLE),
+          null,
+          null,
+          null,
+        )?.use { cursor ->
+          if (cursor.moveToFirst()) {
+            val dnIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+            val titleIdx = cursor.getColumnIndex(MediaStore.MediaColumns.TITLE)
+            val mediaName = if (dnIdx >= 0 && !cursor.isNull(dnIdx)) cursor.getString(dnIdx) else null
+            val mediaTitle = if (titleIdx >= 0 && !cursor.isNull(titleIdx)) cursor.getString(titleIdx) else null
+            if (!isBareProviderId(mediaName)) {
+              displayName = mediaName
+            } else if (displayName.isNullOrBlank() && !mediaTitle.isNullOrBlank()) {
+              displayName = mediaTitle
+            }
+          }
+        }
+      }
+    }
+    return displayName to sizeBytes
+  }
+
+  private fun parseSingleUri(
+    context: Context,
+    uri: Uri,
+    fallbackMime: String?,
+    dropDir: File,
+  ): ParsedDropItem {
+    val resolver = context.contentResolver
+    val (queriedName, queriedSize) = queryBestDisplayNameAndSize(context, uri)
+    val rawCandidateName =
+      queriedName?.takeIf { it.isNotBlank() }
         ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
         ?: context.getString(R.string.drag_drop_unknown_file)
-    val mimeType = runCatching { resolver.getType(uri) }.getOrNull() ?: fallbackMime
 
-    val header =
+    val resolvedMime =
+      runCatching { resolver.getType(uri) }.getOrNull()?.takeIf { !isGenericMime(it) }
+        ?: fallbackMime?.takeIf { !isGenericMime(it) }
+        ?: runCatching { resolver.getType(uri) }.getOrNull()
+        ?: fallbackMime
+
+    // Stream the dropped URI once into a local temp file so flaky/single-read ContentProviders
+    // work reliably for both magic-byte sniffing AND later import when the user confirms the popup.
+    val tempFile = File(dropDir, "drop_${UUID.randomUUID()}.bin")
+    var header = ByteArray(0)
+    var copiedBytes: Long? = null
+    val copiedOk =
       runCatching {
-        resolver.openInputStream(uri)?.use { stream ->
-          val buf = ByteArray(256)
-          val read = stream.read(buf)
-          if (read > 0) buf.copyOf(read) else ByteArray(0)
-        }
-      }.getOrNull() ?: ByteArray(0)
-
-    val zipEntries =
-      if (isZipMagic(header)) {
-        runCatching {
-          resolver.openInputStream(uri)?.use { stream ->
-            val names = HashSet<String>()
-            ZipInputStream(stream).use { zis ->
-              var count = 0
-              var entry = zis.nextEntry
-              while (entry != null && count < 48) {
-                names.add(entry.name)
-                count++
-                entry = zis.nextEntry
-              }
-            }
-            names
+        val inputStream =
+          if (uri.scheme.equals("file", ignoreCase = true)) {
+            uri.path?.let(::File)?.takeIf { it.isFile }?.let(::FileInputStream)
+          } else {
+            resolver.openInputStream(uri)
           }
-        }.getOrNull().orEmpty()
+        if (inputStream == null) {
+          false
+        } else {
+          inputStream.use { input ->
+            FileOutputStream(tempFile).use { output ->
+              val buffer = ByteArray(HEADER_SNIFF_BYTES)
+              val headerOut = ArrayList<Byte>(HEADER_SNIFF_BYTES)
+              var total = 0L
+              while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                output.write(buffer, 0, read)
+                total += read
+                if (headerOut.size < HEADER_SNIFF_BYTES) {
+                  val take = (HEADER_SNIFF_BYTES - headerOut.size).coerceAtMost(read)
+                  for (idx in 0 until take) {
+                    headerOut.add(buffer[idx])
+                  }
+                }
+              }
+              output.flush()
+              header = headerOut.toByteArray()
+              copiedBytes = total
+            }
+          }
+          tempFile.isFile && (copiedBytes ?: 0L) > 0L
+        }
+      }.getOrDefault(false)
+
+    val finalZipEntries =
+      if (copiedOk && isZipMagic(header)) {
+        runCatching { FileInputStream(tempFile).use(::readZipEntries) }.getOrNull().orEmpty()
+      } else if (isZipMagic(header)) {
+        readZipEntries(ByteArrayInputStream(header))
       } else {
         emptySet()
       }
 
-    // Fallback check when bytes were buffered directly in unit tests
-    val finalZipEntries =
-      if (zipEntries.isEmpty() && isZipMagic(header)) {
-        runCatching {
-          val names = HashSet<String>()
-          ZipInputStream(ByteArrayInputStream(header)).use { zis ->
-            var entry = zis.nextEntry
-            while (entry != null) {
-              names.add(entry.name)
-              entry = zis.nextEntry
-            }
-          }
-          names
-        }.getOrNull().orEmpty()
-      } else {
-        zipEntries
-      }
-
     val kind =
       classifyByMetadataAndMagic(
-        displayName = safeName,
-        mimeType = mimeType,
+        displayName = rawCandidateName,
+        mimeType = resolvedMime,
         headerBytes = header,
         zipEntryNames = finalZipEntries,
       )
 
+    val inferredExt = inferExtension(kind = kind, headerBytes = header, mimeType = resolvedMime)
+    val finalDisplayName =
+      if (!hasKnownExtension(rawCandidateName) && !inferredExt.isNullOrBlank()) {
+        val base = rawCandidateName.substringAfterLast(':').trim().ifBlank { "file" }
+        "$base.$inferredExt"
+      } else {
+        rawCandidateName
+      }
+    val effectiveMimeType =
+      if (isGenericMime(resolvedMime)) defaultMimeForKind(kind, inferredExt) ?: resolvedMime
+      else resolvedMime
+
+    val finalUri =
+      if (copiedOk && kind != AppDropFileKind.UNSUPPORTED) {
+        val safeFileName = sanitizeFileName(finalDisplayName)
+        var targetFile = File(dropDir, safeFileName)
+        if (targetFile.exists()) {
+          val dot = safeFileName.lastIndexOf('.')
+          val stem = if (dot > 0) safeFileName.substring(0, dot) else safeFileName
+          val extPart = if (dot > 0) safeFileName.substring(dot) else ""
+          targetFile = File(dropDir, "${stem}_${UUID.randomUUID().toString().take(6)}$extPart")
+        }
+        val renamed = runCatching { tempFile.renameTo(targetFile) }.getOrDefault(false)
+        Uri.fromFile(if (renamed) targetFile else tempFile)
+      } else {
+        runCatching { tempFile.delete() }
+        uri
+      }
+
     return ParsedDropItem(
-      uri = uri,
-      displayName = safeName,
-      mimeType = mimeType,
-      sizeBytes = sizeBytes,
+      uri = finalUri,
+      displayName = finalDisplayName,
+      mimeType = effectiveMimeType,
+      sizeBytes = queriedSize ?: copiedBytes,
       kind = kind,
     )
   }
@@ -611,141 +871,141 @@ internal fun AppDragDropPopupModal(
                 .background(surfaceColor)
                 .padding(20.dp),
           ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Box(
-              contentAlignment = Alignment.Center,
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Box(
+                contentAlignment = Alignment.Center,
+                modifier =
+                  Modifier.size(44.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.MoveToInbox,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                  modifier = Modifier.size(24.dp),
+                )
+              }
+              Spacer(Modifier.width(12.dp))
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = stringResource(R.string.drag_drop_popup_title),
+                  style = MaterialTheme.typography.titleLarge,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text =
+                    if (activeBatch.items.size == 1) {
+                      stringResource(R.string.drag_drop_popup_subtitle_single)
+                    } else {
+                      stringResource(R.string.drag_drop_popup_subtitle_multi, activeBatch.items.size)
+                    },
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              IconButton(
+                onClick = onDismiss,
+                enabled = !isProcessing,
+                modifier = Modifier.testTag("app_drag_drop_close_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Close,
+                  contentDescription = stringResource(R.string.drag_drop_action_dismiss),
+                )
+              }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            Column(
+              verticalArrangement = Arrangement.spacedBy(8.dp),
               modifier =
-                Modifier.size(44.dp)
-                  .clip(CircleShape)
-                  .background(MaterialTheme.colorScheme.primaryContainer),
+                Modifier.fillMaxWidth()
+                  .heightIn(max = 280.dp)
+                  .verticalScroll(listScrollState),
             ) {
-              Icon(
-                imageVector = Icons.Rounded.MoveToInbox,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(24.dp),
-              )
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-              Text(
-                text = stringResource(R.string.drag_drop_popup_title),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-              )
-              Text(
-                text =
-                  if (activeBatch.items.size == 1) {
-                    stringResource(R.string.drag_drop_popup_subtitle_single)
-                  } else {
-                    stringResource(R.string.drag_drop_popup_subtitle_multi, activeBatch.items.size)
-                  },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-            IconButton(
-              onClick = onDismiss,
-              enabled = !isProcessing,
-              modifier = Modifier.testTag("app_drag_drop_close_button"),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Close,
-                contentDescription = stringResource(R.string.drag_drop_action_dismiss),
-              )
-            }
-          }
-
-          Spacer(Modifier.height(14.dp))
-
-          Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier =
-              Modifier.fillMaxWidth()
-                .heightIn(max = 280.dp)
-                .verticalScroll(listScrollState),
-          ) {
-            activeBatch.items.forEach { item ->
-              DropParsedItemRow(item = item)
-            }
-          }
-
-          if (imagesNeedCanvasOpen) {
-            Spacer(Modifier.height(10.dp))
-            Surface(
-              shape = RoundedCornerShape(14.dp),
-              color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Text(
-                text = stringResource(R.string.drag_drop_image_outside_canvas_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-              )
-            }
-          } else if (hasOnlyUnsupported) {
-            Spacer(Modifier.height(10.dp))
-            Surface(
-              shape = RoundedCornerShape(14.dp),
-              color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Text(
-                text = stringResource(R.string.drag_drop_no_supported_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-              )
-            }
-          }
-
-          Spacer(Modifier.height(18.dp))
-
-          Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            if (!hasOnlyUnsupported) {
-              TextButton(
-                onClick = onDismiss,
-                enabled = !isProcessing,
-                modifier = Modifier.testTag("app_drag_drop_cancel_button"),
-              ) {
-                Text(stringResource(R.string.drag_drop_action_dismiss))
+              activeBatch.items.forEach { item ->
+                DropParsedItemRow(item = item)
               }
             }
-            if (hasOnlyUnsupported) {
-              OutlinedButton(
-                onClick = onDismiss,
-                enabled = !isProcessing,
-                modifier = Modifier.testTag("app_drag_drop_dismiss_button"),
+
+            if (imagesNeedCanvasOpen) {
+              Spacer(Modifier.height(10.dp))
+              Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                modifier = Modifier.fillMaxWidth(),
               ) {
-                Text(primaryLabel)
+                Text(
+                  text = stringResource(R.string.drag_drop_image_outside_canvas_hint),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSecondaryContainer,
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                )
               }
-            } else {
-              Button(
-                onClick = { onConfirmImport(activeBatch) },
-                enabled = !isProcessing,
-                modifier = Modifier.testTag("app_drag_drop_import_button"),
+            } else if (hasOnlyUnsupported) {
+              Spacer(Modifier.height(10.dp))
+              Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
+                modifier = Modifier.fillMaxWidth(),
               ) {
-                if (isProcessing) {
-                  CircularProgressIndicator(
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(16.dp),
-                    color = MaterialTheme.colorScheme.onPrimary,
-                  )
-                  Spacer(Modifier.width(8.dp))
+                Text(
+                  text = stringResource(R.string.drag_drop_no_supported_hint),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onErrorContainer,
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                )
+              }
+            }
+
+            Spacer(Modifier.height(18.dp))
+
+            Row(
+              horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+              verticalAlignment = Alignment.CenterVertically,
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              if (!hasOnlyUnsupported) {
+                TextButton(
+                  onClick = onDismiss,
+                  enabled = !isProcessing,
+                  modifier = Modifier.testTag("app_drag_drop_cancel_button"),
+                ) {
+                  Text(stringResource(R.string.drag_drop_action_dismiss))
                 }
-                Text(primaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              }
+              if (hasOnlyUnsupported) {
+                OutlinedButton(
+                  onClick = onDismiss,
+                  enabled = !isProcessing,
+                  modifier = Modifier.testTag("app_drag_drop_dismiss_button"),
+                ) {
+                  Text(primaryLabel)
+                }
+              } else {
+                Button(
+                  onClick = { onConfirmImport(activeBatch) },
+                  enabled = !isProcessing,
+                  modifier = Modifier.testTag("app_drag_drop_import_button"),
+                ) {
+                  if (isProcessing) {
+                    CircularProgressIndicator(
+                      strokeWidth = 2.dp,
+                      modifier = Modifier.size(16.dp),
+                      color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                  }
+                  Text(primaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
               }
             }
-          }
           }
         }
       }

@@ -2654,7 +2654,8 @@ private fun FreeCanvasWorkspace(
                   gestureModalActive ||
                   deleteFontActive ||
                   shareModalActive ||
-                  pdfExportConfirmModalActive),
+                  pdfExportConfirmModalActive ||
+                  removePageConfirmModalActive),
             scrollOffsetProvider = { uiState.panZoomRevision.toInt() },
           )
     ) {
@@ -2677,6 +2678,7 @@ private fun FreeCanvasWorkspace(
                     deleteFontActive ||
                     openPdfViewOnlyUnsavedActive ||
                     pdfExportConfirmModalActive ||
+                    removePageConfirmModalActive ||
                     quickActionsActive),
               scrollOffsetProvider = { uiState.panZoomRevision.toInt() },
             )

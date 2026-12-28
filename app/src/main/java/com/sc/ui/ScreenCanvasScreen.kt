@@ -1451,20 +1451,41 @@ fun ScreenCanvasScreen(
           val androidEvent = event.toAndroidDragEvent()
           val clipData = androidEvent.clipData ?: return false
           if (clipData.itemCount <= 0) return false
+          // Snapshot URIs and MIME hints synchronously before returning from onDrop so OEM
+          // DragEvent/ClipData wrappers cannot be recycled before the IO parser runs.
+          val droppedUris =
+            buildList {
+              for (i in 0 until clipData.itemCount) {
+                val item = clipData.getItemAt(i) ?: continue
+                val uri = item.uri ?: item.intent?.data ?: continue
+                add(uri)
+              }
+            }
+          if (droppedUris.isEmpty()) return false
+          val mimeHints =
+            buildList {
+              val desc = clipData.description
+              if (desc != null) {
+                for (i in 0 until desc.mimeTypeCount) {
+                  desc.getMimeType(i)?.takeIf { it.isNotBlank() }?.let(::add)
+                }
+              }
+            }
           val dropPos = Offset(androidEvent.x, androidEvent.y)
           val onEditableCanvas = latestFreeCanvasVisibleForDrop && !latestIsPdfViewModeForDrop
           val perms =
             runCatching {
-              (context as? Activity)?.requestDragAndDropPermissions(androidEvent)
+              context.findActivity()?.requestDragAndDropPermissions(androidEvent)
             }.getOrNull()
           activeDropPermissions?.let { runCatching { it.release() } }
           activeDropPermissions = perms
           menuScope.launch {
             val batch =
               withContext(Dispatchers.IO) {
-                AppDropParser.parseClipData(
+                AppDropParser.parseUris(
                   context = context,
-                  clipData = clipData,
+                  uris = droppedUris,
+                  mimeHints = mimeHints,
                   dropPositionInRoot = dropPos,
                   droppedOnEditableFreeCanvas = onEditableCanvas,
                 )
@@ -1472,6 +1493,7 @@ fun ScreenCanvasScreen(
             if (batch.items.isNotEmpty()) {
               pendingDropBatch = batch
             } else {
+              AppDropParser.clearCachedDropFiles(context)
               activeDropPermissions?.let { runCatching { it.release() } }
               activeDropPermissions = null
             }
@@ -2755,6 +2777,7 @@ fun ScreenCanvasScreen(
         val dismissDropPopup: () -> Unit = {
           if (!isProcessingDropImport) {
             pendingDropBatch = null
+            AppDropParser.clearCachedDropFiles(context)
             activeDropPermissions?.let { runCatching { it.release() } }
             activeDropPermissions = null
           }
@@ -2940,6 +2963,7 @@ fun ScreenCanvasScreen(
                 } finally {
                   isProcessingDropImport = false
                   pendingDropBatch = null
+                  AppDropParser.clearCachedDropFiles(context)
                   activeDropPermissions?.let { runCatching { it.release() } }
                   activeDropPermissions = null
                 }

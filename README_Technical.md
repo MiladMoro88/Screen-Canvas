@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.5.2` |
-| **Version Code** | `100` |
+| **Version Name** | `2.5.3` |
+| **Version Code** | `101` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.5.2.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.5.3.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -481,8 +481,11 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 
 ---
 
-## 8. 🗂️ Version History Summary (2.5.2 → 2.0.0-beta6)
+## 8. 🗂️ Version History Summary (2.5.3 → 2.0.0-beta6)
 
+- **2.5.3** (`versionCode = 101`):
+  - **Remove Page Confirm Dialog Popup Blur Fix (`FreeCanvasHost.kt`, `FreeCanvasSlotDialogs.kt`)**: Added `removePageConfirmModalActive` to both `topModalBackdrop` and `settingsBackdrop` `captureBackdrop(active = ...)` conditions (it was previously omitted, leaving `topModalBackdrop` empty when the dialog opened), added initial-frame consumer invalidation in `FreeCanvasRemovePageConfirmDialog`, and explicitly passed `alwaysLive = false` for popup-category blur behavior.
+  - **Drag & Drop URI Permission, Name & Magic-Byte Fix (`AppDragAndDrop.kt`, `ScreenCanvasScreen.kt`)**: Added `Context.findActivity()` unwrapping `ContextWrapper` chains so `requestDragAndDropPermissions(androidEvent)` succeeds on wrapped contexts; snapshotted `uris` (including `item.intent?.data` fallback) and `clipDescription` MIME hints synchronously inside `onDrop` before dispatching to `Dispatchers.IO`; upgraded `AppDropParser.parseUris(...)` to read `OpenableColumns` + `MediaStore` fallback names, skip generic MIME types, stream each dropped URI once into `cacheDir/dropped_imports/` while sniffing up to `8192` header bytes and up to `128` ZIP entries (also recognizing `assets/images/` DCF archives and UTF-8 BOM-prefixed XML backups), infer and append missing file extensions on extensionless numeric provider names, delete unsupported temp files immediately, and clean up `cacheDir/dropped_imports/` on dismiss and import completion.
 - **2.5.2** (`versionCode = 100`):
   - **Water Canvas XML Settings Export & Import (`SettingsImportExport.kt`, `WaterCanvasRepository.kt`, `DrawingRepository.kt`, `MainViewModel.kt`, `MainActivity.kt`, `ScreenCanvasScreen.kt`)**: Added an optional `<waterCanvas>` section inside Settings XML schema v1 exporting and strictly validating `discovered`, `enabled`, `levelNumber`, `score`, `levelSeed`, `difficulty`, and `introSeen`. Added atomic `DrawingRepository.setEasterEggState(discovered, enabled)` (avoiding `forgetEasterEgg()`'s destructive progress wipe and shortcut flicker) and `WaterCanvasRepository.applyImportedState(...)` (regenerating the deterministic level when `levelNumber`, `levelSeed`, or `difficulty` changes). Awaited `WaterCanvasRepository.awaitInitialLoad()` before export and both import paths (file picker and drag-and-drop) so cold-launch exports capture real persisted progress. Older XML files lacking `<waterCanvas>` continue importing cleanly.
   - **Persian (RTL) Free Canvas Scrollbar Alignment (`FreeCanvasPdfScrollbar.kt`)**: Wrapped the left-docked scrollbar `Row` in `CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr)` with `.absoluteOffset` on the floating `Page X/N` pill so RTL layout mirroring no longer places the pill to the left of the scrollbar or right-aligns the track/thumb inside the `48.dp` touch target in either portrait or landscape mode. Restored the ambient `LocalLayoutDirection` inside the pill `Text` so Persian labels still render naturally RTL.

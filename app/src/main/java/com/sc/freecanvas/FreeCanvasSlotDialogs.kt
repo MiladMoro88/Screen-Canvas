@@ -2970,6 +2970,12 @@ internal fun FreeCanvasRemovePageConfirmDialog(
     )
   val swipeState = rememberSwipeDownDismissState(resetKey = pageNumber, onDismiss = onDismiss)
 
+  LaunchedEffect(blurEnabled, pageNumber) {
+    if (blurEnabled) {
+      withFrameNanos { backdrop.invalidateConsumers() }
+    }
+  }
+
   LaunchedEffect(blurEnabled, swipeState.isDragging, swipeState.offsetPx) {
     if (blurEnabled && (swipeState.isDragging || swipeState.offsetPx > 0.5f)) {
       while (true) {
@@ -3012,6 +3018,7 @@ internal fun FreeCanvasRemovePageConfirmDialog(
             backdrop = backdrop,
             enabled = blurEnabled,
             shape = dialogShape,
+            alwaysLive = false,
             scrollOffsetProvider = { (swipeState.offsetPx * 10f).toInt() },
           )
             .background(dialogTint)
