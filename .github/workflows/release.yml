@@ -3,8 +3,17 @@ name: Build Signed Release
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
     tags:
       - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-release:
@@ -19,6 +28,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
 
       - name: Accept Android SDK licenses & install SDK 36.1
         run: |
@@ -33,6 +43,26 @@ jobs:
         run: |
           printf '%s' "$KEYSTORS_FILE" | tr -d '\n\r ' | base64 --decode > "$RUNNER_TEMP/release.jks"
 
+      - name: Verify keystore and passwords (fast check)
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/release.jks
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "Keystore bytes: $(wc -c < "$KEYSTORE_PATH")"
+          echo "STORE_PASSWORD length: ${#STORE_PASSWORD}"
+          echo "KEY_PASSWORD length: ${#KEY_PASSWORD}"
+          if [ "$STORE_PASSWORD" = "$KEY_PASSWORD" ]; then
+            echo "STORE_PASSWORD and KEY_PASSWORD identical: YES"
+          else
+            echo "STORE_PASSWORD and KEY_PASSWORD identical: NO"
+          fi
+          keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS"
+          keytool -certreq -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" -keypass "$KEY_PASSWORD" -file "$RUNNER_TEMP/test.csr"
+          rm -f "$RUNNER_TEMP/test.csr"
+          echo "Keystore and key password verified OK"
+
       - name: Build signed release APK
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/release.jks
@@ -45,10 +75,28 @@ jobs:
 
       - name: Remove temporary keystore
         if: always()
-        run: rm -f "$RUNNER_TEMP/release.jks"
+        run: rm -f "$RUNNER_TEMP/release.jks" "$RUNNER_TEMP/test.csr"
 
-      - name: Upload signed APK
+      - name: Rename APK with version
+        id: apk
+        run: |
+          VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1)
+          VERSION="${VERSION:-latest}"
+          APK_NAME="Screen-Canvas-v${VERSION}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/release/${APK_NAME}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "path=app/build/outputs/apk/release/${APK_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: Screen-Canvas-Release-APK
-          path: app/build/outputs/apk/release/*.apk
+          path: ${{ steps.apk.outputs.path }}
+
+      - name: Publish to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.apk.outputs.version }}
+          name: Screen Canvas v${{ steps.apk.outputs.version }}
+          files: ${{ steps.apk.outputs.path }}
+          generate_release_notes: true
