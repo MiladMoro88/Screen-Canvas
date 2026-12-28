@@ -2954,6 +2954,187 @@ internal fun FreeCanvasDeleteFontConfirmDialog(
 }
 
 @Composable
+internal fun FreeCanvasRemovePageConfirmDialog(
+  pageNumber: Int,
+  isPdfCanvas: Boolean,
+  disableBlur: Boolean,
+  backdrop: BackdropCaptureState?,
+  onDismiss: () -> Unit,
+  onConfirmDelete: () -> Unit,
+) {
+  val blurEnabled = !disableBlur && backdrop != null
+  val dialogShape = RoundedCornerShape(28.dp)
+  val dialogTint =
+    MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+      alpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 1f
+    )
+  val swipeState = rememberSwipeDownDismissState(resetKey = pageNumber, onDismiss = onDismiss)
+
+  LaunchedEffect(blurEnabled, swipeState.isDragging, swipeState.offsetPx) {
+    if (blurEnabled && (swipeState.isDragging || swipeState.offsetPx > 0.5f)) {
+      while (true) {
+        withFrameNanos { backdrop.invalidateConsumers() }
+      }
+    }
+  }
+
+  val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+  val mutedRedYesBg = if (isDarkSurface) Color(0xFF8C3B3E) else Color(0xFFB3261E)
+  val mutedRedYesContent = if (isDarkSurface) Color(0xFFFFDAD9) else Color.White
+
+  Box(
+    modifier = Modifier.fillMaxSize().padding(24.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Surface(
+      shape = dialogShape,
+      color = Color.Transparent,
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+      tonalElevation = if (blurEnabled) 0.dp else 8.dp,
+      shadowElevation = if (blurEnabled) 0.dp else 12.dp,
+      modifier =
+        Modifier.widthIn(max = 350.dp)
+          .fillMaxWidth()
+          .graphicsLayer {
+            val dy = swipeState.offsetPx
+            if (dy > 0.01f) {
+              translationY = dy
+              val fadeT = (dy / (swipeState.dismissThresholdPx * 2.5f)).coerceIn(0f, 1f)
+              alpha = (1f - 0.16f * fadeT).coerceIn(0.6f, 1f)
+            }
+          }
+          .pointerInput(Unit) { detectTapGestures {} }
+          .testTag("remove_page_confirm_dialog"),
+    ) {
+      Column(
+        modifier =
+          Modifier.liveBackdropBlur(
+            backdrop = backdrop,
+            enabled = blurEnabled,
+            shape = dialogShape,
+            scrollOffsetProvider = { (swipeState.offsetPx * 10f).toInt() },
+          )
+            .background(dialogTint)
+            .swipeDownDismissHandle(swipeState)
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        PopupDragHandleBar(verticalPadding = 0.dp)
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = mutedRedYesBg.copy(alpha = 0.16f),
+            contentColor = mutedRedYesBg,
+            modifier = Modifier.size(38.dp),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Icon(
+                imageVector = Icons.Rounded.DeleteOutline,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+              )
+            }
+          }
+          Text(
+            text = stringResource(R.string.quick_actions_remove_page_dialog_title),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+        }
+
+        Text(
+          text =
+            stringResource(
+              if (isPdfCanvas) R.string.quick_actions_remove_page_dialog_message_pdf
+              else R.string.quick_actions_remove_page_dialog_message,
+              pageNumber,
+            ),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.testTag("remove_page_confirm_message"),
+        )
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          val cancelInteraction = remember { MutableInteractionSource() }
+          val cancelTactile = rememberTactileMotion(cancelInteraction, pressedScale = 0.94f)
+          OutlinedButton(
+            onClick = {
+              cancelTactile.triggerClickBounce()
+              onDismiss()
+            },
+            interactionSource = cancelInteraction,
+            shape = CircleShape,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            colors =
+              ButtonDefaults.outlinedButtonColors(
+                containerColor = Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+              ),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            modifier =
+              Modifier.weight(1f)
+                .heightIn(min = 48.dp)
+                .tactileScale(cancelTactile)
+                .testTag("remove_page_cancel_button"),
+          ) {
+            SingleLineAutoSizeText(
+              text = stringResource(R.string.action_cancel),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+              textAlign = TextAlign.Center,
+              modifier = Modifier.fillMaxWidth(),
+            )
+          }
+
+          val confirmInteraction = remember { MutableInteractionSource() }
+          val confirmTactile = rememberTactileMotion(confirmInteraction, pressedScale = 0.94f)
+          Button(
+            onClick = {
+              confirmTactile.triggerClickBounce()
+              onConfirmDelete()
+            },
+            interactionSource = confirmInteraction,
+            shape = CircleShape,
+            colors =
+              ButtonDefaults.buttonColors(
+                containerColor = mutedRedYesBg,
+                contentColor = mutedRedYesContent,
+              ),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            modifier =
+              Modifier.weight(1f)
+                .heightIn(min = 48.dp)
+                .tactileScale(confirmTactile)
+                .testTag("remove_page_confirm_delete_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.DeleteOutline,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            SingleLineAutoSizeText(
+              text = stringResource(R.string.free_canvas_action_delete),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              textAlign = TextAlign.Center,
+              modifier = Modifier.weight(1f, fill = false),
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
 internal fun ExternalPdfChoiceModal(
   visible: Boolean,
   visibleState: MutableTransitionState<Boolean>,

@@ -202,6 +202,12 @@ internal object FreeCanvasPdfIncrementalExporter {
     imageItems: List<FreeCanvasImageItem> = emptyList(),
   ): Boolean {
     if (!pdfFile.isFile || pdfFile.length() <= 0L) return false
+    if (
+      pdfDoc.pages.any { it.isBlankAppended } ||
+        pdfDoc.pages.withIndex().any { (i, p) -> p.sourcePdfPageIndex != i }
+    ) {
+      return false
+    }
 
     val modifiedEntries =
       perPageContent.filter { (page, strokes, texts) ->
@@ -237,6 +243,10 @@ internal object FreeCanvasPdfIncrementalExporter {
         return false
       }
       orderedPages = collectOrderedPages(index) ?: run {
+        runCatching { raf.close() }
+        return false
+      }
+      if (pdfDoc.pages.size != orderedPages.size) {
         runCatching { raf.close() }
         return false
       }

@@ -274,14 +274,12 @@
     <string name="free_canvas_import_pdf_failed_toast">Could not import PDF file</string>
     <string name="free_canvas_pdf_page_indicator">Page %1$d/%2$d</string>
     <string name="cd_pdf_scrollbar">PDF page scrollbar</string>
-    <string name="free_canvas_dcf_images_ignored_toast">This file has elements unsupported by this app. Images are ignored.</string>
     <string name="free_canvas_dcf_font_prompt_title">Install Embedded Fonts?</string>
     <string name="free_canvas_dcf_font_prompt_body">This file includes custom font(s): %1$s. Install them to keep text styling, or use the default font?</string>
     <string name="free_canvas_dcf_font_install">Install Fonts</string>
     <string name="free_canvas_dcf_font_fallback">Use Default Font</string>
     <string name="free_canvas_imported_single_with_fonts_toast">Imported %1$s • Installed font(s): %2$s</string>
     <string name="free_canvas_imported_multi_with_fonts_toast">Imported %1$d canvases • Installed font(s): %2$s</string>
-    <string name="free_canvas_dcf_images_ignored_with_fonts_toast">Installed font(s): %1$s • Images are ignored</string>
     <string name="free_canvas_auto_saved_toast">Auto-saved!</string>
     <string name="free_canvas_exporting_toast">Exporting...</string>
     <string name="free_canvas_saved_active_toast">Saved</string>
@@ -477,8 +475,13 @@
     <string name="quick_actions_category_insert">Insert</string>
     <string name="quick_actions_center_viewpoint">Center Viewpoint</string>
     <string name="quick_actions_append_page">Append Page</string>
+    <string name="quick_actions_remove_page">Remove Page</string>
+    <string name="quick_actions_remove_page_dialog_title">Remove Page?</string>
+    <string name="quick_actions_remove_page_dialog_message">Are you sure you want to delete page %1$d? Everything on this page will be removed.</string>
+    <string name="quick_actions_remove_page_dialog_message_pdf">Are you sure you want to remove page %1$d from this canvas? The original PDF file will stay untouched.</string>
     <string name="quick_actions_insert_image">Insert Image</string>
     <string name="quick_actions_page_appended_toast">Page added</string>
+    <string name="quick_actions_page_removed_toast">Page removed</string>
     <string name="quick_actions_coming_soon_toast">Coming soon…</string>
 
     <!-- Version 2.4.3: Infinite Canvas Settings -->

@@ -5,6 +5,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Build
@@ -20,6 +21,7 @@ import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.FileProvider
@@ -27,6 +29,7 @@ import com.sc.R
 import com.sc.drawing.DrawingStroke
 import com.sc.ui.components.drawInterleavedFreeCanvasContent
 import com.sc.ui.components.drawWorldRegionPageDecoration
+import com.sc.ui.components.freeCanvasPageDecorationColor
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -55,6 +58,52 @@ internal data class FreeCanvasViewportExportCrop(
 ) {
   val width: Float get() = (right - left).coerceAtLeast(1f)
   val height: Float get() = (bottom - top).coerceAtLeast(1f)
+}
+
+private fun drawExportPageDecoration(
+  canvas: AndroidCanvas,
+  decoration: FreeCanvasPageDecoration,
+  decorationType: FreeCanvasPageDecorationType,
+  canvasBgColor: Color,
+  width: Float,
+  height: Float,
+  scale: Float,
+) {
+  if (decoration == FreeCanvasPageDecoration.BLANK) return
+  val safeW = width.roundToInt().coerceAtLeast(1)
+  val safeH = height.roundToInt().coerceAtLeast(1)
+  val safeScale = scale.coerceAtLeast(0.01f)
+  val patternColor = freeCanvasPageDecorationColor(canvasBgColor)
+  val lineStroke = (2.2f / safeScale).coerceIn(1.5f, 4f)
+  val tmpBmp = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
+  try {
+    val drawScope = CanvasDrawScope()
+    drawScope.draw(
+      density = Density(1f),
+      layoutDirection = LayoutDirection.Ltr,
+      canvas = androidx.compose.ui.graphics.Canvas(tmpBmp.asImageBitmap()),
+      size = Size(safeW.toFloat(), safeH.toFloat()),
+    ) {
+      withTransform({
+        scale(scaleX = safeScale, scaleY = safeScale, pivot = Offset.Zero)
+      }) {
+        drawWorldRegionPageDecoration(
+          decoration = decoration,
+          lineColor = patternColor,
+          visLeft = 0f,
+          visTop = 0f,
+          visRight = safeW / safeScale,
+          visBottom = safeH / safeScale,
+          patternStrokeWidth = lineStroke,
+          clampToFreeCanvasSheet = false,
+          decorationType = decorationType,
+        )
+      }
+    }
+    canvas.drawBitmap(tmpBmp, 0f, 0f, null)
+  } finally {
+    if (!tmpBmp.isRecycled) tmpBmp.recycle()
+  }
 }
 
 internal fun computeViewportExportCrop(uiState: FreeCanvasUiState): FreeCanvasViewportExportCrop? {
@@ -522,8 +571,27 @@ private fun renderSlotToBitmapInternal(
       val isCroppedTallThumbnail =
         failIfPdfPageMissing && targetPdfPage.height > targetPdfPage.width * 1.6f
       val renderedPage =
-        if (context != null && pdfDoc != null) {
+        if (targetPdfPage.isBlankAppended || targetPdfPage.sourcePdfPageIndex < 0) {
+          val blankBmp = Bitmap.createBitmap(
+            (dstRight - dstLeft).coerceIn(1, 2048),
+            (dstBottom - dstTop).coerceIn(1, 2048),
+            Bitmap.Config.ARGB_8888,
+          )
+          val blankCanvas = AndroidCanvas(blankBmp)
+          blankCanvas.drawColor(bgColor.toArgb())
+          drawExportPageDecoration(
+            canvas = blankCanvas,
+            decoration = decoration,
+            decorationType = decorationType,
+            canvasBgColor = bgColor,
+            width = blankBmp.width.toFloat(),
+            height = blankBmp.height.toFloat(),
+            scale = scale,
+          )
+          blankBmp
+        } else if (context != null && pdfDoc != null) {
           val pdfFile = FreeCanvasPdfStorage.pdfFileForId(context, pdfDoc.pdfFileId)
+          val srcIdx = targetPdfPage.sourcePdfPageIndex
           if (isCroppedTallThumbnail) {
             val topCropH =
               ((cropBottom - targetPdfPage.top).coerceAtLeast(64f) * scale)
@@ -531,26 +599,26 @@ private fun renderSlotToBitmapInternal(
                 .coerceIn(64, 2200)
             FreeCanvasPdfStorage.renderPdfPageTileToBitmapSync(
               file = pdfFile,
-              pageIndex = targetPdfPage.pageIndex,
+              pageIndex = srcIdx,
               fullWidthPx = fullPageTargetW,
               fullHeightPx = fullPageTargetH,
               tileTopPx = 0,
               tileHeightPx = topCropH,
             ) ?: FreeCanvasPdfStorage.renderPdfPageToBitmapSync(
               file = pdfFile,
-              pageIndex = targetPdfPage.pageIndex,
+              pageIndex = srcIdx,
               targetWidthPx = fullPageTargetW,
               targetHeightPx = (dstBottom - dstTop).coerceIn(64, 2200),
             )
           } else {
             FreeCanvasPdfStorage.renderPdfPageToBitmapSync(
               file = pdfFile,
-              pageIndex = targetPdfPage.pageIndex,
+              pageIndex = srcIdx,
               targetWidthPx = fullPageTargetW,
               targetHeightPx = (dstBottom - dstTop).coerceIn(64, 2200),
             ) ?: FreeCanvasPdfStorage.renderPdfPageTileToBitmapSync(
               file = pdfFile,
-              pageIndex = targetPdfPage.pageIndex,
+              pageIndex = srcIdx,
               fullWidthPx = fullPageTargetW,
               fullHeightPx = fullPageTargetH,
               tileTopPx = 0,
@@ -558,7 +626,7 @@ private fun renderSlotToBitmapInternal(
             )
           } ?: FreeCanvasPdfBitmapCache.getCachedFullPageBitmap(
             pdfDoc.pdfFileId,
-            targetPdfPage.pageIndex,
+            srcIdx,
           )?.let { cachedBmp ->
             runCatching {
               val copyConfig = cachedBmp.config ?: Bitmap.Config.ARGB_8888
@@ -835,14 +903,36 @@ internal fun renderSlotToFullResPngBitmap(
   val pdfFile = context?.let { FreeCanvasPdfStorage.pdfFileForId(it, pdfDoc.pdfFileId) }
   var drewAnyTile = false
   onProgress?.invoke(0.08f)
-  if (pdfFile != null) {
+  if (targetPdfPage.isBlankAppended || targetPdfPage.sourcePdfPageIndex < 0) {
+    drewAnyTile = true
+    val pageBgPaint =
+      Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bgColor.toArgb() }
+    androidCanvas.drawRect(dstLeft.toFloat(), dstTop.toFloat(), dstRight.toFloat(), dstBottom.toFloat(), pageBgPaint)
+    androidCanvas.save()
+    androidCanvas.clipRect(dstLeft.toFloat(), dstTop.toFloat(), dstRight.toFloat(), dstBottom.toFloat())
+    androidCanvas.translate(dstLeft.toFloat(), dstTop.toFloat())
+    val decoration = if (useSavedBg) slot.pageDecoration else fallbackDecoration
+    val decorationType = if (useSavedBg) slot.pageDecorationType else fallbackDecorationType
+    drawExportPageDecoration(
+      canvas = androidCanvas,
+      decoration = decoration,
+      decorationType = decorationType,
+      canvasBgColor = bgColor,
+      width = fullPageW.toFloat(),
+      height = fullPageH.toFloat(),
+      scale = scale,
+    )
+    androidCanvas.restore()
+    onProgress?.invoke(0.52f)
+  } else if (pdfFile != null) {
+    val srcIdx = targetPdfPage.sourcePdfPageIndex
     var tileTop = 0
     while (tileTop < fullPageH) {
       val tileH = minOf(PNG_EXPORT_TILE_HEIGHT_PX, fullPageH - tileTop)
       val tileBmp =
         FreeCanvasPdfStorage.renderPdfPageTileToBitmapSync(
           file = pdfFile,
-          pageIndex = targetPdfPage.pageIndex,
+          pageIndex = srcIdx,
           fullWidthPx = fullPageW,
           fullHeightPx = fullPageH,
           tileTopPx = tileTop,
@@ -871,12 +961,12 @@ internal fun renderSlotToFullResPngBitmap(
       val fallbackBmp =
         FreeCanvasPdfStorage.renderPdfPageToBitmapSync(
           file = pdfFile,
-          pageIndex = targetPdfPage.pageIndex,
+          pageIndex = srcIdx,
           targetWidthPx = fullPageW,
           targetHeightPx = fullPageH.coerceAtMost(FreeCanvasPdfBitmapCache.MAX_TALL_FULL_HEIGHT_PX),
         ) ?: FreeCanvasPdfBitmapCache.getCachedFullPageBitmap(
           pdfDoc.pdfFileId,
-          targetPdfPage.pageIndex,
+          srcIdx,
         )?.let { cachedBmp ->
           runCatching {
             val copyConfig = cachedBmp.config ?: Bitmap.Config.ARGB_8888
@@ -1854,39 +1944,56 @@ internal fun writeAnnotatedPdfSlotToStream(
     val androidCanvas = AndroidCanvas(outBitmap)
     androidCanvas.drawColor(android.graphics.Color.WHITE)
 
-    val tileBmp =
-      if (pdfFile != null) {
-        FreeCanvasPdfStorage.renderPdfPageTileToBitmapSync(
-          file = pdfFile,
-          pageIndex = page.pageIndex,
-          fullWidthPx = outW,
-          fullHeightPx = dims.pageH,
-          tileTopPx = stripTopPx,
-          tileHeightPx = outH,
-        ) ?: if (stripTopPx == 0 && outH == dims.pageH) {
-          FreeCanvasPdfStorage.renderPdfPageToBitmapSync(
+    if (page.isBlankAppended || page.sourcePdfPageIndex < 0) {
+      androidCanvas.drawColor(bgColor.toArgb())
+      androidCanvas.save()
+      androidCanvas.translate(0f, -stripTopPx.toFloat())
+      drawExportPageDecoration(
+        canvas = androidCanvas,
+        decoration = uiState.pageDecoration,
+        decorationType = uiState.pageDecorationType,
+        canvasBgColor = bgColor,
+        width = outW.toFloat(),
+        height = dims.pageH.toFloat(),
+        scale = scale,
+      )
+      androidCanvas.restore()
+    } else {
+      val srcIdx = page.sourcePdfPageIndex
+      val tileBmp =
+        if (pdfFile != null) {
+          FreeCanvasPdfStorage.renderPdfPageTileToBitmapSync(
             file = pdfFile,
-            pageIndex = page.pageIndex,
-            targetWidthPx = outW,
-            targetHeightPx = dims.pageH.coerceAtMost(FreeCanvasPdfBitmapCache.MAX_TALL_FULL_HEIGHT_PX),
-          )
+            pageIndex = srcIdx,
+            fullWidthPx = outW,
+            fullHeightPx = dims.pageH,
+            tileTopPx = stripTopPx,
+            tileHeightPx = outH,
+          ) ?: if (stripTopPx == 0 && outH == dims.pageH) {
+            FreeCanvasPdfStorage.renderPdfPageToBitmapSync(
+              file = pdfFile,
+              pageIndex = srcIdx,
+              targetWidthPx = outW,
+              targetHeightPx = dims.pageH.coerceAtMost(FreeCanvasPdfBitmapCache.MAX_TALL_FULL_HEIGHT_PX),
+            )
+          } else {
+            null
+          }
         } else {
           null
         }
-      } else {
-        null
-      }
 
-    if (tileBmp != null) {
-      try {
-        androidCanvas.drawBitmap(
-          tileBmp,
-          null,
-          android.graphics.Rect(0, 0, outW, outH),
-          null,
-        )
-      } finally {
-        if (!tileBmp.isRecycled) tileBmp.recycle()
+      if (tileBmp != null) {
+        try {
+          androidCanvas.drawBitmap(
+            tileBmp,
+            null,
+            android.graphics.Rect(0, 0, outW, outH),
+            null,
+          )
+        } finally {
+          if (!tileBmp.isRecycled) tileBmp.recycle()
+        }
       }
     }
 

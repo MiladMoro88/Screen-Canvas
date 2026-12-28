@@ -679,7 +679,10 @@ private fun FreeCanvasBackgroundAndPdfLayer(
       val drawVisTop = visWorldTop - 48f
       val drawVisBot = visWorldBottom + 48f
       val tileRanges = HashMap<Int, IntRange>()
+      val visibleSourceIndices = HashSet<Int>()
       visiblePages.forEach { page ->
+        if (page.isBlankAppended || page.sourcePdfPageIndex < 0) return@forEach
+        visibleSourceIndices.add(page.sourcePdfPageIndex)
         val desiredW = page.width * safeZoom
         val (_, fullH) =
           FreeCanvasPdfBitmapCache.computeFullTargetSize(
@@ -688,7 +691,7 @@ private fun FreeCanvasBackgroundAndPdfLayer(
             pageHeight = page.height,
           )
         if (FreeCanvasPdfBitmapCache.shouldUseTiledRendering(page.width, page.height, fullH)) {
-          tileRanges[page.pageIndex] =
+          tileRanges[page.sourcePdfPageIndex] =
             FreeCanvasPdfBitmapCache.visibleTileRange(
               page = page,
               fullHeightPx = fullH,
@@ -700,7 +703,7 @@ private fun FreeCanvasBackgroundAndPdfLayer(
       }
       FreeCanvasPdfBitmapCache.updateVisiblePages(
         pdfFileId = pdfDoc.pdfFileId,
-        visibleIndices = visiblePages.mapTo(HashSet()) { it.pageIndex },
+        visibleIndices = visibleSourceIndices,
         visibleTileRanges = tileRanges,
       )
     }
@@ -710,13 +713,15 @@ private fun FreeCanvasBackgroundAndPdfLayer(
     remember(activePdfDocument?.pdfFileId, visiblePages, pdfBitmapRevision, safeZoom, safePanY, viewportSize) {
       val pdfDoc = activePdfDocument ?: return@remember emptyList()
       visiblePages.filter { page ->
-        !FreeCanvasPdfBitmapCache.hasCachedRenderForVisibleSlice(
-          pdfFileId = pdfDoc.pdfFileId,
-          page = page,
-          desiredWidthPx = page.width * safeZoom,
-          visTopWorld = visWorldTop,
-          visBotWorld = visWorldBottom,
-        ) && !FreeCanvasPdfBitmapCache.hasFailedPage(pdfDoc.pdfFileId, page.pageIndex)
+        !page.isBlankAppended &&
+          page.sourcePdfPageIndex >= 0 &&
+          !FreeCanvasPdfBitmapCache.hasCachedRenderForVisibleSlice(
+            pdfFileId = pdfDoc.pdfFileId,
+            page = page,
+            desiredWidthPx = page.width * safeZoom,
+            visTopWorld = visWorldTop,
+            visBotWorld = visWorldBottom,
+          ) && !FreeCanvasPdfBitmapCache.hasFailedPage(pdfDoc.pdfFileId, page.sourcePdfPageIndex)
       }
     }
 
@@ -740,7 +745,39 @@ private fun FreeCanvasBackgroundAndPdfLayer(
           scale(scaleX = safeZoom, scaleY = safeZoom, pivot = Offset.Zero)
         }) {
           val borderStroke = (1.5.dp.toPx() / safeZoom).coerceAtLeast(0.5f)
+          val patternStrokeW = (1.dp.toPx() / safeZoom).coerceAtMost(2.5f)
           visiblePages.forEach { page ->
+            if (page.isBlankAppended || page.sourcePdfPageIndex < 0) {
+              drawRect(
+                color = canvasBackgroundColor,
+                topLeft = Offset(page.left, page.top),
+                size = Size(page.width, page.height),
+              )
+              if (pageDecoration != FreeCanvasPageDecoration.BLANK) {
+                clipRect(page.left, page.top, page.right, page.bottom) {
+                  withTransform({ translate(left = page.left, top = page.top) }) {
+                    drawWorldRegionPageDecoration(
+                      decoration = pageDecoration,
+                      lineColor = patternColor,
+                      visLeft = 0f,
+                      visTop = 0f,
+                      visRight = page.width,
+                      visBottom = page.height,
+                      patternStrokeWidth = patternStrokeW,
+                      clampToFreeCanvasSheet = false,
+                      decorationType = pageDecorationType,
+                    )
+                  }
+                }
+              }
+              drawRect(
+                color = sheetBorderColor,
+                topLeft = Offset(page.left, page.top),
+                size = Size(page.width, page.height),
+                style = Stroke(width = borderStroke),
+              )
+              return@forEach
+            }
             val desiredW = page.width * safeZoom
             val (fullW, fullH) =
               FreeCanvasPdfBitmapCache.computeFullTargetSize(

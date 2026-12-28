@@ -159,6 +159,7 @@ object AppCacheManager {
     runCatching { FreeCanvasPdfStorage.closeAllRenderers() }
     runCatching { FreeCanvasPdfBitmapCache.clearAllThumbnailsAndDiskCache(appCtx) }
     runCatching { FreeCanvasFontStorage.clearCaches() }
+    runCatching { FreeCanvasImageStorage.clearMemoryCache() }
     runCatching { ScreenCanvasThemeCache.clear() }
     runCatching { MainMenuUiCache.clearAll() }
   }

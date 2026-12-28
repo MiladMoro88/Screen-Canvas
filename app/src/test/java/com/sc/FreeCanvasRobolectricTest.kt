@@ -2751,7 +2751,7 @@ class FreeCanvasRobolectricTest {
   }
 
   @Test
-  fun `beta11 default gestures apply cleanly and migrate empty bindings on DataStore upgrade while preserving custom choices`() {
+  fun `default gesture bindings apply cleanly and preserve user overrides across repository reload`() {
     // 1. Fresh defaults check
     val freeDefaults = FreeCanvasGestureDefaults.defaultBindings
     assertEquals(GestureAction.SELECT_BRUSH, freeDefaults[GestureTrigger.THREE_FINGER_SWIPE_UP])
@@ -2763,56 +2763,29 @@ class FreeCanvasRobolectricTest {
 
     val context = ApplicationProvider.getApplicationContext<Context>()
 
-    // Simulate pre-beta11 persisted gestures where 3F_TAP had a custom binding (CLEAR_CANVAS) and others were NONE
-    val legacyBindings =
-      FreeCanvasGestureDefaults.defaultBindings.keys.associateWith { trigger ->
-        if (trigger == GestureTrigger.THREE_FINGER_TAP) GestureAction.CLEAR_CANVAS
-        else GestureAction.NONE
-      }
-    val legacyRepo = FreeCanvasRepository.createForTesting(context)
-    kotlinx.coroutines.runBlocking { legacyRepo.awaitInitialLoad() }
-    legacyRepo.setGestureBindings(legacyBindings)
-
-    // Remove the beta11 migration flag to simulate an app update from beta10 -> beta11
-    val migratedKey =
-      androidx.datastore.preferences.core.booleanPreferencesKey(
-        "free_canvas_beta11_gesture_defaults_migrated"
-      )
-
-    // Wait for DataStore write from setGestureBindings, then simulate pre-beta11 DataStore state without migration key
+    val repo = FreeCanvasRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking { repo.awaitInitialLoad() }
+    val customBindings =
+      freeDefaults +
+        (GestureTrigger.THREE_FINGER_TAP to GestureAction.CLEAR_CANVAS) +
+        (GestureTrigger.FOUR_FINGER_TAP to GestureAction.NONE)
+    repo.setGestureBindings(customBindings)
     Thread.sleep(200)
-    val prefsField =
-      Class.forName("com.sc.freecanvas.FreeCanvasRepositoryPersistenceKt")
-        .getDeclaredMethod("getFreeCanvasDataStore", Context::class.java)
-        .apply { isAccessible = true }
-    @Suppress("UNCHECKED_CAST")
-    val ds =
-      prefsField.invoke(null, context)
-        as androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences>
 
-    kotlinx.coroutines.runBlocking {
-      ds.edit { prefs ->
-        prefs.remove(migratedKey)
-      }
-    }
-
-    // Load repository after upgrade -> NONE triggers get Beta 11 defaults, custom 3F_TAP = CLEAR_CANVAS preserved
-    val upgradedRepo = FreeCanvasRepository.createForTesting(context)
-    kotlinx.coroutines.runBlocking { upgradedRepo.awaitInitialLoad() }
-    val afterUpgrade = upgradedRepo.state.value.gestureBindings
-    assertEquals(GestureAction.CLEAR_CANVAS, afterUpgrade[GestureTrigger.THREE_FINGER_TAP])
-    assertEquals(GestureAction.SELECT_BRUSH, afterUpgrade[GestureTrigger.THREE_FINGER_SWIPE_UP])
-    assertEquals(GestureAction.SELECT_ERASER, afterUpgrade[GestureTrigger.THREE_FINGER_SWIPE_DOWN])
-    assertEquals(GestureAction.UNDO, afterUpgrade[GestureTrigger.THREE_FINGER_SWIPE_LEFT])
-    assertEquals(GestureAction.REDO, afterUpgrade[GestureTrigger.THREE_FINGER_SWIPE_RIGHT])
-    assertEquals(GestureAction.OPEN_GESTURE_SETTINGS, afterUpgrade[GestureTrigger.FOUR_FINGER_TAP])
-
-    // Now user intentionally disables 4F tap back to NONE -> subsequent relaunch must NOT override it
-    upgradedRepo.setGestureBindings(afterUpgrade + (GestureTrigger.FOUR_FINGER_TAP to GestureAction.NONE))
-    Thread.sleep(200)
     val relaunchedRepo = FreeCanvasRepository.createForTesting(context)
     kotlinx.coroutines.runBlocking { relaunchedRepo.awaitInitialLoad() }
-    assertEquals(GestureAction.NONE, relaunchedRepo.state.value.gestureBindings[GestureTrigger.FOUR_FINGER_TAP])
+    assertEquals(
+      GestureAction.CLEAR_CANVAS,
+      relaunchedRepo.state.value.gestureBindings[GestureTrigger.THREE_FINGER_TAP],
+    )
+    assertEquals(
+      GestureAction.NONE,
+      relaunchedRepo.state.value.gestureBindings[GestureTrigger.FOUR_FINGER_TAP],
+    )
+    assertEquals(
+      GestureAction.SELECT_BRUSH,
+      relaunchedRepo.state.value.gestureBindings[GestureTrigger.THREE_FINGER_SWIPE_UP],
+    )
   }
 
   @Test
@@ -3985,7 +3958,6 @@ class FreeCanvasRobolectricTest {
 
     // Decode into a clean repository where Brand Display is not yet installed -> auto-installs with toast
     val decodedPkg = FreeCanvasDcfCodec.decodeDcfPackage(zipBytes, fallbackSlotName = "WorksheetAnnotated")!!
-    assertFalse(decodedPkg.hasUnsupportedImages)
     assertEquals(1, decodedPkg.payloads.single().strokes.size)
     assertEquals(2, decodedPkg.payloads.single().textItems.size)
     assertNotNull(decodedPkg.payloads.single().embeddedPdfBytes)
@@ -4008,39 +3980,6 @@ class FreeCanvasRobolectricTest {
       "Auto-installed font toast should mention installed font name",
       receiverRepo.state.value.gestureHudMessage?.contains("Brand Display") == true,
     )
-
-    // Verify XML version=2 image rule: no images -> false; actual <image/> -> true
-    val v2NoImagesMetaXml =
-      """<?xml version="1.0" encoding="UTF-8"?><metadata version="2" format="$DCF_FORMAT_ID"><slot name="Clean"></slot></metadata>"""
-    val v2NoImagesModsXml =
-      """<?xml version="1.0" encoding="UTF-8"?><modifications version="2" format="$DCF_FORMAT_ID"><strokes/><textElements/></modifications>"""
-    val v2NoImgZip =
-      ByteArrayOutputStream().also { baos ->
-        java.util.zip.ZipOutputStream(baos).use { z ->
-          z.putNextEntry(java.util.zip.ZipEntry("metadata.xml"))
-          z.write(v2NoImagesMetaXml.toByteArray(Charsets.UTF_8))
-          z.closeEntry()
-          z.putNextEntry(java.util.zip.ZipEntry("modifications.xml"))
-          z.write(v2NoImagesModsXml.toByteArray(Charsets.UTF_8))
-          z.closeEntry()
-        }
-      }.toByteArray()
-    assertFalse(FreeCanvasDcfCodec.decodeDcfPackage(v2NoImgZip)!!.hasUnsupportedImages)
-
-    val v2WithImageModsXml =
-      """<?xml version="1.0" encoding="UTF-8"?><modifications version="2" format="$DCF_FORMAT_ID"><image id="1" /></modifications>"""
-    val v2WithImgZip =
-      ByteArrayOutputStream().also { baos ->
-        java.util.zip.ZipOutputStream(baos).use { z ->
-          z.putNextEntry(java.util.zip.ZipEntry("metadata.xml"))
-          z.write(v2NoImagesMetaXml.toByteArray(Charsets.UTF_8))
-          z.closeEntry()
-          z.putNextEntry(java.util.zip.ZipEntry("modifications.xml"))
-          z.write(v2WithImageModsXml.toByteArray(Charsets.UTF_8))
-          z.closeEntry()
-        }
-      }.toByteArray()
-    assertTrue(FreeCanvasDcfCodec.decodeDcfPackage(v2WithImgZip)!!.hasUnsupportedImages)
   }
 
   @Test

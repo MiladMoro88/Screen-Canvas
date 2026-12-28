@@ -4684,37 +4684,17 @@ class ExampleRobolectricTest {
     legacyRepo.setGestureBindings(legacyBindings)
     Thread.sleep(200)
 
-    val migratedKeyField =
-      DrawingRepository::class.java.getDeclaredField("KEY_BETA11_GESTURE_DEFAULTS_MIGRATED")
-        .apply { isAccessible = true }
-    @Suppress("UNCHECKED_CAST")
-    val migratedKey =
-      migratedKeyField.get(null) as androidx.datastore.preferences.core.Preferences.Key<Boolean>
-
-    val getStoreMethod =
-      Class.forName("com.sc.drawing.DrawingRepositoryKt")
-        .getDeclaredMethod("getDrawingDataStore", Context::class.java)
-        .apply { isAccessible = true }
-    @Suppress("UNCHECKED_CAST")
-    val ds =
-      getStoreMethod.invoke(null, context)
-        as androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences>
-
-    kotlinx.coroutines.runBlocking {
-      ds.edit { prefs -> prefs.remove(migratedKey) }
-    }
-
     val upgradedRepo = DrawingRepository.createForTesting(context)
     kotlinx.coroutines.runBlocking { upgradedRepo.awaitInitialLoad() }
     val afterUpgrade = upgradedRepo.state.value.gestureBindings
     assertEquals(GestureAction.SELECT_HIGHLIGHTER, afterUpgrade[GestureTrigger.TWO_FINGER_PINCH_IN])
-    assertEquals(GestureAction.OPEN_GESTURE_SETTINGS, afterUpgrade[GestureTrigger.FOUR_FINGER_TAP])
+    assertEquals(GestureAction.NONE, afterUpgrade[GestureTrigger.FOUR_FINGER_TAP])
 
-    upgradedRepo.setGestureBindings(afterUpgrade + (GestureTrigger.FOUR_FINGER_TAP to GestureAction.NONE))
+    upgradedRepo.setGestureBindings(afterUpgrade + (GestureTrigger.FOUR_FINGER_TAP to GestureAction.OPEN_GESTURE_SETTINGS))
     Thread.sleep(200)
     val relaunchedRepo = DrawingRepository.createForTesting(context)
     kotlinx.coroutines.runBlocking { relaunchedRepo.awaitInitialLoad() }
-    assertEquals(GestureAction.NONE, relaunchedRepo.state.value.gestureBindings[GestureTrigger.FOUR_FINGER_TAP])
+    assertEquals(GestureAction.OPEN_GESTURE_SETTINGS, relaunchedRepo.state.value.gestureBindings[GestureTrigger.FOUR_FINGER_TAP])
   }
 
   @Test
@@ -4937,38 +4917,31 @@ class ExampleRobolectricTest {
       DrawingRepository::class.java.getDeclaredField("KEY_EASTER_EGG_ENABLED").apply {
         isAccessible = true
       }
-    val migratedField =
-      DrawingRepository::class.java.getDeclaredField("KEY_PRE1_EASTER_EGG_RESET_MIGRATED").apply {
-        isAccessible = true
-      }
     @Suppress("UNCHECKED_CAST")
     val discoveredKey = discoveredField.get(null) as androidx.datastore.preferences.core.Preferences.Key<Boolean>
     @Suppress("UNCHECKED_CAST")
     val enabledKey = enabledField.get(null) as androidx.datastore.preferences.core.Preferences.Key<Boolean>
-    @Suppress("UNCHECKED_CAST")
-    val migratedKey = migratedField.get(null) as androidx.datastore.preferences.core.Preferences.Key<Boolean>
 
-    // Simulate legacy beta14/beta15 DataStore where Easter Egg was already discovered without pre1 flag
+    // After purging pre-2.0.0 migration flags, persisted Easter egg flags are respected directly
     kotlinx.coroutines.runBlocking {
       ds.edit { prefs ->
         prefs[discoveredKey] = true
         prefs[enabledKey] = true
-        prefs.remove(migratedKey)
       }
     }
 
-    val migratedRepo = DrawingRepository.createForTesting(context)
-    kotlinx.coroutines.runBlocking { migratedRepo.awaitInitialLoad() }
-    assertFalse(migratedRepo.state.value.easterEggDiscovered)
-    assertFalse(migratedRepo.state.value.easterEggEnabled)
+    val loadedRepo = DrawingRepository.createForTesting(context)
+    kotlinx.coroutines.runBlocking { loadedRepo.awaitInitialLoad() }
+    assertTrue(loadedRepo.state.value.easterEggDiscovered)
+    assertTrue(loadedRepo.state.value.easterEggEnabled)
 
-    // Unlocking after migration persists normally across app relaunches
-    migratedRepo.unlockEasterEgg()
+    // Forgetting Easter egg persists normally across app relaunches
+    loadedRepo.forgetEasterEgg()
     Thread.sleep(200)
     val relaunchedRepo = DrawingRepository.createForTesting(context)
     kotlinx.coroutines.runBlocking { relaunchedRepo.awaitInitialLoad() }
-    assertTrue(relaunchedRepo.state.value.easterEggDiscovered)
-    assertTrue(relaunchedRepo.state.value.easterEggEnabled)
+    assertFalse(relaunchedRepo.state.value.easterEggDiscovered)
+    assertFalse(relaunchedRepo.state.value.easterEggEnabled)
   }
 
   @Test

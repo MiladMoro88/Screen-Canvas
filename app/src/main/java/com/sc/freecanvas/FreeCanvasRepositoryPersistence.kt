@@ -50,8 +50,6 @@ internal object FreeCanvasPrefKeys {
   val STROKE_ERASER = booleanPreferencesKey("free_canvas_stroke_eraser_enabled")
   val SHAPE_AUTO_CORRECTION = booleanPreferencesKey("free_canvas_shape_auto_correction_enabled")
   val GESTURE_BINDINGS = stringPreferencesKey("free_canvas_gesture_bindings_v1")
-  val BETA11_GESTURE_DEFAULTS_MIGRATED =
-    booleanPreferencesKey("free_canvas_beta11_gesture_defaults_migrated")
   val PALETTE_COLORS = stringPreferencesKey("free_canvas_palette_colors_argb")
   val HIGHLIGHT_PALETTE_COLORS = stringPreferencesKey("free_canvas_highlight_palette_colors_argb")
   val SAVE_SLOTS_JSON = stringPreferencesKey("free_canvas_save_slots_v1")

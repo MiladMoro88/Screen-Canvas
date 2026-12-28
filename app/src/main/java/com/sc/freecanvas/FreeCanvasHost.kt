@@ -107,6 +107,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -152,6 +153,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -1310,71 +1312,76 @@ internal fun FreeCanvasHost(
       val saveSlotBorderAlpha =
         if (isSaveSlotOpenMorph) (0.48f * (1f - morphVisual.colorProgress)).coerceIn(0f, 0.48f)
         else 0f
-      Box(modifier = Modifier.fillMaxSize()) {
-        // Subtle fading Free Canvas background veil behind the expanding card/button
-        Box(
-          modifier =
-            Modifier.fillMaxSize()
-              .graphicsLayer { alpha = backdropOverlayAlpha }
-              .background(resolvedUiState.canvasBackgroundColor)
-              .testTag("free_canvas_morph_background_overlay")
-        )
-        Surface(
-          shape = RoundedCornerShape(morphVisual.cornerDpValue.dp),
-          color = morphColor,
-          border =
-            if (saveSlotBorderAlpha > 0.01f) {
-              BorderStroke(
-                1.dp,
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = saveSlotBorderAlpha),
-              )
-            } else {
-              null
-            },
-          shadowElevation = 0.dp,
-          modifier =
-            Modifier.offset {
-              IntOffset(morphVisual.leftPx.roundToInt(), morphVisual.topPx.roundToInt())
-            }
-              .size(
-                width = with(density) { morphVisual.widthPx.toDp() },
-                height = with(density) { morphVisual.heightPx.toDp() },
-              )
-              .testTag("free_canvas_morph_surface"),
-        ) {
-          if (isSaveSlotOpenMorph) {
-            Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.fillMaxSize()) {
-              if (morphVisual.labelAlpha > 0.01f) {
-                MainMenuFreeCanvasSaveSlotContent(
-                  index = openOriginSaveSlotIndex,
-                  slot = openOriginSaveSlot,
-                  freeCanvasState = resolvedUiState,
-                  modifier =
-                    Modifier.graphicsLayer { alpha = morphVisual.labelAlpha }
-                      .testTag("free_canvas_morph_save_slot_content"),
+      val appLayoutDir = LocalLayoutDirection.current
+      CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Box(modifier = Modifier.fillMaxSize()) {
+          // Subtle fading Free Canvas background veil behind the expanding card/button
+          Box(
+            modifier =
+              Modifier.fillMaxSize()
+                .graphicsLayer { alpha = backdropOverlayAlpha }
+                .background(resolvedUiState.canvasBackgroundColor)
+                .testTag("free_canvas_morph_background_overlay")
+          )
+          Surface(
+            shape = RoundedCornerShape(morphVisual.cornerDpValue.dp),
+            color = morphColor,
+            border =
+              if (saveSlotBorderAlpha > 0.01f) {
+                BorderStroke(
+                  1.dp,
+                  MaterialTheme.colorScheme.outlineVariant.copy(alpha = saveSlotBorderAlpha),
                 )
+              } else {
+                null
+              },
+            shadowElevation = 0.dp,
+            modifier =
+              Modifier.absoluteOffset {
+                IntOffset(morphVisual.leftPx.roundToInt(), morphVisual.topPx.roundToInt())
               }
-            }
-          } else {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-              if (morphVisual.labelAlpha > 0.01f) {
-                Row(
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(8.dp),
-                  modifier = Modifier.graphicsLayer { alpha = morphVisual.labelAlpha },
-                ) {
-                  Icon(
-                    imageVector = Icons.Rounded.Brush,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(22.dp),
-                  )
-                  Text(
-                    text = stringResource(R.string.free_canvas_button),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimary,
-                  )
+                .size(
+                  width = with(density) { morphVisual.widthPx.toDp() },
+                  height = with(density) { morphVisual.heightPx.toDp() },
+                )
+                .testTag("free_canvas_morph_surface"),
+          ) {
+            CompositionLocalProvider(LocalLayoutDirection provides appLayoutDir) {
+              if (isSaveSlotOpenMorph) {
+                Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.fillMaxSize()) {
+                  if (morphVisual.labelAlpha > 0.01f) {
+                    MainMenuFreeCanvasSaveSlotContent(
+                      index = openOriginSaveSlotIndex,
+                      slot = openOriginSaveSlot,
+                      freeCanvasState = resolvedUiState,
+                      modifier =
+                        Modifier.graphicsLayer { alpha = morphVisual.labelAlpha }
+                          .testTag("free_canvas_morph_save_slot_content"),
+                    )
+                  }
+                }
+              } else {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                  if (morphVisual.labelAlpha > 0.01f) {
+                    Row(
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(8.dp),
+                      modifier = Modifier.graphicsLayer { alpha = morphVisual.labelAlpha },
+                    ) {
+                      Icon(
+                        imageVector = Icons.Rounded.Brush,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(22.dp),
+                      )
+                      Text(
+                        text = stringResource(R.string.free_canvas_button),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                      )
+                    }
+                  }
                 }
               }
             }
@@ -1490,34 +1497,41 @@ internal fun FreeCanvasHost(
                   .testTag("free_canvas_back_tint_overlay")
             )
             if (morphVisual.labelAlpha > 0.01f) {
-              Box(
-                contentAlignment = Alignment.Center,
-                modifier =
-                  Modifier.offset {
-                    IntOffset(morphVisual.leftPx.roundToInt(), morphVisual.topPx.roundToInt())
+              val appLayoutDir = LocalLayoutDirection.current
+              CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                  Box(
+                    contentAlignment = Alignment.Center,
+                    modifier =
+                      Modifier.absoluteOffset {
+                        IntOffset(morphVisual.leftPx.roundToInt(), morphVisual.topPx.roundToInt())
+                      }
+                        .size(
+                          width = with(density) { morphVisual.widthPx.toDp() },
+                          height = with(density) { morphVisual.heightPx.toDp() },
+                        ),
+                  ) {
+                    CompositionLocalProvider(LocalLayoutDirection provides appLayoutDir) {
+                      Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.graphicsLayer { alpha = morphVisual.labelAlpha },
+                      ) {
+                        Icon(
+                          imageVector = Icons.Rounded.Brush,
+                          contentDescription = null,
+                          tint = MaterialTheme.colorScheme.onPrimary,
+                          modifier = Modifier.size(22.dp),
+                        )
+                        Text(
+                          text = stringResource(R.string.free_canvas_button),
+                          style = MaterialTheme.typography.titleMedium,
+                          fontWeight = FontWeight.Bold,
+                          color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                      }
+                    }
                   }
-                    .size(
-                      width = with(density) { morphVisual.widthPx.toDp() },
-                      height = with(density) { morphVisual.heightPx.toDp() },
-                    ),
-              ) {
-                Row(
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(8.dp),
-                  modifier = Modifier.graphicsLayer { alpha = morphVisual.labelAlpha },
-                ) {
-                  Icon(
-                    imageVector = Icons.Rounded.Brush,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(22.dp),
-                  )
-                  Text(
-                    text = stringResource(R.string.free_canvas_button),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimary,
-                  )
                 }
               }
             }
@@ -1657,7 +1671,6 @@ private fun FreeCanvasWorkspace(
   val coroutineScope = rememberCoroutineScope()
   val textSoonText = stringResource(R.string.free_canvas_text_coming_soon)
   val pdfSoonText = stringResource(R.string.free_canvas_import_pdf_coming_soon)
-  val dcfImagesIgnoredText = stringResource(R.string.free_canvas_dcf_images_ignored_toast)
   val savedToastPrefix = stringResource(R.string.free_canvas_saved_toast, "")
   val loadedToastPrefix = stringResource(R.string.free_canvas_loaded_toast, "")
   val deletedToastPrefix = stringResource(R.string.free_canvas_deleted_toast, "")
@@ -1684,6 +1697,13 @@ private fun FreeCanvasWorkspace(
   var showSaveModal by rememberSaveable { mutableStateOf(false) }
   var showSaveInfoModal by rememberSaveable { mutableStateOf(false) }
   var showQuickActionsMenu by remember { mutableStateOf(false) }
+  var pendingRemovePageIndex by remember { mutableStateOf<Int?>(null) }
+  var lastPendingRemovePageIndex by remember { mutableStateOf<Int?>(null) }
+  LaunchedEffect(pendingRemovePageIndex) {
+    if (pendingRemovePageIndex != null) {
+      lastPendingRemovePageIndex = pendingRemovePageIndex
+    }
+  }
   var titleAnchorRectInRoot by remember { mutableStateOf(Rect.Zero) }
   var activeImportKind by remember { mutableStateOf(FreeCanvasImportKind.NONE) }
 
@@ -2091,6 +2111,8 @@ private fun FreeCanvasWorkspace(
   adaptiveTextColorInfoVisibleState.targetState = showAdaptiveTextColorInfo
   val quickActionsVisibleState = remember { MutableTransitionState(false) }
   quickActionsVisibleState.targetState = showQuickActionsMenu
+  val removePageConfirmVisibleState = remember { MutableTransitionState(false) }
+  removePageConfirmVisibleState.targetState = pendingRemovePageIndex != null
 
   val settingsModalActive =
     settingsVisibleState.currentState || settingsVisibleState.targetState
@@ -2100,6 +2122,8 @@ private fun FreeCanvasWorkspace(
     saveInfoVisibleState.currentState || saveInfoVisibleState.targetState
   val quickActionsActive =
     quickActionsVisibleState.currentState || quickActionsVisibleState.targetState
+  val removePageConfirmModalActive =
+    removePageConfirmVisibleState.currentState || removePageConfirmVisibleState.targetState
   val shareModalActive =
     shareVisibleState.currentState || shareVisibleState.targetState
   val colorPickerActive =
@@ -2125,6 +2149,7 @@ private fun FreeCanvasWorkspace(
       showSaveModal ||
       showSaveInfoModal ||
       showQuickActionsMenu ||
+      pendingRemovePageIndex != null ||
       pendingShareResult != null ||
       pendingPdfExportConfirm != null ||
       showGestureConfigurator ||
@@ -2136,6 +2161,7 @@ private fun FreeCanvasWorkspace(
       pendingOpenPdfViewOnlySlotId != null ||
       openPopover != OverlayPopover.NONE
   LaunchedEffect(hasInnerOverlay) { onInnerOverlayStateChanged(hasInnerOverlay) }
+  BackHandler(enabled = pendingRemovePageIndex != null) { pendingRemovePageIndex = null }
   BackHandler(enabled = showQuickActionsMenu) { showQuickActionsMenu = false }
 
   var activityPulseToken by remember { mutableIntStateOf(0) }
@@ -2152,6 +2178,7 @@ private fun FreeCanvasWorkspace(
       showSaveModal ||
       showSaveInfoModal ||
       showQuickActionsMenu ||
+      pendingRemovePageIndex != null ||
       pendingShareResult != null ||
       pendingPdfExportConfirm != null ||
       showGestureConfigurator ||
@@ -2486,7 +2513,8 @@ private fun FreeCanvasWorkspace(
       (deleteFontVisibleState.currentState != deleteFontVisibleState.targetState) ||
       deleteFontBackProgress.isRunning ||
       (placedTextVisibleState.currentState != placedTextVisibleState.targetState) ||
-      (imageSettingsVisibleState.currentState != imageSettingsVisibleState.targetState)
+      (imageSettingsVisibleState.currentState != imageSettingsVisibleState.targetState) ||
+      (removePageConfirmVisibleState.currentState != removePageConfirmVisibleState.targetState)
   LaunchedEffect(blurActive, stackedOverlayTransitioning) {
     if (blurActive && stackedOverlayTransitioning) {
       while (true) {
@@ -3348,6 +3376,13 @@ private fun FreeCanvasWorkspace(
           fallbackTopBarWidthPx = activeTopBarLeftPx,
           isInfiniteCanvas = uiState.isInfiniteCanvas,
           isPagedCanvas = uiState.isPagedCanvas,
+          isPdfEditMode = uiState.isViewingPdf && !uiState.isPdfViewMode,
+          canRemovePage =
+            when {
+              uiState.activePdfDocument != null -> (uiState.activePdfDocument?.pages?.size ?: 0) > 1
+              uiState.effectivePagedLayout != null -> (uiState.effectivePagedLayout?.safePageCount ?: 1) > 1
+              else -> false
+            },
           isPdfViewMode = uiState.isPdfViewMode,
           disableBlur = disableBlur,
           backdrop = settingsBackdrop,
@@ -3380,12 +3415,15 @@ private fun FreeCanvasWorkspace(
             repository.centerViewpoint(animate = true)
           },
           onAppendPage = {
-            val currentIdx = repository.currentVisiblePagedCanvasPageIndex()
+            val currentIdx = repository.currentVisiblePageIndex()
             if (repository.appendPageAfter(currentIdx) >= 0) {
               repository.showHudMessage(
                 context.getString(R.string.quick_actions_page_appended_toast)
               )
             }
+          },
+          onRemovePage = {
+            pendingRemovePageIndex = repository.currentVisiblePageIndex()
           },
           onInsertImage = {
             if (!uiState.isPdfViewMode) {
@@ -3899,9 +3937,7 @@ private fun FreeCanvasWorkspace(
                   uiState.selectedHighlightColor
                 msg == "Eraser Selected" || msg == "Eraser Active" ->
                   MaterialTheme.colorScheme.tertiary
-                msg == "Canvas Cleared" ||
-                  msg.startsWith(deletedToastPrefix) ||
-                  msg == dcfImagesIgnoredText ->
+                msg == "Canvas Cleared" || msg.startsWith(deletedToastPrefix) ->
                   MaterialTheme.colorScheme.error
                 else -> MaterialTheme.colorScheme.primary
               }
@@ -3924,8 +3960,6 @@ private fun FreeCanvasWorkspace(
                   tint = iconTint,
                   modifier = Modifier.size(16.dp),
                 )
-              msg == dcfImagesIgnoredText ->
-                Icon(Icons.Rounded.Warning, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
               msg == autoSavedToastText ||
                 msg == savedActiveToastText ||
                 msg.startsWith(savedToastPrefix) ->
@@ -4127,6 +4161,63 @@ private fun FreeCanvasWorkspace(
             onConfirmDelete = {
               repository.deleteImportedFont(targetFont.id)
               pendingDeleteFont = null
+            },
+          )
+        }
+      }
+    }
+
+    if (removePageConfirmModalActive) {
+      val targetPageIdx = pendingRemovePageIndex ?: lastPendingRemovePageIndex
+      if (targetPageIdx != null) {
+        AnimatedVisibility(
+          visibleState = removePageConfirmVisibleState,
+          enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+          exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
+        ) {
+          Box(
+            modifier =
+              Modifier.fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.40f))
+                .pointerInput(Unit) {
+                  detectTapGestures { pendingRemovePageIndex = null }
+                }
+          )
+        }
+
+        AnimatedVisibility(
+          visibleState = removePageConfirmVisibleState,
+          enter =
+            slideInVertically(
+              initialOffsetY = { it },
+              animationSpec =
+                spring(
+                  dampingRatio = Spring.DampingRatioNoBouncy,
+                  stiffness = 400f,
+                  visibilityThreshold = IntOffset.VisibilityThreshold,
+                ),
+            ),
+          exit =
+            slideOutVertically(
+              targetOffsetY = { it },
+              animationSpec = tween(180, easing = FastOutSlowInEasing),
+            ),
+          modifier = Modifier.fillMaxSize(),
+        ) {
+          FreeCanvasRemovePageConfirmDialog(
+            pageNumber = targetPageIdx + 1,
+            isPdfCanvas = uiState.isViewingPdf,
+            disableBlur = disableBlur,
+            backdrop = topModalBackdrop,
+            onDismiss = { pendingRemovePageIndex = null },
+            onConfirmDelete = {
+              val removed = repository.removePageAt(targetPageIdx)
+              pendingRemovePageIndex = null
+              if (removed) {
+                repository.showHudMessage(
+                  context.getString(R.string.quick_actions_page_removed_toast)
+                )
+              }
             },
           )
         }

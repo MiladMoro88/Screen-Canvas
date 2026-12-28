@@ -138,11 +138,6 @@ data class GestureFeedbackEvent(
 )
 
 object GestureDefaults {
-  val beta11DefaultMigrations: Map<GestureTrigger, GestureAction> =
-    mapOf(
-      GestureTrigger.FOUR_FINGER_TAP to GestureAction.OPEN_GESTURE_SETTINGS,
-    )
-
   val defaultBindings: Map<GestureTrigger, GestureAction> =
     GestureTrigger.entries.associateWith { trigger ->
       when (trigger) {

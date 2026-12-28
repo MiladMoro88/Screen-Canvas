@@ -56,7 +56,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.sc.R
 import com.sc.ui.components.BackdropCaptureState
+import com.sc.ui.components.LocalBackdropScrimAlpha
 import com.sc.ui.components.POPUP_BLUR_ACTIVE_ALPHA
 import com.sc.ui.components.liveBackdropBlur
 import java.io.ByteArrayInputStream
@@ -419,30 +423,34 @@ internal fun AppDragDropHoverOverlay(
         )
       }
 
+      val hoverShape = RoundedCornerShape(28.dp)
       Surface(
-        shape = RoundedCornerShape(28.dp),
-        color = pillBg,
+        shape = hoverShape,
+        color = Color.Transparent,
         border = BorderStroke(1.25.dp, primary.copy(alpha = 0.45f)),
         shadowElevation = if (blurEnabled) 0.dp else 10.dp,
+        tonalElevation = if (blurEnabled) 0.dp else 8.dp,
         modifier =
           Modifier.widthIn(max = 360.dp)
-            .padding(horizontal = 24.dp)
-            .then(
+            .padding(horizontal = 24.dp),
+      ) {
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          modifier =
+            Modifier.then(
               if (blurEnabled) {
                 Modifier.liveBackdropBlur(
                   backdrop = backdrop,
                   enabled = true,
-                  shape = RoundedCornerShape(28.dp),
-                  alwaysLive = true,
+                  shape = hoverShape,
+                  alwaysLive = false,
                 )
               } else {
                 Modifier
               }
-            ),
-      ) {
-        Column(
-          horizontalAlignment = Alignment.CenterHorizontally,
-          modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
+            )
+              .background(pillBg)
+              .padding(horizontal = 24.dp, vertical = 20.dp),
         ) {
           Box(
             contentAlignment = Alignment.Center,
@@ -519,6 +527,22 @@ internal fun AppDragDropPopupModal(
       else -> stringResource(R.string.drag_drop_action_import_all, supportedCount)
     }
 
+  val modalShowing = visibleState.currentState || visibleState.targetState
+  val modalTransitioning = visibleState.currentState != visibleState.targetState
+  val listScrollState = rememberScrollState()
+
+  LaunchedEffect(blurEnabled, modalShowing, modalTransitioning, listScrollState.isScrollInProgress) {
+    if (blurEnabled && modalShowing) {
+      withFrameNanos { backdrop.invalidateConsumers() }
+      if (modalTransitioning || listScrollState.isScrollInProgress) {
+        while (true) {
+          withFrameNanos { backdrop.invalidateConsumers() }
+        }
+      }
+    }
+  }
+
+  val popupScrimAlpha = 0.42f
   Box(
     contentAlignment = Alignment.Center,
     modifier = Modifier.fillMaxSize().zIndex(50f),
@@ -532,7 +556,7 @@ internal fun AppDragDropPopupModal(
       Box(
         modifier =
           Modifier.fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.42f))
+            .background(Color.Black.copy(alpha = popupScrimAlpha))
             .clickable(
               interactionSource = remember { MutableInteractionSource() },
               indication = null,
@@ -555,30 +579,38 @@ internal fun AppDragDropPopupModal(
           scaleOut(targetScale = 0.94f, animationSpec = tween(150, easing = FastOutSlowInEasing)),
     ) {
       val shape = RoundedCornerShape(28.dp)
-      Surface(
-        shape = shape,
-        color = surfaceColor,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-        shadowElevation = if (blurEnabled) 0.dp else 12.dp,
-        modifier =
-          Modifier.fillMaxWidth()
-            .widthIn(max = 420.dp)
-            .padding(horizontal = 20.dp, vertical = 24.dp)
-            .testTag("app_drag_drop_popup_modal")
-            .then(
-              if (blurEnabled) {
-                Modifier.liveBackdropBlur(
-                  backdrop = backdrop,
-                  enabled = true,
-                  shape = shape,
-                  alwaysLive = false,
+      CompositionLocalProvider(LocalBackdropScrimAlpha provides if (blurEnabled) popupScrimAlpha else 0f) {
+        Surface(
+          shape = shape,
+          color = Color.Transparent,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+          shadowElevation = if (blurEnabled) 0.dp else 12.dp,
+          tonalElevation = if (blurEnabled) 0.dp else 8.dp,
+          modifier =
+            Modifier.fillMaxWidth()
+              .widthIn(max = 420.dp)
+              .padding(horizontal = 20.dp, vertical = 24.dp)
+              .testTag("app_drag_drop_popup_modal"),
+        ) {
+          Column(
+            modifier =
+              Modifier.fillMaxWidth()
+                .then(
+                  if (blurEnabled) {
+                    Modifier.liveBackdropBlur(
+                      backdrop = backdrop,
+                      enabled = true,
+                      shape = shape,
+                      alwaysLive = false,
+                      scrollOffsetProvider = { listScrollState.value },
+                    )
+                  } else {
+                    Modifier
+                  }
                 )
-              } else {
-                Modifier
-              }
-            ),
-      ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
+                .background(surfaceColor)
+                .padding(20.dp),
+          ) {
           Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth(),
@@ -635,7 +667,7 @@ internal fun AppDragDropPopupModal(
             modifier =
               Modifier.fillMaxWidth()
                 .heightIn(max = 280.dp)
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(listScrollState),
           ) {
             activeBatch.items.forEach { item ->
               DropParsedItemRow(item = item)
@@ -713,6 +745,7 @@ internal fun AppDragDropPopupModal(
                 Text(primaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
               }
             }
+          }
           }
         }
       }

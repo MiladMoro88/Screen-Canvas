@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.AddBox
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.BookmarkRemove
 import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FilterCenterFocus
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.PostAdd
@@ -151,6 +152,8 @@ internal fun FreeCanvasQuickActionsMenu(
   fallbackTopBarWidthPx: Int,
   isInfiniteCanvas: Boolean,
   isPagedCanvas: Boolean,
+  isPdfEditMode: Boolean = false,
+  canRemovePage: Boolean = false,
   isPdfViewMode: Boolean,
   disableBlur: Boolean,
   backdrop: BackdropCaptureState?,
@@ -160,6 +163,7 @@ internal fun FreeCanvasQuickActionsMenu(
   onImportToEdit: () -> Unit = {},
   onCenterViewpoint: () -> Unit,
   onAppendPage: () -> Unit,
+  onRemovePage: () -> Unit = {},
   onInsertImage: () -> Unit,
   bookmarks: List<FreeCanvasBookmark> = emptyList(),
   isCurrentBookmarked: Boolean = false,
@@ -493,9 +497,10 @@ internal fun FreeCanvasQuickActionsMenu(
               }
 
               // Category 3: Insert (hidden completely in PDF view-only mode)
-              val showAppendPage = isPagedCanvas && !isPdfViewMode
+              val showAppendPage = (isPagedCanvas || isPdfEditMode) && !isPdfViewMode
+              val showRemovePage = (isPagedCanvas || isPdfEditMode) && !isPdfViewMode
               val showInsertImage = !isPdfViewMode
-              val showInsertCategory = showAppendPage || showInsertImage
+              val showInsertCategory = showAppendPage || showRemovePage || showInsertImage
               if (showInsertCategory) {
                 Column(
                   verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -524,6 +529,18 @@ internal fun FreeCanvasQuickActionsMenu(
                       onClick = {
                         onDismiss()
                         onAppendPage()
+                      },
+                    )
+                  }
+                  if (showRemovePage) {
+                    QuickActionMenuButton(
+                      icon = Icons.Rounded.DeleteOutline,
+                      label = stringResource(R.string.quick_actions_remove_page),
+                      testTag = "quick_actions_remove_page_button",
+                      enabled = canRemovePage,
+                      onClick = {
+                        onDismiss()
+                        onRemovePage()
                       },
                     )
                   }
@@ -668,6 +685,7 @@ private fun QuickActionMenuButton(
   label: String,
   testTag: String,
   isPrimary: Boolean = false,
+  enabled: Boolean = true,
   onClick: () -> Unit,
 ) {
   val interaction = remember { MutableInteractionSource() }
@@ -678,20 +696,23 @@ private fun QuickActionMenuButton(
   val contentColor =
     if (isPrimary) MaterialTheme.colorScheme.onPrimary
     else MaterialTheme.colorScheme.onSecondaryContainer
+  val resolvedContainer = if (enabled) containerColor else containerColor.copy(alpha = 0.45f)
+  val resolvedContent = if (enabled) contentColor else contentColor.copy(alpha = 0.45f)
   val border =
     if (isPrimary) null
-    else BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f))
+    else BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = if (enabled) 0.22f else 0.12f))
   Surface(
+    enabled = enabled,
     onClick = {
       tactile.triggerClickBounce()
       onClick()
     },
     interactionSource = interaction,
     shape = CircleShape,
-    color = containerColor,
-    contentColor = contentColor,
+    color = resolvedContainer,
+    contentColor = resolvedContent,
     border = border,
-    shadowElevation = if (isPrimary) 2.dp else 3.dp,
+    shadowElevation = if (!enabled) 0.dp else if (isPrimary) 2.dp else 3.dp,
     modifier =
       Modifier.fillMaxWidth()
         .tactileScale(tactile)

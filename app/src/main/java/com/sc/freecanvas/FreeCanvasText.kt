@@ -928,7 +928,7 @@ internal fun computeTextItemsWorldBounds(
   return RectF(minX, minY, maxX, maxY)
 }
 
-private fun worldPointToLocalTextSpace(item: FreeCanvasTextItem, worldPt: Offset): Offset {
+internal fun worldPointToLocalTextSpace(item: FreeCanvasTextItem, worldPt: Offset): Offset {
   val dx = worldPt.x - item.centerX
   val dy = worldPt.y - item.centerY
   val rad = -item.rotationDegrees * (PI.toFloat() / 180f)

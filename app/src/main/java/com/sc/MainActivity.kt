@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -314,6 +315,14 @@ class MainActivity : ComponentActivity() {
             FastStartupService.start(applicationContext)
           } else {
             FastStartupService.stop(applicationContext)
+          }
+        }
+
+        // Per Android App Startup docs, reportFullyDrawn() lets ART profile & AOT-compile hot
+        // startup paths so cold starts stay fast even after the OS kills the app during inactivity.
+        LaunchedEffect(Unit) {
+          withFrameNanos {
+            runCatching { reportFullyDrawn() }
           }
         }
 

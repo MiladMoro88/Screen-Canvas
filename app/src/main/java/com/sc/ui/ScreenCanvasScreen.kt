@@ -688,19 +688,20 @@ fun ScreenCanvasScreen(
     }
   }
 
-  LaunchedEffect(searchPopupActive, searchPopupBackdrop) {
-    if (searchPopupActive && searchPopupBackdrop != null) {
+  val dragDropBackdropActive = isDragHoveringFiles || dropPopupActive
+  LaunchedEffect(searchPopupActive, dragDropBackdropActive, searchPopupBackdrop) {
+    if ((searchPopupActive || dragDropBackdropActive) && searchPopupBackdrop != null) {
       withFrameNanos { searchPopupBackdrop.invalidate() }
       withFrameNanos { searchPopupBackdrop.invalidateConsumers() }
     }
   }
 
-  LaunchedEffect(modalConsumerRefreshRunning, screenBackdrop, searchPopupBackdrop, searchPopupActive) {
+  LaunchedEffect(modalConsumerRefreshRunning, screenBackdrop, searchPopupBackdrop, searchPopupActive, dragDropBackdropActive) {
     if (modalConsumerRefreshRunning && (screenBackdrop != null || searchPopupBackdrop != null)) {
       while (true) {
         withFrameNanos {
           screenBackdrop?.invalidateConsumers()
-          if (searchPopupActive) {
+          if (searchPopupActive || dragDropBackdropActive) {
             searchPopupBackdrop?.invalidateConsumers()
           }
         }
@@ -1533,7 +1534,7 @@ fun ScreenCanvasScreen(
             .zIndex(maxOf(contentStageZIndex, 3f))
             .captureBackdrop(
               state = searchPopupBackdrop,
-              active = searchPopupActive && !uiState.disableBlur,
+              active = (searchPopupActive || isDragHoveringFiles || dropPopupActive) && !uiState.disableBlur,
               scrollOffsetProvider = null,
             ),
       ) {
@@ -2739,7 +2740,7 @@ fun ScreenCanvasScreen(
         visible = isDragHoveringFiles,
         isOverEditableFreeCanvas = freeCanvasVisible && !mainMenuFreeCanvasState.isPdfViewMode,
         disableBlur = uiState.disableBlur,
-        backdrop = screenBackdrop,
+        backdrop = searchPopupBackdrop,
       )
 
       if (dropPopupActive) {
@@ -2756,7 +2757,7 @@ fun ScreenCanvasScreen(
           batch = pendingDropBatch ?: lastDropBatch,
           isProcessing = isProcessingDropImport,
           disableBlur = uiState.disableBlur,
-          backdrop = screenBackdrop,
+          backdrop = searchPopupBackdrop,
           onDismiss = dismissDropPopup,
           onConfirmImport = { batch ->
             if (!isProcessingDropImport) {

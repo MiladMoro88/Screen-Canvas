@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.RoundedCorner
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -98,7 +99,10 @@ import com.sc.ui.components.PopupDragHandleBar
 import com.sc.ui.components.liveBackdropBlur
 import com.sc.ui.components.rememberSwipeDownDismissState
 import com.sc.ui.components.rememberSwipeDownNestedScrollConnection
+import com.sc.ui.components.rememberTactileMotion
 import com.sc.ui.components.swipeDownDismissHandle
+import com.sc.ui.components.tactileScale
+import com.sc.ui.components.verticalScrollEdgeFade
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.min
@@ -361,9 +365,18 @@ internal fun FreeCanvasImageSettingsModal(
                     )
                   }
                 }
+                val closeInteraction = remember { MutableInteractionSource() }
+                val closeTactile = rememberTactileMotion(closeInteraction, pressedScale = 0.88f)
                 IconButton(
-                  onClick = onDismiss,
-                  modifier = Modifier.testTag("image_settings_close_button"),
+                  onClick = {
+                    closeTactile.triggerClickBounce()
+                    onDismiss()
+                  },
+                  interactionSource = closeInteraction,
+                  modifier =
+                    Modifier.size(48.dp)
+                      .tactileScale(closeTactile)
+                      .testTag("image_settings_close_button"),
                 ) {
                   Icon(
                     imageVector = Icons.Rounded.Close,
@@ -373,12 +386,20 @@ internal fun FreeCanvasImageSettingsModal(
               }
             }
 
+            HorizontalDivider(
+              color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+              thickness = 1.dp,
+              modifier = Modifier.testTag("image_settings_header_divider"),
+            )
+
             Column(
               modifier =
                 Modifier.fillMaxWidth()
                   .weight(1f, fill = false)
                   .nestedScroll(swipeNestedScroll)
-                  .verticalScroll(scrollState),
+                  .verticalScrollEdgeFade(scrollState)
+                  .verticalScroll(scrollState)
+                  .padding(top = 4.dp),
               verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
               // Aspect-ratio-matched crop preview box

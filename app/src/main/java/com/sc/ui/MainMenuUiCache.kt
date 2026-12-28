@@ -31,7 +31,6 @@ import com.sc.R
  */
 object MainMenuUiCache {
   @Volatile private var launcherBgConstantState: Drawable.ConstantState? = null
-  @Volatile private var launcherFgConstantState: Drawable.ConstantState? = null
   @Volatile private var vectorsWarmed: Boolean = false
 
   fun warmUp(context: Context) {
@@ -48,12 +47,6 @@ object MainMenuUiCache {
       runCatching {
         launcherBgConstantState =
           ContextCompat.getDrawable(context, R.drawable.ic_launcher_background)?.constantState
-      }
-    }
-    if (launcherFgConstantState == null) {
-      runCatching {
-        launcherFgConstantState =
-          ContextCompat.getDrawable(context, R.drawable.ic_launcher_foreground)?.constantState
       }
     }
   }
@@ -95,7 +88,6 @@ object MainMenuUiCache {
 
   fun clearDrawables() {
     launcherBgConstantState = null
-    launcherFgConstantState = null
   }
 
   fun clearAll() {

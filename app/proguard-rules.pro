@@ -12,10 +12,23 @@
 #   public *;
 #}
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Preserve line numbers for readable release crash stack traces while hiding source filenames.
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Preserve BuildConfig fields referenced by cache validation & metadata.
+-keep class com.sc.BuildConfig { *; }
+
+# Keep enum helper methods used by valueOf/entries serialization in settings & saves.
+-keepclassmembers enum com.sc.** {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+
+# Keep Service / Activity / TileService entry points declared in AndroidManifest.xml.
+-keep public class * extends android.app.Activity
+-keep public class * extends android.app.Service
+-keep public class * extends android.service.quicksettings.TileService
+
+# Avoid warnings from optional/unused annotation stubs on Android 7+.
+-dontwarn org.xmlpull.v1.**

@@ -2,7 +2,7 @@
 
 Draw, annotate, highlight, check off tasks, and take notes anywhere on Android — right on top of any app with the floating **Overlay**, or inside **Free Canvas**, an expansive infinite workspace with multi-page PDF annotation, rich text boxes with per-line checkboxes, custom fonts, and portable `.dcf` packages.
 
-> **Latest version:** `2.5.0` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
+> **Latest version:** `2.5.1` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
 > **Developers:** Looking for architecture details, module maps, DataStore keys, signing info, or full engineering history? See **[`README_Technical.md`](./README_Technical.md)**.
 
 ---
@@ -19,14 +19,14 @@ Draw, annotate, highlight, check off tasks, and take notes anywhere on Android �
 - **Multi-Page PDF Annotation** — Open, view read-only, or edit PDFs directly with sharp zooming, page bookmarks, auto-hiding scrollbar, and `.pdf` export (not available on Infinite Canvases).
 - **Smart Shape Auto-Correction** — Draw a rough line, arrow, checkmark, triangle, rectangle, circle, ellipse, star, heart, or polygon and hold still briefly to snap it into a clean (or filled!) shape.
 - **Smart Floating Toolbar & Bubble** — Starts centered on the screen, remembers where you dragged it per orientation during your session, supports **double-tap collapse**, and optionally **auto-collapses** into a compact bubble after 5 seconds of inactivity.
-- **Fast Startup & Version-Validated Cache** — Keeps a lightweight warm cache (Main Menu icons, drawables, theme colors, default font, save index, and compact PDF thumbnails) while shedding full-resolution PDF pages, image bitmaps, and native renderers in the background; validates cached data against the app version automatically.
+- **Fast Startup & Version-Validated Cache** — Keeps a lean warm cache (Main Menu icons, drawables, theme colors, default font, and save index) without holding custom fonts or canvas bitmaps in memory, reports first frame readiness to Android so cold starts stay fast even after the OS reclaims the background process, and validates cached data against the app version automatically.
 - **Material You, Blur & Searchable Settings** — Adaptive light/dark themes, expressive spring animations, live or snapshot-tracked frosted-glass blur, **Sync Settings**, **XML Import/Export**, **App Language** (`English` / `فارسی` RTL), and instant settings search.
 
 ---
 
 ## 🚀 Getting Started
 
-1. **Install the APK** — Download `apk/Screen-Canvas-v2.5.0.apk` and install it on Android 7.0 (API 24) or newer.
+1. **Install the APK** — Download `apk/Screen-Canvas-v2.5.1.apk` and install it on Android 7.0 (API 24) or newer.
 2. **Allow Overlay Permission (for Overlay mode)** — Tap **Show Overlay** on the Main Menu and grant *Display over other apps* when prompted. Free Canvas works right away without extra permissions.
 3. **Quick Ways to Launch**
    - **Quick Settings Tile:** Add the *Screen Canvas* tile to your notification shade to toggle the floating overlay from anywhere.
@@ -156,7 +156,14 @@ Every setting in Screen Canvas is listed below. You can also find any option ins
 
 ## 🗒️ Changelog
 
-### 2.5.0 (Latest)
+### 2.5.1 (Latest)
+- **Release Edition & Smaller APK:** Screen Canvas has moved from debug builds to a **release edition** with release shrinking and unused-resource stripping enabled for a noticeably smaller, cleaner APK.
+- **Leaner & Lazier Fast Startup:** Removed custom font and thumbnail bitmap preloading from the Fast Startup process, deferred cache warming onto a low-priority background thread after startup so the app stays responsive, stopped the background service from pointlessly restarting after Android reclaims it, added Android's `reportFullyDrawn()` startup signal, and cleared cached Free Canvas images automatically when the app version changes.
+- **PDF Page Management & Canvas Settings:** Unlocked **Canvas Settings** inside PDF canvases and brought **Append Page** to Quick Actions in editable PDF mode (new blank pages follow your Paged Canvas size preset, background color, and decoration without triggering auto-add/auto-remove). Added **Remove Page** directly under **Append Page** in both Paged Canvas and editable PDF modes with a confirmation popup; removing a PDF page only hides it from the canvas layout and leaves the original PDF file untouched.
+- **Drag & Drop Blur & UI Polish:** Classified drag-and-drop hover and review popups under the popup blur behavior so they blur smoothly when blur is enabled; added the missing header divider, scroll fade, and tactile close button to **Image Settings**; bumped the save name font size in **Saves Info**; fixed RTL landscape Free Canvas open/close morph label alignment; and disabled drag/pinch selection on zoomed-in images or textboxes covering the entire viewport so you can draw over them and zoom out with two fingers.
+- **Legacy Cleanup:** Purged all pre-2.0.0 migration tools (while keeping post-2.0.0 migrations, including the `8000×8000` → infinite `(0, 0)` origin migration), removed obsolete image placeholder compatibility warnings now that images are fully supported, and removed unused Rubik font weights (keeping only the active normal, italic, bold, and bold-italic shapes).
+
+### 2.5.0
 - **Images in Free Canvas:** Quick Actions **Insert Image** now opens Android's zero-permission Photo Picker and places the chosen image at the center of your viewport. Selected images use the exact same dashed border, drag-to-move, 2-finger pinch/rotate, drag-to-trash, and undo/redo controls as text boxes, and interleave naturally with strokes and text by drawing order.
 - **Image Settings Modal:** Hold any placed image to open **Image Settings** with a large aspect-ratio-matched preview, direct 4-side edge swipe cropping (non-destructive — trimmed areas stay visible outside the crop border under a dimmed scrim), **Reset Crop**, **Delete Image**, and a **Rounded Corners** checkbox (default **On**, updating both preview and placed canvas image).
 - **DCF v2 Image Storage & Export:** Placed images persist under `free_canvas_images/` locally and export/import seamlessly inside `.dcf` archives under `Assets/Images/` (with DCF XML bumped to `version="2"`).

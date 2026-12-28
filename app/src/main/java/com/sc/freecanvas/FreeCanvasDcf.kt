@@ -170,14 +170,12 @@ data class FreeCanvasDcfSlotPayload(
 data class FreeCanvasDcfPackage(
   val payloads: List<FreeCanvasDcfSlotPayload>,
   val embeddedFonts: List<EmbeddedDcfFontFile> = emptyList(),
-  val hasUnsupportedImages: Boolean = false,
 )
 
 data class PendingDcfFontImport(
   val payloads: List<FreeCanvasDcfSlotPayload>,
   val embeddedFontsToInstall: List<EmbeddedDcfFontFile>,
   val missingFontNames: List<String>,
-  val hasUnsupportedImages: Boolean,
   val openFirst: Boolean,
 )
 
@@ -650,6 +648,12 @@ object FreeCanvasDcfCodec {
           appendAttr("height", page.height.toString())
           appendAttr("left", page.left.toString())
           appendAttr("top", page.top.toString())
+          if (page.isBlankAppended) {
+            appendAttr("isBlankAppended", "true")
+          }
+          if (page.sourcePdfPageIndex != page.pageIndex) {
+            appendAttr("sourcePdfPageIndex", page.sourcePdfPageIndex.toString())
+          }
           append(" />\n")
         }
         append("    </pages>\n")
@@ -1081,7 +1085,6 @@ object FreeCanvasDcfCodec {
     val viewportZoom: Float,
     val updatedAtMs: Long,
     val schemaMetadataJson: String?,
-    val xmlImageCount: Int,
     val bookmarks: List<FreeCanvasBookmark> = emptyList(),
   )
 
@@ -1090,7 +1093,6 @@ object FreeCanvasDcfCodec {
     val strokes: List<DrawingStroke>,
     val textItems: List<FreeCanvasTextItem>,
     val imageItems: List<FreeCanvasImageItem>,
-    val xmlImageCount: Int,
   )
 
   private fun decodeDcfMetadataXml(
@@ -1142,7 +1144,6 @@ object FreeCanvasDcfCodec {
       val parsedPages = ArrayList<FreeCanvasPdfPage>()
       val parsedBookmarks = ArrayList<FreeCanvasBookmark>()
       var extensionsRaw: String? = null
-      var xmlImageCount = 0
 
       var eventType = parser.eventType
       while (eventType != XmlPullParser.END_DOCUMENT) {
@@ -1250,6 +1251,11 @@ object FreeCanvasDcfCodec {
               val ph = parser.getAttributeValue(null, "height")?.toFloatOrNull()?.coerceAtLeast(32f) ?: 792f
               val pLeft = parser.getAttributeValue(null, "left")?.toFloatOrNull() ?: 0f
               val pTop = parser.getAttributeValue(null, "top")?.toFloatOrNull() ?: 0f
+              val isBlankAppended =
+                parser.getAttributeValue(null, "isBlankAppended")?.toBooleanStrictOrNull() ?: false
+              val sourcePdfPageIndex =
+                parser.getAttributeValue(null, "sourcePdfPageIndex")?.toIntOrNull()
+                  ?: if (isBlankAppended) -1 else pageIdx
               parsedPages.add(
                 FreeCanvasPdfPage(
                   pageIndex = pageIdx,
@@ -1257,6 +1263,8 @@ object FreeCanvasDcfCodec {
                   height = ph,
                   left = pLeft,
                   top = pTop,
+                  isBlankAppended = isBlankAppended,
+                  sourcePdfPageIndex = sourcePdfPageIndex,
                 )
               )
             }
@@ -1298,9 +1306,6 @@ object FreeCanvasDcfCodec {
                   )
                 }
               }
-            }
-            "image", "imageElement" -> {
-              xmlImageCount++
             }
           }
         }
@@ -1349,7 +1354,6 @@ object FreeCanvasDcfCodec {
         viewportZoom = viewportZoom,
         updatedAtMs = updatedAtMs,
         schemaMetadataJson = schemaMetadataJson,
-        xmlImageCount = xmlImageCount,
         bookmarks = parsedBookmarks.toList(),
       )
     }.getOrNull()
@@ -1383,7 +1387,6 @@ object FreeCanvasDcfCodec {
 
       val parsedTexts = ArrayList<FreeCanvasTextItem>()
       val parsedImages = ArrayList<FreeCanvasImageItem>()
-      var xmlImageCount = 0
 
       var eventType = parser.eventType
       while (eventType != XmlPullParser.END_DOCUMENT) {
@@ -1512,9 +1515,7 @@ object FreeCanvasDcfCodec {
                   parser.getAttributeValue(null, "fileId")
                     ?.trim()
                     ?.takeIf { it.isNotBlank() }
-                if (rawFileId == null) {
-                  xmlImageCount++
-                } else {
+                if (rawFileId != null) {
                   val rawId =
                     parser.getAttributeValue(null, "id")?.toLongOrNull()
                       ?: (parsedImages.size + 1).toLong()
@@ -1576,8 +1577,6 @@ object FreeCanvasDcfCodec {
                         zOrder = zOrder,
                       )
                     )
-                  } else {
-                    xmlImageCount++
                   }
                 }
               }
@@ -1618,7 +1617,6 @@ object FreeCanvasDcfCodec {
         strokes = normalizedStrokes,
         textItems = normalizedTexts,
         imageItems = normalizedImages,
-        xmlImageCount = xmlImageCount,
       )
     }.getOrNull()
   }
@@ -1751,6 +1749,12 @@ object FreeCanvasDcfCodec {
             put("height", page.height.toDouble())
             put("left", page.left.toDouble())
             put("top", page.top.toDouble())
+            if (page.isBlankAppended) {
+              put("isBlankAppended", true)
+            }
+            if (page.sourcePdfPageIndex != page.pageIndex) {
+              put("sourcePdfPageIndex", page.sourcePdfPageIndex)
+            }
           }
         )
       }
@@ -1828,7 +1832,6 @@ object FreeCanvasDcfCodec {
     var fallbackPdfTempFile: File? = null
     val embeddedFonts = ArrayList<EmbeddedDcfFontFile>()
     val embeddedImages = LinkedHashMap<String, ByteArray>()
-    var imageAssetsCount = 0
 
     private fun copyStreamToTempPdfFile(stream: InputStream): File? {
       val dir = tempPdfDir ?: return null
@@ -1951,7 +1954,6 @@ object FreeCanvasDcfCodec {
           lowerPath.startsWith("assets/images/") || lowerPath.contains("/assets/images/") -> {
             val bytes = openStream().readBytes()
             if (bytes.isNotEmpty()) {
-              imageAssetsCount++
               val fileName = FreeCanvasImageStorage.sanitizeFileId(cleanPath.substringAfterLast('/'))
               if (fileName.isNotBlank() && bytes.size <= FREE_CANVAS_IMAGE_MAX_IMPORT_BYTES) {
                 embeddedImages[fileName] = bytes
@@ -1995,7 +1997,6 @@ object FreeCanvasDcfCodec {
             strokes = emptyList(),
             textItems = emptyList(),
             imageItems = emptyList(),
-            xmlImageCount = 0,
           )
         }
 
@@ -2032,15 +2033,9 @@ object FreeCanvasDcfCodec {
             migratedPayload.copy(embeddedPdfBytes = pdfBytes)
           else -> migratedPayload
         }
-      val effectiveVersion = maxOf(decodedMeta.version, decodedMods.version)
-      val hasUnsupportedImages =
-        effectiveVersion >= 2 &&
-          (decodedMeta.xmlImageCount + decodedMods.xmlImageCount > 0 ||
-            (imageAssetsCount > 0 && decodedMods.imageItems.isEmpty()))
       return FreeCanvasDcfPackage(
         payloads = listOf(payloadWithPdf),
         embeddedFonts = embeddedFonts,
-        hasUnsupportedImages = hasUnsupportedImages,
       )
     }
   }

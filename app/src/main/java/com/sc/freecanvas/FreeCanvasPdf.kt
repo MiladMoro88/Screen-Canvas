@@ -41,6 +41,8 @@ data class FreeCanvasPdfPage(
   val height: Float,
   val left: Float,
   val top: Float,
+  val isBlankAppended: Boolean = false,
+  val sourcePdfPageIndex: Int = pageIndex,
 ) {
   val right: Float
     get() = left + width
@@ -175,6 +177,12 @@ data class FreeCanvasPdfDocument(
       pObj.put("height", page.height.toDouble())
       pObj.put("left", page.left.toDouble())
       pObj.put("top", page.top.toDouble())
+      if (page.isBlankAppended) {
+        pObj.put("isBlankAppended", true)
+      }
+      if (page.sourcePdfPageIndex != page.pageIndex) {
+        pObj.put("sourcePdfPageIndex", page.sourcePdfPageIndex)
+      }
       pagesArr.put(pObj)
     }
     root.put("pages", pagesArr)
@@ -228,6 +236,67 @@ data class FreeCanvasPdfDocument(
       )
     }
 
+    fun rebuildLayout(
+      pdfFileId: String,
+      pages: List<FreeCanvasPdfPage>,
+      sourceFileName: String? = null,
+      preferredGap: Float? = null,
+    ): FreeCanvasPdfDocument {
+      val sanitized =
+        if (pages.isEmpty()) {
+          listOf(
+            FreeCanvasPdfPage(
+              pageIndex = 0,
+              width = 612f,
+              height = 792f,
+              left = 0f,
+              top = 0f,
+              isBlankAppended = true,
+              sourcePdfPageIndex = -1,
+            )
+          )
+        } else {
+          pages.map { p ->
+            p.copy(
+              width = p.width.takeIf { it.isFinite() && it >= 32f } ?: 612f,
+              height = p.height.takeIf { it.isFinite() && it >= 32f } ?: 792f,
+            )
+          }
+        }
+      val totalWidth = sanitized.maxOf { it.width }.coerceAtLeast(32f)
+      val pageGap =
+        if (sanitized.size <= 1) {
+          0f
+        } else {
+          (preferredGap?.takeIf { it.isFinite() && it > 0f } ?: (totalWidth * 0.03f))
+            .coerceIn(16f, 64f)
+        }
+      val laidOut = ArrayList<FreeCanvasPdfPage>(sanitized.size)
+      var cursorY = 0f
+      sanitized.forEachIndexed { idx, p ->
+        val leftOffset = ((totalWidth - p.width) * 0.5f).coerceAtLeast(0f)
+        laidOut.add(
+          p.copy(
+            pageIndex = idx,
+            left = leftOffset,
+            top = cursorY,
+          )
+        )
+        cursorY += p.height
+        if (idx < sanitized.lastIndex) {
+          cursorY += pageGap
+        }
+      }
+      return FreeCanvasPdfDocument(
+        pdfFileId = pdfFileId,
+        sourceFileName = sourceFileName,
+        pages = laidOut,
+        pageGap = pageGap,
+        totalWidth = totalWidth,
+        totalHeight = cursorY.coerceAtLeast(32f),
+      )
+    }
+
     fun parseFromSchemaMetadataJson(raw: String?): FreeCanvasPdfDocument? {
       if (raw.isNullOrBlank()) return null
       return runCatching {
@@ -253,6 +322,10 @@ data class FreeCanvasPdfDocument(
             val top =
               if (pObj.has("top")) pObj.optDouble("top", cursorY.toDouble()).toFloat()
               else cursorY
+            val isBlankAppended = pObj.optBoolean("isBlankAppended", false)
+            val sourcePdfPageIndex =
+              if (pObj.has("sourcePdfPageIndex")) pObj.optInt("sourcePdfPageIndex", if (isBlankAppended) -1 else pageIndex)
+              else if (isBlankAppended) -1 else pageIndex
             parsedPages.add(
               FreeCanvasPdfPage(
                 pageIndex = pageIndex,
@@ -260,6 +333,8 @@ data class FreeCanvasPdfDocument(
                 height = height,
                 left = left,
                 top = top,
+                isBlankAppended = isBlankAppended,
+                sourcePdfPageIndex = sourcePdfPageIndex,
               )
             )
             cursorY = maxOf(cursorY, top + height) + if (i < pagesArr.length() - 1) pageGap else 0f
@@ -991,12 +1066,14 @@ internal object FreeCanvasPdfBitmapCache {
     fracTop: Float,
     fracBot: Float,
   ): List<FallbackTileSlicePiece> {
+    if (page.isBlankAppended || page.sourcePdfPageIndex < 0) return emptyList()
+    val srcPageIndex = page.sourcePdfPageIndex
     val safeFracTop = fracTop.coerceIn(0f, 1f)
     val safeFracBot = fracBot.coerceIn(safeFracTop, 1f)
     if (safeFracBot <= safeFracTop) return emptyList()
 
     // Check any cached full-page bitmap first (covers zooming from whole-page view into tiled view)
-    getCachedFullPageBitmap(pdfFileId, page.pageIndex)?.let { fullBmp ->
+    getCachedFullPageBitmap(pdfFileId, srcPageIndex)?.let { fullBmp ->
       val bmpW = fullBmp.width.coerceAtLeast(1)
       val bmpH = fullBmp.height.coerceAtLeast(1)
       val srcY = (safeFracTop * bmpH).toInt().coerceIn(0, (bmpH - 1).coerceAtLeast(0))
@@ -1026,7 +1103,7 @@ internal object FreeCanvasPdfBitmapCache {
         )
       if (altW == excludeFullWidthPx && altFullH > MAX_SINGLE_PAGE_HEIGHT_PX) continue
       if (!shouldUseTiledRendering(page.width, page.height, altFullH)) {
-        val altFullBmp = lruCache.get(cacheKey(pdfFileId, page.pageIndex, quantizeTierWidth(altTierW.toFloat())))
+        val altFullBmp = lruCache.get(cacheKey(pdfFileId, srcPageIndex, quantizeTierWidth(altTierW.toFloat())))
         if (altFullBmp != null && !altFullBmp.isRecycled) {
           val bmpW = altFullBmp.width.coerceAtLeast(1)
           val bmpH = altFullBmp.height.coerceAtLeast(1)
@@ -1056,7 +1133,7 @@ internal object FreeCanvasPdfBitmapCache {
       val pieces = ArrayList<FallbackTileSlicePiece>(lastAltTile - firstAltTile + 1)
       var allPresent = true
       for (altIdx in firstAltTile..lastAltTile) {
-        val altBmp = lruCache.get(tileCacheKey(pdfFileId, page.pageIndex, altW, altIdx))
+        val altBmp = lruCache.get(tileCacheKey(pdfFileId, srcPageIndex, altW, altIdx))
         if (altBmp == null || altBmp.isRecycled) {
           allPresent = false
           break
@@ -1098,13 +1175,15 @@ internal object FreeCanvasPdfBitmapCache {
     visTopWorld: Float,
     visBotWorld: Float,
   ): Boolean {
+    if (page.isBlankAppended || page.sourcePdfPageIndex < 0) return true
+    val srcPageIndex = page.sourcePdfPageIndex
     val (fullW, fullH) = computeFullTargetSize(desiredWidthPx, page.width, page.height)
     if (!shouldUseTiledRendering(page.width, page.height, fullH)) {
-      return getCachedBitmapForPage(pdfFileId, page.pageIndex) != null
+      return getCachedBitmapForPage(pdfFileId, srcPageIndex) != null
     }
     val range = visibleTileRange(page, fullH, visTopWorld, visBotWorld, padTiles = 0)
     for (tileIdx in range) {
-      val bmp = lruCache.get(tileCacheKey(pdfFileId, page.pageIndex, fullW, tileIdx))
+      val bmp = lruCache.get(tileCacheKey(pdfFileId, srcPageIndex, fullW, tileIdx))
       if (bmp != null && !bmp.isRecycled) return true
       val tileTopPx = tileIdx * TILE_HEIGHT_PX
       val tileH = minOf(TILE_HEIGHT_PX, fullH - tileTopPx).coerceAtLeast(1)
@@ -1272,13 +1351,20 @@ internal object FreeCanvasPdfBitmapCache {
       return diskCached
     }
 
+    if (page0.isBlankAppended || page0.sourcePdfPageIndex < 0) {
+      val blank = Bitmap.createBitmap(safeMax, safeMax, Bitmap.Config.RGB_565)
+      blank.eraseColor(AndroidColor.WHITE)
+      thumbnailLruCache.put(key, blank)
+      return blank
+    }
+    val srcPageIndex = page0.sourcePdfPageIndex
     val pageW = page0.width.coerceAtLeast(1f)
     val pageH = page0.height.coerceAtLeast(1f)
     val isTall = pageH > pageW * 1.6f
 
     // Reuse already-rendered full page 0 bitmap from RAM when available (non-tall pages)
     if (!isTall) {
-      getCachedFullPageBitmap(pdfDoc.pdfFileId, page0.pageIndex)?.let { fullCached ->
+      getCachedFullPageBitmap(pdfDoc.pdfFileId, srcPageIndex)?.let { fullCached ->
         val squared = runCatching { cropBitmapToTopSquare(fullCached, safeMax) }.getOrNull()
         if (squared != null && !squared.isRecycled) {
           thumbnailLruCache.put(key, squared)
@@ -1304,26 +1390,26 @@ internal object FreeCanvasPdfBitmapCache {
         val fullTargetH = (targetW * (pageH / pageW)).roundToInt().coerceIn(safeMax, MAX_TALL_FULL_HEIGHT_PX)
         FreeCanvasPdfStorage.renderPdfPageTileToBitmapSync(
           file = pdfFile,
-          pageIndex = page0.pageIndex,
+          pageIndex = srcPageIndex,
           fullWidthPx = targetW,
           fullHeightPx = fullTargetH,
           tileTopPx = 0,
           tileHeightPx = safeMax,
         ) ?: FreeCanvasPdfStorage.renderPdfPageToBitmapSync(
           file = pdfFile,
-          pageIndex = page0.pageIndex,
+          pageIndex = srcPageIndex,
           targetWidthPx = targetW,
           targetHeightPx = targetH,
         )
       } else {
         FreeCanvasPdfStorage.renderPdfPageToBitmapSync(
           file = pdfFile,
-          pageIndex = page0.pageIndex,
+          pageIndex = srcPageIndex,
           targetWidthPx = targetW,
           targetHeightPx = targetH,
         ) ?: FreeCanvasPdfStorage.renderPdfPageTileToBitmapSync(
           file = pdfFile,
-          pageIndex = page0.pageIndex,
+          pageIndex = srcPageIndex,
           fullWidthPx = targetW,
           fullHeightPx = targetH,
           tileTopPx = 0,
@@ -1360,8 +1446,8 @@ internal object FreeCanvasPdfBitmapCache {
     // Fast path: if full page 0 is already in RAM for a standard-aspect PDF, crop to square in <1ms
     val pageW = page0.width.coerceAtLeast(1f)
     val pageH = page0.height.coerceAtLeast(1f)
-    if (pageH <= pageW * 1.6f) {
-      getCachedFullPageBitmap(pdfDoc.pdfFileId, page0.pageIndex)?.let { fullCached ->
+    if (!page0.isBlankAppended && page0.sourcePdfPageIndex >= 0 && pageH <= pageW * 1.6f) {
+      getCachedFullPageBitmap(pdfDoc.pdfFileId, page0.sourcePdfPageIndex)?.let { fullCached ->
         val squared = runCatching { cropBitmapToTopSquare(fullCached, safeMax) }.getOrNull()
         if (squared != null && !squared.isRecycled) {
           thumbnailLruCache.put(key, squared)
@@ -1415,22 +1501,24 @@ internal object FreeCanvasPdfBitmapCache {
     desiredWidthPx: Float,
     onBitmapReady: () -> Unit,
   ): Bitmap? {
+    if (page.isBlankAppended || page.sourcePdfPageIndex < 0) return null
+    val srcPageIndex = page.sourcePdfPageIndex
     val tierW = quantizeTierWidth(desiredWidthPx)
     val (targetW, targetH) = quantizeRenderWidth(desiredWidthPx, page.width, page.height)
-    val key = cacheKey(pdfFileId, page.pageIndex, tierW)
+    val key = cacheKey(pdfFileId, srcPageIndex, tierW)
     val cachedExact = lruCache.get(key)
     if (cachedExact != null && !cachedExact.isRecycled) {
       return cachedExact
     }
 
     // Prefer highest-resolution already-rendered copy of this page while the sharper copy renders
-    val fallbackBitmap = getCachedBitmapForPage(pdfFileId, page.pageIndex)
+    val fallbackBitmap = getCachedBitmapForPage(pdfFileId, srcPageIndex)
 
     var jobToLaunch = false
     synchronized(lock) {
       val allowedVisible = visiblePagesByPdf[pdfFileId]
-      val pageIsVisible = allowedVisible == null || page.pageIndex in allowedVisible
-      val alreadyFailed = failedPagesByPdf[pdfFileId]?.contains(page.pageIndex) == true
+      val pageIsVisible = allowedVisible == null || srcPageIndex in allowedVisible
+      val alreadyFailed = failedPagesByPdf[pdfFileId]?.contains(srcPageIndex) == true
       if (pageIsVisible && !alreadyFailed && key !in inFlightRenders) {
         jobToLaunch = true
       }
@@ -1445,7 +1533,7 @@ internal object FreeCanvasPdfBitmapCache {
             val isStillVisible =
               synchronized(lock) {
                 val allowedVisible = visiblePagesByPdf[pdfFileId]
-                allowedVisible == null || page.pageIndex in allowedVisible
+                allowedVisible == null || srcPageIndex in allowedVisible
               }
             if (!isStillVisible || !isActive) return@launch
 
@@ -1453,7 +1541,7 @@ internal object FreeCanvasPdfBitmapCache {
             val rendered =
               FreeCanvasPdfStorage.renderPdfPageToBitmapSync(
                 file = file,
-                pageIndex = page.pageIndex,
+                pageIndex = srcPageIndex,
                 targetWidthPx = targetW,
                 targetHeightPx = targetH,
               )
@@ -1462,7 +1550,7 @@ internal object FreeCanvasPdfBitmapCache {
                 isActive &&
                   synchronized(lock) {
                     val allowedVisible = visiblePagesByPdf[pdfFileId]
-                    allowedVisible == null || page.pageIndex in allowedVisible
+                    allowedVisible == null || srcPageIndex in allowedVisible
                   }
               if (keep) {
                 lruCache.put(key, rendered)
@@ -1473,7 +1561,7 @@ internal object FreeCanvasPdfBitmapCache {
               }
             } else if (isActive) {
               synchronized(lock) {
-                failedPagesByPdf.getOrPut(pdfFileId) { HashSet() }.add(page.pageIndex)
+                failedPagesByPdf.getOrPut(pdfFileId) { HashSet() }.add(srcPageIndex)
               }
               runCatching { mainHandler.post { onBitmapReady() } }
                 .onFailure { onBitmapReady() }
@@ -1488,7 +1576,7 @@ internal object FreeCanvasPdfBitmapCache {
         }
       synchronized(lock) {
         if (key !in inFlightRenders) {
-          inFlightRenders[key] = InFlightRender(pdfFileId, page.pageIndex, tileIndex = null, job = job)
+          inFlightRenders[key] = InFlightRender(pdfFileId, srcPageIndex, tileIndex = null, job = job)
         } else {
           job.cancel()
         }
@@ -1509,7 +1597,9 @@ internal object FreeCanvasPdfBitmapCache {
     tileHeightPx: Int,
     onBitmapReady: () -> Unit,
   ): Bitmap? {
-    val key = tileCacheKey(pdfFileId, page.pageIndex, fullWidthPx, tileIndex)
+    if (page.isBlankAppended || page.sourcePdfPageIndex < 0) return null
+    val srcPageIndex = page.sourcePdfPageIndex
+    val key = tileCacheKey(pdfFileId, srcPageIndex, fullWidthPx, tileIndex)
     val cachedExact = lruCache.get(key)
     if (cachedExact != null && !cachedExact.isRecycled) {
       return cachedExact
@@ -1518,10 +1608,10 @@ internal object FreeCanvasPdfBitmapCache {
     var jobToLaunch = false
     synchronized(lock) {
       val allowedVisible = visiblePagesByPdf[pdfFileId]
-      val pageIsVisible = allowedVisible == null || page.pageIndex in allowedVisible
-      val allowedTiles = visibleTileRangesByPdf[pdfFileId]?.get(page.pageIndex)
+      val pageIsVisible = allowedVisible == null || srcPageIndex in allowedVisible
+      val allowedTiles = visibleTileRangesByPdf[pdfFileId]?.get(srcPageIndex)
       val tileIsVisible = allowedTiles == null || tileIndex in allowedTiles
-      val alreadyFailed = failedPagesByPdf[pdfFileId]?.contains(page.pageIndex) == true
+      val alreadyFailed = failedPagesByPdf[pdfFileId]?.contains(srcPageIndex) == true
       if (pageIsVisible && tileIsVisible && !alreadyFailed && key !in inFlightRenders) {
         jobToLaunch = true
       }
@@ -1536,8 +1626,8 @@ internal object FreeCanvasPdfBitmapCache {
             val isStillVisible =
               synchronized(lock) {
                 val allowedVisible = visiblePagesByPdf[pdfFileId]
-                val allowedTiles = visibleTileRangesByPdf[pdfFileId]?.get(page.pageIndex)
-                (allowedVisible == null || page.pageIndex in allowedVisible) &&
+                val allowedTiles = visibleTileRangesByPdf[pdfFileId]?.get(srcPageIndex)
+                (allowedVisible == null || srcPageIndex in allowedVisible) &&
                   (allowedTiles == null || tileIndex in allowedTiles)
               }
             if (!isStillVisible || !isActive) return@launch
@@ -1546,7 +1636,7 @@ internal object FreeCanvasPdfBitmapCache {
             val rendered =
               FreeCanvasPdfStorage.renderPdfPageTileToBitmapSync(
                 file = file,
-                pageIndex = page.pageIndex,
+                pageIndex = srcPageIndex,
                 fullWidthPx = fullWidthPx,
                 fullHeightPx = fullHeightPx,
                 tileTopPx = tileTopPx,
@@ -1561,8 +1651,8 @@ internal object FreeCanvasPdfBitmapCache {
                 isActive &&
                   synchronized(lock) {
                     val allowedVisible = visiblePagesByPdf[pdfFileId]
-                    val allowedTiles = visibleTileRangesByPdf[pdfFileId]?.get(page.pageIndex)
-                    (allowedVisible == null || page.pageIndex in allowedVisible) &&
+                    val allowedTiles = visibleTileRangesByPdf[pdfFileId]?.get(srcPageIndex)
+                    (allowedVisible == null || srcPageIndex in allowedVisible) &&
                       (allowedTiles == null || tileIndex in allowedTiles)
                   }
               if (keep) {
@@ -1574,7 +1664,7 @@ internal object FreeCanvasPdfBitmapCache {
               }
             } else if (isActive) {
               synchronized(lock) {
-                failedPagesByPdf.getOrPut(pdfFileId) { HashSet() }.add(page.pageIndex)
+                failedPagesByPdf.getOrPut(pdfFileId) { HashSet() }.add(srcPageIndex)
               }
               runCatching { mainHandler.post { onBitmapReady() } }
                 .onFailure { onBitmapReady() }
@@ -1590,7 +1680,7 @@ internal object FreeCanvasPdfBitmapCache {
       synchronized(lock) {
         if (key !in inFlightRenders) {
           inFlightRenders[key] =
-            InFlightRender(pdfFileId, page.pageIndex, tileIndex = tileIndex, job = job)
+            InFlightRender(pdfFileId, srcPageIndex, tileIndex = tileIndex, job = job)
         } else {
           job.cancel()
         }

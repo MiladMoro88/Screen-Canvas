@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.5.0` |
-| **Version Code** | `98` |
+| **Version Name** | `2.5.1` |
+| **Version Code** | `99` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.5.0.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.5.1.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -58,47 +58,21 @@ For **every future version/update**, follow this mandatory release pipeline:
    - Update **`/README.md`** (user-facing guide + descending changelog) and **`/README_Technical.md`** (architecture, keys, modules, and descending technical changelog).
 2. **Test & Verify Build**:
    - Run JVM & Robolectric test suite: `gradle :app:testDebugUnitTest`
-   - Build APK: `gradle :app:assembleDebug` (or release build when upload keystore env vars are supplied)
+   - Build APK: `gradle :app:assembleRelease` (R8 minification & resource shrinking enabled)
    - Verify applet compilation via `compile_applet`.
 3. **Package & Replace APK in `/apk/`**:
    - Remove older APK files in `/apk/`.
-   - Copy the newly compiled APK into `/apk/Screen-Canvas-v<versionName>.apk` (for example `/apk/Screen-Canvas-v2.0.0-pre3.apk`).
+   - Copy the newly compiled release APK into `/apk/Screen-Canvas-v<versionName>.apk`.
    - Optionally verify signature with `apksigner verify --print-certs -v apk/Screen-Canvas-v<versionName>.apk`.
 
 ---
 
 ## 3. 🔐 App Signing, Certificates & Build Configuration
 
-### Signing Configs (`app/build.gradle.kts`)
-- **`debug` (`signingConfigs.getByName("debugConfig")`)**:
-  - Store file: `debug.keystore` (backed up in `debug.keystore.base64` at project root)
-  - Store password / Key password: `android`
-  - Key alias: `androiddebugkey`
-- **`release` (`signingConfigs.create("release")`)**:
-  - Reads `KEYSTORE_PATH` (fallback `my-upload-key.jks`), `KEY_ALIAS` (fallback `my-key-alias`), `STORE_PASSWORD`, `KEY_PASSWORD` from environment variables.
-  - Note: Neither `my-upload-key.jks` nor release keystore environment variables exist in the container workspace, so workspace APKs are built from `:app:assembleDebug` using `debugConfig`.
-
-### Active Workspace Signing Certificate (`2.0.0-pre3`)
-Verified directly from `debug.keystore` and `apk/Screen-Canvas-v2.0.0-pre3.apk`:
-
-| Field | Value |
-| :--- | :--- |
-| **Signature Scheme** | APK Signature Scheme v2 (`v1=false, v2=true`) |
-| **Signer DN** | `CN=Android Debug, O=Android, C=US` |
-| **Alias** | `androiddebugkey` |
-| **Algorithm / Key Size** | `SHA256withRSA` / `2048-bit RSA` |
-| **Serial Number** | `385c0fafa07a70c11082a32b7ed62fa5` |
-| **Validity Window** | `Sun Nov 29 12:28:46 UTC 2026` → `Fri Apr 17 12:28:46 UTC 2054` |
-| **Keystore MD5** | `6bdf5143cf05d5abf8f31496855f8a4e` (`debug.keystore` and `debug.keystore.base64` match) |
-| **Cert SHA-256** | `84:F5:E0:D2:33:F4:FB:C6:CF:A6:91:78:22:27:30:19:96:04:AD:F6:3E:37:9D:32:9D:A2:74:74:2B:FB:A9:12` |
-| **Cert SHA-1** | `BA:59:EA:F9:29:5E:BF:5F:A4:BC:A8:02:BC:58:FE:9F:99:96:0F:F8` |
-| **Cert MD5** | `500c1f25172de9771d92166538c90df9` |
-| **Public Key SHA-256** | `5c11b7b74ca9d70520bb1f2c628067c2707f7d5d629ba7ccb66cbc3383050787` |
-| **Public Key SHA-1** | `fa8aeb4f8290ec2889079b775ca80e8f785468cb` |
-
-### Why Beta 5 Had a Different Signature & Package Migration Note
-- Beta 5 was compiled in an earlier ephemeral container environment with a different auto-generated `debug.keystore` that was overwritten when snapshots/environments rotated (`Nov 29 2026` keystore in this workspace).
-- Starting with `2.0.0-pre3`, `applicationId` transitioned from `com.aistudio.screencanvas.kmpqzx` to **`com.miladmoro88.screencanvas`** (namespace **`com.sc`**) under author **`MiladMoro88`**, while preserving `debug.keystore` / `debug.keystore.base64` so **all subsequent `2.0.0-pre3+` builds update in-place** using this same certificate.
+### Release Edition Status (`2.5.1+`)
+- Starting with **2.5.1**, packaged APKs are built as the **release edition** (no longer debug), with R8 code minification (`isMinifyEnabled = true`) and resource shrinking (`isShrinkResources = true`) enabled.
+- Release signing credentials are kept outside documentation and source control.
+- Starting with `2.0.0-pre3`, `applicationId` is **`com.miladmoro88.screencanvas`** (namespace **`com.sc`**) under author **`MiladMoro88`**.
 
 ---
 
@@ -246,7 +220,7 @@ Standalone animated popover cards triggered by gesture actions (both in `Overlay
 - `FreeCanvasDeletingText(animId, item, targetWorldPos)`: Ephemeral scale-down + fade-out delete animation state when dropping a text box onto the trash circle.
 - `FreeCanvasSaveSlot`: Holds `id`, `name`, `strokes`, `textItems`, `lightBackgroundColor`, `darkBackgroundColor`, `activeBackgroundOverride`, `pageDecoration`, `pageDecorationType`, `hasSavedBackground`, `updatedAtMs`, and `schemaMetadataJson` (preserving future multi-page/PDF fields).
 - `FreeCanvasBackgroundPresets`: 8 curated paper swatches (`Almost White`, `Light Blue`, `Light Green`, `Light Purple`, `Cream`, `Gray`, `Dark Gray`, `Black`) + `isLightColor()`.
-- `FreeCanvasGestureDefaults`: Excludes 2-finger gestures (reserved for pan/zoom and text box pinch/rotate) and excludes `TOGGLE_TOUCH_MODE`. Defaults `beta11DefaultMigrations`: `3F_SWIPE_UP -> SELECT_BRUSH`, `3F_SWIPE_DOWN -> SELECT_ERASER`, `3F_SWIPE_LEFT -> UNDO`, `3F_SWIPE_RIGHT -> REDO`, `3F_TAP -> SELECT_HIGHLIGHTER`, `4F_TAP -> OPEN_GESTURE_SETTINGS`.
+- `FreeCanvasGestureDefaults`: Excludes 2-finger gestures (reserved for pan/zoom and text box pinch/rotate) and excludes `TOGGLE_TOUCH_MODE`. Default bindings: `3F_SWIPE_UP -> SELECT_BRUSH`, `3F_SWIPE_DOWN -> SELECT_ERASER`, `3F_SWIPE_LEFT -> UNDO`, `3F_SWIPE_RIGHT -> REDO`, `3F_TAP -> SELECT_HIGHLIGHTER`, `4F_TAP -> OPEN_GESTURE_SETTINGS`.
 - `FreeCanvasUiState`:
   - `relativeSizeScaling`: Single unified `Boolean` defaulting to **`true`** (`ON`) in Free Canvas governing Brush, Highlighter, and Eraser scaling across zoom levels (`isRelativeScalingEnabled(tool)`).
   - `defaultCustomFontId: String?` & `importedFonts: List<ImportedFontFamily>`: Stores imported font families and default selection.
@@ -470,7 +444,7 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - `free_canvas_selected_color_argb` (`Int`), `free_canvas_selected_highlight_color_argb` (`Int`)
 - `free_canvas_overlay_direction` (`String`), `free_canvas_horizontal_ltr` (`Boolean`), `free_canvas_overlay_size` (`String`), `free_canvas_overlay_transparency` (`String`)
 - `free_canvas_stroke_eraser_enabled` (`Boolean`), `free_canvas_shape_auto_correction_enabled` (`Boolean`), `free_canvas_align_to_eight_axis_enabled` (`Boolean`)
-- `free_canvas_gesture_bindings_v1` (`String`), `free_canvas_beta11_gesture_defaults_migrated` (`Boolean`)
+- `free_canvas_gesture_bindings_v1` (`String`), `free_canvas_v210_touch_mode_gesture_migrated` (`Boolean`)
 - `free_canvas_palette_colors_argb` (`String`), `free_canvas_highlight_palette_colors_argb` (`String`), `free_canvas_text_palette_colors_argb` (`String`)
 - `free_canvas_save_slots_v1` (`String` JSON array), `free_canvas_last_theme_is_dark` (`Boolean`)
 - `free_canvas_export_tree_uri` (`String`), `free_canvas_export_location_display` (`String`), `free_canvas_preserve_canvas_background` (`Boolean`)
@@ -507,11 +481,20 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 
 ---
 
-## 8. 🗂️ Version History Summary (2.5.0 → 2.0.0-beta6)
+## 8. 🗂️ Version History Summary (2.5.1 → 2.0.0-beta6)
 
+- **2.5.1** (`versionCode = 99`):
+  - **Release Edition & R8 Compression (`app/build.gradle.kts`, `app/proguard-rules.pro`)**: Moved packaged builds from debug to release edition (no longer debug) with `isMinifyEnabled = true`, `isShrinkResources = true`, and targeted R8 keep rules for `BuildConfig`, `com.sc.**` enums, and Android entry points.
+  - **Pre-2.0.0 Migration Purge (`DrawingModels.kt`, `DrawingRepository.kt`, `FreeCanvasModels.kt`, `FreeCanvasRepositoryPersistence.kt`, `FreeCanvasRepository.kt`)**: Removed `KEY_PRE1_EASTER_EGG_RESET_MIGRATED`, `KEY_BETA11_GESTURE_DEFAULTS_MIGRATED`, `GestureDefaults.beta11DefaultMigrations`, `FreeCanvasPrefKeys.BETA11_GESTURE_DEFAULTS_MIGRATED`, and `FreeCanvasGestureDefaults.beta11DefaultMigrations` while retaining post-2.0.0 migrations (`V210_TOUCH_MODE_GESTURE_MIGRATED` and the `2.4.0` `8000×8000` → infinite `(0, 0)` origin migration verified at `dx = -4000f, dy = -4000f` with matching pan shift).
+  - **Obsolete Image Placeholder Removal (`FreeCanvasDcf.kt`, `FreeCanvasHost.kt`, `FreeCanvasRepository.kt`, `res/values*/strings.xml`)**: Removed `hasUnsupportedImages`, `xmlImageCount`, `imageAssetsCount`, and `free_canvas_dcf_images_ignored*` strings/toasts now that real Free Canvas images are implemented.
+  - **Unused Font Weight Pruning (`app/src/main/res/font/`)**: Deleted unused `rubik_medium.ttf`, `rubik_semibold.ttf`, `rubik_bold.ttf`, and `rubik_bold_italic.ttf`, retaining only the 4 active representators (`rubik_light`, `rubik`, `rubik_light_italic`, `rubik_italic`).
+  - **Fast Startup, Lazy Caching & Cold-Start Rework (`FastStartupService.kt`, `MainActivity.kt`, `AppCacheManager.kt`, `MainMenuUiCache.kt`)**: Removed custom font, PDF thumbnail, eager repository, and 8×8 draw-pipeline prewarming (`MAX_PREWARMED_PDF_THUMBNAILS = 0`, `MAX_PREWARMED_IMPORTED_FONTS = 0`), deferred version validation and `warmMainMenuAndGuiCache` onto `Dispatchers.IO` with `Process.THREAD_PRIORITY_BACKGROUND` + `LAZY_PREWARM_DELAY_MS = 350L`, switched `FastStartupService` to `START_NOT_STICKY`, added `reportFullyDrawn()` after the first Compose frame per Android launch-time guidelines, added `FreeCanvasImageStorage.clearMemoryCache()` to `invalidateAllCachesLocked()`, and removed unused `launcherFgConstantState`.
+  - **Drag & Drop Popup Blur Fix (`AppDragAndDrop.kt`, `ScreenCanvasScreen.kt`)**: Switched `AppDragDropHoverOverlay` and `AppDragDropPopupModal` to popup blur behavior (`Surface(color = Color.Transparent)` + inner `liveBackdropBlur(alwaysLive = false)` + `.background(tint)` + `LocalBackdropScrimAlpha` + frame refreshes during transitions/scroll) and activated `searchPopupBackdrop` whenever `isDragHoveringFiles || dropPopupActive`.
+  - **Oversized Item Gesture Guard & UI Fixes (`FreeCanvasTouchView.kt`, `FreeCanvasHost.kt`, `FreeCanvasImageSettingsModal.kt`, `FreeCanvasSaveInfoModal.kt`)**: Added `isImageCoveringViewport` / `isTextCoveringViewport` to temporarily bypass drag/pinch selection when all 4 viewport corners fall inside an item's local rect (allowing drawing on top and 2-finger zooming out); wrapped opening/closing morph surfaces in `LocalLayoutDirection provides LayoutDirection.Ltr` + `.absoluteOffset` (restoring `appLayoutDir` inside the label `Row`) so RTL landscape `بوم آزاد` stays centered; added `HorizontalDivider`, `verticalScrollEdgeFade`, and tactile `48.dp` close button to `FreeCanvasImageSettingsModal`; and bumped `save_info_name_text` in `FreeCanvasSaveInfoModal` to `titleLarge`.
+  - **PDF Append Page, Remove Page & Unlocked Canvas Settings (`FreeCanvasPdf.kt`, `FreeCanvasDcf.kt`, `FreeCanvasPdfIncrementalExporter.kt`, `DrawingCanvasView.kt`, `FreeCanvasExport.kt`, `FreeCanvasRepository.kt`, `FreeCanvasSettingsModal.kt`, `FreeCanvasQuickActionsMenu.kt`, `FreeCanvasSlotDialogs.kt`, `FreeCanvasHost.kt`)**: Added `isBlankAppended` & `sourcePdfPageIndex` to `FreeCanvasPdfPage` plus `FreeCanvasPdfDocument.rebuildLayout(...)`; keyed `FreeCanvasPdfBitmapCache` by `sourcePdfPageIndex` and skipped blank appended pages; persisted fields in JSON/DCF metadata; guarded `FreeCanvasPdfIncrementalExporter` to fall back to full export when pages are appended/removed; unlocked `free_canvas_settings_group_canvas` and `PreserveCanvasBackgroundSection` in PDF mode; extended `appendPageAfter` (also shifting `imageItems`) and added `removePageAt` for Paged Canvas and PDF edit mode without modifying original PDF files (and never triggering auto-add/auto-remove on PDFs); added **Remove Page** under **Append Page** in Quick Actions opening popup-blurred `FreeCanvasRemovePageConfirmDialog`.
 - **2.5.0** (`versionCode = 98`):
   - **Images in Free Canvas (`FreeCanvasImage.kt`, `FreeCanvasImageSettingsModal.kt`, `DrawingCanvasView.kt`, `FreeCanvasTouchView.kt`, `FreeCanvasHost.kt`, `FreeCanvasRepository.kt`)**: Zero-permission Photo Picker (`ActivityResultContracts.PickVisualMedia` with `ImageOnly`) places images at viewport center (or exact drop coordinates) using textbox-parity selection, dashed border (`#2563EB` α0.88 light / `#93C5FD` α0.92 dark), drag/pinch/rotate, floating trash delete, and full undo/redo. Interleaved via unified `InterleavedOverlayItem` sorted by `(zOrder, sortKind, id)` alongside strokes and text items (preserving `laterErasers` isolation). Long-press opens `FreeCanvasImageSettingsModal` with aspect-ratio-matched preview, non-destructive 4-side edge swipe cropping (EvenOdd dimmed scrim showing cut-off region outside border), **Reset Crop**, **Delete Image**, and **Rounded Corners** checkbox (default ON). Wired into `FreeCanvasExport.kt`, `FreeCanvasSlotDialogs.kt`, and `FreeCanvasPdfIncrementalExporter.kt`.
-  - **Local Image Storage & DCF v2 (`FreeCanvasImageStorage`, `FreeCanvasDcf.kt`, `AppCacheManager.kt`)**: Persists images in `filesDir/free_canvas_images/` with memory-only trimming on background events; bundles images under `Assets/Images/` inside `.dcf` v2 ZIP packages with `<imageElements>` XML while keeping `hasUnsupportedImages` warning exclusively for legacy placeholder `<image />` entries lacking `fileId`.
+  - **Local Image Storage & DCF v2 (`FreeCanvasImageStorage`, `FreeCanvasDcf.kt`, `AppCacheManager.kt`)**: Persists images in `filesDir/free_canvas_images/` with memory-only trimming on background events; bundles images under `Assets/Images/` inside `.dcf` v2 ZIP packages with `<imageElements>` XML.
   - **Auto-Remove Empty Pages Toggle (`FreeCanvasModels.kt`, `FreeCanvasSettingsModal.kt`, `MainMenuSettingsCard.kt`, `MainMenuSettingsSearch.kt`, `FreeCanvasRepository.kt`)**: Added default-ON `autoRemoveEmptyPagesEnabled` under Paged Canvas settings directly beneath **Auto-Add Pages**, guarding `trimPagedCanvasEdgeEmptyPages(...)` (while continuing to protect user-appended pages when ON).
   - **Quick Actions Bookmark Spacing (`FreeCanvasQuickActionsMenu.kt`)**: Set `3.dp` spacing between bookmark pills and `6.dp` gap before the **Add/Remove Bookmark** button.
   - **System-Wide Drag & Drop (`AppDragAndDrop.kt`, `ScreenCanvasScreen.kt`, `MainActivity.kt`)**: Added root `Modifier.dragAndDropTarget` with `Activity.requestDragAndDropPermissions`, `AppDropParser` (MIME, extension, magic bytes, and ZIP entry inspection for `PDF`, `DCF`, `IMAGE`, `SETTINGS_XML`, `FONT`, and `UNSUPPORTED`), live-blurred `AppDragDropHoverOverlay`, and snapshot-tracked `AppDragDropPopupModal` dispatching Settings XML, Custom Fonts, Images (at drop coordinates on editable Free Canvas or *Open Canvas & Insert* outside), DCF packages, and staged PDF URIs. Full EN/FA string parity (`drag_drop_*`).

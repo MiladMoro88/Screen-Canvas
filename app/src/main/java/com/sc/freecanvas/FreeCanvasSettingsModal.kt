@@ -499,13 +499,13 @@ internal fun FreeCanvasSettingsModal(
                     .testTag("free_canvas_settings_list"),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
               ) {
-                // Group 0 (Free Canvas only): General & Paged Canvas settings (collapsed & locked while viewing PDF)
+                // Group 0 (Free Canvas only): General & Paged Canvas settings (unlocked in PDFs so appended pages and backgrounds can be configured)
                 SettingsGroupBox(
                   title = stringResource(R.string.settings_group_canvas),
                   testTag = "free_canvas_settings_group_canvas",
                   initiallyExpanded = false,
-                  enabled = !uiState.isViewingPdf,
-                  forceCollapsed = uiState.isViewingPdf,
+                  enabled = true,
+                  forceCollapsed = false,
                   iconAnimKind = SettingsGroupIconAnim.CANVAS,
                   iconContent = {
                     Icon(
@@ -772,7 +772,7 @@ internal fun FreeCanvasSettingsModal(
                   SettingsDivider()
                   PreserveCanvasBackgroundSection(
                     enabled = uiState.preserveCanvasBackground,
-                    interactive = !uiState.isViewingPdf,
+                    interactive = true,
                     onToggle = onTogglePreserveCanvasBackground,
                   )
                   SettingsDivider()

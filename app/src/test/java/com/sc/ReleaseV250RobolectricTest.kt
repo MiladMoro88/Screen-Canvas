@@ -175,8 +175,7 @@ class ReleaseV250RobolectricTest {
 
     val decoded = FreeCanvasDcfCodec.decodeDcfPackage(zipBytes)
     assertNotNull(decoded)
-    assertFalse("Valid v2 images must not trigger unsupported-images warning", decoded!!.hasUnsupportedImages)
-    val payload = decoded.payloads.single()
+    val payload = decoded!!.payloads.single()
     assertEquals(1, payload.imageItems.size)
     val restored = payload.imageItems.first()
     assertEquals("img_sample.png", restored.imageFileId)

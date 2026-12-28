@@ -886,7 +886,7 @@ internal class FreeCanvasTouchContainer(
           return true
         }
         hitCheckboxTargetOnDown = null
-        val hitItem =
+        val hitItemRaw =
           if (stateNow.textItems.isNotEmpty()) {
             hitTestTextItemsWorld(
               items = stateNow.textItems,
@@ -900,7 +900,17 @@ internal class FreeCanvasTouchContainer(
           } else {
             null
           }
-        val hitImage =
+        val hitItem =
+          hitItemRaw?.takeUnless { candidate ->
+            isTextCoveringViewport(
+              item = candidate,
+              stateNow = stateNow,
+              context = context,
+              viewW = width.toFloat(),
+              viewH = height.toFloat(),
+            )
+          }
+        val hitImageRaw =
           if (stateNow.imageItems.isNotEmpty()) {
             hitTestImageItemsWorld(
               items = stateNow.imageItems,
@@ -909,6 +919,15 @@ internal class FreeCanvasTouchContainer(
             )
           } else {
             null
+          }
+        val hitImage =
+          hitImageRaw?.takeUnless { candidate ->
+            isImageCoveringViewport(
+              item = candidate,
+              stateNow = stateNow,
+              viewW = width.toFloat(),
+              viewH = height.toFloat(),
+            )
           }
         val pickImage =
           hitImage != null &&
@@ -1328,6 +1347,17 @@ internal class FreeCanvasTouchContainer(
     val stateNow = repository.state.value
     val selectedId = stateNow.selectedTextId ?: return false
     val selectedItem = stateNow.textItems.firstOrNull { it.id == selectedId } ?: return false
+    if (
+      isTextCoveringViewport(
+        item = selectedItem,
+        stateNow = stateNow,
+        context = context,
+        viewW = width.toFloat(),
+        viewH = height.toFloat(),
+      )
+    ) {
+      return false
+    }
     return isPointNearSelectedTextWorld(
       item = selectedItem,
       worldPt = stateNow.viewToCanvas(centroid),
@@ -1361,6 +1391,16 @@ internal class FreeCanvasTouchContainer(
     val stateNow = repository.state.value
     val selectedId = stateNow.selectedImageId ?: return false
     val selectedItem = stateNow.imageItems.firstOrNull { it.id == selectedId } ?: return false
+    if (
+      isImageCoveringViewport(
+        item = selectedItem,
+        stateNow = stateNow,
+        viewW = width.toFloat(),
+        viewH = height.toFloat(),
+      )
+    ) {
+      return false
+    }
     val padWorld = (22f / stateNow.renderScale.coerceAtLeast(0.05f)).coerceAtLeast(16f)
     return selectedItem.containsPoint(stateNow.viewToCanvas(centroid), hitPaddingWorld = padWorld) ||
       selectedItem.containsPoint(stateNow.viewToCanvas(pt0), hitPaddingWorld = padWorld) ||
@@ -1492,5 +1532,55 @@ internal class FreeCanvasTouchContainer(
         resetTwoFingerNav(allowTrashDelete = ev.actionMasked != MotionEvent.ACTION_CANCEL)
       }
     }
+  }
+}
+
+internal fun isImageCoveringViewport(
+  item: FreeCanvasImageItem,
+  stateNow: FreeCanvasUiState,
+  viewW: Float,
+  viewH: Float,
+): Boolean {
+  if (viewW <= 0f || viewH <= 0f) return false
+  val corners =
+    arrayOf(
+      Offset(0f, 0f),
+      Offset(viewW, 0f),
+      Offset(viewW, viewH),
+      Offset(0f, viewH),
+    )
+  return corners.all { screenPt ->
+    item.containsPoint(stateNow.viewToCanvas(screenPt), hitPaddingWorld = 0f)
+  }
+}
+
+internal fun isTextCoveringViewport(
+  item: FreeCanvasTextItem,
+  stateNow: FreeCanvasUiState,
+  context: Context,
+  viewW: Float,
+  viewH: Float,
+): Boolean {
+  if (viewW <= 0f || viewH <= 0f) return false
+  val box =
+    measureTextItemWorldBox(
+      item = item,
+      context = context,
+      importedFonts = stateNow.importedFonts,
+      fallbackFontOption = stateNow.defaultTextFont,
+      fallbackCustomFontId = stateNow.defaultCustomFontId,
+    )
+  val halfW = box.totalWidthWorld * 0.5f
+  val halfH = box.totalHeightWorld * 0.5f
+  val corners =
+    arrayOf(
+      Offset(0f, 0f),
+      Offset(viewW, 0f),
+      Offset(viewW, viewH),
+      Offset(0f, viewH),
+    )
+  return corners.all { screenPt ->
+    val local = worldPointToLocalTextSpace(item, stateNow.viewToCanvas(screenPt))
+    abs(local.x) <= halfW && abs(local.y) <= halfH
   }
 }

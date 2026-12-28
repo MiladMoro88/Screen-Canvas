@@ -275,14 +275,12 @@
     <string name="free_canvas_import_pdf_failed_toast">امکان وارد کردن فایل PDF وجود ندارد</string>
     <string name="free_canvas_pdf_page_indicator">صفحه %1$d/%2$d</string>
     <string name="cd_pdf_scrollbar">نوار پیمایش صفحات PDF</string>
-    <string name="free_canvas_dcf_images_ignored_toast">این فایل شامل عناصری است که در این برنامه پشتیبانی نمی‌شوند. تصاویر نادیده گرفته شدند.</string>
     <string name="free_canvas_dcf_font_prompt_title">نصب فونت‌های همراه فایل؟</string>
     <string name="free_canvas_dcf_font_prompt_body">این فایل شامل فونت‌های اختصاصی است: %1$s. برای حفظ ظاهر متن‌ها نصب شوند یا از فونت پیش‌فرض استفاده شود؟</string>
     <string name="free_canvas_dcf_font_install">نصب فونت‌ها</string>
     <string name="free_canvas_dcf_font_fallback">استفاده از فونت پیش‌فرض</string>
     <string name="free_canvas_imported_single_with_fonts_toast">%1$s وارد شد • فونت‌های نصب‌شده: %2$s</string>
     <string name="free_canvas_imported_multi_with_fonts_toast">%1$d بوم وارد شد • فونت‌های نصب‌شده: %2$s</string>
-    <string name="free_canvas_dcf_images_ignored_with_fonts_toast">فونت‌های نصب‌شده: %1$s • تصاویر نادیده گرفته شدند</string>
     <string name="free_canvas_auto_saved_toast">به‌طور خودکار ذخیره شد!</string>
     <string name="free_canvas_exporting_toast">در حال خروجی گرفتن...</string>
     <string name="free_canvas_saved_active_toast">ذخیره شد</string>
@@ -477,8 +475,13 @@
     <string name="quick_actions_category_insert">درج</string>
     <string name="quick_actions_center_viewpoint">مرکز کردن نما</string>
     <string name="quick_actions_append_page">افزودن صفحه</string>
+    <string name="quick_actions_remove_page">حذف صفحه</string>
+    <string name="quick_actions_remove_page_dialog_title">حذف صفحه؟</string>
+    <string name="quick_actions_remove_page_dialog_message">آیا مطمئن هستید که می‌خواهید صفحه %1$d را حذف کنید؟ تمام محتوای این صفحه پاک خواهد شد.</string>
+    <string name="quick_actions_remove_page_dialog_message_pdf">آیا مطمئن هستید که می‌خواهید صفحه %1$d را از این بوم حذف کنید؟ فایل PDF اصلی دست‌نخورده باقی می‌ماند.</string>
     <string name="quick_actions_insert_image">درج تصویر</string>
     <string name="quick_actions_page_appended_toast">صفحه جدید اضافه شد</string>
+    <string name="quick_actions_page_removed_toast">صفحه حذف شد</string>
     <string name="quick_actions_coming_soon_toast">به‌زودی…</string>
 
     <!-- Version 2.4.3: Infinite Canvas Settings -->

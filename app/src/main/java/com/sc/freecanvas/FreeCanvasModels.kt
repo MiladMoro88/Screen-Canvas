@@ -369,21 +369,21 @@ object FreeCanvasGestureDefaults {
 
   val supportedActions: List<GestureAction> = GestureAction.entries
 
-  val beta11DefaultMigrations: Map<GestureTrigger, GestureAction> =
-    mapOf(
-      GestureTrigger.THREE_FINGER_SWIPE_UP to GestureAction.SELECT_BRUSH,
-      GestureTrigger.THREE_FINGER_SWIPE_DOWN to GestureAction.SELECT_ERASER,
-      GestureTrigger.THREE_FINGER_SWIPE_LEFT to GestureAction.UNDO,
-      GestureTrigger.THREE_FINGER_SWIPE_RIGHT to GestureAction.REDO,
-      GestureTrigger.THREE_FINGER_TAP to GestureAction.SELECT_HIGHLIGHTER,
-      GestureTrigger.THREE_FINGER_HOLD to GestureAction.TOGGLE_TOUCH_MODE,
-      GestureTrigger.FOUR_FINGER_TAP to GestureAction.OPEN_GESTURE_SETTINGS,
-    )
-
   val defaultBindings: Map<GestureTrigger, GestureAction> =
     GestureTrigger.entries
       .filter { it.group != GestureFingerGroup.TWO_FINGERS }
-      .associateWith { trigger -> beta11DefaultMigrations[trigger] ?: GestureAction.NONE }
+      .associateWith { trigger ->
+        when (trigger) {
+          GestureTrigger.THREE_FINGER_SWIPE_UP -> GestureAction.SELECT_BRUSH
+          GestureTrigger.THREE_FINGER_SWIPE_DOWN -> GestureAction.SELECT_ERASER
+          GestureTrigger.THREE_FINGER_SWIPE_LEFT -> GestureAction.UNDO
+          GestureTrigger.THREE_FINGER_SWIPE_RIGHT -> GestureAction.REDO
+          GestureTrigger.THREE_FINGER_TAP -> GestureAction.SELECT_HIGHLIGHTER
+          GestureTrigger.THREE_FINGER_HOLD -> GestureAction.TOGGLE_TOUCH_MODE
+          GestureTrigger.FOUR_FINGER_TAP -> GestureAction.OPEN_GESTURE_SETTINGS
+          else -> GestureAction.NONE
+        }
+      }
 
   fun sanitizeBindings(
     raw: Map<GestureTrigger, GestureAction>,

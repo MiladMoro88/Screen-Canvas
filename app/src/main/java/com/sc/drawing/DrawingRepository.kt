@@ -117,32 +117,9 @@ class DrawingRepository private constructor(private val appContext: Context?) {
             }
           val savedEnhancedBlur = prefs[KEY_ENHANCED_BLUR]
           val savedSyncSettings = prefs[KEY_SYNC_SETTINGS_ENABLED]
-          val pre1EasterEggMigrated = prefs[KEY_PRE1_EASTER_EGG_RESET_MIGRATED] == true
-          val savedEasterEggDiscovered =
-            if (pre1EasterEggMigrated) (prefs[KEY_EASTER_EGG_DISCOVERED] ?: false) else false
-          val savedEasterEggEnabled =
-            if (pre1EasterEggMigrated) (prefs[KEY_EASTER_EGG_ENABLED] ?: false) else false
-          val savedGestureBindings = parseGestureBindings(prefs[KEY_GESTURE_BINDINGS])
-          val beta11Migrated = prefs[KEY_BETA11_GESTURE_DEFAULTS_MIGRATED] == true
-          var migratedGestureBindings: Map<GestureTrigger, GestureAction>? = null
-          val resolvedGestureBindings =
-            if (!beta11Migrated) {
-              val base = (savedGestureBindings ?: GestureDefaults.defaultBindings).toMutableMap()
-              var changed = false
-              GestureDefaults.beta11DefaultMigrations.forEach { (trigger, defaultAction) ->
-                val existing = base[trigger]
-                if (existing == null || existing == GestureAction.NONE) {
-                  base[trigger] = defaultAction
-                  changed = true
-                }
-              }
-              if (changed && savedGestureBindings != null) {
-                migratedGestureBindings = base
-              }
-              base
-            } else {
-              savedGestureBindings
-            }
+          val savedEasterEggDiscovered = prefs[KEY_EASTER_EGG_DISCOVERED] ?: false
+          val savedEasterEggEnabled = prefs[KEY_EASTER_EGG_ENABLED] ?: false
+          val resolvedGestureBindings = parseGestureBindings(prefs[KEY_GESTURE_BINDINGS])
           val savedPalette =
             prefs[KEY_PALETTE_COLORS]
               ?.split(",")
@@ -196,23 +173,10 @@ class DrawingRepository private constructor(private val appContext: Context?) {
               gestureBindings = resolvedGestureBindings ?: current.gestureBindings,
             )
           }
-          if (!beta11Migrated || !pre1EasterEggMigrated || shouldPersistInitialLanguage) {
+          if (shouldPersistInitialLanguage) {
             ctx.drawingDataStore.edit { editPrefs ->
-              if (shouldPersistInitialLanguage) {
-                editPrefs[KEY_APP_LANGUAGE] = resolvedAppLanguage.code
-                editPrefs[KEY_APP_LANGUAGE_INITIALIZED] = true
-              }
-              if (!beta11Migrated) {
-                migratedGestureBindings?.let { updated ->
-                  editPrefs[KEY_GESTURE_BINDINGS] = serializeGestureBindings(updated)
-                }
-                editPrefs[KEY_BETA11_GESTURE_DEFAULTS_MIGRATED] = true
-              }
-              if (!pre1EasterEggMigrated) {
-                editPrefs.remove(KEY_EASTER_EGG_DISCOVERED)
-                editPrefs.remove(KEY_EASTER_EGG_ENABLED)
-                editPrefs[KEY_PRE1_EASTER_EGG_RESET_MIGRATED] = true
-              }
+              editPrefs[KEY_APP_LANGUAGE] = resolvedAppLanguage.code
+              editPrefs[KEY_APP_LANGUAGE_INITIALIZED] = true
             }
           }
         } finally {
@@ -623,7 +587,6 @@ class DrawingRepository private constructor(private val appContext: Context?) {
         ctx.drawingDataStore.edit { prefs ->
           prefs[KEY_EASTER_EGG_DISCOVERED] = true
           prefs[KEY_EASTER_EGG_ENABLED] = true
-          prefs[KEY_PRE1_EASTER_EGG_RESET_MIGRATED] = true
         }
       }
     }
@@ -640,7 +603,6 @@ class DrawingRepository private constructor(private val appContext: Context?) {
       scope.launch {
         ctx.drawingDataStore.edit { prefs ->
           prefs[KEY_EASTER_EGG_ENABLED] = enabled
-          prefs[KEY_PRE1_EASTER_EGG_RESET_MIGRATED] = true
         }
       }
     }
@@ -654,7 +616,6 @@ class DrawingRepository private constructor(private val appContext: Context?) {
         ctx.drawingDataStore.edit { prefs ->
           prefs.remove(KEY_EASTER_EGG_DISCOVERED)
           prefs.remove(KEY_EASTER_EGG_ENABLED)
-          prefs[KEY_PRE1_EASTER_EGG_RESET_MIGRATED] = true
         }
       }
     }
@@ -671,7 +632,6 @@ class DrawingRepository private constructor(private val appContext: Context?) {
       scope.launch {
         ctx.drawingDataStore.edit { prefs ->
           prefs[KEY_GESTURE_BINDINGS] = serialized
-          prefs[KEY_BETA11_GESTURE_DEFAULTS_MIGRATED] = true
         }
       }
     }
@@ -1401,11 +1361,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     private val KEY_SYNC_SETTINGS_ENABLED = booleanPreferencesKey("sync_settings_enabled")
     private val KEY_EASTER_EGG_DISCOVERED = booleanPreferencesKey("easter_egg_discovered")
     private val KEY_EASTER_EGG_ENABLED = booleanPreferencesKey("easter_egg_enabled")
-    private val KEY_PRE1_EASTER_EGG_RESET_MIGRATED =
-      booleanPreferencesKey("pre1_easter_egg_reset_migrated")
     private val KEY_GESTURE_BINDINGS = stringPreferencesKey("gesture_bindings_v1")
-    private val KEY_BETA11_GESTURE_DEFAULTS_MIGRATED =
-      booleanPreferencesKey("beta11_gesture_defaults_migrated")
     private val KEY_PALETTE_COLORS = stringPreferencesKey("palette_colors_argb")
     private val KEY_HIGHLIGHT_PALETTE_COLORS = stringPreferencesKey("highlight_palette_colors_argb")
 

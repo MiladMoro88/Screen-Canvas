@@ -696,7 +696,7 @@ internal fun FreeCanvasSaveInfoModal(
                       ) {
                         Text(
                           text = resolvedTitle,
-                          style = MaterialTheme.typography.titleMedium,
+                          style = MaterialTheme.typography.titleLarge,
                           fontWeight = FontWeight.Bold,
                           color = MaterialTheme.colorScheme.onSurface,
                           maxLines = 2,
