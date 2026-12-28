@@ -132,6 +132,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun setEasterEggEnabled(enabled: Boolean) = repository.setEasterEggEnabled(enabled)
 
+  fun setEasterEggState(discovered: Boolean?, enabled: Boolean?) =
+    repository.setEasterEggState(discovered, enabled)
+
   fun forgetEasterEgg() {
     repository.forgetEasterEgg()
     waterCanvasRepository.forgetAndResetProgress()

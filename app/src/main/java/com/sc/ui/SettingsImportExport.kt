@@ -22,6 +22,9 @@ import com.sc.freecanvas.FreeCanvasRepository
 import com.sc.freecanvas.FreeCanvasTextPalette
 import com.sc.freecanvas.FreeCanvasUiState
 import com.sc.freecanvas.exportBytesToDestination
+import com.sc.watercanvas.WaterCanvasDifficulty
+import com.sc.watercanvas.WaterCanvasRepository
+import com.sc.watercanvas.WaterCanvasUiState
 import java.io.StringReader
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -99,6 +102,14 @@ internal data class ValidatedSettingsPatch(
   val fcSaveViewpointLocationEnabled: Boolean? = null,
   val fcPreserveCanvasBackground: Boolean? = null,
   val fcGestureBindings: Map<GestureTrigger, GestureAction>? = null,
+  // Water Canvas (enabled flag + progress)
+  val waterCanvasDiscovered: Boolean? = null,
+  val waterCanvasEnabled: Boolean? = null,
+  val waterCanvasLevelNumber: Int? = null,
+  val waterCanvasScore: Int? = null,
+  val waterCanvasLevelSeed: Long? = null,
+  val waterCanvasDifficulty: WaterCanvasDifficulty? = null,
+  val waterCanvasIntroSeen: Boolean? = null,
 )
 
 internal data class SettingsImportResult(
@@ -153,6 +164,7 @@ private fun escapeXml(raw: String): String =
 internal fun buildSettingsExportXml(
   drawingState: DrawingUiState,
   freeCanvasState: FreeCanvasUiState,
+  waterCanvasState: WaterCanvasUiState = WaterCanvasUiState(),
 ): String =
   buildString {
     fun appendSetting(indent: String, key: String, value: String) {
@@ -171,7 +183,7 @@ internal fun buildSettingsExportXml(
     append(SETTINGS_XML_SCHEMA_VERSION)
     append("\">\n")
 
-    // App / General settings (excludes Water Canvas Easter egg)
+    // App / General settings
     append("  <app>\n")
     appendSetting("    ", "screenAlwaysOn", drawingState.screenAlwaysOn.toString())
     appendSetting("    ", "autoHideTopBarInFreeCanvas", drawingState.autoHideTopBarInFreeCanvas.toString())
@@ -307,6 +319,18 @@ internal fun buildSettingsExportXml(
       }
     append("    </gestureBindings>\n")
     append("  </freeCanvas>\n")
+
+    // Water Canvas enabled state and progress
+    append("  <waterCanvas>\n")
+    appendSetting("    ", "discovered", drawingState.easterEggDiscovered.toString())
+    appendSetting("    ", "enabled", drawingState.easterEggEnabled.toString())
+    appendSetting("    ", "levelNumber", waterCanvasState.levelNumber.toString())
+    appendSetting("    ", "score", waterCanvasState.score.toString())
+    appendSetting("    ", "levelSeed", waterCanvasState.levelSeed.toString())
+    appendSetting("    ", "difficulty", waterCanvasState.difficulty.name)
+    appendSetting("    ", "introSeen", waterCanvasState.introSeen.toString())
+    append("  </waterCanvas>\n")
+
     append("</")
     append(SETTINGS_XML_ROOT_TAG)
     append(">\n")
@@ -364,6 +388,14 @@ internal fun parseAndValidateSettingsXml(xmlContent: String): SettingsImportResu
     if (parsed < min || parsed > max) {
       errors.add(SettingsImportError(fullKey, raw, "Must be between $min and $max"))
       return null
+    }
+    return parsed
+  }
+
+  fun parseLongStrict(raw: String, fullKey: String): Long? {
+    val parsed = raw.trim().toLongOrNull()
+    if (parsed == null) {
+      errors.add(SettingsImportError(fullKey, raw, "Expected a valid 64-bit integer"))
     }
     return parsed
   }
@@ -469,7 +501,7 @@ internal fun parseAndValidateSettingsXml(xmlContent: String): SettingsImportResu
                 }
               }
             }
-            "app", "overlay", "freeCanvas" -> {
+            "app", "overlay", "freeCanvas", "waterCanvas" -> {
               if (sawRootTag) {
                 currentSection = parser.name
                 inGestureBindings = false
@@ -905,6 +937,47 @@ internal fun parseAndValidateSettingsXml(xmlContent: String): SettingsImportResu
                         errors.add(SettingsImportError(fullKey, rawValue, "Unknown setting key"))
                     }
                   }
+                  "waterCanvas" -> {
+                    when (key) {
+                      "discovered" ->
+                        parseBooleanStrict(rawValue, fullKey)?.let {
+                          patch = patch.copy(waterCanvasDiscovered = it)
+                          appliedCount++
+                        }
+                      "enabled" ->
+                        parseBooleanStrict(rawValue, fullKey)?.let {
+                          patch = patch.copy(waterCanvasEnabled = it)
+                          appliedCount++
+                        }
+                      "levelNumber" ->
+                        parseIntStrict(rawValue, fullKey, 1, Int.MAX_VALUE)?.let {
+                          patch = patch.copy(waterCanvasLevelNumber = it)
+                          appliedCount++
+                        }
+                      "score" ->
+                        parseIntStrict(rawValue, fullKey, 0, Int.MAX_VALUE)?.let {
+                          patch = patch.copy(waterCanvasScore = it)
+                          appliedCount++
+                        }
+                      "levelSeed" ->
+                        parseLongStrict(rawValue, fullKey)?.let {
+                          patch = patch.copy(waterCanvasLevelSeed = it)
+                          appliedCount++
+                        }
+                      "difficulty" ->
+                        parseEnumValueStrict<WaterCanvasDifficulty>(rawValue, fullKey, errors)?.let {
+                          patch = patch.copy(waterCanvasDifficulty = it)
+                          appliedCount++
+                        }
+                      "introSeen" ->
+                        parseBooleanStrict(rawValue, fullKey)?.let {
+                          patch = patch.copy(waterCanvasIntroSeen = it)
+                          appliedCount++
+                        }
+                      else ->
+                        errors.add(SettingsImportError(fullKey, rawValue, "Unknown setting key"))
+                    }
+                  }
                 }
               }
             }
@@ -913,7 +986,7 @@ internal fun parseAndValidateSettingsXml(xmlContent: String): SettingsImportResu
         XmlPullParser.END_TAG -> {
           when (parser.name) {
             "gestureBindings" -> inGestureBindings = false
-            "app", "overlay", "freeCanvas" -> {
+            "app", "overlay", "freeCanvas", "waterCanvas" -> {
               inGestureBindings = false
               currentSection = null
             }
@@ -962,10 +1035,13 @@ internal fun exportAllSettingsToXml(
   context: Context,
   drawingState: DrawingUiState,
   freeCanvasState: FreeCanvasUiState,
+  waterCanvasState: WaterCanvasUiState = WaterCanvasUiState(),
   timestampMs: Long = System.currentTimeMillis(),
 ): FreeCanvasExportResult {
   val baseName = formatSettingsExportBaseName(timestampMs)
-  val xmlBytes = buildSettingsExportXml(drawingState, freeCanvasState).toByteArray(Charsets.UTF_8)
+  val xmlBytes =
+    buildSettingsExportXml(drawingState, freeCanvasState, waterCanvasState)
+      .toByteArray(Charsets.UTF_8)
   return exportBytesToDestination(
     context = context,
     uiState = freeCanvasState,
@@ -988,6 +1064,8 @@ internal fun applyValidatedSettingsImport(
   onSaveOverlayGestureBindings: (Map<GestureTrigger, GestureAction>) -> Unit,
   currentOverlayGestures: Map<GestureTrigger, GestureAction>,
   freeCanvasRepo: FreeCanvasRepository,
+  waterCanvasRepo: WaterCanvasRepository? = null,
+  onSetEasterEggState: ((Boolean?, Boolean?) -> Unit)? = null,
 ) {
   val p = result.patch
 
@@ -1088,6 +1166,22 @@ internal fun applyValidatedSettingsImport(
     merged.putAll(imported)
     freeCanvasRepo.setGestureBindings(merged)
   }
+
+  // 4. Water Canvas enabled state and progress
+  if (p.waterCanvasDiscovered != null || p.waterCanvasEnabled != null) {
+    if (onSetEasterEggState != null) {
+      onSetEasterEggState(p.waterCanvasDiscovered, p.waterCanvasEnabled)
+    } else if (p.waterCanvasEnabled != null) {
+      callbacks.onToggleEasterEgg(p.waterCanvasEnabled)
+    }
+  }
+  waterCanvasRepo?.applyImportedState(
+    levelNumber = p.waterCanvasLevelNumber,
+    score = p.waterCanvasScore,
+    levelSeed = p.waterCanvasLevelSeed,
+    difficulty = p.waterCanvasDifficulty,
+    introSeen = p.waterCanvasIntroSeen,
+  )
 
   // Restore sync setting last if imported as enabled
   if (targetSync == true) {

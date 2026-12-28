@@ -984,6 +984,93 @@ class WaterCanvasRepository private constructor(private val appContext: Context?
     persistProgress(levelNumber = 1, score = 0)
   }
 
+  fun applyImportedState(
+    levelNumber: Int? = null,
+    score: Int? = null,
+    levelSeed: Long? = null,
+    difficulty: WaterCanvasDifficulty? = null,
+    introSeen: Boolean? = null,
+  ) {
+    if (
+      levelNumber == null &&
+        score == null &&
+        levelSeed == null &&
+        difficulty == null &&
+        introSeen == null
+    ) {
+      return
+    }
+    isDraggingStrokeGesture = false
+    preDragStrokesSnapshot = null
+    activeStrokeStartedFromEdge = false
+    lastCommittedEdgeStrokesBefore = null
+    WaterCanvasAudio.setFlowingWaterIntensity(0f)
+
+    var nextLevelNumber = 1
+    var nextScore = 0
+    var nextLevelSeed = 0L
+    var nextDifficulty = WaterCanvasDifficulty.MEDIUM
+    var nextIntroSeen = false
+
+    _state.update { current ->
+      nextLevelNumber = (levelNumber ?: current.levelNumber).coerceAtLeast(1)
+      nextScore = (score ?: current.score).coerceAtLeast(0)
+      nextLevelSeed = levelSeed ?: current.levelSeed
+      nextDifficulty = difficulty ?: current.difficulty
+      nextIntroSeen = introSeen ?: current.introSeen
+      val shouldRegenerateLevel =
+        nextLevelNumber != current.levelNumber ||
+          nextLevelSeed != current.levelSeed ||
+          nextDifficulty != current.difficulty
+
+      if (shouldRegenerateLevel) {
+        val generated =
+          WaterCanvasLevelGenerator.generateLevel(nextLevelNumber, nextDifficulty, nextLevelSeed)
+        current.copy(
+          levelNumber = nextLevelNumber,
+          score = nextScore,
+          levelSeed = nextLevelSeed,
+          difficulty = nextDifficulty,
+          introSeen = nextIntroSeen,
+          lastLevelScoreEarned = 0,
+          phase = WaterGamePhase.DRAWING,
+          level = generated,
+          glass = generated.glass,
+          targetBox = generated.targetBox,
+          particles = generated.initialParticles,
+          strokes = emptyList(),
+          activeStroke = null,
+          undoHistory = emptyList(),
+          redoHistory = emptyList(),
+          simulationElapsedSec = 0f,
+          settledSimFrames = 0,
+          impossibleLossFrames = 0,
+          glassRemovedFromPhysics = false,
+        )
+      } else {
+        current.copy(
+          levelNumber = nextLevelNumber,
+          score = nextScore,
+          levelSeed = nextLevelSeed,
+          difficulty = nextDifficulty,
+          introSeen = nextIntroSeen,
+        )
+      }
+    }
+
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.waterCanvasDataStore.edit { prefs ->
+          if (levelNumber != null) prefs[KEY_LEVEL_NUMBER] = nextLevelNumber
+          if (score != null) prefs[KEY_SCORE] = nextScore
+          if (levelSeed != null) prefs[KEY_LEVEL_SEED] = nextLevelSeed
+          if (difficulty != null) prefs[KEY_DIFFICULTY] = nextDifficulty.id
+          if (introSeen != null) prefs[KEY_INTRO_SEEN] = nextIntroSeen
+        }
+      }
+    }
+  }
+
   private fun persistProgress(levelNumber: Int, score: Int) {
     appContext?.let { ctx ->
       scope.launch {

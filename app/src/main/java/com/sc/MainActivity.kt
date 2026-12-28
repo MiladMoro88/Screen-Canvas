@@ -608,6 +608,7 @@ class MainActivity : ComponentActivity() {
           onSetSyncSettingsEnabled = viewModel::setSyncSettingsEnabled,
           onUnlockEasterEgg = viewModel::unlockEasterEgg,
           onToggleEasterEgg = viewModel::setEasterEggEnabled,
+          onSetEasterEggState = viewModel::setEasterEggState,
           onForgetEasterEgg = viewModel::forgetEasterEgg,
           onSaveGestureBindings = viewModel::setGestureBindings,
           onResetAllSettings = viewModel::resetAllSettings,

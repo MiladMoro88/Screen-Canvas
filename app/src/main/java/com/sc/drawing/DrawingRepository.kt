@@ -621,6 +621,31 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     }
   }
 
+  fun setEasterEggState(discovered: Boolean?, enabled: Boolean?) {
+    if (discovered == null && enabled == null) return
+    var shortcutActive = false
+    var nextDiscovered = false
+    var nextEnabled = false
+    _state.update { current ->
+      nextDiscovered = discovered ?: current.easterEggDiscovered
+      nextEnabled = enabled ?: current.easterEggEnabled
+      shortcutActive = nextDiscovered && nextEnabled
+      current.copy(
+        easterEggDiscovered = nextDiscovered,
+        easterEggEnabled = nextEnabled,
+      )
+    }
+    appContext?.let { ctx ->
+      syncWaterCanvasSystemShortcut(ctx, shortcutActive, _state.value.appLanguage)
+      scope.launch {
+        ctx.drawingDataStore.edit { prefs ->
+          if (discovered != null) prefs[KEY_EASTER_EGG_DISCOVERED] = nextDiscovered
+          if (enabled != null) prefs[KEY_EASTER_EGG_ENABLED] = nextEnabled
+        }
+      }
+    }
+  }
+
   fun setGestureBindings(bindings: Map<GestureTrigger, GestureAction>) {
     val normalized =
       GestureTrigger.entries.associateWith { trigger ->

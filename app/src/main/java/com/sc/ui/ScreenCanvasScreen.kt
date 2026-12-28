@@ -198,6 +198,9 @@ fun ScreenCanvasScreen(
   onSetSyncSettingsEnabled: (Boolean) -> Unit = {},
   onUnlockEasterEgg: () -> Unit = {},
   onToggleEasterEgg: (Boolean) -> Unit = {},
+  onSetEasterEggState: (Boolean?, Boolean?) -> Unit = { _, enabled ->
+    if (enabled != null) onToggleEasterEgg(enabled)
+  },
   onForgetEasterEgg: () -> Unit = {},
   onResetAllSettings: () -> Unit = {},
   onStopActiveOverlay: () -> Unit = {},
@@ -1019,6 +1022,7 @@ fun ScreenCanvasScreen(
           } else {
             val result = withContext(Dispatchers.IO) { parseAndValidateSettingsXml(xmlText) }
             if (result.appliedCount > 0) {
+              effectiveWaterCanvasRepo.awaitInitialLoad()
               applyValidatedSettingsImport(
                 result = result,
                 callbacks = menuSettingsCallbacks,
@@ -1030,6 +1034,8 @@ fun ScreenCanvasScreen(
                 onSaveOverlayGestureBindings = onSaveGestureBindings,
                 currentOverlayGestures = uiState.gestureBindings,
                 freeCanvasRepo = effectiveFreeCanvasRepo,
+                waterCanvasRepo = effectiveWaterCanvasRepo,
+                onSetEasterEggState = onSetEasterEggState,
               )
             }
             if (result.errors.isNotEmpty()) {
@@ -2378,12 +2384,14 @@ fun ScreenCanvasScreen(
             },
             onExportAllSettings = {
               menuScope.launch {
+                effectiveWaterCanvasRepo.awaitInitialLoad()
                 val result =
                   withContext(Dispatchers.IO) {
                     exportAllSettingsToXml(
                       context = context,
                       drawingState = uiState,
                       freeCanvasState = effectiveFreeCanvasRepo.state.value,
+                      waterCanvasState = effectiveWaterCanvasRepo.state.value,
                     )
                   }
                 showImportExportDialog = false
@@ -2780,6 +2788,7 @@ fun ScreenCanvasScreen(
                     } else {
                       val result = withContext(Dispatchers.IO) { parseAndValidateSettingsXml(xmlText) }
                       if (result.appliedCount > 0) {
+                        effectiveWaterCanvasRepo.awaitInitialLoad()
                         applyValidatedSettingsImport(
                           result = result,
                           callbacks = menuSettingsCallbacks,
@@ -2791,6 +2800,8 @@ fun ScreenCanvasScreen(
                           onSaveOverlayGestureBindings = onSaveGestureBindings,
                           currentOverlayGestures = uiState.gestureBindings,
                           freeCanvasRepo = effectiveFreeCanvasRepo,
+                          waterCanvasRepo = effectiveWaterCanvasRepo,
+                          onSetEasterEggState = onSetEasterEggState,
                         )
                       }
                       if (result.errors.isNotEmpty()) {

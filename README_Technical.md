@@ -10,13 +10,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.5.1` |
-| **Version Code** | `99` |
+| **Version Name** | `2.5.2` |
+| **Version Code** | `100` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.5.1.apk` (previous APKs replaced on each release) |
+| **Artifact Output** | `/apk/Screen-Canvas-v2.5.2.apk` (previous APKs replaced on each release) |
 
 ### High-Level Architecture
 
@@ -481,8 +481,11 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 
 ---
 
-## 8. 🗂️ Version History Summary (2.5.1 → 2.0.0-beta6)
+## 8. 🗂️ Version History Summary (2.5.2 → 2.0.0-beta6)
 
+- **2.5.2** (`versionCode = 100`):
+  - **Water Canvas XML Settings Export & Import (`SettingsImportExport.kt`, `WaterCanvasRepository.kt`, `DrawingRepository.kt`, `MainViewModel.kt`, `MainActivity.kt`, `ScreenCanvasScreen.kt`)**: Added an optional `<waterCanvas>` section inside Settings XML schema v1 exporting and strictly validating `discovered`, `enabled`, `levelNumber`, `score`, `levelSeed`, `difficulty`, and `introSeen`. Added atomic `DrawingRepository.setEasterEggState(discovered, enabled)` (avoiding `forgetEasterEgg()`'s destructive progress wipe and shortcut flicker) and `WaterCanvasRepository.applyImportedState(...)` (regenerating the deterministic level when `levelNumber`, `levelSeed`, or `difficulty` changes). Awaited `WaterCanvasRepository.awaitInitialLoad()` before export and both import paths (file picker and drag-and-drop) so cold-launch exports capture real persisted progress. Older XML files lacking `<waterCanvas>` continue importing cleanly.
+  - **Persian (RTL) Free Canvas Scrollbar Alignment (`FreeCanvasPdfScrollbar.kt`)**: Wrapped the left-docked scrollbar `Row` in `CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr)` with `.absoluteOffset` on the floating `Page X/N` pill so RTL layout mirroring no longer places the pill to the left of the scrollbar or right-aligns the track/thumb inside the `48.dp` touch target in either portrait or landscape mode. Restored the ambient `LocalLayoutDirection` inside the pill `Text` so Persian labels still render naturally RTL.
 - **2.5.1** (`versionCode = 99`):
   - **Release Edition & R8 Compression (`app/build.gradle.kts`, `app/proguard-rules.pro`)**: Moved packaged builds from debug to release edition (no longer debug) with `isMinifyEnabled = true`, `isShrinkResources = true`, and targeted R8 keep rules for `BuildConfig`, `com.sc.**` enums, and Android entry points.
   - **Pre-2.0.0 Migration Purge (`DrawingModels.kt`, `DrawingRepository.kt`, `FreeCanvasModels.kt`, `FreeCanvasRepositoryPersistence.kt`, `FreeCanvasRepository.kt`)**: Removed `KEY_PRE1_EASTER_EGG_RESET_MIGRATED`, `KEY_BETA11_GESTURE_DEFAULTS_MIGRATED`, `GestureDefaults.beta11DefaultMigrations`, `FreeCanvasPrefKeys.BETA11_GESTURE_DEFAULTS_MIGRATED`, and `FreeCanvasGestureDefaults.beta11DefaultMigrations` while retaining post-2.0.0 migrations (`V210_TOUCH_MODE_GESTURE_MIGRATED` and the `2.4.0` `8000×8000` → infinite `(0, 0)` origin migration verified at `dx = -4000f, dy = -4000f` with matching pan shift).

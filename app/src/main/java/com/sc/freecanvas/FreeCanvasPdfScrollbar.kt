@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -44,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -51,6 +54,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.sc.R
 import kotlin.math.roundToInt
@@ -133,6 +137,7 @@ internal fun FreeCanvasPdfScrollbar(
     if (isDragging) MaterialTheme.colorScheme.primary else thumbIdleColor
   val scrollbarDesc = stringResource(R.string.cd_pdf_scrollbar)
 
+  val ambientLayoutDirection = LocalLayoutDirection.current
   BoxWithConstraints(
     modifier =
       modifier
@@ -147,126 +152,131 @@ internal fun FreeCanvasPdfScrollbar(
     val travelPx = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
     val thumbTopPx = (activeFraction.coerceIn(0f, 1f) * travelPx)
 
-    Row(
-      verticalAlignment = Alignment.Top,
-      modifier = Modifier.fillMaxHeight(),
-    ) {
-      // Wide 48dp-minimum touch target on the left edge for comfortable dragging without stealing canvas center
-      Box(
-        modifier =
-          Modifier
-            .width(48.dp)
-            .fillMaxHeight()
-            .semantics { contentDescription = scrollbarDesc }
-            .pointerInput(travelPx, thumbHeightPx, metrics.isScrollable) {
-              awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                down.consume()
-                onGrabStart()
-                isDragging = true
-                isBarVisible = true
-                val initialFrac =
-                  ((down.position.y - thumbHeightPx * 0.5f) / travelPx).coerceIn(0f, 1f)
-                dragFraction = initialFrac
-                onScrollFractionChange(initialFrac)
-                try {
-                  while (true) {
-                    val event = awaitPointerEvent()
-                    val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
-                    if (change == null || !change.pressed) {
-                      break
+    // Keep physical left-edge geometry LTR so Persian (RTL) doesn't mirror the Row or push the thumb past the pill.
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+      Row(
+        verticalAlignment = Alignment.Top,
+        modifier = Modifier.fillMaxHeight(),
+      ) {
+        // Wide 48dp-minimum touch target on the left edge for comfortable dragging without stealing canvas center
+        Box(
+          modifier =
+            Modifier
+              .width(48.dp)
+              .fillMaxHeight()
+              .semantics { contentDescription = scrollbarDesc }
+              .pointerInput(travelPx, thumbHeightPx, metrics.isScrollable) {
+                awaitEachGesture {
+                  val down = awaitFirstDown(requireUnconsumed = false)
+                  down.consume()
+                  onGrabStart()
+                  isDragging = true
+                  isBarVisible = true
+                  val initialFrac =
+                    ((down.position.y - thumbHeightPx * 0.5f) / travelPx).coerceIn(0f, 1f)
+                  dragFraction = initialFrac
+                  onScrollFractionChange(initialFrac)
+                  try {
+                    while (true) {
+                      val event = awaitPointerEvent()
+                      val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                      if (change == null || !change.pressed) {
+                        break
+                      }
+                      change.consume()
+                      val nextFrac =
+                        ((change.position.y - thumbHeightPx * 0.5f) / travelPx).coerceIn(0f, 1f)
+                      dragFraction = nextFrac
+                      onScrollFractionChange(nextFrac)
+                      lastInteractionToken++
                     }
-                    change.consume()
-                    val nextFrac =
-                      ((change.position.y - thumbHeightPx * 0.5f) / travelPx).coerceIn(0f, 1f)
-                    dragFraction = nextFrac
-                    onScrollFractionChange(nextFrac)
+                  } finally {
+                    isDragging = false
                     lastInteractionToken++
                   }
-                } finally {
-                  isDragging = false
-                  lastInteractionToken++
                 }
               }
-            }
-            .testTag("free_canvas_pdf_scrollbar_touch_area"),
-        contentAlignment = Alignment.TopStart,
-      ) {
-        // Subtle vertical track
-        Box(
-          modifier =
-            Modifier
-              .padding(start = 6.dp)
-              .width(if (isDragging) 6.dp else 4.dp)
-              .fillMaxHeight()
-              .background(trackColor, CircleShape)
-        )
-
-        // Thumb indicator pill
-        Box(
-          modifier =
-            Modifier
-              .padding(start = 4.dp)
-              .offset { IntOffset(0, thumbTopPx.roundToInt()) }
-              .width(if (isDragging) 10.dp else 7.dp)
-              .height(thumbHeightDp)
-              .background(thumbColor, CircleShape)
-              .testTag("free_canvas_pdf_scrollbar_thumb")
-        )
-      }
-
-      // Google Drive-style floating Page X/N pill docked closely beside the scrollbar thumb
-      AnimatedVisibility(
-        visible = isDragging || isBarVisible,
-        enter =
-          fadeIn(tween(120, easing = FastOutSlowInEasing)) +
-            scaleIn(initialScale = 0.88f, animationSpec = tween(120, easing = FastOutSlowInEasing)),
-        exit =
-          fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-            scaleOut(targetScale = 0.90f, animationSpec = tween(180, easing = FastOutSlowInEasing)),
-        modifier =
-          Modifier.offset {
-            val bubbleOffsetX = -with(density) { 18.dp.roundToPx() }
-            val bubbleOffsetY =
-              (thumbTopPx + thumbHeightPx * 0.5f - with(density) { 18.dp.toPx() })
-                .coerceIn(0f, (trackHeightPx - with(density) { 36.dp.toPx() }).coerceAtLeast(0f))
-            IntOffset(x = bubbleOffsetX, y = bubbleOffsetY.roundToInt())
-          },
-      ) {
-        val currentPage =
-          if (isDragging) {
-            val targetWorldY =
-              activeFraction *
-                (pdfDocument.totalHeight -
-                  (viewportSize.height / zoom.coerceAtLeast(minZoom)) * 0.25f)
-                  .coerceAtLeast(0f) +
-                (viewportSize.height / zoom.coerceAtLeast(minZoom)) * 0.25f
-            pdfDocument.currentPageNumberAtWorldY(targetWorldY)
-          } else {
-            metrics.currentPage
-          }
-        Surface(
-          shape = CircleShape,
-          color = MaterialTheme.colorScheme.primary,
-          contentColor = MaterialTheme.colorScheme.onPrimary,
-          shadowElevation = 2.dp,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.20f)),
-          modifier =
-            Modifier
-              .widthIn(min = 78.dp)
-              .testTag("free_canvas_pdf_page_bubble"),
+              .testTag("free_canvas_pdf_scrollbar_touch_area"),
+          contentAlignment = Alignment.TopStart,
         ) {
-          Text(
-            text =
-              stringResource(
-                R.string.free_canvas_pdf_page_indicator,
-                currentPage.coerceIn(1, metrics.pageCount),
-                metrics.pageCount,
-              ),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+          // Subtle vertical track
+          Box(
+            modifier =
+              Modifier
+                .padding(start = 6.dp)
+                .width(if (isDragging) 6.dp else 4.dp)
+                .fillMaxHeight()
+                .background(trackColor, CircleShape)
           )
+
+          // Thumb indicator pill
+          Box(
+            modifier =
+              Modifier
+                .padding(start = 4.dp)
+                .offset { IntOffset(0, thumbTopPx.roundToInt()) }
+                .width(if (isDragging) 10.dp else 7.dp)
+                .height(thumbHeightDp)
+                .background(thumbColor, CircleShape)
+                .testTag("free_canvas_pdf_scrollbar_thumb")
+          )
+        }
+
+        // Google Drive-style floating Page X/N pill docked closely beside the scrollbar thumb
+        AnimatedVisibility(
+          visible = isDragging || isBarVisible,
+          enter =
+            fadeIn(tween(120, easing = FastOutSlowInEasing)) +
+              scaleIn(initialScale = 0.88f, animationSpec = tween(120, easing = FastOutSlowInEasing)),
+          exit =
+            fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+              scaleOut(targetScale = 0.90f, animationSpec = tween(180, easing = FastOutSlowInEasing)),
+          modifier =
+            Modifier.absoluteOffset {
+              val bubbleOffsetX = -with(density) { 18.dp.roundToPx() }
+              val bubbleOffsetY =
+                (thumbTopPx + thumbHeightPx * 0.5f - with(density) { 18.dp.toPx() })
+                  .coerceIn(0f, (trackHeightPx - with(density) { 36.dp.toPx() }).coerceAtLeast(0f))
+              IntOffset(x = bubbleOffsetX, y = bubbleOffsetY.roundToInt())
+            },
+        ) {
+          val currentPage =
+            if (isDragging) {
+              val targetWorldY =
+                activeFraction *
+                  (pdfDocument.totalHeight -
+                    (viewportSize.height / zoom.coerceAtLeast(minZoom)) * 0.25f)
+                    .coerceAtLeast(0f) +
+                  (viewportSize.height / zoom.coerceAtLeast(minZoom)) * 0.25f
+              pdfDocument.currentPageNumberAtWorldY(targetWorldY)
+            } else {
+              metrics.currentPage
+            }
+          Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            shadowElevation = 2.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.20f)),
+            modifier =
+              Modifier
+                .widthIn(min = 78.dp)
+                .testTag("free_canvas_pdf_page_bubble"),
+          ) {
+            CompositionLocalProvider(LocalLayoutDirection provides ambientLayoutDirection) {
+              Text(
+                text =
+                  stringResource(
+                    R.string.free_canvas_pdf_page_indicator,
+                    currentPage.coerceIn(1, metrics.pageCount),
+                    metrics.pageCount,
+                  ),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+              )
+            }
+          }
         }
       }
     }
