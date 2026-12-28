@@ -41,7 +41,7 @@ jobs:
         env:
           KEYSTORE_FILE: ${{ secrets.KEYSTORE_FILE }}
         run: |
-          printf '%s' "$KEYSTORS_FILE" | tr -d '\n\r ' | base64 --decode > "$RUNNER_TEMP/release.jks"
+          printf '%s' "$KEYSTORE_FILE" | tr -d '\n\r ' | base64 --decode > "$RUNNER_TEMP/release.jks"
 
       - name: Verify keystore and passwords (fast check)
         env:
