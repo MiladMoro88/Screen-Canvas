@@ -3626,7 +3626,7 @@ private fun FreeCanvasWorkspace(
           editingPlacedTextId = null
           openPopover = OverlayPopover.NONE
           handwritingModelDownloadState = HandwritingModelDownloadState.Checking
-          HandwritingModelDownloadController.isEnglishModelDownloaded { downloaded ->
+          HandwritingModelDownloadController.isEnglishModelDownloaded(context) { downloaded ->
             if (downloaded) {
               handwritingModelDownloadState = HandwritingModelDownloadState.Idle
               pendingHandwriteTextId = null

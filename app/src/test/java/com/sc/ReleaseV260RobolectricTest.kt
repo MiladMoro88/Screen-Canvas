@@ -419,4 +419,19 @@ class ReleaseV260RobolectricTest {
     composeTestRule.onNodeWithTag("handwriting_model_retry_button").assertIsDisplayed().performClick()
     assertEquals(1, retryClicks)
   }
+
+  @Test
+  fun mergedManifestRemovesMlKitInitProviderSoStartupNeverAutoInitializesMlKit() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val pkgInfo =
+      context.packageManager.getPackageInfo(
+        context.packageName,
+        android.content.pm.PackageManager.GET_PROVIDERS,
+      )
+    val providers = pkgInfo.providers.orEmpty().map { it.name }
+    assertFalse(
+      "MlKitInitProvider must not auto-run at app or background service startup",
+      providers.any { it.contains("MlKitInitProvider") },
+    )
+  }
 }

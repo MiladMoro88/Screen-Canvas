@@ -36,8 +36,23 @@
 # ML Kit Digital Ink Recognition (local on-device English handwriting engine)
 -keep class com.google.mlkit.** { *; }
 -dontwarn com.google.mlkit.**
+-keep class com.google.android.gms.internal.mlkit_* { *; }
+-dontwarn com.google.android.gms.internal.mlkit_*
 -keep class com.google.android.gms.internal.mlkit_common.** { *; }
 -dontwarn com.google.android.gms.internal.mlkit_common.**
+-keep class com.google.android.gms.internal.mlkit_vision_digital_ink.** { *; }
+-dontwarn com.google.android.gms.internal.mlkit_vision_digital_ink.**
+-keep class com.google.mlkit.common.internal.MlKitInitProvider { *; }
+-keep class com.google.mlkit.common.internal.MlKitComponentDiscoveryService { *; }
+# firebase-components:16.1.0 (pulled by ML Kit) omits `{ public <init>(); }` on its consumer rule,
+# causing R8 full mode to strip ComponentRegistrar no-arg constructors and crash on startup.
+-keep class * implements com.google.firebase.components.ComponentRegistrar {
+    public <init>();
+}
+-keep,allowshrinking interface com.google.firebase.components.ComponentRegistrar
+# Ensure WorkManagerInitializer & Room WorkDatabase_Impl survive R8 full mode cleanly.
+-keep class androidx.work.WorkManagerInitializer { public <init>(); }
+-keep class * extends androidx.room.RoomDatabase { public <init>(); }
 -keepclasseswithmembernames class * {
     native <methods>;
 }

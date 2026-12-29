@@ -78,6 +78,7 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -130,12 +131,13 @@ internal fun FreeCanvasHandwritingPadOverlay(
   onBackspace: (Long) -> Unit,
   onClose: () -> Unit,
   onRequestModelDownload: (() -> Unit)? = null,
-  recognizerEngineFactory: () -> HandwritingRecognizerEngine = { MlKitEnglishHandwritingEngine() },
+  recognizerEngineFactory: (() -> HandwritingRecognizerEngine)? = null,
   modifier: Modifier = Modifier,
 ) {
   val showing = visibleState.currentState || visibleState.targetState
   if (!showing) return
 
+  val context = LocalContext.current
   val coroutineScope = rememberCoroutineScope()
   val blurEnabled = !disableBlur && backdrop != null
   val latestInkColor by rememberUpdatedState(inkColor)
@@ -145,7 +147,11 @@ internal fun FreeCanvasHandwritingPadOverlay(
   val latestOnReplace by rememberUpdatedState(onReplaceText)
   val latestOnBackspace by rememberUpdatedState(onBackspace)
 
-  val engine = remember(textId) { recognizerEngineFactory() }
+  val engine =
+    remember(textId) {
+      recognizerEngineFactory?.invoke()
+        ?: MlKitEnglishHandwritingEngine(context.applicationContext)
+    }
   var modelStatus by remember(textId) { mutableStateOf(HandwritingModelStatus.CHECKING) }
 
   DisposableEffect(engine) {

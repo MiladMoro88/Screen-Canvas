@@ -3,6 +3,7 @@ package com.sc.freecanvas
 import android.app.DownloadManager
 import android.content.Context
 import android.os.SystemClock
+import com.google.mlkit.common.MlKit
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.common.model.RemoteModelManager
 import com.google.mlkit.vision.digitalink.recognition.DigitalInkRecognition
@@ -109,6 +110,37 @@ internal object HandwritingModelFormatter {
 internal object HandwritingModelDownloadController {
   private const val POLL_INTERVAL_MS = 200L
 
+  @Volatile
+  private var isMlKitInitialized: Boolean = false
+
+  /**
+   * Lazily initializes ML Kit on first handwriting access (because `MlKitInitProvider` is removed
+   * from the manifest so ML Kit never runs before `Application.onCreate()` or crashes background
+   * processes at startup).
+   */
+  fun ensureMlKitInitialized(context: Context): Boolean {
+    if (isMlKitInitialized) return true
+    synchronized(this) {
+      if (isMlKitInitialized) return true
+      val appContext = context.applicationContext
+      return runCatching {
+        MlKit.initialize(appContext)
+        isMlKitInitialized = true
+        true
+      }.getOrElse { error ->
+        val alreadyInit =
+          error is IllegalStateException &&
+            error.message?.contains("already initialized", ignoreCase = true) == true
+        if (alreadyInit) {
+          isMlKitInitialized = true
+          true
+        } else {
+          false
+        }
+      }
+    }
+  }
+
   private fun createModel(): DigitalInkRecognitionModel? {
     val id =
       runCatching {
@@ -119,7 +151,11 @@ internal object HandwritingModelDownloadController {
     return runCatching { DigitalInkRecognitionModel.builder(id).build() }.getOrNull()
   }
 
-  fun isEnglishModelDownloaded(onResult: (Boolean) -> Unit) {
+  fun isEnglishModelDownloaded(context: Context, onResult: (Boolean) -> Unit) {
+    if (!ensureMlKitInitialized(context)) {
+      onResult(false)
+      return
+    }
     val targetModel = createModel()
     val manager = runCatching { RemoteModelManager.getInstance() }.getOrNull()
     if (targetModel == null || manager == null) {
@@ -148,6 +184,10 @@ internal object HandwritingModelDownloadController {
     context: Context,
     onState: (HandwritingModelDownloadState) -> Unit,
   ) = coroutineScope {
+    if (!ensureMlKitInitialized(context)) {
+      onState(HandwritingModelDownloadState.Failed("ML Kit initialization failed"))
+      return@coroutineScope
+    }
     val targetModel = createModel()
     val manager = runCatching { RemoteModelManager.getInstance() }.getOrNull()
     if (targetModel == null || manager == null) {
@@ -429,21 +469,28 @@ internal interface HandwritingRecognizerEngine {
   fun close()
 }
 
-internal class MlKitEnglishHandwritingEngine : HandwritingRecognizerEngine {
-  private val modelIdentifier: DigitalInkRecognitionModelIdentifier? =
+internal class MlKitEnglishHandwritingEngine(
+  private val context: Context? = null,
+) : HandwritingRecognizerEngine {
+  private val modelIdentifier: DigitalInkRecognitionModelIdentifier? by lazy {
+    if (context != null) HandwritingModelDownloadController.ensureMlKitInitialized(context)
     runCatching {
       DigitalInkRecognitionModelIdentifier.fromLanguageTag(
         HandwritingModelFormatter.EN_US_LANGUAGE_TAG
       )
     }.getOrNull()
+  }
 
-  private val model: DigitalInkRecognitionModel? =
+  private val model: DigitalInkRecognitionModel? by lazy {
     modelIdentifier?.let { id ->
       runCatching { DigitalInkRecognitionModel.builder(id).build() }.getOrNull()
     }
+  }
 
-  private val remoteModelManager: RemoteModelManager? =
+  private val remoteModelManager: RemoteModelManager? by lazy {
+    if (context != null) HandwritingModelDownloadController.ensureMlKitInitialized(context)
     runCatching { RemoteModelManager.getInstance() }.getOrNull()
+  }
 
   @Volatile
   private var recognizer: DigitalInkRecognizer? = null
