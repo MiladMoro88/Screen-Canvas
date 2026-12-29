@@ -32,3 +32,15 @@
 
 # Avoid warnings from optional/unused annotation stubs on Android 7+.
 -dontwarn org.xmlpull.v1.**
+
+# ML Kit Digital Ink Recognition (local on-device English handwriting engine)
+-keep class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**
+-keep class com.google.android.gms.internal.mlkit_common.** { *; }
+-dontwarn com.google.android.gms.internal.mlkit_common.**
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
+-keepclassmembers public class * implements android.os.Parcelable {
+    public static final android.os.Parcelable$Creator CREATOR;
+}

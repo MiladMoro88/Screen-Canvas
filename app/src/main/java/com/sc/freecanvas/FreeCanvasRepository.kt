@@ -2880,6 +2880,127 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     }
   }
 
+  fun beginHandwritingOnText(id: Long) {
+    val snap = _state.value
+    if (snap.isPdfViewMode) return
+    if (snap.editingTextId != null && snap.editingTextId != id) {
+      commitOrClearTextFocus()
+    }
+    preTransformTextSnapshot = null
+    draggingTextPointerView = null
+    _state.update { current ->
+      val target = current.textItems.firstOrNull { it.id == id } ?: return@update current
+      if (preEditTextSnapshot == null) {
+        preEditTextSnapshot = current.textItems.toList()
+      }
+      rawSelectedTextRotationDeg = target.rotationDegrees
+      current.copy(
+        selectedTextId = target.id,
+        selectedImageId = null,
+        isDraggingImage = false,
+        isImageOverTrash = false,
+        editingTextId = null,
+        isDraggingText = false,
+        isTextOverTrash = false,
+        activeStroke = null,
+        eraserCursorCanvasPosition = null,
+      )
+    }
+  }
+
+  fun appendHandwrittenText(id: Long, recognizedText: String) {
+    val clean = HandwritingTextFormatter.normalizeEnglishHandwritingText(recognizedText)
+    if (clean.isEmpty()) return
+    _state.update { current ->
+      var changed = false
+      val updated =
+        current.textItems.map { item ->
+          if (item.id == id) {
+            val nextText =
+              HandwritingTextFormatter.appendRecognizedWordWithSpacing(item.text, clean)
+            if (nextText != item.text) {
+              changed = true
+              val remappedChecked =
+                if (item.checkboxEveryLine) {
+                  remapCheckedLineIndicesOnTextEdit(item.text, nextText, item.checkedLineIndices)
+                } else {
+                  item.checkedLineIndices
+                }
+              item.copy(text = nextText, checkedLineIndices = remappedChecked)
+            } else {
+              item
+            }
+          } else {
+            item
+          }
+        }
+      if (!changed) current else withRecomputedUnsavedChanges(current.copy(textItems = updated))
+    }
+  }
+
+  fun backspaceHandwrittenText(id: Long) {
+    _state.update { current ->
+      var changed = false
+      val updated =
+        current.textItems.map { item ->
+          if (item.id == id && item.text.isNotEmpty()) {
+            val nextText = HandwritingTextFormatter.removeLastChar(item.text)
+            changed = true
+            val remappedChecked =
+              if (item.checkboxEveryLine) {
+                remapCheckedLineIndicesOnTextEdit(item.text, nextText, item.checkedLineIndices)
+              } else {
+                item.checkedLineIndices
+              }
+            item.copy(text = nextText, checkedLineIndices = remappedChecked)
+          } else {
+            item
+          }
+        }
+      if (!changed) current else withRecomputedUnsavedChanges(current.copy(textItems = updated))
+    }
+  }
+
+  fun replaceHandwrittenText(id: Long, newText: String) {
+    _state.update { current ->
+      var changed = false
+      val updated =
+        current.textItems.map { item ->
+          if (item.id == id && item.text != newText) {
+            changed = true
+            val remappedChecked =
+              if (item.checkboxEveryLine) {
+                remapCheckedLineIndicesOnTextEdit(item.text, newText, item.checkedLineIndices)
+              } else {
+                item.checkedLineIndices
+              }
+            item.copy(text = newText, checkedLineIndices = remappedChecked)
+          } else {
+            item
+          }
+        }
+      if (!changed) current else withRecomputedUnsavedChanges(current.copy(textItems = updated))
+    }
+  }
+
+  fun finishHandwritingOnText(id: Long) {
+    val baseline = preEditTextSnapshot
+    val currentItems = _state.value.textItems
+    val targetExists = currentItems.any { it.id == id }
+    if (targetExists) {
+      // Ensure commitOrClearTextFocus pushes undo history if handwriting changed the text
+      // and performs empty-item cleanup + auto-add page logic while unselecting the text.
+      _state.update { current ->
+        if (current.selectedTextId == id && current.editingTextId == null && baseline != null) {
+          current.copy(editingTextId = id)
+        } else {
+          current
+        }
+      }
+    }
+    commitOrClearTextFocus()
+  }
+
   fun commitOrClearTextFocus() {
     preTransformTextSnapshot = null
     draggingTextPointerView = null

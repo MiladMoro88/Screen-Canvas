@@ -208,6 +208,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -1817,6 +1818,39 @@ private fun FreeCanvasWorkspace(
   var pendingDeleteFont by remember { mutableStateOf<ImportedFontFamily?>(null) }
   var lastPendingDeleteFont by remember { mutableStateOf<ImportedFontFamily?>(null) }
   var editingPlacedTextId by remember { mutableStateOf<Long?>(null) }
+  var handwritingTextId by remember { mutableStateOf<Long?>(null) }
+  var pendingHandwriteTextId by remember { mutableStateOf<Long?>(null) }
+  var handwritingModelDownloadState by remember {
+    mutableStateOf<HandwritingModelDownloadState>(HandwritingModelDownloadState.Idle)
+  }
+  var lastHandwritingModelDialogState by remember {
+    mutableStateOf<HandwritingModelDownloadState>(HandwritingModelDownloadState.ConfirmRequired())
+  }
+  var handwritingModelDownloadJob by remember { mutableStateOf<Job?>(null) }
+  if (
+    handwritingModelDownloadState !is HandwritingModelDownloadState.Idle &&
+      handwritingModelDownloadState !is HandwritingModelDownloadState.Checking
+  ) {
+    lastHandwritingModelDialogState = handwritingModelDownloadState
+  }
+  DisposableEffect(Unit) {
+    onDispose { handwritingModelDownloadJob?.cancel() }
+  }
+  val dismissHandwritingModelDialog: () -> Unit = {
+    handwritingModelDownloadJob?.cancel()
+    handwritingModelDownloadJob = null
+    handwritingModelDownloadState = HandwritingModelDownloadState.Idle
+    pendingHandwriteTextId = null
+  }
+  val startHandwritingModelDownload: () -> Unit = {
+    handwritingModelDownloadJob?.cancel()
+    handwritingModelDownloadJob =
+      coroutineScope.launch {
+        HandwritingModelDownloadController.downloadEnglishModel(context) { next ->
+          handwritingModelDownloadState = next
+        }
+      }
+  }
   var editingImageId by remember { mutableStateOf<Long?>(null) }
   val imageBitmapProvider =
     remember(context) {
@@ -2019,6 +2053,8 @@ private fun FreeCanvasWorkspace(
       showSaveModal = false
       showQuickActionsMenu = false
       editingPlacedTextId = null
+      handwritingTextId = null
+      dismissHandwritingModelDialog()
       editingImageId = null
     }
   }
@@ -2094,6 +2130,17 @@ private fun FreeCanvasWorkspace(
       editingPlacedTextId = null
     }
   }
+  val activeHandwritingTextItem =
+    handwritingTextId?.let { targetId -> uiState.textItems.firstOrNull { it.id == targetId } }
+  var lastHandwritingTextItem by remember { mutableStateOf<FreeCanvasTextItem?>(null) }
+  if (activeHandwritingTextItem != null) {
+    lastHandwritingTextItem = activeHandwritingTextItem
+  }
+  LaunchedEffect(handwritingTextId, activeHandwritingTextItem) {
+    if (handwritingTextId != null && activeHandwritingTextItem == null) {
+      handwritingTextId = null
+    }
+  }
   val activeImageItem =
     editingImageId?.let { targetId -> uiState.imageItems.firstOrNull { it.id == targetId } }
   LaunchedEffect(editingImageId, activeImageItem) {
@@ -2118,6 +2165,12 @@ private fun FreeCanvasWorkspace(
   deleteFontVisibleState.targetState = pendingDeleteFont != null && showSettingsModal
   val placedTextVisibleState = remember { MutableTransitionState(false) }
   placedTextVisibleState.targetState = editingPlacedTextId != null && activePlacedTextItem != null
+  val handwritingVisibleState = remember { MutableTransitionState(false) }
+  handwritingVisibleState.targetState = handwritingTextId != null && activeHandwritingTextItem != null
+  val handwritingModelDialogVisibleState = remember { MutableTransitionState(false) }
+  handwritingModelDialogVisibleState.targetState =
+    handwritingModelDownloadState !is HandwritingModelDownloadState.Idle &&
+      handwritingModelDownloadState !is HandwritingModelDownloadState.Checking
   val imageSettingsVisibleState = remember { MutableTransitionState(false) }
   imageSettingsVisibleState.targetState = editingImageId != null && activeImageItem != null
   val openPdfViewOnlyUnsavedVisibleState = remember { MutableTransitionState(false) }
@@ -2151,6 +2204,10 @@ private fun FreeCanvasWorkspace(
     deleteFontVisibleState.currentState || deleteFontVisibleState.targetState
   val placedTextModalActive =
     placedTextVisibleState.currentState || placedTextVisibleState.targetState
+  val handwritingPadActive =
+    handwritingVisibleState.currentState || handwritingVisibleState.targetState
+  val handwritingModelDialogActive =
+    handwritingModelDialogVisibleState.currentState || handwritingModelDialogVisibleState.targetState
   val imageSettingsModalActive =
     imageSettingsVisibleState.currentState || imageSettingsVisibleState.targetState
   val openPdfViewOnlyUnsavedActive =
@@ -2174,12 +2231,32 @@ private fun FreeCanvasWorkspace(
       editingPaletteTarget != null ||
       pendingDeleteFont != null ||
       editingPlacedTextId != null ||
+      handwritingTextId != null ||
+      handwritingModelDialogActive ||
       editingImageId != null ||
       pendingOpenPdfViewOnlySlotId != null ||
       openPopover != OverlayPopover.NONE
   LaunchedEffect(hasInnerOverlay) { onInnerOverlayStateChanged(hasInnerOverlay) }
+  BackHandler(enabled = handwritingModelDialogActive) { dismissHandwritingModelDialog() }
   BackHandler(enabled = pendingRemovePageIndex != null) { pendingRemovePageIndex = null }
   BackHandler(enabled = showQuickActionsMenu) { showQuickActionsMenu = false }
+  BackHandler(
+    enabled =
+      handwritingTextId != null &&
+        editingPlacedTextId == null &&
+        editingImageId == null &&
+        !showSettingsModal &&
+        !showSaveModal &&
+        !showSaveInfoModal
+  ) {
+    val closingId = handwritingTextId
+    handwritingTextId = null
+    if (closingId != null) {
+      repository.finishHandwritingOnText(closingId)
+    } else {
+      repository.commitOrClearTextFocus()
+    }
+  }
 
   var activityPulseToken by remember { mutableIntStateOf(0) }
   var isTopBarAutoHidden by remember { mutableStateOf(false) }
@@ -2530,6 +2607,8 @@ private fun FreeCanvasWorkspace(
       (deleteFontVisibleState.currentState != deleteFontVisibleState.targetState) ||
       deleteFontBackProgress.isRunning ||
       (placedTextVisibleState.currentState != placedTextVisibleState.targetState) ||
+      (handwritingVisibleState.currentState != handwritingVisibleState.targetState) ||
+      (handwritingModelDialogVisibleState.currentState != handwritingModelDialogVisibleState.targetState) ||
       (imageSettingsVisibleState.currentState != imageSettingsVisibleState.targetState) ||
       (removePageConfirmVisibleState.currentState != removePageConfirmVisibleState.targetState)
   LaunchedEffect(blurActive, stackedOverlayTransitioning) {
@@ -2696,7 +2775,9 @@ private fun FreeCanvasWorkspace(
                     openPdfViewOnlyUnsavedActive ||
                     pdfExportConfirmModalActive ||
                     removePageConfirmModalActive ||
-                    quickActionsActive),
+                    quickActionsActive ||
+                    handwritingPadActive ||
+                    handwritingModelDialogActive),
               scrollOffsetProvider = { uiState.panZoomRevision.toInt() },
             )
       ) {
@@ -2877,6 +2958,7 @@ private fun FreeCanvasWorkspace(
             if (!uiState.isPdfViewMode) {
               openPopover = OverlayPopover.NONE
               editingImageId = null
+              handwritingTextId = null
               editingPlacedTextId = textId
             }
           },
@@ -2884,6 +2966,7 @@ private fun FreeCanvasWorkspace(
             if (!uiState.isPdfViewMode) {
               openPopover = OverlayPopover.NONE
               editingPlacedTextId = null
+              handwritingTextId = null
               editingImageId = imageId
             }
           },
@@ -3538,12 +3621,97 @@ private fun FreeCanvasWorkspace(
           repository.commitPlacedTextSliderEdit()
           editingPlacedTextId = null
         },
+        onStartHandwriteFromPlacedText = { textId ->
+          repository.commitPlacedTextSliderEdit()
+          editingPlacedTextId = null
+          openPopover = OverlayPopover.NONE
+          handwritingModelDownloadState = HandwritingModelDownloadState.Checking
+          HandwritingModelDownloadController.isEnglishModelDownloaded { downloaded ->
+            if (downloaded) {
+              handwritingModelDownloadState = HandwritingModelDownloadState.Idle
+              pendingHandwriteTextId = null
+              repository.beginHandwritingOnText(textId)
+              handwritingTextId = textId
+            } else {
+              pendingHandwriteTextId = textId
+              handwritingModelDownloadState = HandwritingModelDownloadState.ConfirmRequired()
+            }
+          }
+        },
         onDismissImageSettings = {
           repository.endImageCropChange()
           editingImageId = null
         },
         onClearEditingImageId = { editingImageId = null },
       )
+
+      val hwItemForPad = activeHandwritingTextItem ?: lastHandwritingTextItem
+      if (handwritingVisibleState.currentState || handwritingVisibleState.targetState) {
+        FreeCanvasHandwritingPadOverlay(
+          visible = handwritingTextId != null && activeHandwritingTextItem != null,
+          visibleState = handwritingVisibleState,
+          isLandscape = isLandscape,
+          textId = hwItemForPad?.id,
+          inkColor =
+            hwItemForPad?.resolvedColor(uiState.canvasBackgroundColor, uiState.textPaletteColors)
+              ?: FreeCanvasTextPalette.resolveContrastAutoColor(uiState.canvasBackgroundColor),
+          existingTextProvider = {
+            val targetId = hwItemForPad?.id ?: return@FreeCanvasHandwritingPadOverlay ""
+            repository.state.value.textItems.firstOrNull { it.id == targetId }?.text.orEmpty()
+          },
+          disableBlur = disableBlur,
+          backdrop = settingsBackdrop,
+          onAppendRecognizedText = repository::appendHandwrittenText,
+          onReplaceText = repository::replaceHandwrittenText,
+          onBackspace = repository::backspaceHandwrittenText,
+          onClose = {
+            val closingId = handwritingTextId ?: hwItemForPad?.id
+            handwritingTextId = null
+            if (closingId != null) {
+              repository.finishHandwritingOnText(closingId)
+            } else {
+              repository.commitOrClearTextFocus()
+            }
+          },
+          onRequestModelDownload = {
+            val targetId = handwritingTextId ?: hwItemForPad?.id
+            handwritingTextId = null
+            pendingHandwriteTextId = targetId
+            handwritingModelDownloadState = HandwritingModelDownloadState.ConfirmRequired()
+          },
+        )
+      }
+
+      if (handwritingModelDialogActive) {
+        val renderedDownloadState =
+          if (
+            handwritingModelDownloadState !is HandwritingModelDownloadState.Idle &&
+              handwritingModelDownloadState !is HandwritingModelDownloadState.Checking
+          ) {
+            handwritingModelDownloadState
+          } else {
+            lastHandwritingModelDialogState
+          }
+        FreeCanvasHandwritingModelDownloadDialog(
+          state = renderedDownloadState,
+          visibleState = handwritingModelDialogVisibleState,
+          disableBlur = disableBlur,
+          backdrop = settingsBackdrop,
+          onStartDownload = startHandwritingModelDownload,
+          onRetryDownload = startHandwritingModelDownload,
+          onDone = {
+            val targetId = pendingHandwriteTextId
+            handwritingModelDownloadJob = null
+            handwritingModelDownloadState = HandwritingModelDownloadState.Idle
+            pendingHandwriteTextId = null
+            if (targetId != null && repository.state.value.textItems.any { it.id == targetId }) {
+              repository.beginHandwritingOnText(targetId)
+              handwritingTextId = targetId
+            }
+          },
+          onCancel = dismissHandwritingModelDialog,
+        )
+      }
 
       FreeCanvasWorkspaceSaveModalHost(
         saveModalActive = saveModalActive,
@@ -4415,6 +4583,7 @@ private fun FreeCanvasWorkspaceSettingsAndItemModals(
   onBrowseExportLocation: () -> Unit,
   onOpenGestureConfigurator: () -> Unit,
   onDismissPlacedText: () -> Unit,
+  onStartHandwriteFromPlacedText: (Long) -> Unit,
   onDismissImageSettings: () -> Unit,
   onClearEditingImageId: () -> Unit,
 ) {
@@ -4540,6 +4709,7 @@ private fun FreeCanvasWorkspaceSettingsAndItemModals(
           )
         )
       },
+      onStartHandwrite = onStartHandwriteFromPlacedText,
       onDeleteText = repository::deletePlacedTextItem,
     )
   }

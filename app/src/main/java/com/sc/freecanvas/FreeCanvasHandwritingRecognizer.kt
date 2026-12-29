@@ -1,0 +1,568 @@
+package com.sc.freecanvas
+
+import android.app.DownloadManager
+import android.content.Context
+import android.os.SystemClock
+import com.google.mlkit.common.model.DownloadConditions
+import com.google.mlkit.common.model.RemoteModelManager
+import com.google.mlkit.vision.digitalink.recognition.DigitalInkRecognition
+import com.google.mlkit.vision.digitalink.recognition.DigitalInkRecognitionModel
+import com.google.mlkit.vision.digitalink.recognition.DigitalInkRecognitionModelIdentifier
+import com.google.mlkit.vision.digitalink.recognition.DigitalInkRecognizer
+import com.google.mlkit.vision.digitalink.recognition.DigitalInkRecognizerOptions
+import com.google.mlkit.vision.digitalink.recognition.Ink
+import com.google.mlkit.vision.digitalink.recognition.RecognitionContext
+import com.google.mlkit.vision.digitalink.recognition.WritingArea
+import java.util.Locale
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+
+internal data class HandwritingStrokePoint(
+  val x: Float,
+  val y: Float,
+  val tMs: Long,
+)
+
+internal data class HandwritingInkStroke(
+  val points: List<HandwritingStrokePoint>,
+)
+
+internal enum class HandwritingModelStatus {
+  CHECKING,
+  DOWNLOADING,
+  READY,
+  UNAVAILABLE_OFFLINE,
+  ERROR,
+}
+
+internal sealed interface HandwritingModelDownloadState {
+  data object Idle : HandwritingModelDownloadState
+
+  data object Checking : HandwritingModelDownloadState
+
+  data class ConfirmRequired(
+    val sourceLabel: String = HandwritingModelFormatter.EN_US_MODEL_SOURCE_LABEL,
+    val estimatedSizeBytes: Long = HandwritingModelFormatter.ESTIMATED_EN_US_MODEL_BYTES,
+  ) : HandwritingModelDownloadState
+
+  data class Downloading(
+    val downloadedBytes: Long,
+    val totalBytes: Long,
+    val remainingBytes: Long?,
+    val speedBytesPerSec: Long?,
+    val progressFraction: Float?,
+  ) : HandwritingModelDownloadState
+
+  data object Installing : HandwritingModelDownloadState
+
+  data object Complete : HandwritingModelDownloadState
+
+  data class Failed(val reason: String? = null) : HandwritingModelDownloadState
+}
+
+internal object HandwritingModelFormatter {
+  const val EN_US_LANGUAGE_TAG = "en-US"
+  const val EN_US_MODEL_SOURCE_LABEL = "Google ML Kit · en-US Digital Ink"
+  const val ESTIMATED_EN_US_MODEL_BYTES = 20L * 1024L * 1024L
+
+  fun formatBytes(bytes: Long): String {
+    val safe = bytes.coerceAtLeast(0L)
+    return when {
+      safe < 1024L -> "$safe B"
+      safe < 1024L * 1024L -> {
+        val kb = safe / 1024.0
+        if (kb >= 100.0) String.format(Locale.US, "%.0f KB", kb)
+        else String.format(Locale.US, "%.1f KB", kb)
+      }
+      safe < 1024L * 1024L * 1024L -> {
+        val mb = safe / (1024.0 * 1024.0)
+        String.format(Locale.US, "%.1f MB", mb)
+      }
+      else -> {
+        val gb = safe / (1024.0 * 1024.0 * 1024.0)
+        String.format(Locale.US, "%.2f GB", gb)
+      }
+    }
+  }
+
+  fun formatSpeed(bytesPerSec: Long): String = formatBytes(bytesPerSec.coerceAtLeast(0L))
+
+  fun computeProgressFraction(downloadedBytes: Long, totalBytes: Long): Float? {
+    if (totalBytes <= 0L) return null
+    return (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+  }
+
+  fun computeRemainingBytes(downloadedBytes: Long, totalBytes: Long): Long? {
+    if (totalBytes <= 0L) return null
+    return (totalBytes - downloadedBytes).coerceAtLeast(0L)
+  }
+}
+
+internal object HandwritingModelDownloadController {
+  private const val POLL_INTERVAL_MS = 200L
+
+  private fun createModel(): DigitalInkRecognitionModel? {
+    val id =
+      runCatching {
+        DigitalInkRecognitionModelIdentifier.fromLanguageTag(
+          HandwritingModelFormatter.EN_US_LANGUAGE_TAG
+        )
+      }.getOrNull() ?: return null
+    return runCatching { DigitalInkRecognitionModel.builder(id).build() }.getOrNull()
+  }
+
+  fun isEnglishModelDownloaded(onResult: (Boolean) -> Unit) {
+    val targetModel = createModel()
+    val manager = runCatching { RemoteModelManager.getInstance() }.getOrNull()
+    if (targetModel == null || manager == null) {
+      onResult(false)
+      return
+    }
+    runCatching {
+      manager
+        .isModelDownloaded(targetModel)
+        .addOnSuccessListener { downloaded -> onResult(downloaded) }
+        .addOnFailureListener { onResult(false) }
+    }.onFailure {
+      onResult(false)
+    }
+  }
+
+  /**
+   * Downloads and installs the ML Kit `en-US` Digital Ink model via [RemoteModelManager.download]
+   * so the model is registered inside ML Kit's internal storage and works locally offline.
+   *
+   * Because ML Kit's Task API does not emit byte progress callbacks directly, this polls Android's
+   * system [DownloadManager] for newly started download entries to report live progress, remaining
+   * bytes, and transfer speed—gracefully falling back to indeterminate status if no row is visible.
+   */
+  suspend fun downloadEnglishModel(
+    context: Context,
+    onState: (HandwritingModelDownloadState) -> Unit,
+  ) = coroutineScope {
+    val targetModel = createModel()
+    val manager = runCatching { RemoteModelManager.getInstance() }.getOrNull()
+    if (targetModel == null || manager == null) {
+      onState(HandwritingModelDownloadState.Failed("Model manager unavailable"))
+      return@coroutineScope
+    }
+
+    val downloadManager =
+      runCatching { context.applicationContext.getSystemService(DownloadManager::class.java) }
+        .getOrNull()
+    val preExistingIds =
+      withContext(Dispatchers.IO) { queryExistingDownloadIds(downloadManager) }
+
+    onState(
+      HandwritingModelDownloadState.Downloading(
+        downloadedBytes = 0L,
+        totalBytes = 0L,
+        remainingBytes = null,
+        speedBytesPerSec = null,
+        progressFraction = null,
+      )
+    )
+
+    val pollJob =
+      launch(Dispatchers.IO) {
+        var trackedId: Long? = null
+        var prevBytes = 0L
+        var prevSampleMs = SystemClock.elapsedRealtime()
+        var smoothedSpeedBps = 0.0
+        var hasSpeedSample = false
+
+        while (isActive) {
+          delay(POLL_INTERVAL_MS)
+          val snapshot =
+            queryActiveModelDownload(
+              downloadManager = downloadManager,
+              preExistingIds = preExistingIds,
+              trackedId = trackedId,
+            )
+          if (snapshot != null) {
+            trackedId = snapshot.id
+            val nowMs = SystemClock.elapsedRealtime()
+            val dtMs = (nowMs - prevSampleMs).coerceAtLeast(1L)
+            val deltaBytes = (snapshot.downloadedBytes - prevBytes).coerceAtLeast(0L)
+            if (snapshot.downloadedBytes > prevBytes) {
+              val instantBps = (deltaBytes * 1000.0) / dtMs.toDouble()
+              smoothedSpeedBps =
+                if (!hasSpeedSample) instantBps
+                else (smoothedSpeedBps * 0.65) + (instantBps * 0.35)
+              hasSpeedSample = true
+              prevBytes = snapshot.downloadedBytes
+              prevSampleMs = nowMs
+            }
+
+            val isInstalling =
+              snapshot.status == DownloadManager.STATUS_SUCCESSFUL ||
+                (snapshot.totalBytes > 0L && snapshot.downloadedBytes >= snapshot.totalBytes)
+
+            val nextState =
+              if (isInstalling) {
+                HandwritingModelDownloadState.Installing
+              } else {
+                HandwritingModelDownloadState.Downloading(
+                  downloadedBytes = snapshot.downloadedBytes,
+                  totalBytes = snapshot.totalBytes,
+                  remainingBytes =
+                    HandwritingModelFormatter.computeRemainingBytes(
+                      snapshot.downloadedBytes,
+                      snapshot.totalBytes,
+                    ),
+                  speedBytesPerSec =
+                    if (hasSpeedSample && smoothedSpeedBps > 1.0) smoothedSpeedBps.toLong()
+                    else null,
+                  progressFraction =
+                    HandwritingModelFormatter.computeProgressFraction(
+                      snapshot.downloadedBytes,
+                      snapshot.totalBytes,
+                    ),
+                )
+              }
+            withContext(Dispatchers.Main) { onState(nextState) }
+          }
+        }
+      }
+
+    try {
+      val result =
+        suspendCancellableCoroutine<Result<Unit>> { cont ->
+          runCatching {
+            val conditions = DownloadConditions.Builder().build()
+            manager
+              .download(targetModel, conditions)
+              .addOnSuccessListener {
+                if (cont.isActive) cont.resume(Result.success(Unit))
+              }
+              .addOnFailureListener { error ->
+                if (cont.isActive) cont.resume(Result.failure(error))
+              }
+          }.onFailure { error ->
+            if (cont.isActive) cont.resume(Result.failure(error))
+          }
+        }
+      pollJob.cancel()
+      if (result.isSuccess) {
+        onState(HandwritingModelDownloadState.Complete)
+      } else {
+        onState(HandwritingModelDownloadState.Failed(result.exceptionOrNull()?.localizedMessage))
+      }
+    } catch (cancel: CancellationException) {
+      withContext(NonCancellable) { pollJob.cancel() }
+      throw cancel
+    }
+  }
+
+  private data class DownloadRowSnapshot(
+    val id: Long,
+    val downloadedBytes: Long,
+    val totalBytes: Long,
+    val status: Int,
+  )
+
+  private fun queryExistingDownloadIds(downloadManager: DownloadManager?): Set<Long> {
+    if (downloadManager == null) return emptySet()
+    val ids = mutableSetOf<Long>()
+    runCatching {
+      val query = DownloadManager.Query()
+      downloadManager.query(query)?.use { cursor ->
+        val idCol = cursor.getColumnIndex(DownloadManager.COLUMN_ID)
+        if (idCol >= 0) {
+          while (cursor.moveToNext()) {
+            ids.add(cursor.getLong(idCol))
+          }
+        }
+      }
+    }
+    return ids
+  }
+
+  private fun queryActiveModelDownload(
+    downloadManager: DownloadManager?,
+    preExistingIds: Set<Long>,
+    trackedId: Long?,
+  ): DownloadRowSnapshot? {
+    if (downloadManager == null) return null
+    return runCatching {
+      val query =
+        if (trackedId != null) {
+          DownloadManager.Query().setFilterById(trackedId)
+        } else {
+          DownloadManager.Query()
+            .setFilterByStatus(
+              DownloadManager.STATUS_PENDING or
+                DownloadManager.STATUS_RUNNING or
+                DownloadManager.STATUS_PAUSED or
+                DownloadManager.STATUS_SUCCESSFUL
+            )
+        }
+      downloadManager.query(query)?.use { cursor ->
+        val idCol = cursor.getColumnIndex(DownloadManager.COLUMN_ID)
+        val dlCol = cursor.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+        val totalCol = cursor.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+        val statusCol = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
+        val titleCol = cursor.getColumnIndex(DownloadManager.COLUMN_TITLE)
+        val uriCol = cursor.getColumnIndex(DownloadManager.COLUMN_URI)
+        if (idCol < 0 || dlCol < 0 || totalCol < 0 || statusCol < 0) return@use null
+
+        var bestMatch: DownloadRowSnapshot? = null
+        var bestScore = -1
+        while (cursor.moveToNext()) {
+          val id = cursor.getLong(idCol)
+          if (trackedId == null && id in preExistingIds) continue
+          val status = cursor.getInt(statusCol)
+          val downloaded = cursor.getLong(dlCol).coerceAtLeast(0L)
+          val total = cursor.getLong(totalCol).coerceAtLeast(0L)
+          val title = if (titleCol >= 0) cursor.getString(titleCol).orEmpty().lowercase(Locale.US) else ""
+          val uri = if (uriCol >= 0) cursor.getString(uriCol).orEmpty().lowercase(Locale.US) else ""
+          val score =
+            when {
+              trackedId != null && id == trackedId -> 100
+              uri.contains("mlkit") || uri.contains("digitalink") || uri.contains("digital_ink") -> 90
+              title.contains("mlkit") || title.contains("digital ink") || title.contains("handwriting") -> 80
+              title.contains("en") || uri.contains("en-us") || uri.contains("model") -> 40
+              status == DownloadManager.STATUS_RUNNING -> 20
+              else -> 10
+            }
+          if (score > bestScore) {
+            bestScore = score
+            bestMatch = DownloadRowSnapshot(id, downloaded, total, status)
+          }
+        }
+        bestMatch
+      }
+    }.getOrNull()
+  }
+}
+
+internal object HandwritingTextFormatter {
+  private val ALLOWED_PUNCTUATION =
+    setOf(
+      '.', ',', '!', '?', ':', ';', '-', '\'', '"', '(', ')', '[', ']', '/', '&', '@', '#', '$',
+      '%', '+', '=', '*', '_', '~', '`', '^',
+    )
+
+  private val NO_LEADING_SPACE_CHARS =
+    setOf('.', ',', '!', '?', ':', ';', ')', ']', '%', '"', '\'')
+
+  private val NO_TRAILING_SPACE_CHARS =
+    setOf(' ', '\n', '\t', '(', '[', '"', '/', '-')
+
+  /**
+   * Filters a raw ML Kit recognition candidate strictly to English (ASCII letters, digits,
+   * whitespace, and common English punctuation).
+   */
+  fun normalizeEnglishHandwritingText(raw: String): String {
+    if (raw.isBlank()) return ""
+    val filtered = buildString(raw.length) {
+      for (ch in raw) {
+        val mapped =
+          when (ch) {
+            '\u2018', '\u2019' -> '\''
+            '\u201C', '\u201D' -> '"'
+            '\u2013', '\u2014' -> '-'
+            '\u2026' -> {
+              append("...")
+              continue
+            }
+            else -> ch
+          }
+        if (
+          mapped in 'a'..'z' ||
+            mapped in 'A'..'Z' ||
+            mapped in '0'..'9' ||
+            mapped == ' ' ||
+            mapped in ALLOWED_PUNCTUATION
+        ) {
+          append(mapped)
+        } else if (mapped.isWhitespace()) {
+          append(' ')
+        }
+      }
+    }
+    return filtered.replace(Regex("\\s+"), " ").trim()
+  }
+
+  /**
+   * Appends recognized English words or punctuation into [existing] using natural English spacing
+   * (no space before closing punctuation like `. , ! ? : ;`, single space between words).
+   */
+  fun appendRecognizedWordWithSpacing(existing: String, incoming: String): String {
+    val cleanIncoming = normalizeEnglishHandwritingText(incoming)
+    if (cleanIncoming.isEmpty()) return existing
+    if (existing.isEmpty()) return cleanIncoming
+    val lastChar = existing.last()
+    val firstIncoming = cleanIncoming.first()
+    val attachDirectly =
+      lastChar in NO_TRAILING_SPACE_CHARS || firstIncoming in NO_LEADING_SPACE_CHARS
+    return if (attachDirectly) {
+      existing + cleanIncoming
+    } else {
+      "$existing $cleanIncoming"
+    }
+  }
+
+  /**
+   * Removes the last character (or trailing space + char cleanly) from [existing].
+   */
+  fun removeLastChar(existing: String): String =
+    if (existing.isEmpty()) "" else existing.dropLast(1)
+}
+
+internal interface HandwritingRecognizerEngine {
+  fun ensureModelReady(onStatus: (HandwritingModelStatus) -> Unit)
+  suspend fun recognize(
+    strokes: List<HandwritingInkStroke>,
+    writingAreaWidth: Float,
+    writingAreaHeight: Float,
+    preContext: String,
+  ): String?
+  fun close()
+}
+
+internal class MlKitEnglishHandwritingEngine : HandwritingRecognizerEngine {
+  private val modelIdentifier: DigitalInkRecognitionModelIdentifier? =
+    runCatching {
+      DigitalInkRecognitionModelIdentifier.fromLanguageTag(
+        HandwritingModelFormatter.EN_US_LANGUAGE_TAG
+      )
+    }.getOrNull()
+
+  private val model: DigitalInkRecognitionModel? =
+    modelIdentifier?.let { id ->
+      runCatching { DigitalInkRecognitionModel.builder(id).build() }.getOrNull()
+    }
+
+  private val remoteModelManager: RemoteModelManager? =
+    runCatching { RemoteModelManager.getInstance() }.getOrNull()
+
+  @Volatile
+  private var recognizer: DigitalInkRecognizer? = null
+
+  @Volatile
+  private var isClosed: Boolean = false
+
+  /**
+   * Checks whether the local `en-US` model is already installed without silently starting a
+   * download; model downloads must go through the user-confirmed download popup.
+   */
+  override fun ensureModelReady(onStatus: (HandwritingModelStatus) -> Unit) {
+    val targetModel = model
+    val manager = remoteModelManager
+    if (targetModel == null || manager == null) {
+      onStatus(HandwritingModelStatus.ERROR)
+      return
+    }
+    if (isClosed) return
+    onStatus(HandwritingModelStatus.CHECKING)
+    runCatching {
+      manager
+        .isModelDownloaded(targetModel)
+        .addOnSuccessListener { downloaded ->
+          if (isClosed) return@addOnSuccessListener
+          if (downloaded) {
+            ensureRecognizerInstance(targetModel)
+            onStatus(HandwritingModelStatus.READY)
+          } else {
+            onStatus(HandwritingModelStatus.UNAVAILABLE_OFFLINE)
+          }
+        }
+        .addOnFailureListener {
+          if (isClosed) return@addOnFailureListener
+          onStatus(HandwritingModelStatus.UNAVAILABLE_OFFLINE)
+        }
+    }.onFailure {
+      onStatus(HandwritingModelStatus.ERROR)
+    }
+  }
+
+  private fun ensureRecognizerInstance(targetModel: DigitalInkRecognitionModel): DigitalInkRecognizer? {
+    recognizer?.let { return it }
+    val created =
+      runCatching {
+        val options = DigitalInkRecognizerOptions.builder(targetModel).build()
+        DigitalInkRecognition.getClient(options)
+      }.getOrNull()
+    recognizer = created
+    return created
+  }
+
+  override suspend fun recognize(
+    strokes: List<HandwritingInkStroke>,
+    writingAreaWidth: Float,
+    writingAreaHeight: Float,
+    preContext: String,
+  ): String? {
+    val targetModel = model ?: return null
+    val activeRecognizer = ensureRecognizerInstance(targetModel) ?: return null
+    val ink = buildInk(strokes) ?: return null
+    val context =
+      runCatching {
+        RecognitionContext.builder()
+          .setWritingArea(
+            WritingArea(
+              writingAreaWidth.coerceAtLeast(1f),
+              writingAreaHeight.coerceAtLeast(1f),
+            )
+          )
+          .setPreContext(preContext.takeLast(24))
+          .build()
+      }.getOrNull()
+
+    return suspendCancellableCoroutine { cont ->
+      runCatching {
+        val task =
+          if (context != null) {
+            activeRecognizer.recognize(ink, context)
+          } else {
+            activeRecognizer.recognize(ink)
+          }
+        task
+          .addOnSuccessListener { result ->
+            if (!cont.isActive) return@addOnSuccessListener
+            val best =
+              result.candidates
+                .asSequence()
+                .map { HandwritingTextFormatter.normalizeEnglishHandwritingText(it.text) }
+                .firstOrNull { it.isNotEmpty() }
+            cont.resume(best)
+          }
+          .addOnFailureListener {
+            if (cont.isActive) cont.resume(null)
+          }
+      }.onFailure {
+        if (cont.isActive) cont.resume(null)
+      }
+    }
+  }
+
+  private fun buildInk(strokes: List<HandwritingInkStroke>): Ink? {
+    val builder = Ink.builder()
+    var strokeCount = 0
+    for (stroke in strokes) {
+      if (stroke.points.isEmpty()) continue
+      val strokeBuilder = Ink.Stroke.builder()
+      for (pt in stroke.points) {
+        strokeBuilder.addPoint(Ink.Point.create(pt.x, pt.y, pt.tMs))
+      }
+      builder.addStroke(strokeBuilder.build())
+      strokeCount++
+    }
+    return if (strokeCount > 0) builder.build() else null
+  }
+
+  override fun close() {
+    isClosed = true
+    runCatching { recognizer?.close() }
+    recognizer = null
+  }
+}

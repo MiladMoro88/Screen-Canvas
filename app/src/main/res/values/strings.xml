@@ -527,4 +527,33 @@
     <string name="drag_drop_image_outside_canvas_hint">Images insert into an editable Free Canvas. Open Free Canvas to place this image.</string>
     <string name="drag_drop_no_supported_hint">No supported Screen Canvas files were found in this drop.</string>
     <string name="drag_drop_unknown_file">Dropped file</string>
+    <!-- Version 2.6.0: Handwriting Pad -->
+    <string name="free_canvas_action_handwrite">Handwrite</string>
+    <string name="cd_handwriting_pad_undo">Undo last word detection</string>
+    <string name="cd_handwriting_pad_backspace">Clear last detected word</string>
+    <string name="cd_handwriting_pad_close">Close handwriting pad</string>
+    <string name="handwriting_pad_badge_en">EN · Local</string>
+    <string name="handwriting_pad_downloading">Preparing English model…</string>
+    <string name="handwriting_pad_checking">Checking local model…</string>
+    <string name="handwriting_pad_offline_retry">Offline · Tap to retry model</string>
+    <string name="handwriting_pad_hint">Write English words or punctuation here</string>
+    <string name="handwriting_model_dialog_title">Download Handwriting Model</string>
+    <string name="handwriting_model_dialog_subtitle">Download the English handwriting model once so recognition works completely offline on your device.</string>
+    <string name="handwriting_model_source_label">Download source</string>
+    <string name="handwriting_model_source_value">Google ML Kit · en-US Digital Ink</string>
+    <string name="handwriting_model_size_label">Download size</string>
+    <string name="handwriting_model_size_estimate">~%1$s</string>
+    <string name="handwriting_model_action_download">Download</string>
+    <string name="handwriting_model_action_retry">Retry</string>
+    <string name="handwriting_model_action_done">Done</string>
+    <string name="handwriting_model_status_downloading">Downloading model…</string>
+    <string name="handwriting_model_status_installing">Installing model locally…</string>
+    <string name="handwriting_model_remaining_label">Remaining: %1$s</string>
+    <string name="handwriting_model_remaining_calculating">Remaining: Calculating…</string>
+    <string name="handwriting_model_speed_label">Speed: %1$s/s</string>
+    <string name="handwriting_model_speed_calculating">Speed: Connecting…</string>
+    <string name="handwriting_model_complete_title">Download Complete</string>
+    <string name="handwriting_model_complete_subtitle">The English handwriting model is installed and ready for offline local detection.</string>
+    <string name="handwriting_model_failed_title">Download Failed</string>
+    <string name="handwriting_model_failed_subtitle">Check your internet connection and try again to download the local English handwriting model.</string>
 </resources>

@@ -525,39 +525,50 @@ internal fun FreeCanvasQuickActionsMenu(
                     icon = Icons.Rounded.AddBox,
                     title = stringResource(R.string.quick_actions_category_insert),
                   )
-                  if (showAppendPage) {
-                    QuickActionMenuButton(
-                      icon = Icons.Rounded.PostAdd,
-                      label = stringResource(R.string.quick_actions_append_page),
-                      testTag = "quick_actions_append_page_button",
-                      onClick = {
-                        onDismiss()
-                        onAppendPage()
-                      },
-                    )
-                  }
-                  if (showRemovePage) {
-                    QuickActionMenuButton(
-                      icon = Icons.Rounded.DeleteOutline,
-                      label = stringResource(R.string.quick_actions_remove_page),
-                      testTag = "quick_actions_remove_page_button",
-                      enabled = canRemovePage,
-                      onClick = {
-                        onDismiss()
-                        onRemovePage()
-                      },
-                    )
-                  }
-                  if (showInsertImage) {
-                    QuickActionMenuButton(
-                      icon = Icons.Rounded.AddPhotoAlternate,
-                      label = stringResource(R.string.quick_actions_insert_image),
-                      testTag = "quick_actions_insert_image_button",
-                      onClick = {
-                        onDismiss()
-                        onInsertImage()
-                      },
-                    )
+                  if (showAppendPage || showRemovePage || showInsertImage) {
+                    CompositionLocalProvider(
+                      LocalMinimumInteractiveComponentSize provides Dp.Unspecified
+                    ) {
+                      Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                      ) {
+                        if (showAppendPage) {
+                          QuickActionMenuButton(
+                            icon = Icons.Rounded.PostAdd,
+                            label = stringResource(R.string.quick_actions_append_page),
+                            testTag = "quick_actions_append_page_button",
+                            onClick = {
+                              onDismiss()
+                              onAppendPage()
+                            },
+                          )
+                        }
+                        if (showRemovePage) {
+                          QuickActionMenuButton(
+                            icon = Icons.Rounded.DeleteOutline,
+                            label = stringResource(R.string.quick_actions_remove_page),
+                            testTag = "quick_actions_remove_page_button",
+                            enabled = canRemovePage,
+                            onClick = {
+                              onDismiss()
+                              onRemovePage()
+                            },
+                          )
+                        }
+                        if (showInsertImage) {
+                          QuickActionMenuButton(
+                            icon = Icons.Rounded.AddPhotoAlternate,
+                            label = stringResource(R.string.quick_actions_insert_image),
+                            testTag = "quick_actions_insert_image_button",
+                            onClick = {
+                              onDismiss()
+                              onInsertImage()
+                            },
+                          )
+                        }
+                      }
+                    }
                   }
                 }
               }

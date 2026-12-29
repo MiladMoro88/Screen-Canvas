@@ -527,4 +527,33 @@
     <string name="drag_drop_image_outside_canvas_hint">تصاویر روی بوم آزاد قابل ویرایش درج می‌شوند. برای قرار دادن این تصویر بوم آزاد را باز کنید.</string>
     <string name="drag_drop_no_supported_hint">هیچ فایل پشتیبانی‌شده‌ای از Screen Canvas در این مورد یافت نشد.</string>
     <string name="drag_drop_unknown_file">فایل رهاشده</string>
+    <!-- Version 2.6.0: Handwriting Pad -->
+    <string name="free_canvas_action_handwrite">دست‌نویس</string>
+    <string name="cd_handwriting_pad_undo">بازگردانی آخرین کلمه شناسایی‌شده</string>
+    <string name="cd_handwriting_pad_backspace">پاک کردن آخرین کلمه شناسایی‌شده</string>
+    <string name="cd_handwriting_pad_close">بستن صفحه دست‌نویس</string>
+    <string name="handwriting_pad_badge_en">EN · محلی</string>
+    <string name="handwriting_pad_downloading">در حال آماده‌سازی مدل انگلیسی…</string>
+    <string name="handwriting_pad_checking">در حال بررسی مدل محلی…</string>
+    <string name="handwriting_pad_offline_retry">آفلاین · برای تلاش مجدد بزنید</string>
+    <string name="handwriting_pad_hint">کلمات انگلیسی یا علائم نگارشی را اینجا بنویسید</string>
+    <string name="handwriting_model_dialog_title">دانلود مدل دست‌نویس</string>
+    <string name="handwriting_model_dialog_subtitle">مدل دست‌نویس انگلیسی را یک‌بار دانلود کنید تا تشخیص متن کاملاً آفلاین روی دستگاه شما انجام شود.</string>
+    <string name="handwriting_model_source_label">منبع دانلود</string>
+    <string name="handwriting_model_source_value">Google ML Kit · en-US Digital Ink</string>
+    <string name="handwriting_model_size_label">حجم دانلود</string>
+    <string name="handwriting_model_size_estimate">حدود %1$s</string>
+    <string name="handwriting_model_action_download">دانلود</string>
+    <string name="handwriting_model_action_retry">تلاش مجدد</string>
+    <string name="handwriting_model_action_done">انجام شد</string>
+    <string name="handwriting_model_status_downloading">در حال دانلود مدل…</string>
+    <string name="handwriting_model_status_installing">در حال نصب محلی مدل…</string>
+    <string name="handwriting_model_remaining_label">باقی‌مانده: %1$s</string>
+    <string name="handwriting_model_remaining_calculating">باقی‌مانده: در حال محاسبه…</string>
+    <string name="handwriting_model_speed_label">سرعت: %1$s بر ثانیه</string>
+    <string name="handwriting_model_speed_calculating">سرعت: در حال اتصال…</string>
+    <string name="handwriting_model_complete_title">دانلود کامل شد</string>
+    <string name="handwriting_model_complete_subtitle">مدل دست‌نویس انگلیسی نصب شد و برای تشخیص محلی و آفلاین آماده است.</string>
+    <string name="handwriting_model_failed_title">خطا در دانلود</string>
+    <string name="handwriting_model_failed_subtitle">اتصال اینترنت خود را بررسی کنید و برای دانلود مدل محلی دست‌نویس انگلیسی دوباره تلاش کنید.</string>
 </resources>

@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.FormatBold
 import androidx.compose.material.icons.rounded.FormatItalic
 import androidx.compose.material.icons.rounded.FormatSize
@@ -59,6 +60,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -406,6 +408,7 @@ internal fun FreeCanvasPlacedTextModal(
   onUnavailableStyleClick: (String) -> Unit = {},
   onSelectPaletteColor: (Long, Int) -> Unit,
   onOpenCustomColorPicker: (FreeCanvasTextItem) -> Unit,
+  onStartHandwrite: (Long) -> Unit = {},
   onDeleteText: (Long) -> Unit,
 ) {
   val context = LocalContext.current
@@ -1114,39 +1117,84 @@ internal fun FreeCanvasPlacedTextModal(
                 thickness = 1.dp,
               )
 
-              val deleteInteraction = remember { MutableInteractionSource() }
-              val deleteTactile = rememberTactileMotion(deleteInteraction, pressedScale = 0.96f)
-              FilledTonalButton(
-                onClick = {
-                  deleteTactile.triggerClickBounce()
-                  onDeleteText(activeItem.id)
-                  onDismiss()
-                },
-                interactionSource = deleteInteraction,
-                shape = RoundedCornerShape(18.dp),
-                colors =
-                  ButtonDefaults.filledTonalButtonColors(
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                  ),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-                modifier =
-                  Modifier.fillMaxWidth()
-                    .heightIn(min = 52.dp)
-                    .tactileScale(deleteTactile)
-                    .testTag("placed_text_delete_button"),
+              Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
               ) {
-                Icon(
-                  imageVector = Icons.Rounded.DeleteOutline,
-                  contentDescription = null,
-                  modifier = Modifier.size(20.dp),
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                SingleLineAutoSizeText(
-                  text = stringResource(R.string.free_canvas_action_delete),
-                  style = MaterialTheme.typography.titleMedium,
-                  fontWeight = FontWeight.SemiBold,
-                )
+                val handwriteInteraction = remember { MutableInteractionSource() }
+                val handwriteTactile = rememberTactileMotion(handwriteInteraction, pressedScale = 0.96f)
+                Button(
+                  onClick = {
+                    handwriteTactile.triggerClickBounce()
+                    onStartHandwrite(activeItem.id)
+                  },
+                  interactionSource = handwriteInteraction,
+                  shape = RoundedCornerShape(18.dp),
+                  colors =
+                    ButtonDefaults.buttonColors(
+                      containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                      contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    ),
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f)),
+                  elevation =
+                    ButtonDefaults.buttonElevation(
+                      defaultElevation = 3.dp,
+                      pressedElevation = 1.dp,
+                    ),
+                  contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                  modifier =
+                    Modifier.fillMaxWidth()
+                      .heightIn(min = 52.dp)
+                      .tactileScale(handwriteTactile)
+                      .testTag("placed_text_handwrite_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Draw,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                  )
+                  Spacer(modifier = Modifier.width(10.dp))
+                  SingleLineAutoSizeText(
+                    text = stringResource(R.string.free_canvas_action_handwrite),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                  )
+                }
+
+                val deleteInteraction = remember { MutableInteractionSource() }
+                val deleteTactile = rememberTactileMotion(deleteInteraction, pressedScale = 0.96f)
+                FilledTonalButton(
+                  onClick = {
+                    deleteTactile.triggerClickBounce()
+                    onDeleteText(activeItem.id)
+                    onDismiss()
+                  },
+                  interactionSource = deleteInteraction,
+                  shape = RoundedCornerShape(18.dp),
+                  colors =
+                    ButtonDefaults.filledTonalButtonColors(
+                      containerColor = MaterialTheme.colorScheme.errorContainer,
+                      contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    ),
+                  contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                  modifier =
+                    Modifier.fillMaxWidth()
+                      .heightIn(min = 52.dp)
+                      .tactileScale(deleteTactile)
+                      .testTag("placed_text_delete_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                  )
+                  Spacer(modifier = Modifier.width(10.dp))
+                  SingleLineAutoSizeText(
+                    text = stringResource(R.string.free_canvas_action_delete),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                }
               }
             }
           }
