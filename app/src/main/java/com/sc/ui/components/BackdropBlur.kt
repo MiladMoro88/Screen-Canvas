@@ -501,11 +501,7 @@ fun Modifier.liveBackdropBlur(
       frozenHolder.openSeq = backdrop.recordedSeq
     }
     withFrameNanos {
-      if (!isLiveMode || backdrop.recordedSeq <= 0L || backdrop.layer.size.width <= 0 || backdrop.layer.size.height <= 0) {
-        backdrop.invalidate()
-      } else {
-        backdrop.invalidateConsumers()
-      }
+      backdrop.invalidate()
     }
   }
 
@@ -592,6 +588,7 @@ fun Modifier.liveBackdropBlur(
       if (isLiveMode) {
         if (backdrop.isRecording) {
           backdrop.sawDeferredConsumerDuringRecord = true
+          return@drawBehind
         }
         val blurredLayer =
           backdrop.ensureBlurredLayer(

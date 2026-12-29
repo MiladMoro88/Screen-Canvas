@@ -2244,9 +2244,6 @@ private fun FreeCanvasWorkspace(
       pendingOpenPdfViewOnlySlotId != null ||
       openPopover != OverlayPopover.NONE
   LaunchedEffect(hasInnerOverlay) { onInnerOverlayStateChanged(hasInnerOverlay) }
-  BackHandler(enabled = deleteHandwritingModelDialogActive) {
-    showDeleteHandwritingModelDialog = false
-  }
   BackHandler(enabled = handwritingModelDialogActive) { dismissHandwritingModelDialog() }
   BackHandler(enabled = pendingRemovePageIndex != null) { pendingRemovePageIndex = null }
   BackHandler(enabled = showQuickActionsMenu) { showQuickActionsMenu = false }
@@ -2614,6 +2611,7 @@ private fun FreeCanvasWorkspace(
       openPdfViewOnlyBackProgress.isRunning ||
       (colorPickerVisibleState.currentState != colorPickerVisibleState.targetState) ||
       (gestureVisibleState.currentState != gestureVisibleState.targetState) ||
+      (adaptiveTextColorInfoVisibleState.currentState != adaptiveTextColorInfoVisibleState.targetState) ||
       (deleteFontVisibleState.currentState != deleteFontVisibleState.targetState) ||
       deleteFontBackProgress.isRunning ||
       (placedTextVisibleState.currentState != placedTextVisibleState.targetState) ||
@@ -2759,6 +2757,7 @@ private fun FreeCanvasWorkspace(
               blurActive &&
                 (colorPickerActive ||
                   gestureModalActive ||
+                  adaptiveTextColorInfoActive ||
                   deleteFontActive ||
                   shareModalActive ||
                   pdfExportConfirmModalActive ||
@@ -2783,6 +2782,7 @@ private fun FreeCanvasWorkspace(
                     imageSettingsModalActive ||
                     colorPickerActive ||
                     gestureModalActive ||
+                    adaptiveTextColorInfoActive ||
                     deleteFontActive ||
                     openPdfViewOnlyUnsavedActive ||
                     pdfExportConfirmModalActive ||
@@ -3737,26 +3737,6 @@ private fun FreeCanvasWorkspace(
         )
       }
 
-      if (deleteHandwritingModelDialogActive) {
-        FreeCanvasHandwritingModelDeleteDialog(
-          visibleState = deleteHandwritingModelVisibleState,
-          disableBlur = disableBlur,
-          backdrop = topModalBackdrop,
-          onConfirmDelete = {
-            showDeleteHandwritingModelDialog = false
-            handwritingTextId = null
-            HandwritingModelDownloadController.deleteEnglishModel(context) { deleted ->
-              if (deleted) {
-                repository.showHudMessage(
-                  context.getString(R.string.handwriting_model_deleted_toast)
-                )
-              }
-            }
-          },
-          onCancel = { showDeleteHandwritingModelDialog = false },
-        )
-      }
-
       FreeCanvasWorkspaceSaveModalHost(
         saveModalActive = saveModalActive,
         showSaveModal = showSaveModal,
@@ -4594,6 +4574,31 @@ private fun FreeCanvasWorkspace(
           )
         }
       }
+    }
+
+    // Hosted outside topModalBackdrop so liveBackdropBlur never creates a RenderNode recording cycle
+    // and BackHandler takes priority over FreeCanvasPlacedTextModal underneath.
+    if (deleteHandwritingModelDialogActive) {
+      BackHandler(enabled = showDeleteHandwritingModelDialog) {
+        showDeleteHandwritingModelDialog = false
+      }
+      FreeCanvasHandwritingModelDeleteDialog(
+        visibleState = deleteHandwritingModelVisibleState,
+        disableBlur = disableBlur,
+        backdrop = topModalBackdrop,
+        onConfirmDelete = {
+          showDeleteHandwritingModelDialog = false
+          handwritingTextId = null
+          HandwritingModelDownloadController.deleteEnglishModel(context) { deleted ->
+            if (deleted) {
+              repository.showHudMessage(
+                context.getString(R.string.handwriting_model_deleted_toast)
+              )
+            }
+          }
+        },
+        onCancel = { showDeleteHandwritingModelDialog = false },
+      )
     }
 
     // Unsaved Close Confirm dialog is now hosted at FreeCanvasHost level for 70%/30% back choreography
