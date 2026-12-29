@@ -1851,6 +1851,7 @@ private fun FreeCanvasWorkspace(
         }
       }
   }
+  var showDeleteHandwritingModelDialog by remember { mutableStateOf(false) }
   var editingImageId by remember { mutableStateOf<Long?>(null) }
   val imageBitmapProvider =
     remember(context) {
@@ -2055,6 +2056,7 @@ private fun FreeCanvasWorkspace(
       editingPlacedTextId = null
       handwritingTextId = null
       dismissHandwritingModelDialog()
+      showDeleteHandwritingModelDialog = false
       editingImageId = null
     }
   }
@@ -2171,6 +2173,8 @@ private fun FreeCanvasWorkspace(
   handwritingModelDialogVisibleState.targetState =
     handwritingModelDownloadState !is HandwritingModelDownloadState.Idle &&
       handwritingModelDownloadState !is HandwritingModelDownloadState.Checking
+  val deleteHandwritingModelVisibleState = remember { MutableTransitionState(false) }
+  deleteHandwritingModelVisibleState.targetState = showDeleteHandwritingModelDialog
   val imageSettingsVisibleState = remember { MutableTransitionState(false) }
   imageSettingsVisibleState.targetState = editingImageId != null && activeImageItem != null
   val openPdfViewOnlyUnsavedVisibleState = remember { MutableTransitionState(false) }
@@ -2208,6 +2212,8 @@ private fun FreeCanvasWorkspace(
     handwritingVisibleState.currentState || handwritingVisibleState.targetState
   val handwritingModelDialogActive =
     handwritingModelDialogVisibleState.currentState || handwritingModelDialogVisibleState.targetState
+  val deleteHandwritingModelDialogActive =
+    deleteHandwritingModelVisibleState.currentState || deleteHandwritingModelVisibleState.targetState
   val imageSettingsModalActive =
     imageSettingsVisibleState.currentState || imageSettingsVisibleState.targetState
   val openPdfViewOnlyUnsavedActive =
@@ -2233,10 +2239,14 @@ private fun FreeCanvasWorkspace(
       editingPlacedTextId != null ||
       handwritingTextId != null ||
       handwritingModelDialogActive ||
+      deleteHandwritingModelDialogActive ||
       editingImageId != null ||
       pendingOpenPdfViewOnlySlotId != null ||
       openPopover != OverlayPopover.NONE
   LaunchedEffect(hasInnerOverlay) { onInnerOverlayStateChanged(hasInnerOverlay) }
+  BackHandler(enabled = deleteHandwritingModelDialogActive) {
+    showDeleteHandwritingModelDialog = false
+  }
   BackHandler(enabled = handwritingModelDialogActive) { dismissHandwritingModelDialog() }
   BackHandler(enabled = pendingRemovePageIndex != null) { pendingRemovePageIndex = null }
   BackHandler(enabled = showQuickActionsMenu) { showQuickActionsMenu = false }
@@ -2609,6 +2619,7 @@ private fun FreeCanvasWorkspace(
       (placedTextVisibleState.currentState != placedTextVisibleState.targetState) ||
       (handwritingVisibleState.currentState != handwritingVisibleState.targetState) ||
       (handwritingModelDialogVisibleState.currentState != handwritingModelDialogVisibleState.targetState) ||
+      (deleteHandwritingModelVisibleState.currentState != deleteHandwritingModelVisibleState.targetState) ||
       (imageSettingsVisibleState.currentState != imageSettingsVisibleState.targetState) ||
       (removePageConfirmVisibleState.currentState != removePageConfirmVisibleState.targetState)
   LaunchedEffect(blurActive, stackedOverlayTransitioning) {
@@ -2751,7 +2762,8 @@ private fun FreeCanvasWorkspace(
                   deleteFontActive ||
                   shareModalActive ||
                   pdfExportConfirmModalActive ||
-                  removePageConfirmModalActive),
+                  removePageConfirmModalActive ||
+                  deleteHandwritingModelDialogActive),
             scrollOffsetProvider = { uiState.panZoomRevision.toInt() },
           )
     ) {
@@ -2777,7 +2789,8 @@ private fun FreeCanvasWorkspace(
                     removePageConfirmModalActive ||
                     quickActionsActive ||
                     handwritingPadActive ||
-                    handwritingModelDialogActive),
+                    handwritingModelDialogActive ||
+                    deleteHandwritingModelDialogActive),
               scrollOffsetProvider = { uiState.panZoomRevision.toInt() },
             )
       ) {
@@ -3638,6 +3651,17 @@ private fun FreeCanvasWorkspace(
             }
           }
         },
+        onLongPressHandwriteFromPlacedText = {
+          HandwritingModelDownloadController.isEnglishModelDownloaded(context) { downloaded ->
+            if (downloaded) {
+              showDeleteHandwritingModelDialog = true
+            } else {
+              repository.showHudMessage(
+                context.getString(R.string.handwriting_model_not_downloaded_toast)
+              )
+            }
+          }
+        },
         onDismissImageSettings = {
           repository.endImageCropChange()
           editingImageId = null
@@ -3710,6 +3734,26 @@ private fun FreeCanvasWorkspace(
             }
           },
           onCancel = dismissHandwritingModelDialog,
+        )
+      }
+
+      if (deleteHandwritingModelDialogActive) {
+        FreeCanvasHandwritingModelDeleteDialog(
+          visibleState = deleteHandwritingModelVisibleState,
+          disableBlur = disableBlur,
+          backdrop = topModalBackdrop,
+          onConfirmDelete = {
+            showDeleteHandwritingModelDialog = false
+            handwritingTextId = null
+            HandwritingModelDownloadController.deleteEnglishModel(context) { deleted ->
+              if (deleted) {
+                repository.showHudMessage(
+                  context.getString(R.string.handwriting_model_deleted_toast)
+                )
+              }
+            }
+          },
+          onCancel = { showDeleteHandwritingModelDialog = false },
         )
       }
 
@@ -4584,6 +4628,7 @@ private fun FreeCanvasWorkspaceSettingsAndItemModals(
   onOpenGestureConfigurator: () -> Unit,
   onDismissPlacedText: () -> Unit,
   onStartHandwriteFromPlacedText: (Long) -> Unit,
+  onLongPressHandwriteFromPlacedText: () -> Unit,
   onDismissImageSettings: () -> Unit,
   onClearEditingImageId: () -> Unit,
 ) {
@@ -4710,6 +4755,7 @@ private fun FreeCanvasWorkspaceSettingsAndItemModals(
         )
       },
       onStartHandwrite = onStartHandwriteFromPlacedText,
+      onLongPressHandwrite = { onLongPressHandwriteFromPlacedText() },
       onDeleteText = repository::deletePlacedTextItem,
     )
   }

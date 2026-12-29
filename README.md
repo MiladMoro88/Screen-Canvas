@@ -2,8 +2,8 @@
 
 Draw, annotate, highlight, check off tasks, and take notes anywhere on Android — right on top of any app with the floating **Overlay**, or inside **Free Canvas**, an expansive workspace with multi-page PDF annotation, images, rich text boxes with per-line checkboxes, custom fonts, and portable `.dcf` packages.
 
-> **[⬇️ Download Screen Canvas v2.6.0 (Releases Page)](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.6.0)**  
-> **Latest version:** `2.6.0` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
+> **[⬇️ Download Screen Canvas v2.6.1 (Releases Page)](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.6.1)**  
+> **Latest version:** `2.6.1` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
 > **Developers:** Looking for architecture details, module maps, DataStore keys, build workflow, or full technical history? See **[`README_Technical.md`](./README_Technical.md)**.
 
 ### 📑 Navigation
@@ -38,7 +38,7 @@ Draw, annotate, highlight, check off tasks, and take notes anywhere on Android �
 
 ## 🚀 Getting Started
 
-1. **Install the APK** — Click [here to open the releases page of version 2.6.0](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.6.0) to download and install the APK on Android 7.0 (API 24) or newer.
+1. **Install the APK** — Click [here to open the releases page of version 2.6.1](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.6.1) to download and install the APK on Android 7.0 (API 24) or newer.
 2. **Allow Overlay Permission (for Overlay mode)** — Tap **Show Overlay** (or the permission prompt) on the Main Menu and grant *Display over other apps*. After granting permission, Screen Canvas simply stops asking — tap **Show Overlay** whenever you want to launch it. Free Canvas works right away without extra permissions.
 3. **Quick Ways to Launch**
    - **Quick Settings Tile:** Add the *Screen Canvas* tile to your notification shade to toggle the floating overlay from anywhere.
@@ -196,15 +196,22 @@ Every setting in Screen Canvas is listed below. You can also find any option ins
 
 ## 🗒️ Changelog
 
-### 2.6.0 (Latest)
+### 2.6.1 (Latest)
+- 📌 **Pinned Handwrite & Delete Buttons:** **Handwrite** and **Delete** in **Text Settings** now stay pinned at the bottom of the popup instead of scrolling out of view, making them quick to tap anytime.
+- 🧹 **Cleaner Behavior Section:** Removed the extra divider lines above and below the **Behavior** title and checkbox toggle in **Text Settings**.
+- 🗑️ **Hold Handwrite to Delete Model:** Press and hold the **Handwrite** button to open a confirmation popup to delete the downloaded English handwriting model. Once removed, tapping **Handwrite** again prompts you to download it fresh.
+- ⚡ **Live Download Speed & Cleaner Progress Popup:** Fixed the handwriting model download speed getting stuck on *"Connecting…"* until completion — it now updates live against the real ~10 MB download size, and the extra *Remaining* readout has been removed for a cleaner layout.
+- 💬 **Friendlier Download Errors:** Removed raw technical error codes from the download failure popup, showing only a clear message with **Cancel** and **Retry**. *(Note: Google hosts this model exclusively on `dl.google.com` with no official mirror, so a VPN is needed once if your region blocks Google downloads; afterward, recognition works 100% offline.)*
+
+<details>
+<summary><strong>Click to expand previous versions (2.6.0 → 2.0.0)</strong></summary>
+
+### 2.6.0
 - ✍️ **New Handwrite Pad for Text Boxes:** Open any text box's **Text Settings** and tap the new **Handwrite** button (right above **Delete**) to slide up a keyboard-style writing pad with frosted-glass popup blur. Write English words or punctuation using your text box's color — after a 1-second pause, Screen Canvas recognizes the words **locally on your device**, inserts them with smart spacing, and slides your old strokes softly to the left before clearing them as you keep writing.
 - 📥 **On-Demand Model Download Popup:** The English handwriting model (`~10 MB` download / `~22 MB` installed) is **not bundled** inside the app. The first time you tap **Handwrite**, a frosted-glass popup displays the download source (**Google ML Kit · en-US Digital Ink**) and estimated size. Tap **Download** to track real-time progress with a progress bar, remaining size, and download speed, then tap the wide **Done** button once installed to jump right into handwriting — everything runs offline locally afterward.
 - 🛡️ **Fixed Startup Crash & Reduced APK Size:** Fixed a release-build startup crash affecting both the app and its background service by moving ML Kit initialization off app launch (lazy-loaded only when using **Handwrite**) and preserving required reflection constructors under R8. Release builds now also ship only phone CPU architectures (`arm64-v8a` / `armeabi-v7a`) with compressed native libraries, trimming ~24 MB from the universal APK.
 - ↩️ **Matched-Height Undo, Backspace & Close Controls:** The circular **Undo** button (left of **Close**) and circular **Backspace** button (right of **Close**) now match the exact height of the wide **Close** button for comfortable tapping. Undo restores the last word detection's strokes, Backspace clears unfinished strokes or removes the last detected word, and **Close** slides the pad down, unselects the text box, and returns to your previous drawing tool.
 - 📦 **Tighter Insert Menu Spacing:** Reduced the extra gap between **Append Page**, **Remove Page**, and **Insert Image** inside **Quick Actions** so they match the crisp spacing in **Bookmarks**.
-
-<details>
-<summary><strong>Click to expand previous versions (2.5.4 → 2.0.0)</strong></summary>
 
 ### 2.5.4
 - 🎯 **Fixed Paged Canvas Drawing Offset on Page 3+:** Fixed a bug where strokes on later pages of a Paged Canvas jumped noticeably below your finger (and drew a stray line downward from where you touched), getting worse on each page. Every page now tracks its own vertical coordinates reliably from touch-down to lift-off.

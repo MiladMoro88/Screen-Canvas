@@ -548,12 +548,14 @@
     <string name="handwriting_model_action_done">Done</string>
     <string name="handwriting_model_status_downloading">Downloading model…</string>
     <string name="handwriting_model_status_installing">Installing model locally…</string>
-    <string name="handwriting_model_remaining_label">Remaining: %1$s</string>
-    <string name="handwriting_model_remaining_calculating">Remaining: Calculating…</string>
     <string name="handwriting_model_speed_label">Speed: %1$s/s</string>
     <string name="handwriting_model_speed_calculating">Speed: Connecting…</string>
     <string name="handwriting_model_complete_title">Download Complete</string>
     <string name="handwriting_model_complete_subtitle">The English handwriting model is installed and ready for offline local detection.</string>
     <string name="handwriting_model_failed_title">Download Failed</string>
     <string name="handwriting_model_failed_subtitle">Check your internet connection and try again to download the local English handwriting model.</string>
+    <string name="handwriting_model_delete_title">Delete Handwriting Model?</string>
+    <string name="handwriting_model_delete_subtitle">Remove the downloaded English handwriting model from your device? You will be prompted to download it again the next time you tap Handwrite.</string>
+    <string name="handwriting_model_deleted_toast">Handwriting model deleted</string>
+    <string name="handwriting_model_not_downloaded_toast">Handwriting model is not downloaded yet</string>
 </resources>

@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.Button
@@ -179,7 +180,6 @@ internal fun FreeCanvasHandwritingModelDownloadDialog(
               }
               is HandwritingModelDownloadState.Failed -> {
                 FailedContent(
-                  reason = state.reason,
                   onCancel = onCancel,
                   onRetry = onRetryDownload,
                 )
@@ -381,18 +381,9 @@ private fun DownloadingContent(
 
   Row(
     modifier = Modifier.fillMaxWidth(),
-    horizontalArrangement = Arrangement.SpaceBetween,
+    horizontalArrangement = Arrangement.Start,
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    val remainingText =
-      if (state.remainingBytes != null) {
-        stringResource(
-          R.string.handwriting_model_remaining_label,
-          HandwritingModelFormatter.formatBytes(state.remainingBytes),
-        )
-      } else {
-        stringResource(R.string.handwriting_model_remaining_calculating)
-      }
     val speedText =
       if (state.speedBytesPerSec != null && state.speedBytesPerSec > 0L) {
         stringResource(
@@ -403,13 +394,6 @@ private fun DownloadingContent(
         stringResource(R.string.handwriting_model_speed_calculating)
       }
 
-    Text(
-      text = remainingText,
-      style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.weight(1f).testTag("handwriting_model_remaining_text"),
-    )
-    Spacer(modifier = Modifier.width(8.dp))
     Text(
       text = speedText,
       style = MaterialTheme.typography.bodySmall,
@@ -547,7 +531,6 @@ private fun CompleteContent(onDone: () -> Unit) {
 
 @Composable
 private fun FailedContent(
-  reason: String?,
   onCancel: () -> Unit,
   onRetry: () -> Unit,
 ) {
@@ -583,15 +566,6 @@ private fun FailedContent(
     style = MaterialTheme.typography.bodyMedium,
     color = MaterialTheme.colorScheme.onSurfaceVariant,
   )
-  if (!reason.isNullOrBlank()) {
-    Text(
-      text = reason,
-      style = MaterialTheme.typography.labelSmall,
-      color = MaterialTheme.colorScheme.error,
-      maxLines = 2,
-      overflow = TextOverflow.Ellipsis,
-    )
-  }
 
   Row(
     modifier = Modifier.fillMaxWidth(),
@@ -654,5 +628,180 @@ private fun MetadataRow(
       overflow = TextOverflow.Ellipsis,
       modifier = Modifier.testTag(valueTestTag),
     )
+  }
+}
+
+/**
+ * Popup-category blurred confirmation dialog opened when the user long-presses the Handwrite
+ * button while the local English ML Kit Digital Ink model is installed.
+ */
+@Composable
+internal fun FreeCanvasHandwritingModelDeleteDialog(
+  visibleState: MutableTransitionState<Boolean>,
+  disableBlur: Boolean,
+  backdrop: BackdropCaptureState?,
+  onConfirmDelete: () -> Unit,
+  onCancel: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val showing = visibleState.currentState || visibleState.targetState
+  if (!showing) return
+
+  val blurEnabled = !disableBlur && backdrop != null
+  val dialogShape = RoundedCornerShape(28.dp)
+  val popupTint =
+    MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+      alpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 1f
+    )
+  val borderColor =
+    MaterialTheme.colorScheme.outlineVariant.copy(
+      alpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 0.72f
+    )
+
+  Box(modifier = modifier.fillMaxSize()) {
+    AnimatedVisibility(
+      visibleState = visibleState,
+      enter = fadeIn(tween(170)),
+      exit = fadeOut(tween(150)),
+    ) {
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.42f))
+            .pointerInput(Unit) { detectTapGestures { onCancel() } }
+      )
+    }
+
+    AnimatedVisibility(
+      visibleState = visibleState,
+      enter =
+        fadeIn(tween(180)) +
+          scaleIn(
+            initialScale = 0.93f,
+            animationSpec =
+              spring(
+                dampingRatio = Spring.DampingRatioLowBouncy,
+                stiffness = Spring.StiffnessMediumLow,
+              ),
+          ),
+      exit =
+        fadeOut(tween(140)) +
+          scaleOut(
+            targetScale = 0.94f,
+            animationSpec = tween(140, easing = FastOutSlowInEasing),
+          ),
+      modifier = Modifier.fillMaxSize(),
+    ) {
+      Box(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        Surface(
+          shape = dialogShape,
+          color = Color.Transparent,
+          contentColor = MaterialTheme.colorScheme.onSurface,
+          border = BorderStroke(1.dp, borderColor),
+          tonalElevation = if (blurEnabled) 0.dp else 8.dp,
+          shadowElevation = if (blurEnabled) 0.dp else 12.dp,
+          modifier =
+            Modifier.widthIn(max = 360.dp)
+              .fillMaxWidth()
+              .pointerInput(Unit) { detectTapGestures {} }
+              .testTag("handwriting_model_delete_dialog"),
+        ) {
+          Column(
+            modifier =
+              Modifier.liveBackdropBlur(
+                backdrop = backdrop,
+                enabled = blurEnabled,
+                shape = dialogShape,
+                alwaysLive = false,
+              )
+                .background(popupTint)
+                .padding(horizontal = 22.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.size(44.dp),
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                  )
+                }
+              }
+              Text(
+                text = stringResource(R.string.handwriting_model_delete_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+              )
+            }
+
+            Text(
+              text = stringResource(R.string.handwriting_model_delete_subtitle),
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              OutlinedButton(
+                onClick = onCancel,
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                modifier =
+                  Modifier.weight(1f)
+                    .height(48.dp)
+                    .testTag("handwriting_model_delete_cancel_button"),
+              ) {
+                SingleLineAutoSizeText(
+                  text = stringResource(R.string.action_cancel),
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.Medium,
+                )
+              }
+              Button(
+                onClick = onConfirmDelete,
+                shape = RoundedCornerShape(14.dp),
+                colors =
+                  ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                  ),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                modifier =
+                  Modifier.weight(1f)
+                    .height(48.dp)
+                    .testTag("handwriting_model_delete_confirm_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.DeleteOutline,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                SingleLineAutoSizeText(
+                  text = stringResource(R.string.free_canvas_action_delete),
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.SemiBold,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }

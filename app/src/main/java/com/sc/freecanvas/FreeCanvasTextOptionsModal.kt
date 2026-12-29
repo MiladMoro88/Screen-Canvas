@@ -18,10 +18,12 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -95,9 +97,11 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -380,6 +384,7 @@ internal fun FreeCanvasFontDropdown(
   }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun FreeCanvasPlacedTextModal(
   visible: Boolean,
@@ -409,9 +414,11 @@ internal fun FreeCanvasPlacedTextModal(
   onSelectPaletteColor: (Long, Int) -> Unit,
   onOpenCustomColorPicker: (FreeCanvasTextItem) -> Unit,
   onStartHandwrite: (Long) -> Unit = {},
+  onLongPressHandwrite: (Long) -> Unit = {},
   onDeleteText: (Long) -> Unit,
 ) {
   val context = LocalContext.current
+  val haptics = LocalHapticFeedback.current
   val blurEnabled = !disableBlur && canvasBackdrop != null
   val modalShowing = visibleState.currentState || visibleState.targetState
   val modalTransitioning = visibleState.currentState != visibleState.targetState
@@ -1080,12 +1087,7 @@ internal fun FreeCanvasPlacedTextModal(
                 }
               }
 
-              HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                thickness = 1.dp,
-              )
-
-              // Behavior Group: per-textbox checkbox toggle
+              // Behavior Group: per-textbox checkbox toggle (no surrounding dividers)
               Column(
                 modifier = Modifier.fillMaxWidth().testTag("placed_text_group_behavior"),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1111,42 +1113,47 @@ internal fun FreeCanvasPlacedTextModal(
                   },
                 )
               }
+            }
 
-              HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                thickness = 1.dp,
-              )
-
-              Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+            // Pinned bottom actions (excluded from the scrollable area for easy access)
+            Column(
+              modifier = Modifier.fillMaxWidth().testTag("placed_text_pinned_actions"),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              val handwriteInteraction = remember { MutableInteractionSource() }
+              val handwriteTactile = rememberTactileMotion(handwriteInteraction, pressedScale = 0.96f)
+              val handwriteShape = RoundedCornerShape(18.dp)
+              Surface(
+                shape = handwriteShape,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f)),
+                shadowElevation = 3.dp,
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .tactileScale(handwriteTactile)
+                    .clip(handwriteShape)
+                    .combinedClickable(
+                      interactionSource = handwriteInteraction,
+                      indication = LocalIndication.current,
+                      role = Role.Button,
+                      onClick = {
+                        handwriteTactile.triggerClickBounce()
+                        onStartHandwrite(activeItem.id)
+                      },
+                      onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongPressHandwrite(activeItem.id)
+                      },
+                    )
+                    .testTag("placed_text_handwrite_button"),
               ) {
-                val handwriteInteraction = remember { MutableInteractionSource() }
-                val handwriteTactile = rememberTactileMotion(handwriteInteraction, pressedScale = 0.96f)
-                Button(
-                  onClick = {
-                    handwriteTactile.triggerClickBounce()
-                    onStartHandwrite(activeItem.id)
-                  },
-                  interactionSource = handwriteInteraction,
-                  shape = RoundedCornerShape(18.dp),
-                  colors =
-                    ButtonDefaults.buttonColors(
-                      containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                      contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    ),
-                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f)),
-                  elevation =
-                    ButtonDefaults.buttonElevation(
-                      defaultElevation = 3.dp,
-                      pressedElevation = 1.dp,
-                    ),
-                  contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                Row(
                   modifier =
-                    Modifier.fillMaxWidth()
-                      .heightIn(min = 52.dp)
-                      .tactileScale(handwriteTactile)
-                      .testTag("placed_text_handwrite_button"),
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+                  horizontalArrangement = Arrangement.Center,
+                  verticalAlignment = Alignment.CenterVertically,
                 ) {
                   Icon(
                     imageVector = Icons.Rounded.Draw,
@@ -1160,41 +1167,41 @@ internal fun FreeCanvasPlacedTextModal(
                     fontWeight = FontWeight.Bold,
                   )
                 }
+              }
 
-                val deleteInteraction = remember { MutableInteractionSource() }
-                val deleteTactile = rememberTactileMotion(deleteInteraction, pressedScale = 0.96f)
-                FilledTonalButton(
-                  onClick = {
-                    deleteTactile.triggerClickBounce()
-                    onDeleteText(activeItem.id)
-                    onDismiss()
-                  },
-                  interactionSource = deleteInteraction,
-                  shape = RoundedCornerShape(18.dp),
-                  colors =
-                    ButtonDefaults.filledTonalButtonColors(
-                      containerColor = MaterialTheme.colorScheme.errorContainer,
-                      contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    ),
-                  contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-                  modifier =
-                    Modifier.fillMaxWidth()
-                      .heightIn(min = 52.dp)
-                      .tactileScale(deleteTactile)
-                      .testTag("placed_text_delete_button"),
-                ) {
-                  Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                  )
-                  Spacer(modifier = Modifier.width(10.dp))
-                  SingleLineAutoSizeText(
-                    text = stringResource(R.string.free_canvas_action_delete),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                  )
-                }
+              val deleteInteraction = remember { MutableInteractionSource() }
+              val deleteTactile = rememberTactileMotion(deleteInteraction, pressedScale = 0.96f)
+              FilledTonalButton(
+                onClick = {
+                  deleteTactile.triggerClickBounce()
+                  onDeleteText(activeItem.id)
+                  onDismiss()
+                },
+                interactionSource = deleteInteraction,
+                shape = RoundedCornerShape(18.dp),
+                colors =
+                  ButtonDefaults.filledTonalButtonColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                  ),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .tactileScale(deleteTactile)
+                    .testTag("placed_text_delete_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.DeleteOutline,
+                  contentDescription = null,
+                  modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                SingleLineAutoSizeText(
+                  text = stringResource(R.string.free_canvas_action_delete),
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.SemiBold,
+                )
               }
             }
           }

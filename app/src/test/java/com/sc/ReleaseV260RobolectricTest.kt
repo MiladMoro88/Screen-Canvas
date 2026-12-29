@@ -169,8 +169,8 @@ class ReleaseV260RobolectricTest {
 
     val hwNode = composeTestRule.onNodeWithTag("placed_text_handwrite_button")
     val delNode = composeTestRule.onNodeWithTag("placed_text_delete_button")
-    hwNode.performScrollTo().assertIsDisplayed()
-    delNode.performScrollTo().assertIsDisplayed()
+    hwNode.assertIsDisplayed()
+    delNode.assertIsDisplayed()
 
     val hwBounds = hwNode.getUnclippedBoundsInRoot()
     val delBounds = delNode.getUnclippedBoundsInRoot()
@@ -304,9 +304,6 @@ class ReleaseV260RobolectricTest {
     assertNull(HandwritingModelFormatter.computeProgressFraction(100L, 0L))
     assertEquals(0.5f, HandwritingModelFormatter.computeProgressFraction(500L, 1000L)!!, 0.001f)
     assertEquals(1f, HandwritingModelFormatter.computeProgressFraction(1500L, 1000L)!!, 0.001f)
-    assertNull(HandwritingModelFormatter.computeRemainingBytes(100L, 0L))
-    assertEquals(500L, HandwritingModelFormatter.computeRemainingBytes(500L, 1000L))
-    assertEquals(0L, HandwritingModelFormatter.computeRemainingBytes(1200L, 1000L))
   }
 
   @Test
@@ -339,15 +336,14 @@ class ReleaseV260RobolectricTest {
   }
 
   @Test
-  fun handwritingModelDownloadDialogDownloadingShowsProgressRemainingAndSpeed() {
+  fun handwritingModelDownloadDialogDownloadingShowsProgressAndSpeed() {
     composeTestRule.setContent {
       MaterialTheme {
         FreeCanvasHandwritingModelDownloadDialog(
           state =
             HandwritingModelDownloadState.Downloading(
-              downloadedBytes = 10L * 1024L * 1024L,
-              totalBytes = 20L * 1024L * 1024L,
-              remainingBytes = 10L * 1024L * 1024L,
+              downloadedBytes = 5L * 1024L * 1024L,
+              totalBytes = 10L * 1024L * 1024L,
               speedBytesPerSec = 2L * 1024L * 1024L,
               progressFraction = 0.5f,
             ),
@@ -363,7 +359,6 @@ class ReleaseV260RobolectricTest {
     }
 
     composeTestRule.onNodeWithTag("handwriting_model_progress_bar").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("handwriting_model_remaining_text").assertIsDisplayed()
     composeTestRule.onNodeWithTag("handwriting_model_speed_text").assertIsDisplayed()
   }
 

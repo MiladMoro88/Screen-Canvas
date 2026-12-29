@@ -2,6 +2,8 @@ package com.sc.freecanvas
 
 import android.app.DownloadManager
 import android.content.Context
+import android.net.TrafficStats
+import android.os.Process
 import android.os.SystemClock
 import com.google.mlkit.common.MlKit
 import com.google.mlkit.common.model.DownloadConditions
@@ -57,7 +59,6 @@ internal sealed interface HandwritingModelDownloadState {
   data class Downloading(
     val downloadedBytes: Long,
     val totalBytes: Long,
-    val remainingBytes: Long?,
     val speedBytesPerSec: Long?,
     val progressFraction: Float?,
   ) : HandwritingModelDownloadState
@@ -72,7 +73,8 @@ internal sealed interface HandwritingModelDownloadState {
 internal object HandwritingModelFormatter {
   const val EN_US_LANGUAGE_TAG = "en-US"
   const val EN_US_MODEL_SOURCE_LABEL = "Google ML Kit · en-US Digital Ink"
-  const val ESTIMATED_EN_US_MODEL_BYTES = 20L * 1024L * 1024L
+  // Compressed archive size of en_us.20191208.compact.fst.zip from ML Kit's bundled manifest.json.
+  const val ESTIMATED_EN_US_MODEL_BYTES = 10_457_976L
 
   fun formatBytes(bytes: Long): String {
     val safe = bytes.coerceAtLeast(0L)
@@ -99,11 +101,6 @@ internal object HandwritingModelFormatter {
   fun computeProgressFraction(downloadedBytes: Long, totalBytes: Long): Float? {
     if (totalBytes <= 0L) return null
     return (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-  }
-
-  fun computeRemainingBytes(downloadedBytes: Long, totalBytes: Long): Long? {
-    if (totalBytes <= 0L) return null
-    return (totalBytes - downloadedBytes).coerceAtLeast(0L)
   }
 }
 
@@ -172,13 +169,35 @@ internal object HandwritingModelDownloadController {
     }
   }
 
+  fun deleteEnglishModel(context: Context, onResult: (Boolean) -> Unit) {
+    if (!ensureMlKitInitialized(context)) {
+      onResult(false)
+      return
+    }
+    val targetModel = createModel()
+    val manager = runCatching { RemoteModelManager.getInstance() }.getOrNull()
+    if (targetModel == null || manager == null) {
+      onResult(false)
+      return
+    }
+    runCatching {
+      manager
+        .deleteDownloadedModel(targetModel)
+        .addOnSuccessListener { onResult(true) }
+        .addOnFailureListener { onResult(false) }
+    }.onFailure {
+      onResult(false)
+    }
+  }
+
   /**
    * Downloads and installs the ML Kit `en-US` Digital Ink model via [RemoteModelManager.download]
    * so the model is registered inside ML Kit's internal storage and works locally offline.
    *
-   * Because ML Kit's Task API does not emit byte progress callbacks directly, this polls Android's
-   * system [DownloadManager] for newly started download entries to report live progress, remaining
-   * bytes, and transfer speed—gracefully falling back to indeterminate status if no row is visible.
+   * ML Kit 19.0.0 downloads internally via WorkManager + OkHttp3 rather than Android's system
+   * [DownloadManager], so live transfer speed and byte progress are tracked via
+   * [TrafficStats.getUidRxBytes] against the known compressed archive size (falling back to
+   * [DownloadManager] polling only when [TrafficStats] reports [TrafficStats.UNSUPPORTED]).
    */
   suspend fun downloadEnglishModel(
     context: Context,
@@ -195,80 +214,138 @@ internal object HandwritingModelDownloadController {
       return@coroutineScope
     }
 
+    val estimatedTotalBytes = HandwritingModelFormatter.ESTIMATED_EN_US_MODEL_BYTES
+    val uid = Process.myUid()
+    val baselineRxBytes = runCatching { TrafficStats.getUidRxBytes(uid) }.getOrDefault(TrafficStats.UNSUPPORTED.toLong())
+    val useTrafficStats = baselineRxBytes != TrafficStats.UNSUPPORTED.toLong() && baselineRxBytes >= 0L
+
     val downloadManager =
-      runCatching { context.applicationContext.getSystemService(DownloadManager::class.java) }
-        .getOrNull()
+      if (useTrafficStats) null
+      else runCatching { context.applicationContext.getSystemService(DownloadManager::class.java) }.getOrNull()
     val preExistingIds =
-      withContext(Dispatchers.IO) { queryExistingDownloadIds(downloadManager) }
+      if (useTrafficStats) emptySet()
+      else withContext(Dispatchers.IO) { queryExistingDownloadIds(downloadManager) }
 
     onState(
       HandwritingModelDownloadState.Downloading(
         downloadedBytes = 0L,
-        totalBytes = 0L,
-        remainingBytes = null,
+        totalBytes = estimatedTotalBytes,
         speedBytesPerSec = null,
-        progressFraction = null,
+        progressFraction = 0f,
       )
     )
 
     val pollJob =
       launch(Dispatchers.IO) {
-        var trackedId: Long? = null
-        var prevBytes = 0L
-        var prevSampleMs = SystemClock.elapsedRealtime()
-        var smoothedSpeedBps = 0.0
-        var hasSpeedSample = false
+        if (useTrafficStats) {
+          var lastRxBytes = baselineRxBytes
+          var lastByteChangeMs = SystemClock.elapsedRealtime()
+          var lastSampleMs = lastByteChangeMs
+          var smoothedSpeedBps = 0.0
+          var hasSpeedSample = false
+          var enteredInstalling = false
 
-        while (isActive) {
-          delay(POLL_INTERVAL_MS)
-          val snapshot =
-            queryActiveModelDownload(
-              downloadManager = downloadManager,
-              preExistingIds = preExistingIds,
-              trackedId = trackedId,
-            )
-          if (snapshot != null) {
-            trackedId = snapshot.id
+          while (isActive) {
+            delay(250L)
+            val currentRx = runCatching { TrafficStats.getUidRxBytes(uid) }.getOrDefault(-1L)
+            if (currentRx < 0L) continue
             val nowMs = SystemClock.elapsedRealtime()
-            val dtMs = (nowMs - prevSampleMs).coerceAtLeast(1L)
-            val deltaBytes = (snapshot.downloadedBytes - prevBytes).coerceAtLeast(0L)
-            if (snapshot.downloadedBytes > prevBytes) {
+            val downloaded = (currentRx - baselineRxBytes).coerceAtLeast(0L)
+            val deltaBytes = (currentRx - lastRxBytes).coerceAtLeast(0L)
+
+            if (deltaBytes > 0L) {
+              val dtMs = (nowMs - lastSampleMs).coerceAtLeast(1L)
               val instantBps = (deltaBytes * 1000.0) / dtMs.toDouble()
               smoothedSpeedBps =
                 if (!hasSpeedSample) instantBps
-                else (smoothedSpeedBps * 0.65) + (instantBps * 0.35)
+                else (smoothedSpeedBps * 0.60) + (instantBps * 0.40)
               hasSpeedSample = true
-              prevBytes = snapshot.downloadedBytes
-              prevSampleMs = nowMs
+              lastRxBytes = currentRx
+              lastSampleMs = nowMs
+              lastByteChangeMs = nowMs
             }
 
-            val isInstalling =
-              snapshot.status == DownloadManager.STATUS_SUCCESSFUL ||
-                (snapshot.totalBytes > 0L && snapshot.downloadedBytes >= snapshot.totalBytes)
+            val stallMs = nowMs - lastByteChangeMs
+            val effectiveSpeedBps =
+              when {
+                !hasSpeedSample || smoothedSpeedBps <= 1.0 -> null
+                stallMs > 2_500L -> null
+                else -> smoothedSpeedBps.toLong()
+              }
 
             val nextState =
-              if (isInstalling) {
+              if (downloaded >= estimatedTotalBytes && stallMs > 400L) {
+                enteredInstalling = true
+                HandwritingModelDownloadState.Installing
+              } else if (enteredInstalling) {
                 HandwritingModelDownloadState.Installing
               } else {
+                val fraction =
+                  HandwritingModelFormatter.computeProgressFraction(downloaded, estimatedTotalBytes)
+                    ?.coerceAtMost(0.98f)
                 HandwritingModelDownloadState.Downloading(
-                  downloadedBytes = snapshot.downloadedBytes,
-                  totalBytes = snapshot.totalBytes,
-                  remainingBytes =
-                    HandwritingModelFormatter.computeRemainingBytes(
-                      snapshot.downloadedBytes,
-                      snapshot.totalBytes,
-                    ),
-                  speedBytesPerSec =
-                    if (hasSpeedSample && smoothedSpeedBps > 1.0) smoothedSpeedBps.toLong()
-                    else null,
-                  progressFraction =
-                    HandwritingModelFormatter.computeProgressFraction(
-                      snapshot.downloadedBytes,
-                      snapshot.totalBytes,
-                    ),
+                  downloadedBytes = downloaded.coerceAtMost(estimatedTotalBytes),
+                  totalBytes = estimatedTotalBytes,
+                  speedBytesPerSec = effectiveSpeedBps,
+                  progressFraction = fraction,
                 )
               }
             withContext(Dispatchers.Main) { onState(nextState) }
+          }
+        } else {
+          var trackedId: Long? = null
+          var prevBytes = 0L
+          var prevSampleMs = SystemClock.elapsedRealtime()
+          var smoothedSpeedBps = 0.0
+          var hasSpeedSample = false
+
+          while (isActive) {
+            delay(POLL_INTERVAL_MS)
+            val snapshot =
+              queryActiveModelDownload(
+                downloadManager = downloadManager,
+                preExistingIds = preExistingIds,
+                trackedId = trackedId,
+              )
+            if (snapshot != null) {
+              trackedId = snapshot.id
+              val nowMs = SystemClock.elapsedRealtime()
+              val dtMs = (nowMs - prevSampleMs).coerceAtLeast(1L)
+              val deltaBytes = (snapshot.downloadedBytes - prevBytes).coerceAtLeast(0L)
+              if (snapshot.downloadedBytes > prevBytes) {
+                val instantBps = (deltaBytes * 1000.0) / dtMs.toDouble()
+                smoothedSpeedBps =
+                  if (!hasSpeedSample) instantBps
+                  else (smoothedSpeedBps * 0.65) + (instantBps * 0.35)
+                hasSpeedSample = true
+                prevBytes = snapshot.downloadedBytes
+                prevSampleMs = nowMs
+              }
+
+              val total = if (snapshot.totalBytes > 0L) snapshot.totalBytes else estimatedTotalBytes
+              val isInstalling =
+                snapshot.status == DownloadManager.STATUS_SUCCESSFUL ||
+                  (total > 0L && snapshot.downloadedBytes >= total)
+
+              val nextState =
+                if (isInstalling) {
+                  HandwritingModelDownloadState.Installing
+                } else {
+                  HandwritingModelDownloadState.Downloading(
+                    downloadedBytes = snapshot.downloadedBytes,
+                    totalBytes = total,
+                    speedBytesPerSec =
+                      if (hasSpeedSample && smoothedSpeedBps > 1.0) smoothedSpeedBps.toLong()
+                      else null,
+                    progressFraction =
+                      HandwritingModelFormatter.computeProgressFraction(
+                        snapshot.downloadedBytes,
+                        total,
+                      ),
+                  )
+                }
+              withContext(Dispatchers.Main) { onState(nextState) }
+            }
           }
         }
       }

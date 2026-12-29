@@ -548,12 +548,14 @@
     <string name="handwriting_model_action_done">انجام شد</string>
     <string name="handwriting_model_status_downloading">در حال دانلود مدل…</string>
     <string name="handwriting_model_status_installing">در حال نصب محلی مدل…</string>
-    <string name="handwriting_model_remaining_label">باقی‌مانده: %1$s</string>
-    <string name="handwriting_model_remaining_calculating">باقی‌مانده: در حال محاسبه…</string>
     <string name="handwriting_model_speed_label">سرعت: %1$s بر ثانیه</string>
     <string name="handwriting_model_speed_calculating">سرعت: در حال اتصال…</string>
     <string name="handwriting_model_complete_title">دانلود کامل شد</string>
     <string name="handwriting_model_complete_subtitle">مدل دست‌نویس انگلیسی نصب شد و برای تشخیص محلی و آفلاین آماده است.</string>
     <string name="handwriting_model_failed_title">خطا در دانلود</string>
     <string name="handwriting_model_failed_subtitle">اتصال اینترنت خود را بررسی کنید و برای دانلود مدل محلی دست‌نویس انگلیسی دوباره تلاش کنید.</string>
+    <string name="handwriting_model_delete_title">حذف مدل دست‌نویس؟</string>
+    <string name="handwriting_model_delete_subtitle">آیا مدل دست‌نویس انگلیسی دانلودشده از دستگاه شما حذف شود؟ دفعه بعد که روی دست‌نویس بزنید، دوباره درخواست دانلود نمایش داده می‌شود.</string>
+    <string name="handwriting_model_deleted_toast">مدل دست‌نویس حذف شد</string>
+    <string name="handwriting_model_not_downloaded_toast">مدل دست‌نویس هنوز دانلود نشده است</string>
 </resources>
