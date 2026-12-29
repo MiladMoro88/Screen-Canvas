@@ -1,6 +1,16 @@
 # 🛠️ Screen Canvas — Technical Reference (`README_Technical.md`)
 
-Comprehensive technical reference, architecture guide, module/function catalog, data schemas, signing certificate details, and release workflow for **Screen Canvas**. Looking for the user-facing feature overview and guide? See **[`README.md`](./README.md)**.
+Comprehensive technical reference, architecture guide, module/function catalog, data schemas, signing certificate details, and release workflow for **Screen Canvas**. Looking for the user-facing feature overview and guide? See **[`README.md`](./README.md)** or download **[v2.5.4 Releases](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.5.4)**.
+
+### 📑 Table of Contents
+1. [🧭 Project Identity & Runtime Summary](#1--project-identity--runtime-summary)
+2. [🔁 Release & Update Workflow Protocol](#2--release--update-workflow-protocol)
+3. [🔐 App Signing, Certificates & Build Configuration](#3--app-signing-certificates--build-configuration)
+4. [📦 Manifest, Permissions, Intents & Providers](#4--manifest-permissions-intents--providers)
+5. [🧩 Module & Function Reference](#5--module--function-reference)
+6. [🗄️ DataStore Preference Keys](#6-️-datastore-preference-keys)
+7. [🧪 Automated Test Suite (`app/src/test/java/com/sc/`)](#7--automated-test-suite-appsrctestjavacomsc)
+8. [🗂️ Version History Summary (2.5.4 → 2.0.0-beta6)](#8-️-version-history-summary-254--200-beta6)
 
 ---
 
@@ -10,13 +20,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.5.3` |
-| **Version Code** | `101` |
+| **Version Name** | `2.5.4` |
+| **Version Code** | `102` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Artifact Output** | `/apk/Screen-Canvas-v2.5.3.apk` (previous APKs replaced on each release) |
+| **Release Output** | Automated via GitHub Actions (`.github/workflows/release.yml`) → [GitHub Releases (`v2.5.4`)](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.5.4) (no local `apk/` folder) |
 
 ### High-Level Architecture
 
@@ -50,28 +60,26 @@ Screen Canvas operates two isolated drawing environments sharing the same render
 
 ## 2. 🔁 Release & Update Workflow Protocol
 
-For **every future version/update**, follow this mandatory release pipeline:
+Starting with **2.5.4**, release APKs are compiled, signed with GitHub Secrets, and published automatically by **GitHub Actions** (`.github/workflows/release.yml`):
 
 1. **Code & Docs**:
    - Implement code changes and keep tests updated in `app/src/test/java/com/sc/`.
-   - Increment `versionCode` and update `versionName` in `app/build.gradle.kts`.
-   - Update **`/README.md`** (user-facing guide + descending changelog) and **`/README_Technical.md`** (architecture, keys, modules, and descending technical changelog).
-2. **Test & Verify Build**:
-   - Run JVM & Robolectric test suite: `gradle :app:testDebugUnitTest`
-   - Build APK: `gradle :app:assembleRelease` (R8 minification & resource shrinking enabled)
-   - Verify applet compilation via `compile_applet`.
-3. **Package & Replace APK in `/apk/`**:
-   - Remove older APK files in `/apk/`.
-   - Copy the newly compiled release APK into `/apk/Screen-Canvas-v<versionName>.apk`.
-   - Optionally verify signature with `apksigner verify --print-certs -v apk/Screen-Canvas-v<versionName>.apk`.
+   - Increment `versionCode` and update `versionName` in `app/build.gradle.kts` (do **not** modify `signingConfigs` or `signingConfig` assignments, and leave `.github/workflows/release.yml` untouched).
+   - Update **`/README.md`** (user-friendly guide, updated `vX.Y.Z` GitHub Releases links at top & Getting Started, emojis on every changelog entry from `2.4.1` onward, expandable `<details>` sections) and **`/README_Technical.md`** (architecture, keys, modules, and descending technical changelog).
+2. **Test & Verify Debug Build**:
+   - Run JVM & Robolectric test suite: `./gradlew :app:testDebugUnitTest --offline`
+   - Verify clean compilation with the built-in debug key (`debug.keystore`) via `compile_applet`.
+   - Do **not** run `assembleRelease` locally or save APKs in `/apk/`.
+3. **Sync & Publish**:
+   - Push/sync to GitHub; GitHub Actions automatically builds the signed release APK and publishes `https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v<versionName>`.
 
 ---
 
 ## 3. 🔐 App Signing, Certificates & Build Configuration
 
-### Release Edition Status (`2.5.1+`)
-- Starting with **2.5.1**, packaged APKs are built as the **release edition** (no longer debug), with R8 code minification (`isMinifyEnabled = true`) and resource shrinking (`isShrinkResources = true`) enabled.
-- Release signing credentials are kept outside documentation and source control.
+### Release Edition Status (`2.5.1+` / GitHub Actions `2.5.4+`)
+- Starting with **2.5.1**, packaged release APKs use R8 code minification (`isMinifyEnabled = true`) and resource shrinking (`isShrinkResources = true`).
+- Starting with **2.5.4**, release signing and APK publication are performed automatically by GitHub Actions using repository Secrets; release signing keys are never stored in documentation, source control, or local build folders.
 - Starting with `2.0.0-pre3`, `applicationId` is **`com.miladmoro88.screencanvas`** (namespace **`com.sc`**) under author **`MiladMoro88`**.
 
 ---
@@ -470,6 +478,7 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - **`ReleaseV236RobolectricTest.kt`**: Covers `2.3.6`: title-free `AppLanguageSection`, `FreeCanvasFontOption.RUBIK` light-as-normal / regular-as-bold mapping, `detectTextLayoutDirection` / `wrapWithStrongBidiIsolate` first-strong-character bidi rules, `detectSystemDefaultLanguage` Persian detection, localized gesture finger groups/triggers/actions, and Persian Quick Settings tile / shortcut strings.
 - **`ReleaseV237RobolectricTest.kt`**: Covers `2.3.7`: localized `gestures_active_count` badge rendering in Persian (`GesturesSection`) and `MainActivity` handling `CONFIG_LOCALE` / `CONFIG_LAYOUT_DIRECTION` to avoid recreation flash on language switch.
 - **`ReleaseV238RobolectricTest.kt`**: Covers `2.3.8`: collision-free dynamic shortcuts localization (`dyn_launch_overlay`, `dyn_open_free_canvas`, `open_water_canvas`), `resolveOrientationFromDisplay` & `classifySensorOrientation` angle hysteresis, `AppLanguageSection` localized `"App Language"` / `"زبان برنامه"` header, `FREE_CANVAS_MIN_ZOOM = 0.125f`, `unit_px_value` formatting (`px` / `پیکسل`), and vertical `FreeCanvasToolOverlay` remaining on-screen in Persian RTL.
+- **`ReleaseV254RobolectricTest.kt`**: Covers `2.5.4`: per-page `FreeCanvasPagedLayout` coordinate helpers (`visualYToPageLocalY`, `pageLocalYToDocY`, `docYToPageIndexAndLocalY`), zero-drift stroke start + append across pages 0, 1, 2, 3, and 5 (preserving `activeStrokeLockedPageIndex` through `startStrokeAtCanvasPoint`), `jumpToPage(page, topBarBottomPx)` landing exactly `topBarBottomPx + 10f` px from top (including page 1 via `minTopMarginPx`), `openSavedPdfSlotInViewMode` setting `pdfViewOpenedFromInAppSave = true`, `resetCanvasSession`/`resetToEmptyCanvas`/`createNewInfiniteCanvasSlot` clearing `imageItems` and `selectedImageId`, and `FreeCanvasFontStorage` multi-font variant grouping + role-score pruning (including variable font upright/italic pairs).
 - **`ReleaseV250RobolectricTest.kt`**: Covers `2.5.0`: `FreeCanvasImageItem` crop clamping, corner radius toggle, and hit-testing; `FreeCanvasImageStorage` path sanitization, dimension reads, caching, and background memory trim; `.dcf` v2 `Assets/Images/` round-trip without false unsupported-image flags; `autoRemoveEmptyPagesEnabled` default & edge-trim guard; `FreeCanvasImageSettingsModal` **Rounded Corners** toggle; Quick Actions **Insert Image** trigger; and `AppDropParser` classification/size formatting plus `AppDragDropPopupModal` rendering & import confirmation.
 - **`ReleaseV246RobolectricTest.kt`**: Covers `2.4.6`: view-only PDF Quick Actions (**Import To Edit** shown, **Save Now** & **Insert** hidden), view-only PDF Save Info (**Import To Edit** shown, **Save Now** hidden), **Add Bookmark** / **Remove Bookmark** toggle state, Water Canvas **Easy** never oscillating, **Medium** oscillating slowly/small starting at L56+, **Hard/Extreme/Impossible** preserving full oscillation, lossless difficulty rescaling, and high-level obstacle air-gap enforcement.
 - **`ReleaseV245RobolectricTest.kt`**: Covers `2.4.5`: `AppCacheManager` metadata creation and version-change invalidation, `FreeCanvasSaveIndexCache` version validation and `schemaMetadataJson` / coordinate-bookmark signature hashing, `FastStartupService` lightweight prewarm bounds (`<= 6` thumbnails, `<= 4` imported fonts), `MainMenuUiCache`, and compact Quick Actions rendering.
@@ -481,8 +490,17 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 
 ---
 
-## 8. 🗂️ Version History Summary (2.5.3 → 2.0.0-beta6)
+## 8. 🗂️ Version History Summary (2.5.4 → 2.0.0-beta6)
 
+- **2.5.4** (`versionCode = 102`):
+  - **Paged Canvas Stroke Offset Fix & Per-Page Helpers (`FreeCanvasModels.kt`, `FreeCanvasRepository.kt`)**: Fixed the root cause of strokes on page 3+ jumping downward by `pageIdx * pageGap` (`48f` per page): `startStrokeAtViewPoint(...)` set `activeStrokeLockedPageIndex = pageIdx` and immediately called `startStrokeAtCanvasPoint(...)`, whose `clearEraseTracking()` reset `activeStrokeLockedPageIndex = null`, causing subsequent `appendViewPoints(...)` points to skip the page gap subtraction. Added `preserveLockedPage: Boolean = false` to `startStrokeAtCanvasPoint` / `clearEraseTracking`, added a defensive page-index fallback in `appendViewPoints(...)`, and introduced explicit per-page helpers on `FreeCanvasPagedLayout` (`visualYToPageLocalY`, `pageLocalYToDocY`, `docYToPageIndexAndLocalY`) while preserving canonical `docY` storage compatibility.
+  - **Bookmark Teleport Top Bar Offset (`FreeCanvasModels.kt`, `FreeCanvasRepository.kt`, `FreeCanvasHost.kt`)**: Updated `jumpToPage(pageNumber, topBarBottomPx)` to align the top of the target page at `topBarBottomPx + 10f` (instead of `(vh * 0.06f).coerceIn(16f, 64f)`), added optional `minTopMarginPx` floor to `clampFreeCanvasPan` so page 1 isn't clamped under taller top bars, and passed `activeTopBarBottomPx` from both Quick Actions and Save Info callers.
+  - **View-Only PDF Source Distinction (`FreeCanvasModels.kt`, `FreeCanvasRepository.kt`, `FreeCanvasHost.kt`, `FreeCanvasQuickActionsMenu.kt`, `ScreenCanvasScreen.kt`)**: Added `pdfViewOpenedFromInAppSave` (true in `openSavedPdfSlotInViewMode`, false for external shares/opens and resets). In-app saved view-only PDFs hide the top bar Import To Edit button, the Quick Actions Save category (and its Import To Edit button), and Save Info's Import To Edit button, and play the normal closing morph back to the Main Menu on back instead of finishing the Activity. External share/open view-only PDFs keep Import To Edit visible and bypass the morph-to-Main-Menu `PredictiveBackHandler` to close the Activity directly on back / predictive back.
+  - **Overlay Card Button Color Sync (`MainMenuCards.kt`)**: Matched `OverlayCard`'s button colors (`secondary`/`onSecondary` active, `primary`/`onPrimary` inactive) with `scrolled_top_bar_overlay_button` in `MainMenuSections.kt`.
+  - **Multi-Font Import Grouping & Variable Font Pruning (`FreeCanvasFontStorage.kt`)**: Upgraded `SfntFontMetadataParser` to prefer US-English `name` records, inspect `name[4]`/`name[6]`, parse `post.italicAngle`, tokenize camelCase filenames, and recognize `-it`/`-ita`/`-bi`/`boldit` suffixes. Replaced sequential overwrites with batch role-score selection pruning strictly to `NORMAL`, `BOLD`, `ITALIC`, and `BOLD_ITALIC` representators (dropping `THIN`/`THIN_ITALIC` writes and `supportsVariableThin`), added `resolveMatchingFamilyId(...)` compact/prefix matching against already-imported families, and propagated `supportsVariableBold` onto italic variable font files so upright+italic variable pairs render true Bold-Italic.
+  - **Reset & New Canvas Image Clearing (`FreeCanvasRepository.kt`)**: Cleared `imageItems = emptyList()`, `selectedImageId = null`, `isDraggingImage = false`, `isImageOverTrash = false`, `preTransformImageSnapshot = null`, and `preCropImageSnapshot = null` across `resetCanvasSession`, `createNewCanvasSlotInternal`, `resetToEmptyCanvas`, `openSavedPdfSlotInViewMode`, `openPdfFileInViewMode`, and `exitPdfViewMode`.
+  - **Overlay Permission Auto-Start Removal (`MainActivity.kt`)**: Removed `OverlayDrawingService.start(context)` inside `overlayPermissionLauncher` so granting `SYSTEM_ALERT_WINDOW` simply refreshes `hasOverlayPermission` and dismisses the prompt until the user taps **Show Overlay**.
+  - **GitHub Actions Release Pipeline Docs (`README.md`, `README_Technical.md`)**: Switched release documentation to `.github/workflows/release.yml` (`https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.5.4`), added ordered Table of Contents links to both READMEs, collapsed large `README.md` sections into `<details>` blocks, simplified user-facing changelogs, and added emojis to all `README.md` versions from `2.4.1` onward.
 - **2.5.3** (`versionCode = 101`):
   - **Remove Page Confirm Dialog Popup Blur Fix (`FreeCanvasHost.kt`, `FreeCanvasSlotDialogs.kt`)**: Added `removePageConfirmModalActive` to both `topModalBackdrop` and `settingsBackdrop` `captureBackdrop(active = ...)` conditions (it was previously omitted, leaving `topModalBackdrop` empty when the dialog opened), added initial-frame consumer invalidation in `FreeCanvasRemovePageConfirmDialog`, and explicitly passed `alwaysLive = false` for popup-category blur behavior.
   - **Drag & Drop URI Permission, Name & Magic-Byte Fix (`AppDragAndDrop.kt`, `ScreenCanvasScreen.kt`)**: Added `Context.findActivity()` unwrapping `ContextWrapper` chains so `requestDragAndDropPermissions(androidEvent)` succeeds on wrapped contexts; snapshotted `uris` (including `item.intent?.data` fallback) and `clipDescription` MIME hints synchronously inside `onDrop` before dispatching to `Dispatchers.IO`; upgraded `AppDropParser.parseUris(...)` to read `OpenableColumns` + `MediaStore` fallback names, skip generic MIME types, stream each dropped URI once into `cacheDir/dropped_imports/` while sniffing up to `8192` header bytes and up to `128` ZIP entries (also recognizing `assets/images/` DCF archives and UTF-8 BOM-prefixed XML backups), infer and append missing file extensions on extensionless numeric provider names, delete unsupported temp files immediately, and clean up `cacheDir/dropped_imports/` on dismiss and import completion.

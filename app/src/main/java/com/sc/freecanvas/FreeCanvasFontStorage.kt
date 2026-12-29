@@ -67,6 +67,8 @@ data class ParsedFontMetadata(
   val role: ImportedFontVariantRole,
   val extension: String,
   val normalizedBytes: ByteArray,
+  val roleMatchScore: Int = 50,
+  val isVariableFont: Boolean = false,
   val supportsVariableBold: Boolean = false,
   val supportsVariableThin: Boolean = false,
   val supportsVariableItalic: Boolean = false,
@@ -128,6 +130,7 @@ internal object SfntFontMetadataParser {
     val names = tables["name"]?.let { parseNameTable(unwrapped, it.first, it.second) }.orEmpty()
     val os2 = tables["OS/2"]?.let { parseOs2Table(unwrapped, it.first, it.second) }
     val head = tables["head"]?.let { parseHeadTable(unwrapped, it.first, it.second) }
+    val post = tables["post"]?.let { parsePostTable(unwrapped, it.first, it.second) }
     val fvar = tables["fvar"]?.let { parseFvarTable(unwrapped, it.first, it.second) }
 
     val fallbackFromFile = cleanFamilyNameFromFileName(fileNameHint)
@@ -140,16 +143,21 @@ internal object SfntFontMetadataParser {
       names[17]?.takeIf { it.isNotBlank() }
         ?: names[2]?.takeIf { it.isNotBlank() }
         ?: ""
+    val fullName = names[4]?.takeIf { it.isNotBlank() }.orEmpty()
+    val postScriptName = names[6]?.takeIf { it.isNotBlank() }.orEmpty()
 
     val cleanFamily = sanitizeDisplayFamilyName(rawFamily, subfamily, fallbackFromFile)
-    val role =
-      classifyVariantRole(
+    val (role, score) =
+      classifyVariantRoleAndScore(
         subfamilyName = subfamily,
         rawFamilyName = rawFamily,
+        fullName = fullName,
+        postScriptName = postScriptName,
         fileNameHint = fileNameHint,
         os2 = os2,
         head = head,
-        hasFvar = fvar != null,
+        post = post,
+        fvar = fvar,
       )
 
     val finalExt = if (extHint == "otf" && outputExt == "otf") "otf" else outputExt
@@ -160,8 +168,10 @@ internal object SfntFontMetadataParser {
       role = role,
       extension = finalExt,
       normalizedBytes = unwrapped,
+      roleMatchScore = score,
+      isVariableFont = fvar != null,
       supportsVariableBold = fvar?.supportsBold ?: false,
-      supportsVariableThin = fvar?.supportsThin ?: false,
+      supportsVariableThin = false,
       supportsVariableItalic = fvar?.supportsItalic ?: false,
       variableWeightMin = fvar?.weightMin ?: 400f,
       variableWeightMax = fvar?.weightMax ?: 400f,
@@ -265,9 +275,9 @@ internal object SfntFontMetadataParser {
 
   private data class Os2Info(val weightClass: Int, val fsSelection: Int)
   private data class HeadInfo(val macStyle: Int)
+  private data class PostInfo(val italicAngle: Float)
   private data class FvarInfo(
     val supportsBold: Boolean,
-    val supportsThin: Boolean,
     val supportsItalic: Boolean,
     val weightMin: Float,
     val weightMax: Float,
@@ -307,8 +317,9 @@ internal object SfntFontMetadataParser {
       val rec = tableOffset + 6 + i * 12
       if (rec + 12 > tableEnd) break
       val platformId = readUInt16(bytes, rec)
+      val languageId = readUInt16(bytes, rec + 4)
       val nameId = readUInt16(bytes, rec + 6)
-      if (nameId !in setOf(1, 2, 16, 17)) continue
+      if (nameId !in setOf(1, 2, 4, 6, 16, 17)) continue
       val strLen = readUInt16(bytes, rec + 8)
       val strOffset = stringStorageOffset + readUInt16(bytes, rec + 10)
       if (strOffset < tableOffset || strOffset + strLen > tableEnd || strLen <= 0) continue
@@ -320,12 +331,20 @@ internal object SfntFontMetadataParser {
           else -> null
         }?.trim()?.takeIf { it.isNotEmpty() } ?: continue
 
-      val priority =
+      val langBonus =
+        when {
+          platformId == 3 && languageId == 0x0409 -> 10
+          platformId == 1 && languageId == 0 -> 8
+          platformId == 0 && languageId == 0 -> 6
+          else -> 0
+        }
+      val platformPriority =
         when (platformId) {
           3 -> 3
           0 -> 2
           else -> 1
         }
+      val priority = langBonus + platformPriority
       val existing = best[nameId]
       if (existing == null || priority > existing.first) {
         best[nameId] = priority to decoded
@@ -347,6 +366,11 @@ internal object SfntFontMetadataParser {
     return HeadInfo(macStyle = macStyle)
   }
 
+  private fun parsePostTable(bytes: ByteArray, offset: Int, length: Int): PostInfo? {
+    if (length < 8) return null
+    return PostInfo(italicAngle = readFixed(bytes, offset + 4))
+  }
+
   private fun parseFvarTable(bytes: ByteArray, offset: Int, length: Int): FvarInfo? {
     if (length < 16) return null
     val axesOffset = offset + readUInt16(bytes, offset + 4)
@@ -354,7 +378,6 @@ internal object SfntFontMetadataParser {
     val axisSize = readUInt16(bytes, offset + 10)
     if (axisSize < 20 || axesOffset + axisCount * axisSize > offset + length) return null
     var supportsBold = false
-    var supportsThin = false
     var supportsItalic = false
     var weightMin = 400f
     var weightMax = 400f
@@ -370,7 +393,6 @@ internal object SfntFontMetadataParser {
           weightMin = minVal
           weightMax = maxVal
           if (maxVal >= 650f) supportsBold = true
-          if (minVal <= 200f) supportsThin = true
         }
         "ital" -> if (maxVal >= 1f) supportsItalic = true
         "slnt" -> {
@@ -382,7 +404,6 @@ internal object SfntFontMetadataParser {
     }
     return FvarInfo(
       supportsBold = supportsBold,
-      supportsThin = supportsThin,
       supportsItalic = supportsItalic,
       weightMin = weightMin,
       weightMax = weightMax,
@@ -391,112 +412,191 @@ internal object SfntFontMetadataParser {
     )
   }
 
-  private fun classifyVariantRole(
+  private fun tokenizeCamelAndPunct(raw: String): Set<String> {
+    if (raw.isBlank()) return emptySet()
+    val expanded =
+      raw
+        .replace(Regex("\\[[^\\]]*\\]"), " ")
+        .replace(Regex("([a-z0-9])([A-Z])"), "$1 $2")
+        .replace(Regex("([A-Z]+)([A-Z][a-z])"), "$1 $2")
+        .lowercase()
+    return expanded.split(Regex("[^a-z0-9]+")).filter { it.isNotBlank() }.toSet()
+  }
+
+  private fun classifyVariantRoleAndScore(
     subfamilyName: String,
     rawFamilyName: String,
+    fullName: String,
+    postScriptName: String,
     fileNameHint: String?,
     os2: Os2Info?,
     head: HeadInfo?,
-    hasFvar: Boolean,
-  ): ImportedFontVariantRole {
-    val combinedHint =
-      buildString {
-        append(subfamilyName.lowercase())
-        append(' ')
-        append(fileNameHint?.substringBeforeLast('.')?.lowercase().orEmpty())
-      }
-    val hasVariableToken = combinedHint.contains("variable") || combinedHint.contains("[")
-    if (hasFvar && !hasExplicitStyleToken(combinedHint)) {
-      return ImportedFontVariantRole.NORMAL
-    }
-    if (hasVariableToken && !hasExplicitStyleToken(fileNameHint?.substringBeforeLast('.')?.lowercase().orEmpty())) {
-      return ImportedFontVariantRole.NORMAL
-    }
+    post: PostInfo?,
+    fvar: FvarInfo?,
+  ): Pair<ImportedFontVariantRole, Int> {
+    val fileStem = fileNameHint?.substringAfterLast('/')?.substringBeforeLast('.').orEmpty()
+    val fileStemLower = fileStem.lowercase()
+    val subWords = tokenizeCamelAndPunct(subfamilyName)
+    val fileWords = tokenizeCamelAndPunct(fileStem)
+    val fullWords = tokenizeCamelAndPunct(fullName)
+    val psWords = tokenizeCamelAndPunct(postScriptName)
+    val rawFamWords = tokenizeCamelAndPunct(rawFamilyName)
+    val styleWords = subWords + fileWords + fullWords + psWords
+    val hasFvar = fvar != null
 
-    val nameWords =
-      subfamilyName.lowercase().split(Regex("[^a-z0-9]+")).filter { it.isNotBlank() }.toSet()
-    val fileStem = fileNameHint?.substringBeforeLast('.')?.lowercase().orEmpty()
-    val fileWords = fileStem.split(Regex("[^a-z0-9]+")).filter { it.isNotBlank() }.toSet()
-    val rawFamWords =
-      rawFamilyName.lowercase().split(Regex("[^a-z0-9]+")).filter { it.isNotBlank() }.toSet()
-    val styleWords = nameWords + fileWords
-
-    val explicitRegular =
-      ("regular" in nameWords || "normal" in nameWords || "book" in nameWords) ||
-        ("regular" in fileWords &&
-          !styleWords.any { it in setOf("bold", "thin", "italic", "oblique") })
-
-    val isItalicByFlags =
-      ((os2?.fsSelection ?: 0) and 0x0201) != 0 || ((head?.macStyle ?: 0) and 2) != 0
-    val isItalicByText =
+    val italicByFlags =
+      ((os2?.fsSelection ?: 0) and 0x0201) != 0 ||
+        ((head?.macStyle ?: 0) and 2) != 0 ||
+        kotlin.math.abs(post?.italicAngle ?: 0f) >= 1.5f
+    val italicByText =
       "italic" in styleWords ||
         "ital" in styleWords ||
         "oblique" in styleWords ||
-        fileStem.endsWith("bolditalic") ||
-        fileStem.endsWith("thinitalic") ||
-        fileStem.endsWith("-i") ||
-        fileStem.endsWith("_i")
-    val isItalic = isItalicByFlags || isItalicByText
-
-    val isThinByWeight = (os2?.weightClass ?: 400) in 1..250
-    val isThinByText =
-      "thin" in styleWords ||
+        "slanted" in styleWords ||
+        "italic" in rawFamWords ||
+        "oblique" in rawFamWords ||
+        "bolditalic" in styleWords ||
+        "semibolditalic" in styleWords ||
+        "extrabolditalic" in styleWords ||
+        "blackitalic" in styleWords ||
         "thinitalic" in styleWords ||
-        "hairline" in styleWords ||
-        "extralight" in styleWords ||
+        "lightitalic" in styleWords ||
+        "mediumitalic" in styleWords ||
+        fileStemLower.endsWith("-it") ||
+        fileStemLower.endsWith("_it") ||
+        fileStemLower.endsWith("-ita") ||
+        fileStemLower.endsWith("_ita") ||
+        fileStemLower.endsWith("-i") ||
+        fileStemLower.endsWith("_i") ||
+        fileStemLower.endsWith("-bi") ||
+        fileStemLower.endsWith("_bi") ||
+        fileStemLower.endsWith("boldit")
+    val isItalic = italicByFlags || italicByText
+
+    // Variable fonts represent only upright (NORMAL) and italic (ITALIC) files;
+    // bold/bold-italic are derived via the wght axis so we never duplicate axis files.
+    if (hasFvar) {
+      return if (isItalic) {
+        ImportedFontVariantRole.ITALIC to 105
+      } else {
+        ImportedFontVariantRole.NORMAL to 105
+      }
+    }
+
+    val weightClass = os2?.weightClass?.takeIf { it in 1..1000 } ?: 400
+    val hasSemiBoldWord =
+      "semibold" in styleWords ||
+        "semibolditalic" in styleWords ||
+        "demibold" in styleWords ||
+        (("semi" in styleWords || "demi" in styleWords) &&
+          ("bold" in styleWords || "bolditalic" in styleWords || "boldit" in styleWords))
+    val hasExtraBoldWord =
+      "extrabold" in styleWords ||
+        "extrabolditalic" in styleWords ||
+        "ultrabold" in styleWords ||
+        (("extra" in styleWords || "ultra" in styleWords) &&
+          ("bold" in styleWords || "bolditalic" in styleWords || "boldit" in styleWords))
+    val hasExtraLightWord =
+      "extralight" in styleWords ||
         "ultralight" in styleWords ||
-        fileStem.endsWith("thinitalic") ||
-        "thin" in rawFamWords
-    val isThin = !explicitRegular && (isThinByWeight || isThinByText)
+        (("extra" in styleWords || "ultra" in styleWords) && "light" in styleWords)
+    val explicitRegular =
+      ("regular" in subWords || "normal" in subWords || "book" in subWords || "roman" in subWords) &&
+        !(
+          "bold" in subWords ||
+            "semibold" in subWords ||
+            "demibold" in subWords ||
+            "extrabold" in subWords ||
+            "ultrabold" in subWords ||
+            "heavy" in subWords ||
+            "black" in subWords
+        )
 
     val isBoldByFlags =
       ((os2?.fsSelection ?: 0) and 0x20) != 0 ||
         ((head?.macStyle ?: 0) and 1) != 0 ||
-        (os2?.weightClass ?: 400) >= 600
+        weightClass >= 600
     val isBoldByText =
       "bold" in styleWords ||
-        "semibold" in styleWords ||
-        "demibold" in styleWords ||
-        "extrabold" in styleWords ||
-        "ultrabold" in styleWords ||
+        hasSemiBoldWord ||
+        hasExtraBoldWord ||
         "heavy" in styleWords ||
         "black" in styleWords ||
-        fileStem.endsWith("bolditalic") ||
-        fileStem.endsWith("-b") ||
-        fileStem.endsWith("_b") ||
-        ("bold" in rawFamWords && !explicitRegular)
-    val isBold = !explicitRegular && !isThin && (isBoldByFlags || isBoldByText)
+        "bolditalic" in styleWords ||
+        "blackitalic" in styleWords ||
+        "bold" in rawFamWords ||
+        fileStemLower.endsWith("-b") ||
+        fileStemLower.endsWith("_b") ||
+        fileStemLower.endsWith("-bd") ||
+        fileStemLower.endsWith("_bd") ||
+        fileStemLower.endsWith("-bi") ||
+        fileStemLower.endsWith("_bi") ||
+        fileStemLower.endsWith("boldit")
+    val isBold = !explicitRegular && (isBoldByFlags || isBoldByText)
 
-    return when {
-      isThin && isItalic -> ImportedFontVariantRole.THIN_ITALIC
-      isBold && isItalic -> ImportedFontVariantRole.BOLD_ITALIC
-      isThin -> ImportedFontVariantRole.THIN
-      isBold -> ImportedFontVariantRole.BOLD
-      isItalic -> ImportedFontVariantRole.ITALIC
-      else -> ImportedFontVariantRole.NORMAL
-    }
-  }
+    val role =
+      when {
+        isBold && isItalic -> ImportedFontVariantRole.BOLD_ITALIC
+        isBold -> ImportedFontVariantRole.BOLD
+        isItalic -> ImportedFontVariantRole.ITALIC
+        else -> ImportedFontVariantRole.NORMAL
+      }
 
-  private fun hasExplicitStyleToken(lower: String): Boolean {
-    val tokens = lower.split(Regex("[^a-z0-9]+"))
-    return tokens.any {
-      it in
-        setOf(
-          "bold",
-          "semibold",
-          "extrabold",
-          "heavy",
-          "black",
-          "thin",
-          "hairline",
-          "extralight",
-          "ultralight",
-          "italic",
-          "oblique",
-          "bolditalic",
-          "thinitalic",
-        )
-    }
+    // Score each candidate so selecting multiple static weights picks only the ideal
+    // representator for Regular, Bold, Italic, and Bold-Italic (ignoring redundant weights).
+    val score =
+      when (role) {
+        ImportedFontVariantRole.NORMAL,
+        ImportedFontVariantRole.ITALIC -> {
+          when {
+            "regular" in styleWords || "normal" in styleWords || "roman" in styleWords -> 100
+            weightClass in 390..450 &&
+              "medium" !in styleWords &&
+              "light" !in styleWords &&
+              "thin" !in styleWords &&
+              !hasExtraLightWord -> 95
+            "book" in styleWords -> 85
+            role == ImportedFontVariantRole.ITALIC &&
+              "oblique" !in styleWords &&
+              "medium" !in styleWords &&
+              "light" !in styleWords &&
+              "thin" !in styleWords &&
+              !hasExtraLightWord -> 92
+            "oblique" in styleWords &&
+              "medium" !in styleWords &&
+              "light" !in styleWords &&
+              "thin" !in styleWords &&
+              !hasExtraLightWord -> 82
+            "medium" in styleWords || weightClass in 480..550 -> 60
+            !hasExtraLightWord && ("light" in styleWords || weightClass in 280..360) -> 40
+            hasExtraLightWord || weightClass in 180..279 -> 20
+            "thin" in styleWords || "hairline" in styleWords || weightClass in 1..179 -> 10
+            else -> 75
+          }
+        }
+        ImportedFontVariantRole.BOLD,
+        ImportedFontVariantRole.BOLD_ITALIC -> {
+          when {
+            ("bold" in styleWords || "bolditalic" in styleWords || "boldit" in styleWords) &&
+              !hasSemiBoldWord &&
+              !hasExtraBoldWord &&
+              "black" !in styleWords &&
+              "heavy" !in styleWords -> 100
+            weightClass in 680..750 && !hasSemiBoldWord && !hasExtraBoldWord -> 95
+            hasSemiBoldWord || weightClass in 580..679 -> 75
+            hasExtraBoldWord || weightClass in 760..850 -> 55
+            "black" in styleWords ||
+              "heavy" in styleWords ||
+              "blackitalic" in styleWords ||
+              weightClass >= 851 -> 40
+            else -> 70
+          }
+        }
+        ImportedFontVariantRole.THIN,
+        ImportedFontVariantRole.THIN_ITALIC -> 10
+      }
+
+    return role to score
   }
 
   private fun sanitizeDisplayFamilyName(
@@ -504,10 +604,14 @@ internal object SfntFontMetadataParser {
     subfamily: String,
     fallbackFromFile: String?,
   ): String {
-    val trimmed = rawFamily.trim()
+    val trimmed =
+      rawFamily
+        .replace(Regex("\\[[^\\]]*\\]"), "")
+        .replace(Regex("\\bVariable\\s*Font\\b", RegexOption.IGNORE_CASE), "")
+        .trim()
     val stripRegex =
       Regex(
-        "\\s*[-_]?\\b(Regular|Normal|BoldItalic|Bold Italic|ThinItalic|Thin Italic|Bold|SemiBold|ExtraBold|Thin|Hairline|ExtraLight|UltraLight|Italic|Oblique)\\b\\s*$",
+        "\\s*[-_]?\\b(VariableFont|Regular|Normal|Roman|Book|BoldItalic|Bold Italic|BoldIt|SemiBoldItalic|ExtraBoldItalic|BlackItalic|ThinItalic|Thin Italic|LightItalic|MediumItalic|Bold|SemiBold|DemiBold|ExtraBold|UltraBold|Heavy|Black|Thin|Hairline|ExtraLight|UltraLight|Light|Medium|Italic|Ital|Oblique|It)\\b\\s*$",
         RegexOption.IGNORE_CASE,
       )
     var candidate = trimmed
@@ -518,7 +622,7 @@ internal object SfntFontMetadataParser {
     ) {
       candidate = candidate.dropLast(subfamily.length + 1).trim()
     }
-    repeat(2) {
+    repeat(3) {
       val stripped = candidate.replace(stripRegex, "").trim()
       if (stripped.isNotBlank()) candidate = stripped
     }
@@ -533,7 +637,7 @@ internal object SfntFontMetadataParser {
         .replace(Regex("\\[[^\\]]*\\]"), "")
         .replace(
           Regex(
-            "[-_\\s]+(VariableFont|Regular|Normal|Book|BoldItalic|Bold_Italic|Bold-Italic|ThinItalic|Thin_Italic|Thin-Italic|Bold|SemiBold|ExtraBold|UltraBold|Heavy|Black|Thin|Hairline|ExtraLight|UltraLight|Italic|Oblique|Medium|Light).*$",
+            "[-_\\s]+(VariableFont|Variable|Regular|Normal|Roman|Book|BoldItalic|Bold_Italic|Bold-Italic|BoldIt|SemiBoldItalic|ExtraBoldItalic|BlackItalic|ThinItalic|Thin_Italic|Thin-Italic|LightItalic|MediumItalic|Bold|SemiBold|DemiBold|ExtraBold|UltraBold|Heavy|Black|Thin|Hairline|ExtraLight|UltraLight|Italic|Ital|Oblique|Medium|Light|It|Bd|Bi|Wght|Slnt|Opsz|Wdth).*$",
             RegexOption.IGNORE_CASE,
           ),
           "",
@@ -574,6 +678,40 @@ internal object FreeCanvasFontStorage {
         .trim('_')
         .ifEmpty { "font" }
     return "$IMPORTED_FONT_ID_PREFIX$slug"
+  }
+
+  private fun resolveMatchingFamilyId(
+    parsedFamilyName: String,
+    existingFamilies: Map<String, ImportedFontFamily>,
+  ): Pair<String, String> {
+    val directId = familyIdForName(parsedFamilyName)
+    if (existingFamilies.containsKey(directId)) {
+      return directId to existingFamilies[directId]!!.displayName
+    }
+    val parsedCompact = parsedFamilyName.lowercase().replace(Regex("[^a-z0-9]+"), "")
+    if (parsedCompact.isNotEmpty()) {
+      for ((id, fam) in existingFamilies) {
+        val existingCompact = fam.displayName.lowercase().replace(Regex("[^a-z0-9]+"), "")
+        if (existingCompact.isNotEmpty() && existingCompact == parsedCompact) {
+          return id to fam.displayName
+        }
+      }
+      // Prefix fallback for families whose variant file embeds a trailing shorthand (e.g., "Raleway Italic")
+      val bestPrefix =
+        existingFamilies.values
+          .filter { fam ->
+            val ec = fam.displayName.lowercase().replace(Regex("[^a-z0-9]+"), "")
+            ec.length >= 3 &&
+              parsedCompact.startsWith(ec) &&
+              parsedCompact.removePrefix(ec) in
+                setOf("it", "ita", "italic", "ital", "oblique", "bd", "bi", "bold", "boldit", "bolditalic", "regular", "normal", "var", "variable", "wght")
+          }
+          .maxByOrNull { it.displayName.length }
+      if (bestPrefix != null) {
+        return bestPrefix.id to bestPrefix.displayName
+      }
+    }
+    return directId to parsedFamilyName
   }
 
   fun importedFontsDir(filesDir: File): File = File(filesDir, "imported_fonts")
@@ -633,16 +771,54 @@ internal object FreeCanvasFontStorage {
       if (fam.hasNormal) hadNormalBefore.add(fam.id)
     }
 
+    // Parse all files first, then prune each (familyId, role) to only its best representator
+    // (NORMAL, BOLD, ITALIC, BOLD_ITALIC) so selecting multiple weights or variable font sets
+    // never stores redundant weights or lets a weaker weight overwrite Regular/Bold/Italic.
+    val parsedItems =
+      payloads.mapNotNull { (fileNameHint, rawBytes) ->
+        SfntFontMetadataParser.parseAndNormalize(rawBytes, fileNameHint)
+      }
+    if (parsedItems.isEmpty()) {
+      return ImportedFontsBatchResult(
+        families = existingFamilies,
+        newlyVisibleFamilies = emptyList(),
+        variantOnlyFamilies = emptyList(),
+        importedFileCount = 0,
+      )
+    }
+
+    // Ensure upright/base families are registered before matching shorthand variant names
+    val selectedByFamilyAndRole = LinkedHashMap<Pair<String, ImportedFontVariantRole>, Pair<String, ParsedFontMetadata>>()
+    val orderedParsed = parsedItems.sortedByDescending { it.roleMatchScore }
+    val provisionalFamilies = LinkedHashMap<String, ImportedFontFamily>(familyMap)
+    for (parsed in orderedParsed) {
+      val (familyId, displayName) = resolveMatchingFamilyId(parsed.familyName, provisionalFamilies)
+      if (!provisionalFamilies.containsKey(familyId)) {
+        provisionalFamilies[familyId] = ImportedFontFamily(id = familyId, displayName = displayName)
+      }
+      val normalizedRole =
+        when (parsed.role) {
+          ImportedFontVariantRole.THIN -> ImportedFontVariantRole.NORMAL
+          ImportedFontVariantRole.THIN_ITALIC -> ImportedFontVariantRole.ITALIC
+          else -> parsed.role
+        }
+      val key = familyId to normalizedRole
+      val existingPick = selectedByFamilyAndRole[key]
+      if (existingPick == null || parsed.roleMatchScore > existingPick.second.roleMatchScore) {
+        selectedByFamilyAndRole[key] = displayName to parsed.copy(role = normalizedRole)
+      }
+    }
+
     var importedFileCount = 0
     val touchedFamilyIds = LinkedHashSet<String>()
 
-    for ((fileNameHint, rawBytes) in payloads) {
-      val parsed = SfntFontMetadataParser.parseAndNormalize(rawBytes, fileNameHint) ?: continue
-      val familyId = familyIdForName(parsed.familyName)
+    for ((key, pick) in selectedByFamilyAndRole) {
+      val (familyId, role) = key
+      val (displayName, parsed) = pick
       val familyDir = File(importedFontsDir(filesDir), familyId)
       if (!familyDir.exists()) familyDir.mkdirs()
 
-      val targetFileName = "${parsed.role.fileBaseName}.${parsed.extension}"
+      val targetFileName = "${role.fileBaseName}.${parsed.extension}"
       val targetFile = File(familyDir, targetFileName)
       val writeOk =
         runCatching {
@@ -659,15 +835,15 @@ internal object FreeCanvasFontStorage {
 
       val current =
         familyMap[familyId]
-          ?: ImportedFontFamily(id = familyId, displayName = parsed.familyName)
+          ?: ImportedFontFamily(id = familyId, displayName = displayName)
 
       val updated =
-        when (parsed.role) {
+        when (role) {
           ImportedFontVariantRole.NORMAL ->
             current.copy(
               normalFileName = targetFileName,
               supportsVariableBold = current.supportsVariableBold || parsed.supportsVariableBold,
-              supportsVariableThin = current.supportsVariableThin || parsed.supportsVariableThin,
+              supportsVariableThin = false,
               supportsVariableItalic = current.supportsVariableItalic || parsed.supportsVariableItalic,
               variableWeightMin = minOf(current.variableWeightMin, parsed.variableWeightMin),
               variableWeightMax = maxOf(current.variableWeightMax, parsed.variableWeightMax),
@@ -675,10 +851,18 @@ internal object FreeCanvasFontStorage {
               variableSlantMax = maxOf(current.variableSlantMax, parsed.variableSlantMax),
             )
           ImportedFontVariantRole.BOLD -> current.copy(boldFileName = targetFileName)
-          ImportedFontVariantRole.THIN -> current.copy(thinFileName = targetFileName)
-          ImportedFontVariantRole.ITALIC -> current.copy(italicFileName = targetFileName)
+          ImportedFontVariantRole.ITALIC ->
+            current.copy(
+              italicFileName = targetFileName,
+              supportsVariableBold = current.supportsVariableBold || parsed.supportsVariableBold,
+              variableWeightMin = minOf(current.variableWeightMin, parsed.variableWeightMin),
+              variableWeightMax = maxOf(current.variableWeightMax, parsed.variableWeightMax),
+              variableSlantMin = minOf(current.variableSlantMin, parsed.variableSlantMin),
+              variableSlantMax = maxOf(current.variableSlantMax, parsed.variableSlantMax),
+            )
           ImportedFontVariantRole.BOLD_ITALIC -> current.copy(boldItalicFileName = targetFileName)
-          ImportedFontVariantRole.THIN_ITALIC -> current.copy(thinItalicFileName = targetFileName)
+          ImportedFontVariantRole.THIN,
+          ImportedFontVariantRole.THIN_ITALIC -> current
         }
       familyMap[familyId] = updated
       touchedFamilyIds.add(familyId)
@@ -734,7 +918,7 @@ internal object FreeCanvasFontStorage {
     }
     ImportedFontCache.fontFamilies[family.id]?.let { return it }
 
-    val fonts = ArrayList<Font>(6)
+    val fonts = ArrayList<Font>(4)
     fonts.add(Font(file = normalFile, weight = FontWeight.Normal, style = FontStyle.Normal))
 
     val boldFile =
@@ -748,21 +932,6 @@ internal object FreeCanvasFontStorage {
           weight = FontWeight.Bold,
           style = FontStyle.Normal,
           variationSettings = FontVariation.Settings(FontVariation.weight(700)),
-        )
-      )
-    }
-
-    val thinFile =
-      family.thinFileName?.let { variantFile(filesDir, family.id, it) }?.takeIf { it.exists() }
-    if (thinFile != null) {
-      fonts.add(Font(file = thinFile, weight = FontWeight.Thin, style = FontStyle.Normal))
-    } else if (family.supportsVariableThin && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      fonts.add(
-        Font(
-          file = normalFile,
-          weight = FontWeight.Thin,
-          style = FontStyle.Normal,
-          variationSettings = FontVariation.Settings(FontVariation.weight(100)),
         )
       )
     }
@@ -792,6 +961,19 @@ internal object FreeCanvasFontStorage {
       family.boldItalicFileName?.let { variantFile(filesDir, family.id, it) }?.takeIf { it.exists() }
     if (boldItalicFile != null) {
       fonts.add(Font(file = boldItalicFile, weight = FontWeight.Bold, style = FontStyle.Italic))
+    } else if (
+      italicFile != null &&
+        family.supportsVariableBold &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+    ) {
+      fonts.add(
+        Font(
+          file = italicFile,
+          weight = FontWeight.Bold,
+          style = FontStyle.Italic,
+          variationSettings = FontVariation.Settings(FontVariation.weight(700)),
+        )
+      )
     } else if (
       family.supportsVariableBold &&
         family.supportsVariableItalic &&
@@ -852,6 +1034,13 @@ internal object FreeCanvasFontStorage {
         effectiveBold && effectiveItalic -> {
           when {
             boldItalicFile != null -> runCatching { Typeface.createFromFile(boldItalicFile) }.getOrNull()
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+              italicFile != null &&
+              family.supportsVariableBold -> {
+              runCatching {
+                Typeface.Builder(italicFile).setFontVariationSettings("'wght' 700").build()
+              }.getOrNull()
+            }
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
               normalFile != null &&
               family.supportsVariableBold &&

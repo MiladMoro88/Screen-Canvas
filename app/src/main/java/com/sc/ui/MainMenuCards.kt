@@ -345,16 +345,16 @@ internal fun OverlayCard(
   val buttonColor by
     animateColorAsState(
       targetValue =
-        if (isOverlayActive) MaterialTheme.colorScheme.tertiary
-        else MaterialTheme.colorScheme.secondary,
+        if (isOverlayActive) MaterialTheme.colorScheme.secondary
+        else MaterialTheme.colorScheme.primary,
       animationSpec = tween(140, easing = FastOutSlowInEasing),
       label = "overlayBtnBg",
     )
   val buttonContentColor by
     animateColorAsState(
       targetValue =
-        if (isOverlayActive) MaterialTheme.colorScheme.onTertiary
-        else MaterialTheme.colorScheme.onSecondary,
+        if (isOverlayActive) MaterialTheme.colorScheme.onSecondary
+        else MaterialTheme.colorScheme.onPrimary,
       animationSpec = tween(140, easing = FastOutSlowInEasing),
       label = "overlayBtnContent",
     )

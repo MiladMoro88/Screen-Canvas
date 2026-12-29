@@ -527,9 +527,6 @@ class MainActivity : ComponentActivity() {
             contract = ActivityResultContracts.StartActivityForResult()
           ) {
             hasOverlayPermission = Settings.canDrawOverlays(context)
-            if (hasOverlayPermission) {
-              OverlayDrawingService.start(context)
-            }
           }
 
         DisposableEffect(lifecycleOwner) {

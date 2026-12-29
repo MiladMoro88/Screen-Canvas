@@ -350,7 +350,8 @@ fun ScreenCanvasScreen(
               old.shapeAutoCorrectionEnabled == new.shapeAutoCorrectionEnabled &&
               old.alignToEightAxisEnabled == new.alignToEightAxisEnabled &&
               old.relativeSizeScaling == new.relativeSizeScaling &&
-              old.isPdfViewMode == new.isPdfViewMode
+              old.isPdfViewMode == new.isPdfViewMode &&
+              old.pdfViewOpenedFromInAppSave == new.pdfViewOpenedFromInAppSave
           }
         }
       val collectedFc by

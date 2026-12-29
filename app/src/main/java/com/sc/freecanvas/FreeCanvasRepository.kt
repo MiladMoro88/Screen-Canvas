@@ -3867,20 +3867,21 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         return
       }
       activeStrokeLockedPageIndex = pageIdx
+      val localY = paged.visualYToPageLocalY(visPt.y, pageIdx, current.seamlessPages)
       val docPt =
         Offset(
           x = visPt.x.coerceIn(0f, paged.pageWidth),
-          y = paged.visualYToDocY(visPt.y, pageIdx, current.seamlessPages),
+          y = paged.pageLocalYToDocY(pageIdx, localY),
         )
-      startStrokeAtCanvasPoint(docPt)
+      startStrokeAtCanvasPoint(docPt, preserveLockedPage = true)
       return
     }
     activeStrokeLockedPageIndex = null
     val canvasPoint = current.viewToCanvas(viewPoint)
-    startStrokeAtCanvasPoint(canvasPoint)
+    startStrokeAtCanvasPoint(canvasPoint, preserveLockedPage = false)
   }
 
-  fun startStrokeAtCanvasPoint(point: Offset) {
+  fun startStrokeAtCanvasPoint(point: Offset, preserveLockedPage: Boolean = false) {
     val current = _state.value
     val activeTool = current.selectedTool
     val isEraser = activeTool == DrawingTool.ERASER
@@ -3910,7 +3911,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       return
     }
 
-    clearEraseTracking()
+    clearEraseTracking(preserveLockedPage = preserveLockedPage)
     if (isEraser) {
       isAreaErasingGesture = true
       preAreaEraseSnapshot = current.strokes
@@ -3949,21 +3950,24 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     val panY = if (snap.panOffset.y.isFinite()) snap.panOffset.y else 0f
     val invZoom = 1f / safeZoom
     val paged = snap.effectivePagedLayout
-    val lockedPage = activeStrokeLockedPageIndex
     val canvasPoints = ArrayList<Offset>(viewPoints.size)
-    if (paged != null && lockedPage != null) {
-      val safePage = lockedPage.coerceIn(0, paged.safePageCount - 1)
-      val gapOffset = safePage * paged.pageGap(snap.seamlessPages)
-      val minY = paged.pageTopDoc(safePage)
-      val maxY = paged.pageBottomDoc(safePage)
+    if (paged != null) {
+      val resolvedPage =
+        activeStrokeLockedPageIndex
+          ?: snap.activeStroke?.points?.firstOrNull()?.let { paged.pageIndexAtDocY(it.y) }
+          ?: lastStrokeEraserPoint?.let { paged.pageIndexAtDocY(it.y) }
+          ?: paged.pageIndexAtVisualY((viewPoints.first().y - panY) * invZoom, snap.seamlessPages)
+      val safePage = resolvedPage.coerceIn(0, paged.safePageCount - 1)
+      activeStrokeLockedPageIndex = safePage
       for (i in viewPoints.indices) {
         val pt = viewPoints[i]
         val rawX = (pt.x - panX) * invZoom
         val rawVisY = (pt.y - panY) * invZoom
+        val localY = paged.visualYToPageLocalY(rawVisY, safePage, snap.seamlessPages)
         canvasPoints.add(
           Offset(
             x = rawX.coerceIn(0f, paged.pageWidth),
-            y = (rawVisY - gapOffset).coerceIn(minY, maxY),
+            y = paged.pageLocalYToDocY(safePage, localY),
           )
         )
       }
@@ -4416,6 +4420,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     clearEraseTracking()
     preEditTextSnapshot = null
     preTransformTextSnapshot = null
+    preTransformImageSnapshot = null
+    preCropImageSnapshot = null
     draggingTextPointerView = null
     _state.update {
       it.copy(
@@ -4434,6 +4440,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         isActiveSlotAutoSaveEligible = false,
         hasUnsavedChanges = false,
         activePdfDocument = null,
+        isPdfViewMode = false,
+        pdfViewOpenedFromInAppSave = false,
         undoHistory = emptyList(),
         redoHistory = emptyList(),
         activeStroke = null,
@@ -4644,6 +4652,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     clearEraseTracking()
     preEditTextSnapshot = null
     preTransformTextSnapshot = null
+    preTransformImageSnapshot = null
+    preCropImageSnapshot = null
     draggingTextPointerView = null
     userResetWorkspaceExplicitly = false
     var createdSlot: FreeCanvasSaveSlot? = null
@@ -4708,10 +4718,14 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         saveSlots = updatedSlotsSnapshot,
         strokes = emptyList(),
         textItems = emptyList(),
+        imageItems = emptyList(),
         selectedTextId = null,
+        selectedImageId = null,
         editingTextId = null,
         isDraggingText = false,
         isTextOverTrash = false,
+        isDraggingImage = false,
+        isImageOverTrash = false,
         deletingText = null,
         activeSaveSlotId = newSlot.id,
         isActiveSlotAutoSaveEligible = false,
@@ -4723,6 +4737,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         lastTrimFadeTrailing = false,
         activePdfDocument = null,
         isPdfViewMode = false,
+        pdfViewOpenedFromInAppSave = false,
         pdfViewDisplayName = null,
         pdfViewStoragePath = null,
         pdfViewBookmarks = emptyList(),
@@ -4754,6 +4769,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     clearEraseTracking()
     preEditTextSnapshot = null
     preTransformTextSnapshot = null
+    preTransformImageSnapshot = null
+    preCropImageSnapshot = null
     draggingTextPointerView = null
     userResetWorkspaceExplicitly = true
     var prunedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
@@ -4786,10 +4803,14 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         saveSlots = nextSlots,
         strokes = emptyList(),
         textItems = emptyList(),
+        imageItems = emptyList(),
         selectedTextId = null,
+        selectedImageId = null,
         editingTextId = null,
         isDraggingText = false,
         isTextOverTrash = false,
+        isDraggingImage = false,
+        isImageOverTrash = false,
         deletingText = null,
         activeSaveSlotId = null,
         isActiveSlotAutoSaveEligible = false,
@@ -4801,6 +4822,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         lastTrimFadeTrailing = false,
         activePdfDocument = null,
         isPdfViewMode = false,
+        pdfViewOpenedFromInAppSave = false,
         pdfViewDisplayName = null,
         pdfViewStoragePath = null,
         pdfViewBookmarks = emptyList(),
@@ -4873,6 +4895,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     clearEraseTracking()
     preEditTextSnapshot = null
     preTransformTextSnapshot = null
+    preTransformImageSnapshot = null
+    preCropImageSnapshot = null
     prePlacedSliderSnapshot = null
     draggingTextPointerView = null
     activeStrokeStartedFromEdge = false
@@ -4891,16 +4915,21 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       current.copy(
         strokes = emptyList(),
         textItems = emptyList(),
+        imageItems = emptyList(),
         selectedTextId = null,
+        selectedImageId = null,
         editingTextId = null,
         isDraggingText = false,
         isTextOverTrash = false,
+        isDraggingImage = false,
+        isImageOverTrash = false,
         deletingText = null,
         activeSaveSlotId = null,
         isActiveSlotAutoSaveEligible = false,
         hasUnsavedChanges = false,
         activePdfDocument = pdfDoc,
         isPdfViewMode = true,
+        pdfViewOpenedFromInAppSave = true,
         pdfViewDisplayName = slot.name,
         pdfViewStoragePath = null,
         pdfViewBookmarks = slot.bookmarks,
@@ -5539,6 +5568,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           lastTrimFadeTrailing = false,
           activePdfDocument = loadedPdfDoc,
           isPdfViewMode = false,
+          pdfViewOpenedFromInAppSave = false,
           pdfViewDisplayName = null,
           pdfViewStoragePath = null,
           pdfViewBookmarks = emptyList(),
@@ -5836,7 +5866,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     return added
   }
 
-  fun jumpToPage(pageNumber: Int): Boolean {
+  fun jumpToPage(pageNumber: Int, topBarBottomPx: Int = 0): Boolean {
     var jumped = false
     _state.update { current ->
       val docForPages =
@@ -5868,8 +5898,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       val safeZoom =
         if (current.zoom.isFinite()) current.zoom.coerceIn(current.minZoom, current.maxZoom)
         else current.minZoom
-      val vh = current.viewportSize.height.toFloat()
-      val topMargin = if (vh > 0f) (vh * 0.06f).coerceIn(16f, 64f) else 0f
+      val topMargin = topBarBottomPx.coerceAtLeast(0).toFloat() + 10f
       val rawTargetPanY = -(targetPage.top * safeZoom) + topMargin
       val clampedPan =
         clampFreeCanvasPan(
@@ -5883,6 +5912,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           isPdf = true,
           isInfinite = false,
           baseScale = 1f,
+          minTopMarginPx = topMargin,
         )
       current.copy(
         panOffset = clampedPan,
@@ -6097,6 +6127,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     clearEraseTracking()
     preEditTextSnapshot = null
     preTransformTextSnapshot = null
+    preTransformImageSnapshot = null
+    preCropImageSnapshot = null
     prePlacedSliderSnapshot = null
     draggingTextPointerView = null
     userResetWorkspaceExplicitly = false
@@ -6113,16 +6145,21 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       current.copy(
         strokes = emptyList(),
         textItems = emptyList(),
+        imageItems = emptyList(),
         selectedTextId = null,
+        selectedImageId = null,
         editingTextId = null,
         isDraggingText = false,
         isTextOverTrash = false,
+        isDraggingImage = false,
+        isImageOverTrash = false,
         deletingText = null,
         activeSaveSlotId = null,
         isActiveSlotAutoSaveEligible = false,
         hasUnsavedChanges = false,
         activePdfDocument = preparedDoc,
         isPdfViewMode = true,
+        pdfViewOpenedFromInAppSave = false,
         pdfViewDisplayName = displayName,
         pdfViewStoragePath = storagePath,
         pdfViewBookmarks = emptyList(),
@@ -6275,6 +6312,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         hasUnsavedChanges = false,
         activePdfDocument = persistentDoc,
         isPdfViewMode = false,
+        pdfViewOpenedFromInAppSave = false,
         pdfViewDisplayName = null,
         pdfViewStoragePath = null,
         pdfViewBookmarks = emptyList(),
@@ -6331,6 +6369,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     clearEraseTracking()
     preEditTextSnapshot = null
     preTransformTextSnapshot = null
+    preTransformImageSnapshot = null
+    preCropImageSnapshot = null
     prePlacedSliderSnapshot = null
     draggingTextPointerView = null
     _state.update { current ->
@@ -6347,10 +6387,14 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       current.copy(
         strokes = emptyList(),
         textItems = emptyList(),
+        imageItems = emptyList(),
         selectedTextId = null,
+        selectedImageId = null,
         editingTextId = null,
         isDraggingText = false,
         isTextOverTrash = false,
+        isDraggingImage = false,
+        isImageOverTrash = false,
         deletingText = null,
         activeSaveSlotId = null,
         isActiveSlotAutoSaveEligible = false,
@@ -6362,6 +6406,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         lastTrimFadeTrailing = false,
         activePdfDocument = null,
         isPdfViewMode = false,
+        pdfViewOpenedFromInAppSave = false,
         pdfViewDisplayName = null,
         pdfViewStoragePath = null,
         pdfViewBookmarks = emptyList(),
@@ -6935,7 +6980,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     }
   }
 
-  private fun clearEraseTracking() {
+  private fun clearEraseTracking(preserveLockedPage: Boolean = false) {
     isStrokeErasingGesture = false
     lastStrokeEraserPoint = null
     preStrokeEraseSnapshot = null
@@ -6943,7 +6988,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     preAreaEraseSnapshot = null
     preRefineStrokesSnapshot = null
     pendingInsertBeforeStrokeId = null
-    activeStrokeLockedPageIndex = null
+    if (!preserveLockedPage) {
+      activeStrokeLockedPageIndex = null
+    }
     _liveEraserCursorCanvasPosition.value = null
   }
 

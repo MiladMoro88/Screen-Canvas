@@ -800,12 +800,18 @@ internal fun FreeCanvasHost(
     if (!disableBlur && screenBackdrop == null) rememberBackdropCaptureState() else null
   val resolvedUnsavedBackdrop = screenBackdrop ?: hostFallbackBackdrop
 
+  val isExternalPdfViewOnly =
+    resolvedUiState.isPdfViewMode && !resolvedUiState.pdfViewOpenedFromInAppSave
+
   val performDirectClose: () -> Unit = {
     val currentState = repository.state.value
-    if (currentState.isPdfViewMode) {
+    if (currentState.isPdfViewMode && !currentState.pdfViewOpenedFromInAppSave) {
       repository.exitPdfViewMode(context)
       onCloseApp()
       (context as? Activity)?.finish()
+    } else if (currentState.isPdfViewMode) {
+      repository.exitPdfViewMode(context)
+      onRequestClose()
     } else {
       repository.persistActiveSlotViewportIfChanged()
       onRequestClose()
@@ -959,7 +965,7 @@ internal fun FreeCanvasHost(
       !showStandaloneUnsavedDialog &&
       !isFinalizingUnsavedClose
 
-  if (LocalOnBackPressedDispatcherOwner.current != null) {
+  if (LocalOnBackPressedDispatcherOwner.current != null && !isExternalPdfViewOnly) {
     PredictiveBackHandler(enabled = hostBackEnabled) { progress ->
       var clearedEdgeOnStart = false
       var startedUnsavedFlow = false
@@ -1114,6 +1120,13 @@ internal fun FreeCanvasHost(
         }
         throw e
       }
+    }
+  } else if (isExternalPdfViewOnly) {
+    BackHandler(enabled = hostBackEnabled) {
+      predictiveBackActive = false
+      repository.cancelOrRollbackRecentEdgeStroke()
+      repository.commitOrClearTextFocus()
+      performDirectClose()
     }
   } else {
     BackHandler(enabled = hostBackEnabled) {
@@ -1972,10 +1985,14 @@ private fun FreeCanvasWorkspace(
     repository.commitOrClearTextFocus()
     val latest = repository.state.value
     when {
-      latest.isPdfViewMode -> {
+      latest.isPdfViewMode && !latest.pdfViewOpenedFromInAppSave -> {
         repository.exitPdfViewMode(context)
         onCloseApp()
         (context as? Activity)?.finish()
+      }
+      latest.isPdfViewMode -> {
+        repository.exitPdfViewMode(context)
+        onClose()
       }
       latest.hasUnsavedChanges &&
         (latest.hasAnyDrawing || latest.activeSaveSlotId != null || latest.isViewingPdf) -> {
@@ -3140,6 +3157,7 @@ private fun FreeCanvasWorkspace(
             isLandscape = renderedTopBarLandscape,
             titleText = topBarTitle,
             isPdfViewMode = uiState.isPdfViewMode,
+            showPdfViewImportButton = !uiState.pdfViewOpenedFromInAppSave,
             isTitleClickable = true,
             isTitleLongClickable = hasSaveInfoTarget,
             interactionEnabled = topBarInteractionEnabled,
@@ -3386,6 +3404,7 @@ private fun FreeCanvasWorkspace(
               else -> false
             },
           isPdfViewMode = uiState.isPdfViewMode,
+          pdfViewOpenedFromInAppSave = uiState.pdfViewOpenedFromInAppSave,
           disableBlur = disableBlur,
           backdrop = settingsBackdrop,
           scrollOffsetProvider = { uiState.panZoomRevision.toInt() },
@@ -3448,7 +3467,7 @@ private fun FreeCanvasWorkspace(
                 )
               }
             } else {
-              if (repository.jumpToPage(bookmark.pageNumber)) {
+              if (repository.jumpToPage(bookmark.pageNumber, topBarBottomPx = activeTopBarBottomPx)) {
                 repository.showHudMessage(
                   context.getString(
                     R.string.free_canvas_save_info_jumped_page_toast,
@@ -3753,7 +3772,7 @@ private fun FreeCanvasWorkspace(
             }
           },
           onJumpToPage = { page ->
-            if (repository.jumpToPage(page)) {
+            if (repository.jumpToPage(page, topBarBottomPx = activeTopBarBottomPx)) {
               repository.showHudMessage(
                 context.getString(R.string.free_canvas_save_info_jumped_page_toast, page)
               )
@@ -3810,7 +3829,7 @@ private fun FreeCanvasWorkspace(
               null
             },
           onImportToEdit =
-            if (uiState.isPdfViewMode) {
+            if (uiState.isPdfViewMode && !uiState.pdfViewOpenedFromInAppSave) {
               {
                 showQuickActionsMenu = false
                 openPopover = OverlayPopover.NONE
@@ -4685,6 +4704,7 @@ private fun FreeCanvasTopBar(
   isLandscape: Boolean,
   titleText: String,
   isPdfViewMode: Boolean = false,
+  showPdfViewImportButton: Boolean = true,
   isTitleClickable: Boolean = false,
   isTitleLongClickable: Boolean = isTitleClickable,
   interactionEnabled: Boolean = true,
@@ -4878,31 +4898,33 @@ private fun FreeCanvasTopBar(
             verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             if (isPdfViewMode) {
-              FilledTonalIconButton(
-                onClick = {
-                  importTactile.triggerClickBounce()
-                  onImportPdfViewClick()
-                },
-                enabled = interactionEnabled,
-                interactionSource = importInteraction,
-                colors =
-                  IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    disabledContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    disabledContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                  ),
-                modifier =
-                  Modifier.size(48.dp)
-                    .tactileScale(importTactile)
-                    .semantics { contentDescription = importDesc }
-                    .testTag("free_canvas_pdf_view_import_button"),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.UploadFile,
-                  contentDescription = null,
-                  modifier = Modifier.size(20.dp),
-                )
+              if (showPdfViewImportButton) {
+                FilledTonalIconButton(
+                  onClick = {
+                    importTactile.triggerClickBounce()
+                    onImportPdfViewClick()
+                  },
+                  enabled = interactionEnabled,
+                  interactionSource = importInteraction,
+                  colors =
+                    IconButtonDefaults.filledTonalIconButtonColors(
+                      containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                      contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                      disabledContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                      disabledContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    ),
+                  modifier =
+                    Modifier.size(48.dp)
+                      .tactileScale(importTactile)
+                      .semantics { contentDescription = importDesc }
+                      .testTag("free_canvas_pdf_view_import_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.UploadFile,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                  )
+                }
               }
             } else {
               FilledTonalIconButton(
@@ -5132,31 +5154,33 @@ private fun FreeCanvasTopBar(
           horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
           if (isPdfViewMode) {
-            FilledTonalIconButton(
-              onClick = {
-                importTactile.triggerClickBounce()
-                onImportPdfViewClick()
-              },
-              enabled = interactionEnabled,
-              interactionSource = importInteraction,
-              colors =
-                IconButtonDefaults.filledTonalIconButtonColors(
-                  containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                  contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                  disabledContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                  disabledContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                ),
-              modifier =
-                Modifier.size(48.dp)
-                  .tactileScale(importTactile)
-                  .semantics { contentDescription = importDesc }
-                  .testTag("free_canvas_pdf_view_import_button"),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.UploadFile,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-              )
+            if (showPdfViewImportButton) {
+              FilledTonalIconButton(
+                onClick = {
+                  importTactile.triggerClickBounce()
+                  onImportPdfViewClick()
+                },
+                enabled = interactionEnabled,
+                interactionSource = importInteraction,
+                colors =
+                  IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    disabledContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    disabledContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                  ),
+                modifier =
+                  Modifier.size(48.dp)
+                    .tactileScale(importTactile)
+                    .semantics { contentDescription = importDesc }
+                    .testTag("free_canvas_pdf_view_import_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.UploadFile,
+                  contentDescription = null,
+                  modifier = Modifier.size(20.dp),
+                )
+              }
             }
           } else {
             FilledTonalIconButton(

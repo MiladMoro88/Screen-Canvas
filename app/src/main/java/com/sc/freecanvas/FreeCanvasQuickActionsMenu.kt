@@ -155,6 +155,7 @@ internal fun FreeCanvasQuickActionsMenu(
   isPdfEditMode: Boolean = false,
   canRemovePage: Boolean = false,
   isPdfViewMode: Boolean,
+  pdfViewOpenedFromInAppSave: Boolean = false,
   disableBlur: Boolean,
   backdrop: BackdropCaptureState?,
   scrollOffsetProvider: () -> Int,
@@ -423,43 +424,46 @@ internal fun FreeCanvasQuickActionsMenu(
               verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
               // Category 1: Save
-              Column(
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-                modifier =
-                  Modifier.graphicsLayer {
-                    val p = section0Progress.coerceIn(0f, 1.18f)
-                    alpha = section0Progress.coerceIn(0f, 1f)
-                    translationY = (1f - p) * -itemLiftPx
-                    scaleX = 0.92f + 0.08f * p
-                    scaleY = 0.92f + 0.08f * p
-                  },
-              ) {
-                QuickActionCategoryHeader(
-                  icon = Icons.Rounded.Save,
-                  title = stringResource(R.string.quick_actions_category_save),
-                )
-                if (isPdfViewMode) {
-                  QuickActionMenuButton(
-                    icon = Icons.Rounded.UploadFile,
-                    label = stringResource(R.string.quick_actions_import_to_edit),
-                    testTag = "quick_actions_import_to_edit_button",
-                    isPrimary = true,
-                    onClick = {
-                      onDismiss()
-                      onImportToEdit()
+              val showSaveCategory = !(isPdfViewMode && pdfViewOpenedFromInAppSave)
+              if (showSaveCategory) {
+                Column(
+                  verticalArrangement = Arrangement.spacedBy(3.dp),
+                  modifier =
+                    Modifier.graphicsLayer {
+                      val p = section0Progress.coerceIn(0f, 1.18f)
+                      alpha = section0Progress.coerceIn(0f, 1f)
+                      translationY = (1f - p) * -itemLiftPx
+                      scaleX = 0.92f + 0.08f * p
+                      scaleY = 0.92f + 0.08f * p
                     },
-                  )
-                } else {
-                  QuickActionMenuButton(
+                ) {
+                  QuickActionCategoryHeader(
                     icon = Icons.Rounded.Save,
-                    label = stringResource(R.string.free_canvas_save_now),
-                    testTag = "quick_actions_save_now_button",
-                    isPrimary = true,
-                    onClick = {
-                      onDismiss()
-                      onSaveNow()
-                    },
+                    title = stringResource(R.string.quick_actions_category_save),
                   )
+                  if (isPdfViewMode) {
+                    QuickActionMenuButton(
+                      icon = Icons.Rounded.UploadFile,
+                      label = stringResource(R.string.quick_actions_import_to_edit),
+                      testTag = "quick_actions_import_to_edit_button",
+                      isPrimary = true,
+                      onClick = {
+                        onDismiss()
+                        onImportToEdit()
+                      },
+                    )
+                  } else {
+                    QuickActionMenuButton(
+                      icon = Icons.Rounded.Save,
+                      label = stringResource(R.string.free_canvas_save_now),
+                      testTag = "quick_actions_save_now_button",
+                      isPrimary = true,
+                      onClick = {
+                        onDismiss()
+                        onSaveNow()
+                      },
+                    )
+                  }
                 }
               }
 

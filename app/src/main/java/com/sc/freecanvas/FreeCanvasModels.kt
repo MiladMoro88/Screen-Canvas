@@ -111,15 +111,31 @@ data class FreeCanvasPagedLayout(
     return visualY in top..(top + pageHeight)
   }
 
+  fun visualYToPageLocalY(visualY: Float, pageIndex: Int, seamless: Boolean): Float {
+    val idx = pageIndex.coerceIn(0, safePageCount - 1)
+    return (visualY - pageTopVisual(idx, seamless)).coerceIn(0f, pageHeight)
+  }
+
+  fun pageLocalYToDocY(pageIndex: Int, localY: Float): Float {
+    val idx = pageIndex.coerceIn(0, safePageCount - 1)
+    return pageTopDoc(idx) + localY.coerceIn(0f, pageHeight)
+  }
+
+  fun docYToPageIndexAndLocalY(docY: Float): Pair<Int, Float> {
+    val idx = pageIndexAtDocY(docY)
+    val localY = (docY - pageTopDoc(idx)).coerceIn(0f, pageHeight)
+    return idx to localY
+  }
+
   fun visualYToDocY(visualY: Float, pageIndex: Int, seamless: Boolean): Float {
     val idx = pageIndex.coerceIn(0, safePageCount - 1)
-    val gapOffset = idx * pageGap(seamless)
-    return (visualY - gapOffset).coerceIn(pageTopDoc(idx), pageBottomDoc(idx))
+    val localY = visualYToPageLocalY(visualY, idx, seamless)
+    return pageLocalYToDocY(idx, localY)
   }
 
   fun docYToVisualY(docY: Float, seamless: Boolean): Float {
-    val idx = pageIndexAtDocY(docY)
-    return docY + idx * pageGap(seamless)
+    val (idx, localY) = docYToPageIndexAndLocalY(docY)
+    return pageTopVisual(idx, seamless) + localY
   }
 
   fun toPdfDocumentEquivalent(seamless: Boolean): FreeCanvasPdfDocument {
@@ -451,6 +467,7 @@ data class FreeCanvasUiState(
   val lastTrimFadeToken: Long = 0L,
   val activePdfDocument: FreeCanvasPdfDocument? = null,
   val isPdfViewMode: Boolean = false,
+  val pdfViewOpenedFromInAppSave: Boolean = false,
   val pdfViewDisplayName: String? = null,
   val pdfViewStoragePath: String? = null,
   val pdfViewBookmarks: List<FreeCanvasBookmark> = emptyList(),
@@ -748,6 +765,7 @@ internal fun clampFreeCanvasPan(
   isPdf: Boolean = false,
   isInfinite: Boolean = false,
   baseScale: Float = if (isPdf) 1f else FREE_CANVAS_BASE_WORLD_SCALE,
+  minTopMarginPx: Float = 0f,
 ): Offset {
   val safePanX = if (pan.x.isFinite()) pan.x else 0f
   val safePanY = if (pan.y.isFinite()) pan.y else 0f
@@ -789,7 +807,7 @@ internal fun clampFreeCanvasPan(
     if (isPdf) (vh * 0.14f).coerceAtMost(140f)
     else (vh * 0.25f).coerceAtMost(220f)
   val minY = vh - scaledH - marginY
-  val maxY = marginY
+  val maxY = maxOf(marginY, minTopMarginPx)
   return Offset(
     x = clampedX,
     y = safePanY.coerceIn(minOf(minY, maxY), maxOf(minY, maxY)),
