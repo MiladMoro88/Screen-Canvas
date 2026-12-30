@@ -1,6 +1,6 @@
 # 🛠️ Screen Canvas — Technical Reference (`README_Technical.md`)
 
-Comprehensive technical reference, architecture guide, module/function catalog, data schemas, signing certificate details, and release workflow for **Screen Canvas**. Looking for the user-facing feature overview and guide? See **[`README.md`](./README.md)** or download **[v2.6.1 Releases](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.6.1)**.
+Comprehensive technical reference, architecture guide, module/function catalog, data schemas, signing certificate details, and release workflow for **Screen Canvas**. Looking for the user-facing feature overview and guide? See **[`README.md`](./README.md)** or download **[v2.6.2 Releases](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.6.2)**.
 
 ### 📑 Table of Contents
 1. [🧭 Project Identity & Runtime Summary](#1--project-identity--runtime-summary)
@@ -10,7 +10,7 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 5. [🧩 Module & Function Reference](#5--module--function-reference)
 6. [🗄️ DataStore Preference Keys](#6-️-datastore-preference-keys)
 7. [🧪 Automated Test Suite (`app/src/test/java/com/sc/`)](#7--automated-test-suite-appsrctestjavacomsc)
-8. [🗂️ Version History Summary (2.6.1 → 2.0.0-beta6)](#8-️-version-history-summary-261--200-beta6)
+8. [🗂️ Version History Summary (2.6.2 → 2.0.0-beta6)](#8-️-version-history-summary-262--200-beta6)
 
 ---
 
@@ -20,13 +20,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.6.1` |
-| **Version Code** | `104` |
+| **Version Name** | `2.6.2` |
+| **Version Code** | `105` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Release Output** | Automated via GitHub Actions (`.github/workflows/release.yml`) → [GitHub Releases (`v2.6.1`)](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.6.1) (no local `apk/` folder) |
+| **Release Output** | Automated via GitHub Actions (`.github/workflows/release.yml`) → [GitHub Releases (`v2.6.2`)](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.6.2) (no local `apk/` folder) |
 
 ### High-Level Architecture
 
@@ -478,6 +478,7 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - **`ReleaseV236RobolectricTest.kt`**: Covers `2.3.6`: title-free `AppLanguageSection`, `FreeCanvasFontOption.RUBIK` light-as-normal / regular-as-bold mapping, `detectTextLayoutDirection` / `wrapWithStrongBidiIsolate` first-strong-character bidi rules, `detectSystemDefaultLanguage` Persian detection, localized gesture finger groups/triggers/actions, and Persian Quick Settings tile / shortcut strings.
 - **`ReleaseV237RobolectricTest.kt`**: Covers `2.3.7`: localized `gestures_active_count` badge rendering in Persian (`GesturesSection`) and `MainActivity` handling `CONFIG_LOCALE` / `CONFIG_LAYOUT_DIRECTION` to avoid recreation flash on language switch.
 - **`ReleaseV238RobolectricTest.kt`**: Covers `2.3.8`: collision-free dynamic shortcuts localization (`dyn_launch_overlay`, `dyn_open_free_canvas`, `open_water_canvas`), `resolveOrientationFromDisplay` & `classifySensorOrientation` angle hysteresis, `AppLanguageSection` localized `"App Language"` / `"زبان برنامه"` header, `FREE_CANVAS_MIN_ZOOM = 0.125f`, `unit_px_value` formatting (`px` / `پیکسل`), and vertical `FreeCanvasToolOverlay` remaining on-screen in Persian RTL.
+- **`ReleaseV262RobolectricTest.kt`**: Covers `2.6.2`: `HandwritingModelDownloadController.classifyFailure` (HTTP 403/region block vs network vs other), `FreeCanvasHandwritingModelDownloadDialog` `Checking` loading state and differentiated error UI, `FreeCanvasHandwritingPadOverlay` auto-hiding `EN · Local` badge after 3s, `WaterCanvasUiState().pageDecoration == BIG_GRID`, and `ExternalXmlRestoreModal`, `ExternalDcfImportModal`, and `ExternalImageChoiceModal` callbacks.
 - **`ReleaseV261RobolectricTest.kt`**: Covers `2.6.1`: `FreeCanvasPlacedTextModal` pinned bottom actions (`placed_text_pinned_actions` containing **Handwrite** and **Delete** outside the scrollable region) and `onLongPressHandwrite` callback; `FreeCanvasHandwritingModelDownloadDialog` hiding the removed remaining-bytes node while displaying speed and suppressing raw Java exception codenames in `Failed`; and `FreeCanvasHandwritingModelDeleteDialog` rendering and Cancel/Delete callbacks.
 - **`ReleaseV260RobolectricTest.kt`**: Covers `2.6.0`: `HandwritingTextFormatter` English-only ASCII/punctuation filtering, smart punctuation spacing, and backspace trimming; `HandwritingModelFormatter` byte/speed/progress formatting; `FreeCanvasRepository` handwriting lifecycle (`beginHandwritingOnText`, `appendHandwrittenText`, `backspaceHandwrittenText`, `finishHandwritingOnText` with undo commit, unselect, and previous-tool preservation); `FreeCanvasPlacedTextModal` wide non-pilly **Handwrite** button above **Delete**; `FreeCanvasHandwritingPadOverlay` controls/status chips and exact `52.dp` height parity across Undo, Close, and Backspace; `FreeCanvasHandwritingModelDownloadDialog` confirm/downloading/complete/failed states; `FreeCanvasQuickActionsMenu` Insert category spacing parity with Bookmarks; and merged manifest `MlKitInitProvider` removal check.
 - **`ReleaseV254RobolectricTest.kt`**: Covers `2.5.4`: per-page `FreeCanvasPagedLayout` coordinate helpers (`visualYToPageLocalY`, `pageLocalYToDocY`, `docYToPageIndexAndLocalY`), zero-drift stroke start + append across pages 0, 1, 2, 3, and 5 (preserving `activeStrokeLockedPageIndex` through `startStrokeAtCanvasPoint`), `jumpToPage(page, topBarBottomPx)` landing exactly `topBarBottomPx + 10f` px from top (including page 1 via `minTopMarginPx`), `openSavedPdfSlotInViewMode` setting `pdfViewOpenedFromInAppSave = true`, `resetCanvasSession`/`resetToEmptyCanvas`/`createNewInfiniteCanvasSlot` clearing `imageItems` and `selectedImageId`, and `FreeCanvasFontStorage` multi-font variant grouping + role-score pruning (including variable font upright/italic pairs).
@@ -492,8 +493,14 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 
 ---
 
-## 8. 🗂️ Version History Summary (2.6.1 → 2.0.0-beta6)
+## 8. 🗂️ Version History Summary (2.6.2 → 2.0.0-beta6)
 
+- **2.6.2** (`versionCode = 105`):
+  - **Immediate Checking Loading Popup & Slide-Up Transitions (`FreeCanvasHandwritingRecognizer.kt`, `FreeCanvasHandwritingModelDialog.kt`, `FreeCanvasHost.kt`)**: Added `checkEnglishModelStatus(context): Result<Boolean>`, kept `Checking` visible inside `FreeCanvasHandwritingModelDownloadDialog` with `CircularProgressIndicator`, cached downloaded state in `FreeCanvasHost` (refreshed when Text Settings opens, updated on download/delete) so long-pressing **Handwrite** opens `FreeCanvasHandwritingModelDeleteDialog` immediately when installed and is a silent no-op (no haptic/toast/dialog) when not downloaded, and switched both dialogs to `slideInVertically`/`slideOutVertically`.
+  - **HTTP 403 / Region Block Classification**: Added `HandwritingDownloadFailureKind` (`NETWORK`, `REGION_BLOCKED_403`, `OTHER`) and `HandwritingModelDownloadController.classifyFailure` so `FailedContent` differentiates HTTP `403` / region blocks from network errors without raw Java exception codenames.
+  - **Handwriting Pad Polish (`FreeCanvasHandwritingPad.kt`, `FreeCanvasTouchView.kt`)**: Auto-hid the `EN · Local` badge after `3000L` ms with `AnimatedVisibility`, replaced translucent sliding faded strokes with an opaque `lerp(inkColor, opaqueBoardBase, dimFraction).copy(alpha = 1f)` color so intersections never darken, suppressed toast when clicking **Handwrite**, and wired double-tap on a textbox (`onDoubleTapTextItem`) to launch Handwriting Pad with `handwriting_pad_started_toast`.
+  - **Scoped Sharing & External File Popups (`AndroidManifest.xml`, `FreeCanvasSlotDialogs.kt`, `MainViewModel.kt`, `MainActivity.kt`, `ScreenCanvasScreen.kt`)**: Removed un-scoped `application/octet-stream` and `application/json` MIME types, added `image/*` and `*.zip`/`*.xml` `VIEW` pathPatterns, routed incoming URIs via `AppDropParser.parseUris`, and added slide-up blurred modals (`ExternalXmlRestoreModal`, `ExternalDcfImportModal` accepting validated `.zip`/`.dcf` packages, and 3-button `ExternalImageChoiceModal` for Infinite/Paged/Cancel).
+  - **Default Grid (`WaterCanvasModels.kt`)**: Changed `WaterCanvasUiState.pageDecoration` default from `SMALL_GRID` to `BIG_GRID` (matching Free Canvas).
 - **2.6.1** (`versionCode = 104`):
   - **Text Settings Layout & Long-Press Model Delete (`FreeCanvasTextOptionsModal.kt`, `FreeCanvasHost.kt`, `values/strings.xml`, `values-fa/strings.xml`)**: Removed both `HorizontalDivider`s before and after `placed_text_group_behavior` (Behavior title + toggle). Moved **Handwrite** and **Delete** into a pinned bottom `Column` (`placed_text_pinned_actions`) outside the scrollable `Column`. Converted **Handwrite** to a `Surface` using `combinedClickable` (`onClick` + `onLongClick` with `HapticFeedbackType.LongPress`) wired to `onLongPressHandwriteFromPlacedText`, which checks `isEnglishModelDownloaded` and either opens `FreeCanvasHandwritingModelDeleteDialog` (if installed) or shows `handwriting_model_not_downloaded_toast` (if absent).
   - **Live OkHttp Download Tracking & Remaining Removal (`FreeCanvasHandwritingRecognizer.kt`, `FreeCanvasHandwritingModelDialog.kt`)**: Identified why speed/remaining remained stuck in `2.6.0` — `digital-ink-recognition:19.0.0` (`DigitalInkRecognitionFileDependencyManager$DownloadWorker`) downloads via **`WorkManager` + `OkHttp3`**, not Android's system `DownloadManager`, so `DownloadManager.query(...)` always returned `null`. Replaced primary polling with `TrafficStats.getUidRxBytes(Process.myUid())` delta sampling every `250ms` against the real compressed archive size from ML Kit's `assets/manifest.json` (`en_us_20191208_compact_fst_zip` = `10_457_976L` bytes), EMA-smoothing transfer speed (`0.60`/`0.40`) and holding the last speed sample up to `2500ms` to avoid flashing `"Connecting…"`. Kept `DownloadManager` polling as a secondary fallback when `TrafficStats` returns `UNSUPPORTED`. Removed `remainingBytes`, `computeRemainingBytes`, `handwriting_model_remaining_*` strings, and `handwriting_model_remaining_text`.

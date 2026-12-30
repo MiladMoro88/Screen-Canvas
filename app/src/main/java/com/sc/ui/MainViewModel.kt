@@ -14,6 +14,7 @@ import com.sc.drawing.OverlayDirection
 import com.sc.drawing.OverlaySize
 import com.sc.drawing.OverlayTransparency
 import com.sc.drawing.SettingsSyncCoordinator
+import com.sc.freecanvas.FreeCanvasDcfPackage
 import com.sc.freecanvas.FreeCanvasPdfStorage
 import com.sc.freecanvas.FreeCanvasRepository
 import com.sc.freecanvas.FreeCanvasUiState
@@ -40,6 +41,22 @@ data class PendingExternalPdfChoice(
   val summaryName: String,
 )
 
+data class PendingExternalXmlRestore(
+  val fileName: String,
+  val xmlText: String,
+  val appliedCount: Int,
+)
+
+data class PendingExternalDcfImport(
+  val packages: List<FreeCanvasDcfPackage>,
+  val summaryName: String,
+)
+
+data class PendingExternalImageChoice(
+  val uris: List<Uri>,
+  val summaryName: String,
+)
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
   private val repository: DrawingRepository = DrawingRepository.getInstance(application)
   val freeCanvasRepository: FreeCanvasRepository = FreeCanvasRepository.getInstance(application)
@@ -51,6 +68,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   private val _pendingExternalPdfChoice = MutableStateFlow<PendingExternalPdfChoice?>(null)
   val pendingExternalPdfChoice: StateFlow<PendingExternalPdfChoice?> =
     _pendingExternalPdfChoice.asStateFlow()
+
+  private val _pendingExternalXmlRestore = MutableStateFlow<PendingExternalXmlRestore?>(null)
+  val pendingExternalXmlRestore: StateFlow<PendingExternalXmlRestore?> =
+    _pendingExternalXmlRestore.asStateFlow()
+
+  private val _pendingExternalDcfImport = MutableStateFlow<PendingExternalDcfImport?>(null)
+  val pendingExternalDcfImport: StateFlow<PendingExternalDcfImport?> =
+    _pendingExternalDcfImport.asStateFlow()
+
+  private val _pendingExternalImageChoice = MutableStateFlow<PendingExternalImageChoice?>(null)
+  val pendingExternalImageChoice: StateFlow<PendingExternalImageChoice?> =
+    _pendingExternalImageChoice.asStateFlow()
 
   init {
     SettingsSyncCoordinator.bind(repository, freeCanvasRepository)
@@ -247,6 +276,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     } finally {
       clearPendingPdfStagingDir(context)
     }
+  }
+
+  fun stageExternalXmlRestore(fileName: String, xmlText: String, appliedCount: Int) {
+    _pendingExternalXmlRestore.value = PendingExternalXmlRestore(fileName, xmlText, appliedCount)
+  }
+
+  fun consumeExternalXmlRestore(): PendingExternalXmlRestore? {
+    val current = _pendingExternalXmlRestore.value
+    _pendingExternalXmlRestore.value = null
+    return current
+  }
+
+  fun dismissExternalXmlRestore() {
+    _pendingExternalXmlRestore.value = null
+  }
+
+  fun stageExternalDcfImport(packages: List<FreeCanvasDcfPackage>, summaryName: String) {
+    if (packages.isEmpty()) return
+    _pendingExternalDcfImport.value = PendingExternalDcfImport(packages, summaryName)
+  }
+
+  fun consumeExternalDcfImport(): PendingExternalDcfImport? {
+    val current = _pendingExternalDcfImport.value
+    _pendingExternalDcfImport.value = null
+    return current
+  }
+
+  fun dismissExternalDcfImport() {
+    _pendingExternalDcfImport.value = null
+  }
+
+  fun stageExternalImageChoice(uris: List<Uri>, summaryName: String) {
+    if (uris.isEmpty()) return
+    _pendingExternalImageChoice.value = PendingExternalImageChoice(uris, summaryName)
+  }
+
+  fun consumeExternalImageChoice(): PendingExternalImageChoice? {
+    val current = _pendingExternalImageChoice.value
+    _pendingExternalImageChoice.value = null
+    return current
+  }
+
+  fun dismissExternalImageChoice() {
+    _pendingExternalImageChoice.value = null
   }
 
   fun cleanupTemporaryPdfCaches(context: Context) {

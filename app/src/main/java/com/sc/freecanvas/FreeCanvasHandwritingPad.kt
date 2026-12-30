@@ -53,6 +53,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -72,9 +73,11 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -100,7 +103,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 internal const val HANDWRITING_RECOGNIZE_DELAY_MS = 1000L
-private const val HANDWRITING_FADED_ALPHA = 0.16f
+internal const val HANDWRITING_READY_BADGE_AUTO_HIDE_MS = 3000L
+private const val HANDWRITING_FADED_INK_WEIGHT = 0.22f
 private const val HANDWRITING_SLIDE_MS = 320
 
 private data class FadedHandwritingBatch(
@@ -153,10 +157,21 @@ internal fun FreeCanvasHandwritingPadOverlay(
         ?: MlKitEnglishHandwritingEngine(context.applicationContext)
     }
   var modelStatus by remember(textId) { mutableStateOf(HandwritingModelStatus.CHECKING) }
+  var showReadyBadge by remember(textId) { mutableStateOf(true) }
 
   DisposableEffect(engine) {
     engine.ensureModelReady { status -> modelStatus = status }
     onDispose { engine.close() }
+  }
+
+  LaunchedEffect(textId, modelStatus, visible) {
+    if (visible && modelStatus == HandwritingModelStatus.READY) {
+      showReadyBadge = true
+      delay(HANDWRITING_READY_BADGE_AUTO_HIDE_MS)
+      showReadyBadge = false
+    } else if (modelStatus != HandwritingModelStatus.READY) {
+      showReadyBadge = true
+    }
   }
 
   val activeStrokes = remember(textId) { mutableStateListOf<HandwritingInkStroke>() }
@@ -263,6 +278,8 @@ internal fun FreeCanvasHandwritingPadOverlay(
     } else {
       Color(0xFFF6F7FA).copy(alpha = if (blurEnabled) 0.72f else 0.88f)
     }
+  val opaqueBoardBase =
+    boardFillColor.compositeOver(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 1f))
   val boardBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
   val guideLineColor =
     if (boardFillColor.luminance() > 0.5f) Color.Black.copy(alpha = 0.14f)
@@ -402,16 +419,22 @@ internal fun FreeCanvasHandwritingPadOverlay(
                   pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f),
                 )
 
-                // Previous recognized batch sliding left and fading to barely visible
+                // Previous recognized batch sliding left with an opaque dimmed color so overlaps never darken
                 val faded = fadedBatch
                 if (faded != null && faded.strokes.isNotEmpty()) {
                   val p = fadedSlideProgress.value.coerceIn(0f, 1f)
                   val translateX = -slideTargetShiftPx * p
-                  val alpha = 1f - (1f - HANDWRITING_FADED_ALPHA) * p
+                  val dimFraction = (1f - HANDWRITING_FADED_INK_WEIGHT) * p
+                  val dimmedOpaqueColor =
+                    lerp(
+                      start = latestInkColor.copy(alpha = 1f),
+                      stop = opaqueBoardBase.copy(alpha = 1f),
+                      fraction = dimFraction,
+                    ).copy(alpha = 1f)
                   withTransform({ translate(left = translateX, top = 0f) }) {
                     drawHandwritingStrokes(
                       strokes = faded.strokes,
-                      color = latestInkColor.copy(alpha = alpha),
+                      color = dimmedOpaqueColor,
                       strokeWidthPx = brushWidth,
                     )
                   }
@@ -451,28 +474,35 @@ internal fun FreeCanvasHandwritingPadOverlay(
                   .testTag("handwriting_pad_status_chip")
               when (modelStatus) {
                 HandwritingModelStatus.READY -> {
-                  Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f),
-                    modifier = statusModifier,
+                  androidx.compose.animation.AnimatedVisibility(
+                    visible = showReadyBadge,
+                    enter = fadeIn(tween(180)),
+                    exit = fadeOut(tween(300)),
+                    modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
                   ) {
-                    Row(
-                      modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                      verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    Surface(
+                      shape = RoundedCornerShape(10.dp),
+                      color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f),
+                      modifier = Modifier.testTag("handwriting_pad_status_chip"),
                     ) {
-                      Icon(
-                        imageVector = Icons.Rounded.Translate,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                        modifier = Modifier.size(13.dp),
-                      )
-                      Text(
-                        text = stringResource(R.string.handwriting_pad_badge_en),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                      )
+                      Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                      ) {
+                        Icon(
+                          imageVector = Icons.Rounded.Translate,
+                          contentDescription = null,
+                          tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                          modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                          text = stringResource(R.string.handwriting_pad_badge_en),
+                          style = MaterialTheme.typography.labelSmall,
+                          fontWeight = FontWeight.SemiBold,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                      }
                     }
                   }
                 }

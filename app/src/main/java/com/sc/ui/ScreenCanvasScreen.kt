@@ -125,7 +125,10 @@ import com.sc.drawing.GestureTrigger
 import com.sc.drawing.OverlayDirection
 import com.sc.drawing.OverlaySize
 import com.sc.drawing.OverlayTransparency
+import com.sc.freecanvas.ExternalDcfImportModal
+import com.sc.freecanvas.ExternalImageChoiceModal
 import com.sc.freecanvas.ExternalPdfChoiceModal
+import com.sc.freecanvas.ExternalXmlRestoreModal
 import com.sc.freecanvas.FreeCanvasBackgroundPresets
 import com.sc.freecanvas.FreeCanvasDeleteFontConfirmDialog
 import com.sc.freecanvas.FreeCanvasGestureDefaults
@@ -211,6 +214,15 @@ fun ScreenCanvasScreen(
   openWaterCanvasShortcutTrigger: Int = 0,
   pendingExternalPdfChoice: PendingExternalPdfChoice? = null,
   onDismissExternalPdfChoice: () -> Unit = {},
+  pendingExternalXmlRestore: PendingExternalXmlRestore? = null,
+  onDismissExternalXmlRestore: () -> Unit = {},
+  onConsumeExternalXmlRestore: () -> PendingExternalXmlRestore? = { null },
+  pendingExternalDcfImport: PendingExternalDcfImport? = null,
+  onDismissExternalDcfImport: () -> Unit = {},
+  onConfirmExternalDcfImport: () -> Unit = {},
+  pendingExternalImageChoice: PendingExternalImageChoice? = null,
+  onDismissExternalImageChoice: () -> Unit = {},
+  onConfirmExternalImageChoice: (Boolean) -> Unit = {},
   onChooseViewExternalPdf: () -> Unit = {},
   onChooseEditExternalPdf: () -> Unit = {},
   onStageDroppedPdfUris: (suspend (List<Uri>) -> Boolean)? = null,
@@ -276,6 +288,21 @@ fun ScreenCanvasScreen(
   if (pendingExternalPdfChoice != null) {
     lastPendingExternalPdfSummary = pendingExternalPdfChoice.summaryName
   }
+  val externalXmlRestoreVisibleState = remember { MutableTransitionState(false) }
+  var lastPendingExternalXmlFileName by remember { mutableStateOf("") }
+  if (pendingExternalXmlRestore != null) {
+    lastPendingExternalXmlFileName = pendingExternalXmlRestore.fileName
+  }
+  val externalDcfImportVisibleState = remember { MutableTransitionState(false) }
+  var lastPendingExternalDcfSummary by remember { mutableStateOf("") }
+  if (pendingExternalDcfImport != null) {
+    lastPendingExternalDcfSummary = pendingExternalDcfImport.summaryName
+  }
+  val externalImageChoiceVisibleState = remember { MutableTransitionState(false) }
+  var lastPendingExternalImageSummary by remember { mutableStateOf("") }
+  if (pendingExternalImageChoice != null) {
+    lastPendingExternalImageSummary = pendingExternalImageChoice.summaryName
+  }
   gestureModalVisibleState.targetState = gestureConfiguratorScope != null
   colorPickerVisibleState.targetState = editingPaletteRequest != null
   resetConfirmVisibleState.targetState = showResetConfirm
@@ -287,6 +314,9 @@ fun ScreenCanvasScreen(
   adaptiveTextColorInfoVisibleState.targetState = showAdaptiveTextColorInfo
   deleteFontVisibleState.targetState = pendingDeleteFont != null
   externalPdfChoiceVisibleState.targetState = pendingExternalPdfChoice != null
+  externalXmlRestoreVisibleState.targetState = pendingExternalXmlRestore != null
+  externalDcfImportVisibleState.targetState = pendingExternalDcfImport != null
+  externalImageChoiceVisibleState.targetState = pendingExternalImageChoice != null
 
   val effectiveFreeCanvasRepo =
     freeCanvasRepository ?: remember { FreeCanvasRepository.createForTesting() }
@@ -393,6 +423,9 @@ fun ScreenCanvasScreen(
     waterFeatureActive &&
       !freeCanvasVisible &&
       pendingExternalPdfChoice == null &&
+      pendingExternalXmlRestore == null &&
+      pendingExternalDcfImport == null &&
+      pendingExternalImageChoice == null &&
       freeCanvasUiState?.isPdfViewMode != true
   LaunchedEffect(allowWaterCanvasLoading, effectiveWaterCanvasRepo) {
     if (allowWaterCanvasLoading) {
@@ -618,6 +651,12 @@ fun ScreenCanvasScreen(
     deleteFontVisibleState.currentState || deleteFontVisibleState.targetState
   val externalPdfChoiceActive =
     externalPdfChoiceVisibleState.currentState || externalPdfChoiceVisibleState.targetState
+  val externalXmlRestoreActive =
+    externalXmlRestoreVisibleState.currentState || externalXmlRestoreVisibleState.targetState
+  val externalDcfImportActive =
+    externalDcfImportVisibleState.currentState || externalDcfImportVisibleState.targetState
+  val externalImageChoiceActive =
+    externalImageChoiceVisibleState.currentState || externalImageChoiceVisibleState.targetState
   val stickyTopBarActive =
     isFramePacedCloseBar ||
       (wasFramePacedCloseBar && stickyTopBarTarget > 0.5f) ||
@@ -637,6 +676,9 @@ fun ScreenCanvasScreen(
         (adaptiveTextColorInfoVisibleState.currentState != adaptiveTextColorInfoVisibleState.targetState) ||
         (deleteFontVisibleState.currentState != deleteFontVisibleState.targetState) ||
         (externalPdfChoiceVisibleState.currentState != externalPdfChoiceVisibleState.targetState) ||
+        (externalXmlRestoreVisibleState.currentState != externalXmlRestoreVisibleState.targetState) ||
+        (externalDcfImportVisibleState.currentState != externalDcfImportVisibleState.targetState) ||
+        (externalImageChoiceVisibleState.currentState != externalImageChoiceVisibleState.targetState) ||
         mainMenuSaveActionsTransitioning ||
         stickyTopBarAnim.isRunning ||
         searchPopupTransitioning)
@@ -662,6 +704,9 @@ fun ScreenCanvasScreen(
         adaptiveTextColorInfoActive ||
         deleteFontActive ||
         externalPdfChoiceActive ||
+        externalXmlRestoreActive ||
+        externalDcfImportActive ||
+        externalImageChoiceActive ||
         mainMenuSaveActionsActive ||
         freeCanvasUnsavedBackdropActive ||
         searchPopupActive ||
@@ -2763,6 +2808,81 @@ fun ScreenCanvasScreen(
             onDismiss = onDismissExternalPdfChoice,
             onChooseView = onChooseViewExternalPdf,
             onChooseEdit = onChooseEditExternalPdf,
+          )
+        }
+      }
+
+      if (externalXmlRestoreActive) {
+        Box(modifier = Modifier.fillMaxSize().zIndex(21f)) {
+          ExternalXmlRestoreModal(
+            visible = pendingExternalXmlRestore != null,
+            visibleState = externalXmlRestoreVisibleState,
+            fileName = pendingExternalXmlRestore?.fileName ?: lastPendingExternalXmlFileName,
+            disableBlur = uiState.disableBlur,
+            screenBackdrop = screenBackdrop,
+            onDismiss = onDismissExternalXmlRestore,
+            onConfirmRestore = {
+              val pending = onConsumeExternalXmlRestore() ?: return@ExternalXmlRestoreModal
+              menuScope.launch {
+                val result =
+                  withContext(Dispatchers.IO) { parseAndValidateSettingsXml(pending.xmlText) }
+                if (result.appliedCount > 0) {
+                  effectiveWaterCanvasRepo.awaitInitialLoad()
+                  applyValidatedSettingsImport(
+                    result = result,
+                    callbacks = menuSettingsCallbacks,
+                    onSetSyncSettingsEnabled = onSetSyncSettingsEnabled,
+                    onSelectOverlayColor = onSelectOverlayColor,
+                    onSelectOverlayHighlightColor = onSelectOverlayHighlightColor,
+                    onUpdateOverlayPaletteColor = onUpdatePaletteColor,
+                    onUpdateOverlayHighlightPaletteColor = onUpdateHighlightPaletteColor,
+                    onSaveOverlayGestureBindings = onSaveGestureBindings,
+                    currentOverlayGestures = uiState.gestureBindings,
+                    freeCanvasRepo = effectiveFreeCanvasRepo,
+                    waterCanvasRepo = effectiveWaterCanvasRepo,
+                    onSetEasterEggState = onSetEasterEggState,
+                  )
+                }
+                if (result.errors.isNotEmpty()) {
+                  pendingSettingsImportErrors = result.errors
+                } else {
+                  Toast.makeText(
+                    context,
+                    context.getString(R.string.settings_import_success, result.appliedCount),
+                    Toast.LENGTH_SHORT,
+                  ).show()
+                }
+              }
+            },
+          )
+        }
+      }
+
+      if (externalDcfImportActive) {
+        Box(modifier = Modifier.fillMaxSize().zIndex(22f)) {
+          ExternalDcfImportModal(
+            visible = pendingExternalDcfImport != null,
+            visibleState = externalDcfImportVisibleState,
+            fileSummary = pendingExternalDcfImport?.summaryName ?: lastPendingExternalDcfSummary,
+            disableBlur = uiState.disableBlur,
+            screenBackdrop = screenBackdrop,
+            onDismiss = onDismissExternalDcfImport,
+            onConfirmImport = onConfirmExternalDcfImport,
+          )
+        }
+      }
+
+      if (externalImageChoiceActive) {
+        Box(modifier = Modifier.fillMaxSize().zIndex(23f)) {
+          ExternalImageChoiceModal(
+            visible = pendingExternalImageChoice != null,
+            visibleState = externalImageChoiceVisibleState,
+            fileSummary = pendingExternalImageChoice?.summaryName ?: lastPendingExternalImageSummary,
+            disableBlur = uiState.disableBlur,
+            screenBackdrop = screenBackdrop,
+            onDismiss = onDismissExternalImageChoice,
+            onCreateInfiniteCanvas = { onConfirmExternalImageChoice(false) },
+            onCreatePagedCanvas = { onConfirmExternalImageChoice(true) },
           )
         }
       }

@@ -360,7 +360,7 @@ data class WaterCanvasUiState(
   val canvasBackgroundColor: Color = FreeCanvasBackgroundPresets.defaultLightColor,
   val hasCustomBackgroundColor: Boolean = false,
   val isDarkTheme: Boolean = false,
-  val pageDecoration: FreeCanvasPageDecoration = FreeCanvasPageDecoration.SMALL_GRID,
+  val pageDecoration: FreeCanvasPageDecoration = FreeCanvasPageDecoration.BIG_GRID,
   val pageDecorationType: FreeCanvasPageDecorationType = FreeCanvasPageDecorationType.SOLID,
   val brushPaletteColors: List<Color> = WaterCanvasBrushPalette.defaultColors,
   val selectedBrushSlotIndex: Int = 0,

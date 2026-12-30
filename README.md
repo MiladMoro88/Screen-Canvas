@@ -2,8 +2,8 @@
 
 Draw, annotate, highlight, check off tasks, and take notes anywhere on Android — right on top of any app with the floating **Overlay**, or inside **Free Canvas**, an expansive workspace with multi-page PDF annotation, images, rich text boxes with per-line checkboxes, custom fonts, and portable `.dcf` packages.
 
-> **[⬇️ Download Screen Canvas v2.6.1 (Releases Page)](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.6.1)**  
-> **Latest version:** `2.6.1` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
+> **[⬇️ Download Screen Canvas v2.6.2 (Releases Page)](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.6.2)**  
+> **Latest version:** `2.6.2` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
 > **Developers:** Looking for architecture details, module maps, DataStore keys, build workflow, or full technical history? See **[`README_Technical.md`](./README_Technical.md)**.
 
 ### 📑 Navigation
@@ -38,7 +38,7 @@ Draw, annotate, highlight, check off tasks, and take notes anywhere on Android �
 
 ## 🚀 Getting Started
 
-1. **Install the APK** — Click [here to open the releases page of version 2.6.1](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.6.1) to download and install the APK on Android 7.0 (API 24) or newer.
+1. **Install the APK** — Click [here to open the releases page of version 2.6.2](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.6.2) to download and install the APK on Android 7.0 (API 24) or newer.
 2. **Allow Overlay Permission (for Overlay mode)** — Tap **Show Overlay** (or the permission prompt) on the Main Menu and grant *Display over other apps*. After granting permission, Screen Canvas simply stops asking — tap **Show Overlay** whenever you want to launch it. Free Canvas works right away without extra permissions.
 3. **Quick Ways to Launch**
    - **Quick Settings Tile:** Add the *Screen Canvas* tile to your notification shade to toggle the floating overlay from anywhere.
@@ -196,7 +196,16 @@ Every setting in Screen Canvas is listed below. You can also find any option ins
 
 ## 🗒️ Changelog
 
-### 2.6.1 (Latest)
+### 2.6.2 (Latest)
+- ⏳ **Instant Model Loading Popup:** Tapping **Handwrite** when the model isn't ready immediately slides up a loading popup while checking model status and download metadata, with clear error handling if retrieval fails.
+- 🤫 **Safer Hold on Handwrite:** Long-pressing **Handwrite** now slides up the delete-model popup immediately when the model is installed, and silently does nothing if the model isn't downloaded yet.
+- 🌍 **Clearer Region vs. Network Errors:** Download popups now distinguish HTTP `403` / region-restricted errors from general internet connection issues (without raw Java exception text).
+- ✍️ **Cleaner Handwriting Pad:** The `EN · Local` badge now fades away automatically after 3 seconds, and previous strokes sliding left use an opaque dimmed color so overlapping lines (like `i` over `H`) no longer darken at intersections.
+- 👆 **Double-Tap Handwrite Shortcut:** Double-tapping a textbox now opens the Handwriting Pad directly with a helpful toast notification, while tapping the **Handwrite** button itself opens silently without a toast.
+- 📤 **Scoped Sharing & Slide-Up Import Popups:** Screen Canvas now appears in Android's Share / Open-With menus strictly for **XML**, **DCF**, **ZIP**, **PDF**, and **image** files — validating Settings XML exports before asking to restore, accepting `.zip` files with valid DCF structure for canvas import, keeping PDF View-Only vs. Edit choices, and letting you place shared images onto a new **Infinite** or **Paged** canvas.
+- #️⃣ **Regular Grid Default:** Both Free Canvas and Water Canvas now default to the spacious regular **Grid** background.
+
+### 2.6.1
 - 📌 **Pinned Handwrite & Delete Buttons:** **Handwrite** and **Delete** in **Text Settings** now stay pinned at the bottom of the popup instead of scrolling out of view, making them quick to tap anytime.
 - 🧹 **Cleaner Behavior Section:** Removed the extra divider lines above and below the **Behavior** title and checkbox toggle in **Text Settings**.
 - 🗑️ **Hold Handwrite to Delete Model:** Press and hold the **Handwrite** button to open a confirmation popup to delete the downloaded English handwriting model. Once removed, tapping **Handwrite** again prompts you to download it fresh.

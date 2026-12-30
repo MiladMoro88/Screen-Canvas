@@ -8,8 +8,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -32,9 +32,12 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.PublicOff
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -77,7 +80,7 @@ internal fun FreeCanvasHandwritingModelDownloadDialog(
   modifier: Modifier = Modifier,
 ) {
   val showing = visibleState.currentState || visibleState.targetState
-  if (!showing || state is HandwritingModelDownloadState.Idle || state is HandwritingModelDownloadState.Checking) {
+  if (!showing || state is HandwritingModelDownloadState.Idle) {
     return
   }
 
@@ -92,7 +95,8 @@ internal fun FreeCanvasHandwritingModelDownloadDialog(
       alpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 0.72f
     )
   val dismissOnScrim =
-    state is HandwritingModelDownloadState.ConfirmRequired ||
+    state is HandwritingModelDownloadState.Checking ||
+      state is HandwritingModelDownloadState.ConfirmRequired ||
       state is HandwritingModelDownloadState.Failed
 
   Box(modifier = modifier.fillMaxSize()) {
@@ -116,16 +120,19 @@ internal fun FreeCanvasHandwritingModelDownloadDialog(
     AnimatedVisibility(
       visibleState = visibleState,
       enter =
-        fadeIn(tween(180)) +
-          scaleIn(
-            initialScale = 0.93f,
-            animationSpec =
-              spring(
-                dampingRatio = Spring.DampingRatioLowBouncy,
-                stiffness = Spring.StiffnessMediumLow,
-              ),
-          ),
-      exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.94f, animationSpec = tween(140, easing = FastOutSlowInEasing)),
+        slideInVertically(
+          initialOffsetY = { it },
+          animationSpec =
+            spring(
+              dampingRatio = Spring.DampingRatioNoBouncy,
+              stiffness = 380f,
+            ),
+        ),
+      exit =
+        slideOutVertically(
+          targetOffsetY = { it },
+          animationSpec = tween(190, easing = FastOutSlowInEasing),
+        ),
       modifier = Modifier.fillMaxSize(),
     ) {
       Box(
@@ -158,6 +165,9 @@ internal fun FreeCanvasHandwritingModelDownloadDialog(
             verticalArrangement = Arrangement.spacedBy(14.dp),
           ) {
             when (state) {
+              HandwritingModelDownloadState.Checking -> {
+                CheckingContent(onCancel = onCancel)
+              }
               is HandwritingModelDownloadState.ConfirmRequired -> {
                 ConfirmContent(
                   sourceLabel = state.sourceLabel,
@@ -180,17 +190,68 @@ internal fun FreeCanvasHandwritingModelDownloadDialog(
               }
               is HandwritingModelDownloadState.Failed -> {
                 FailedContent(
+                  kind = state.kind,
                   onCancel = onCancel,
                   onRetry = onRetryDownload,
                 )
               }
-              HandwritingModelDownloadState.Idle,
-              HandwritingModelDownloadState.Checking -> Unit
+              HandwritingModelDownloadState.Idle -> Unit
             }
           }
         }
       }
     }
+  }
+}
+
+@Composable
+private fun CheckingContent(onCancel: () -> Unit) {
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Surface(
+      shape = RoundedCornerShape(14.dp),
+      color = MaterialTheme.colorScheme.secondaryContainer,
+      contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+      modifier = Modifier.size(44.dp),
+    ) {
+      Box(contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(
+          modifier = Modifier.size(22.dp).testTag("handwriting_model_checking_progress"),
+          strokeWidth = 2.4.dp,
+          color = MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+      }
+    }
+    Text(
+      text = stringResource(R.string.handwriting_model_checking_title),
+      style = MaterialTheme.typography.titleMedium,
+      fontWeight = FontWeight.SemiBold,
+      modifier = Modifier.weight(1f),
+    )
+  }
+
+  Text(
+    text = stringResource(R.string.handwriting_model_checking_subtitle),
+    style = MaterialTheme.typography.bodyMedium,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+  )
+
+  OutlinedButton(
+    onClick = onCancel,
+    shape = RoundedCornerShape(14.dp),
+    modifier =
+      Modifier.fillMaxWidth()
+        .height(48.dp)
+        .testTag("handwriting_model_cancel_button"),
+  ) {
+    SingleLineAutoSizeText(
+      text = stringResource(R.string.action_cancel),
+      style = MaterialTheme.typography.labelLarge,
+      fontWeight = FontWeight.Medium,
+    )
   }
 }
 
@@ -531,9 +592,31 @@ private fun CompleteContent(onDone: () -> Unit) {
 
 @Composable
 private fun FailedContent(
+  kind: HandwritingDownloadFailureKind,
   onCancel: () -> Unit,
   onRetry: () -> Unit,
 ) {
+  val icon =
+    when (kind) {
+      HandwritingDownloadFailureKind.REGION_BLOCKED_403 -> Icons.Rounded.PublicOff
+      HandwritingDownloadFailureKind.NETWORK -> Icons.Rounded.CloudOff
+      HandwritingDownloadFailureKind.OTHER -> Icons.Rounded.ErrorOutline
+    }
+  val titleRes =
+    when (kind) {
+      HandwritingDownloadFailureKind.REGION_BLOCKED_403 ->
+        R.string.handwriting_model_region_blocked_title
+      HandwritingDownloadFailureKind.NETWORK -> R.string.handwriting_model_failed_title
+      HandwritingDownloadFailureKind.OTHER -> R.string.handwriting_model_failed_generic_title
+    }
+  val subtitleRes =
+    when (kind) {
+      HandwritingDownloadFailureKind.REGION_BLOCKED_403 ->
+        R.string.handwriting_model_region_blocked_subtitle
+      HandwritingDownloadFailureKind.NETWORK -> R.string.handwriting_model_failed_subtitle
+      HandwritingDownloadFailureKind.OTHER -> R.string.handwriting_model_failed_generic_subtitle
+    }
+
   Row(
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -547,24 +630,25 @@ private fun FailedContent(
     ) {
       Box(contentAlignment = Alignment.Center) {
         Icon(
-          imageVector = Icons.Rounded.CloudOff,
+          imageVector = icon,
           contentDescription = null,
           modifier = Modifier.size(22.dp),
         )
       }
     }
     Text(
-      text = stringResource(R.string.handwriting_model_failed_title),
+      text = stringResource(titleRes),
       style = MaterialTheme.typography.titleMedium,
       fontWeight = FontWeight.SemiBold,
-      modifier = Modifier.weight(1f),
+      modifier = Modifier.weight(1f).testTag("handwriting_model_failed_title"),
     )
   }
 
   Text(
-    text = stringResource(R.string.handwriting_model_failed_subtitle),
+    text = stringResource(subtitleRes),
     style = MaterialTheme.typography.bodyMedium,
     color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.testTag("handwriting_model_failed_subtitle"),
   )
 
   Row(
@@ -675,21 +759,19 @@ internal fun FreeCanvasHandwritingModelDeleteDialog(
     AnimatedVisibility(
       visibleState = visibleState,
       enter =
-        fadeIn(tween(180)) +
-          scaleIn(
-            initialScale = 0.93f,
-            animationSpec =
-              spring(
-                dampingRatio = Spring.DampingRatioLowBouncy,
-                stiffness = Spring.StiffnessMediumLow,
-              ),
-          ),
+        slideInVertically(
+          initialOffsetY = { it },
+          animationSpec =
+            spring(
+              dampingRatio = Spring.DampingRatioNoBouncy,
+              stiffness = 380f,
+            ),
+        ),
       exit =
-        fadeOut(tween(140)) +
-          scaleOut(
-            targetScale = 0.94f,
-            animationSpec = tween(140, easing = FastOutSlowInEasing),
-          ),
+        slideOutVertically(
+          targetOffsetY = { it },
+          animationSpec = tween(190, easing = FastOutSlowInEasing),
+        ),
       modifier = Modifier.fillMaxSize(),
     ) {
       Box(

@@ -558,4 +558,23 @@
     <string name="handwriting_model_delete_subtitle">آیا مدل دست‌نویس انگلیسی دانلودشده از دستگاه شما حذف شود؟ دفعه بعد که روی دست‌نویس بزنید، دوباره درخواست دانلود نمایش داده می‌شود.</string>
     <string name="handwriting_model_deleted_toast">مدل دست‌نویس حذف شد</string>
     <string name="handwriting_model_not_downloaded_toast">مدل دست‌نویس هنوز دانلود نشده است</string>
+    <!-- Version 2.6.2: Handwriting polish & scoped sharing popups -->
+    <string name="handwriting_model_checking_title">در حال بررسی مدل دست‌نویس…</string>
+    <string name="handwriting_model_checking_subtitle">در حال دریافت وضعیت مدل محلی و اطلاعات دانلود.</string>
+    <string name="handwriting_model_region_blocked_title">محدودیت دسترسی (۴۰۳)</string>
+    <string name="handwriting_model_region_blocked_subtitle">سرور گوگل با خطای محدودیت منطقه‌ای یا دسترسی (HTTP 403) پاسخ داد. با VPN یا شبکه دیگری دوباره تلاش کنید.</string>
+    <string name="handwriting_model_failed_generic_title">آماده‌سازی مدل ناموفق بود</string>
+    <string name="handwriting_model_failed_generic_subtitle">در حال حاضر امکان دریافت یا دانلود مدل دست‌نویس انگلیسی وجود ندارد. لطفاً بعداً دوباره تلاش کنید.</string>
+    <string name="handwriting_pad_started_toast">صفحه دست‌نویس باز شد</string>
+    <string name="external_xml_restore_title">بازیابی تنظیمات از XML؟</string>
+    <string name="external_xml_restore_subtitle">این فایل (%1$s) حاوی خروجی معتبر تنظیمات Screen Canvas است. آیا تنظیمات اکنون بازیابی شوند؟</string>
+    <string name="external_xml_action_restore">بازیابی تنظیمات</string>
+    <string name="settings_import_invalid_xml_toast">این فایل XML خروجی معتبر تنظیمات Screen Canvas نیست</string>
+    <string name="external_dcf_import_title">وارد کردن بسته بوم؟</string>
+    <string name="external_dcf_import_subtitle">آیا می‌خواهید «%1$s» را به Screen Canvas وارد کنید؟</string>
+    <string name="external_dcf_action_import">وارد کردن بوم</string>
+    <string name="external_image_choice_title">وارد کردن تصویر به بوم جدید</string>
+    <string name="external_image_choice_subtitle">نوع بوم جدید را برای قرار دادن «%1$s» انتخاب کنید.</string>
+    <string name="external_image_action_infinite">ساخت بوم نامحدود</string>
+    <string name="external_image_action_paged">ساخت بوم صفحه‌بندی‌شده</string>
 </resources>

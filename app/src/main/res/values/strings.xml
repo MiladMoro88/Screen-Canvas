@@ -558,4 +558,23 @@
     <string name="handwriting_model_delete_subtitle">Remove the downloaded English handwriting model from your device? You will be prompted to download it again the next time you tap Handwrite.</string>
     <string name="handwriting_model_deleted_toast">Handwriting model deleted</string>
     <string name="handwriting_model_not_downloaded_toast">Handwriting model is not downloaded yet</string>
+    <!-- Version 2.6.2: Handwriting polish & scoped sharing popups -->
+    <string name="handwriting_model_checking_title">Checking Handwriting Model…</string>
+    <string name="handwriting_model_checking_subtitle">Retrieving local model status and download details.</string>
+    <string name="handwriting_model_region_blocked_title">Access Restricted (403)</string>
+    <string name="handwriting_model_region_blocked_subtitle">The Google model server responded with a region or access block (HTTP 403). Try again using a VPN or another network.</string>
+    <string name="handwriting_model_failed_generic_title">Couldn\'t Prepare Model</string>
+    <string name="handwriting_model_failed_generic_subtitle">Unable to retrieve or download the English handwriting model right now. Please try again later.</string>
+    <string name="handwriting_pad_started_toast">Handwriting pad opened</string>
+    <string name="external_xml_restore_title">Restore Settings from XML?</string>
+    <string name="external_xml_restore_subtitle">This file (%1$s) contains a valid Screen Canvas settings export. Restore these settings now?</string>
+    <string name="external_xml_action_restore">Restore Settings</string>
+    <string name="settings_import_invalid_xml_toast">This XML file is not a valid Screen Canvas settings export</string>
+    <string name="external_dcf_import_title">Import Canvas Package?</string>
+    <string name="external_dcf_import_subtitle">Do you want to import "%1$s" into Screen Canvas?</string>
+    <string name="external_dcf_action_import">Import Canvas</string>
+    <string name="external_image_choice_title">Import Image to New Canvas</string>
+    <string name="external_image_choice_subtitle">Choose the type of canvas to create and place "%1$s" on.</string>
+    <string name="external_image_action_infinite">Create an Infinite Canvas</string>
+    <string name="external_image_action_paged">Create a Paged Canvas</string>
 </resources>

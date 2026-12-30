@@ -97,11 +97,9 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -418,7 +416,6 @@ internal fun FreeCanvasPlacedTextModal(
   onDeleteText: (Long) -> Unit,
 ) {
   val context = LocalContext.current
-  val haptics = LocalHapticFeedback.current
   val blurEnabled = !disableBlur && canvasBackdrop != null
   val modalShowing = visibleState.currentState || visibleState.targetState
   val modalTransitioning = visibleState.currentState != visibleState.targetState
@@ -1143,7 +1140,6 @@ internal fun FreeCanvasPlacedTextModal(
                         onStartHandwrite(activeItem.id)
                       },
                       onLongClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         onLongPressHandwrite(activeItem.id)
                       },
                     )

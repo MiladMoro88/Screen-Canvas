@@ -49,6 +49,7 @@ internal fun FreeCanvasTouchSurface(
   onGestureAction: (MultiTouchAsyncGesture) -> Unit,
   onLongPressTextItem: (Long) -> Unit = {},
   onLongPressImageItem: (Long) -> Unit = {},
+  onDoubleTapTextItem: ((Long) -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val latestTouchDown = rememberUpdatedState(onCanvasTouchDown)
@@ -56,6 +57,7 @@ internal fun FreeCanvasTouchSurface(
   val latestGestureAction = rememberUpdatedState(onGestureAction)
   val latestLongPressText = rememberUpdatedState(onLongPressTextItem)
   val latestLongPressImage = rememberUpdatedState(onLongPressImageItem)
+  val latestDoubleTapText = rememberUpdatedState(onDoubleTapTextItem)
 
   AndroidView(
     factory = { ctx ->
@@ -67,6 +69,10 @@ internal fun FreeCanvasTouchSurface(
         onGestureAction = { gesture -> latestGestureAction.value(gesture) },
         onLongPressTextItem = { textId -> latestLongPressText.value(textId) },
         onLongPressImageItem = { imageId -> latestLongPressImage.value(imageId) },
+        onDoubleTapTextItem = { textId ->
+          val cb = latestDoubleTapText.value
+          if (cb != null) cb(textId) else repository.requestTextFocus(textId)
+        },
       ).apply {
         setStatusBarHidden(isStatusBarHidden)
         onSystemBarRevealTokenChanged(systemBarRevealToken)
@@ -89,6 +95,7 @@ internal class FreeCanvasTouchContainer(
   private val onGestureAction: (MultiTouchAsyncGesture) -> Unit,
   private val onLongPressTextItem: (Long) -> Unit = {},
   private val onLongPressImageItem: (Long) -> Unit = {},
+  private val onDoubleTapTextItem: ((Long) -> Unit)? = null,
 ) : FrameLayout(context) {
 
   init {
@@ -1304,7 +1311,12 @@ internal class FreeCanvasTouchContainer(
           if (isDoubleTap) {
             lastTappedTextId = null
             lastTappedTextTimeMs = 0L
-            repository.requestTextFocus(tappedTextId)
+            val cb = onDoubleTapTextItem
+            if (cb != null) {
+              cb(tappedTextId)
+            } else {
+              repository.requestTextFocus(tappedTextId)
+            }
           } else if (
             currentState.editingTextId == tappedTextId ||
               (tappedItem != null && tappedItem.text.isBlank())

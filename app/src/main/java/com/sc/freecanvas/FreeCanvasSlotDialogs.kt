@@ -3423,6 +3423,577 @@ internal fun ExternalPdfChoiceModal(
 }
 
 @Composable
+internal fun ExternalXmlRestoreModal(
+  visible: Boolean,
+  visibleState: MutableTransitionState<Boolean>,
+  fileName: String,
+  disableBlur: Boolean,
+  screenBackdrop: BackdropCaptureState?,
+  onDismiss: () -> Unit,
+  onConfirmRestore: () -> Unit,
+) {
+  ExternalSlideUpConfirmModal(
+    visible = visible,
+    visibleState = visibleState,
+    dialogTestTag = "external_xml_restore_dialog",
+    icon = Icons.Rounded.RestartAlt,
+    title = stringResource(R.string.external_xml_restore_title),
+    subtitle = stringResource(R.string.external_xml_restore_subtitle, fileName),
+    confirmLabel = stringResource(R.string.external_xml_action_restore),
+    confirmTestTag = "external_xml_restore_confirm_button",
+    cancelTestTag = "external_xml_restore_cancel_button",
+    disableBlur = disableBlur,
+    screenBackdrop = screenBackdrop,
+    onDismiss = onDismiss,
+    onConfirm = onConfirmRestore,
+  )
+}
+
+@Composable
+internal fun ExternalDcfImportModal(
+  visible: Boolean,
+  visibleState: MutableTransitionState<Boolean>,
+  fileSummary: String,
+  disableBlur: Boolean,
+  screenBackdrop: BackdropCaptureState?,
+  onDismiss: () -> Unit,
+  onConfirmImport: () -> Unit,
+) {
+  ExternalSlideUpConfirmModal(
+    visible = visible,
+    visibleState = visibleState,
+    dialogTestTag = "external_dcf_import_dialog",
+    icon = Icons.Rounded.FileOpen,
+    title = stringResource(R.string.external_dcf_import_title),
+    subtitle = stringResource(R.string.external_dcf_import_subtitle, fileSummary),
+    confirmLabel = stringResource(R.string.external_dcf_action_import),
+    confirmTestTag = "external_dcf_import_confirm_button",
+    cancelTestTag = "external_dcf_import_cancel_button",
+    disableBlur = disableBlur,
+    screenBackdrop = screenBackdrop,
+    onDismiss = onDismiss,
+    onConfirm = onConfirmImport,
+  )
+}
+
+@Composable
+private fun ExternalSlideUpConfirmModal(
+  visible: Boolean,
+  visibleState: MutableTransitionState<Boolean>,
+  dialogTestTag: String,
+  icon: androidx.compose.ui.graphics.vector.ImageVector,
+  title: String,
+  subtitle: String,
+  confirmLabel: String,
+  confirmTestTag: String,
+  cancelTestTag: String,
+  disableBlur: Boolean,
+  screenBackdrop: BackdropCaptureState?,
+  onDismiss: () -> Unit,
+  onConfirm: () -> Unit,
+) {
+  val blurEnabled = !disableBlur && screenBackdrop != null
+  val modalShowing = visibleState.currentState || visibleState.targetState
+  val modalTransitioning = visibleState.currentState != visibleState.targetState
+  val coroutineScope = rememberCoroutineScope()
+  val backProgress = remember { Animatable(0f) }
+  val swipeState = rememberSwipeDownDismissState(resetKey = visible, onDismiss = onDismiss)
+
+  LaunchedEffect(visible) { if (visible) backProgress.snapTo(0f) }
+  LaunchedEffect(modalShowing) { if (!modalShowing) backProgress.snapTo(0f) }
+  LaunchedEffect(
+    blurEnabled,
+    modalShowing,
+    modalTransitioning,
+    backProgress.isRunning,
+    swipeState.isDragging,
+    swipeState.offsetPx > 0.5f,
+  ) {
+    if (
+      blurEnabled &&
+        modalShowing &&
+        (modalTransitioning ||
+          backProgress.isRunning ||
+          swipeState.isDragging ||
+          swipeState.offsetPx > 0.5f)
+    ) {
+      while (true) {
+        withFrameNanos { screenBackdrop.invalidateConsumers() }
+      }
+    }
+  }
+
+  if (LocalOnBackPressedDispatcherOwner.current != null) {
+    PredictiveBackHandler(enabled = visible) { progress ->
+      try {
+        progress.collect { backEvent ->
+          backProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+          if (blurEnabled) screenBackdrop.invalidateConsumers()
+        }
+        coroutineScope.launch {
+          backProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 115, easing = StickyBarAccelerateEasing),
+          )
+        }
+        onDismiss()
+      } catch (e: CancellationException) {
+        coroutineScope.launch {
+          backProgress.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 160, easing = StickyBarDecelerateEasing),
+          )
+        }
+        throw e
+      }
+    }
+  }
+
+  Box(modifier = Modifier.fillMaxSize()) {
+    AnimatedVisibility(
+      visibleState = visibleState,
+      enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+      exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
+    ) {
+      val swipeFrac = (swipeState.offsetPx / (swipeState.dismissThresholdPx * 2f)).coerceIn(0f, 1f)
+      val dismissFrac = maxOf(backProgress.value, swipeFrac)
+      val scrimAlpha = (0.42f * (1f - 0.72f * dismissFrac)).coerceIn(0f, 0.42f)
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .background(Color.Black.copy(alpha = scrimAlpha))
+            .pointerInput(Unit) { detectTapGestures { onDismiss() } }
+      )
+    }
+
+    AnimatedVisibility(
+      visibleState = visibleState,
+      enter =
+        slideInVertically(
+          initialOffsetY = { it },
+          animationSpec =
+            spring(
+              dampingRatio = Spring.DampingRatioNoBouncy,
+              stiffness = 380f,
+              visibilityThreshold = IntOffset.VisibilityThreshold,
+            ),
+        ),
+      exit =
+        slideOutVertically(
+          targetOffsetY = { it },
+          animationSpec = tween(190, easing = StickyBarAccelerateEasing),
+        ),
+      modifier = Modifier.fillMaxSize(),
+    ) {
+      val dialogShape = RoundedCornerShape(28.dp)
+      val popupTint =
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+          alpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 1f
+        )
+      val borderColor =
+        MaterialTheme.colorScheme.outlineVariant.copy(
+          alpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 0.75f
+        )
+
+      Box(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        Surface(
+          shape = dialogShape,
+          color = Color.Transparent,
+          contentColor = MaterialTheme.colorScheme.onSurface,
+          border = BorderStroke(1.dp, borderColor),
+          tonalElevation = if (blurEnabled) 0.dp else 8.dp,
+          shadowElevation = if (blurEnabled) 0.dp else 12.dp,
+          modifier =
+            Modifier.widthIn(max = 360.dp)
+              .fillMaxWidth()
+              .graphicsLayer {
+                val p = backProgress.value.coerceIn(0f, 1f)
+                val dy = swipeState.offsetPx
+                if (p > 0f || dy > 0.01f) {
+                  translationY = (p * size.height * 0.45f) + dy
+                }
+                if (dy > 0.01f) {
+                  val fadeT = (dy / (swipeState.dismissThresholdPx * 2.5f)).coerceIn(0f, 1f)
+                  alpha = (1f - 0.16f * fadeT).coerceIn(0.6f, 1f)
+                }
+              }
+              .pointerInput(Unit) { detectTapGestures {} }
+              .testTag(dialogTestTag),
+        ) {
+          Column(
+            modifier =
+              Modifier.liveBackdropBlur(
+                backdrop = screenBackdrop,
+                enabled = blurEnabled,
+                shape = dialogShape,
+                scrollOffsetProvider = {
+                  (swipeState.offsetPx * 10f).toInt() + (backProgress.value * 1000f).toInt()
+                },
+              )
+                .background(popupTint)
+                .swipeDownDismissHandle(swipeState)
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            PopupDragHandleBar(verticalPadding = 0.dp)
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(42.dp),
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                  )
+                }
+              }
+              Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+              )
+            }
+            Text(
+              text = subtitle,
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              OutlinedButton(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(cancelTestTag),
+              ) {
+                SingleLineAutoSizeText(
+                  text = stringResource(R.string.action_cancel),
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.Medium,
+                )
+              }
+              Button(
+                onClick = onConfirm,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(confirmTestTag),
+              ) {
+                SingleLineAutoSizeText(
+                  text = confirmLabel,
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.SemiBold,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+internal fun ExternalImageChoiceModal(
+  visible: Boolean,
+  visibleState: MutableTransitionState<Boolean>,
+  fileSummary: String,
+  disableBlur: Boolean,
+  screenBackdrop: BackdropCaptureState?,
+  onDismiss: () -> Unit,
+  onCreateInfiniteCanvas: () -> Unit,
+  onCreatePagedCanvas: () -> Unit,
+) {
+  val blurEnabled = !disableBlur && screenBackdrop != null
+  val modalShowing = visibleState.currentState || visibleState.targetState
+  val modalTransitioning = visibleState.currentState != visibleState.targetState
+  val coroutineScope = rememberCoroutineScope()
+  val backProgress = remember { Animatable(0f) }
+  val swipeState = rememberSwipeDownDismissState(resetKey = visible, onDismiss = onDismiss)
+
+  LaunchedEffect(visible) { if (visible) backProgress.snapTo(0f) }
+  LaunchedEffect(modalShowing) { if (!modalShowing) backProgress.snapTo(0f) }
+  LaunchedEffect(
+    blurEnabled,
+    modalShowing,
+    modalTransitioning,
+    backProgress.isRunning,
+    swipeState.isDragging,
+    swipeState.offsetPx > 0.5f,
+  ) {
+    if (
+      blurEnabled &&
+        modalShowing &&
+        (modalTransitioning ||
+          backProgress.isRunning ||
+          swipeState.isDragging ||
+          swipeState.offsetPx > 0.5f)
+    ) {
+      while (true) {
+        withFrameNanos { screenBackdrop.invalidateConsumers() }
+      }
+    }
+  }
+
+  if (LocalOnBackPressedDispatcherOwner.current != null) {
+    PredictiveBackHandler(enabled = visible) { progress ->
+      try {
+        progress.collect { backEvent ->
+          backProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+          if (blurEnabled) screenBackdrop.invalidateConsumers()
+        }
+        coroutineScope.launch {
+          backProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 115, easing = StickyBarAccelerateEasing),
+          )
+        }
+        onDismiss()
+      } catch (e: CancellationException) {
+        coroutineScope.launch {
+          backProgress.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 160, easing = StickyBarDecelerateEasing),
+          )
+        }
+        throw e
+      }
+    }
+  }
+
+  Box(modifier = Modifier.fillMaxSize()) {
+    AnimatedVisibility(
+      visibleState = visibleState,
+      enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+      exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
+    ) {
+      val swipeFrac = (swipeState.offsetPx / (swipeState.dismissThresholdPx * 2f)).coerceIn(0f, 1f)
+      val dismissFrac = maxOf(backProgress.value, swipeFrac)
+      val scrimAlpha = (0.42f * (1f - 0.72f * dismissFrac)).coerceIn(0f, 0.42f)
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .background(Color.Black.copy(alpha = scrimAlpha))
+            .pointerInput(Unit) { detectTapGestures { onDismiss() } }
+      )
+    }
+
+    AnimatedVisibility(
+      visibleState = visibleState,
+      enter =
+        slideInVertically(
+          initialOffsetY = { it },
+          animationSpec =
+            spring(
+              dampingRatio = Spring.DampingRatioNoBouncy,
+              stiffness = 380f,
+              visibilityThreshold = IntOffset.VisibilityThreshold,
+            ),
+        ),
+      exit =
+        slideOutVertically(
+          targetOffsetY = { it },
+          animationSpec = tween(190, easing = StickyBarAccelerateEasing),
+        ),
+      modifier = Modifier.fillMaxSize(),
+    ) {
+      val dialogShape = RoundedCornerShape(28.dp)
+      val popupTint =
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+          alpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 1f
+        )
+      val borderColor =
+        MaterialTheme.colorScheme.outlineVariant.copy(
+          alpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 0.75f
+        )
+
+      Box(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        Surface(
+          shape = dialogShape,
+          color = Color.Transparent,
+          contentColor = MaterialTheme.colorScheme.onSurface,
+          border = BorderStroke(1.dp, borderColor),
+          tonalElevation = if (blurEnabled) 0.dp else 8.dp,
+          shadowElevation = if (blurEnabled) 0.dp else 12.dp,
+          modifier =
+            Modifier.widthIn(max = 360.dp)
+              .fillMaxWidth()
+              .graphicsLayer {
+                val p = backProgress.value.coerceIn(0f, 1f)
+                val dy = swipeState.offsetPx
+                if (p > 0f || dy > 0.01f) {
+                  translationY = (p * size.height * 0.45f) + dy
+                }
+                if (dy > 0.01f) {
+                  val fadeT = (dy / (swipeState.dismissThresholdPx * 2.5f)).coerceIn(0f, 1f)
+                  alpha = (1f - 0.16f * fadeT).coerceIn(0.6f, 1f)
+                }
+              }
+              .pointerInput(Unit) { detectTapGestures {} }
+              .testTag("external_image_choice_dialog"),
+        ) {
+          Column(
+            modifier =
+              Modifier.liveBackdropBlur(
+                backdrop = screenBackdrop,
+                enabled = blurEnabled,
+                shape = dialogShape,
+                scrollOffsetProvider = {
+                  (swipeState.offsetPx * 10f).toInt() + (backProgress.value * 1000f).toInt()
+                },
+              )
+                .background(popupTint)
+                .swipeDownDismissHandle(swipeState)
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            PopupDragHandleBar(verticalPadding = 0.dp)
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(42.dp),
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  Icon(
+                    imageVector = Icons.Rounded.Image,
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                  )
+                }
+              }
+              Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+              ) {
+                Text(
+                  text = stringResource(R.string.external_image_choice_title),
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text = stringResource(R.string.external_image_choice_subtitle, fileSummary),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              val infiniteInteraction = remember { MutableInteractionSource() }
+              val infiniteTactile = rememberTactileMotion(infiniteInteraction, pressedScale = 0.96f)
+              Button(
+                onClick = {
+                  infiniteTactile.triggerClickBounce()
+                  onCreateInfiniteCanvas()
+                },
+                interactionSource = infiniteInteraction,
+                shape = RoundedCornerShape(18.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .tactileScale(infiniteTactile)
+                    .testTag("external_image_infinite_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.AllInclusive,
+                  contentDescription = null,
+                  modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                SingleLineAutoSizeText(
+                  text = stringResource(R.string.external_image_action_infinite),
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.Bold,
+                  textAlign = TextAlign.Center,
+                  modifier = Modifier.weight(1f, fill = false),
+                )
+              }
+
+              val pagedInteraction = remember { MutableInteractionSource() }
+              val pagedTactile = rememberTactileMotion(pagedInteraction, pressedScale = 0.96f)
+              FilledTonalButton(
+                onClick = {
+                  pagedTactile.triggerClickBounce()
+                  onCreatePagedCanvas()
+                },
+                interactionSource = pagedInteraction,
+                shape = RoundedCornerShape(18.dp),
+                colors =
+                  ButtonDefaults.filledTonalButtonColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                  ),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .tactileScale(pagedTactile)
+                    .testTag("external_image_paged_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.AutoStories,
+                  contentDescription = null,
+                  modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                SingleLineAutoSizeText(
+                  text = stringResource(R.string.external_image_action_paged),
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.Bold,
+                  textAlign = TextAlign.Center,
+                  modifier = Modifier.weight(1f, fill = false),
+                )
+              }
+
+              OutlinedButton(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(18.dp),
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("external_image_cancel_button"),
+              ) {
+                SingleLineAutoSizeText(
+                  text = stringResource(R.string.action_cancel),
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.Medium,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
 internal fun FreeCanvasExportProgressToast(
   progress: Float?,
   modifier: Modifier = Modifier,

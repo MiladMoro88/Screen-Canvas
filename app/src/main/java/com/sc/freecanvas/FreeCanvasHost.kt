@@ -1820,6 +1820,9 @@ private fun FreeCanvasWorkspace(
   var editingPlacedTextId by remember { mutableStateOf<Long?>(null) }
   var handwritingTextId by remember { mutableStateOf<Long?>(null) }
   var pendingHandwriteTextId by remember { mutableStateOf<Long?>(null) }
+  var pendingHandwriteShowToast by remember { mutableStateOf(false) }
+  var cachedHandwritingModelDownloaded by remember { mutableStateOf<Boolean?>(null) }
+  var handwritingModelCheckGeneration by remember { mutableStateOf(0) }
   var handwritingModelDownloadState by remember {
     mutableStateOf<HandwritingModelDownloadState>(HandwritingModelDownloadState.Idle)
   }
@@ -1827,26 +1830,87 @@ private fun FreeCanvasWorkspace(
     mutableStateOf<HandwritingModelDownloadState>(HandwritingModelDownloadState.ConfirmRequired())
   }
   var handwritingModelDownloadJob by remember { mutableStateOf<Job?>(null) }
-  if (
-    handwritingModelDownloadState !is HandwritingModelDownloadState.Idle &&
-      handwritingModelDownloadState !is HandwritingModelDownloadState.Checking
-  ) {
+  if (handwritingModelDownloadState !is HandwritingModelDownloadState.Idle) {
     lastHandwritingModelDialogState = handwritingModelDownloadState
+  }
+  LaunchedEffect(editingPlacedTextId) {
+    if (editingPlacedTextId != null) {
+      HandwritingModelDownloadController.checkEnglishModelStatus(context) { result ->
+        result.onSuccess { downloaded ->
+          cachedHandwritingModelDownloaded = downloaded
+        }
+      }
+    }
   }
   DisposableEffect(Unit) {
     onDispose { handwritingModelDownloadJob?.cancel() }
   }
   val dismissHandwritingModelDialog: () -> Unit = {
+    handwritingModelCheckGeneration++
     handwritingModelDownloadJob?.cancel()
     handwritingModelDownloadJob = null
     handwritingModelDownloadState = HandwritingModelDownloadState.Idle
     pendingHandwriteTextId = null
+    pendingHandwriteShowToast = false
+  }
+  val openHandwritingPadForText: (Long, Boolean) -> Unit = { textId, showToast ->
+    repository.beginHandwritingOnText(textId)
+    handwritingTextId = textId
+    if (showToast) {
+      repository.showHudMessage(context.getString(R.string.handwriting_pad_started_toast))
+    }
+  }
+  val launchHandwritingForText: (Long, Boolean) -> Unit = { textId, showToast ->
+    repository.commitPlacedTextSliderEdit()
+    editingPlacedTextId = null
+    openPopover = OverlayPopover.NONE
+    if (cachedHandwritingModelDownloaded == true) {
+      handwritingModelDownloadState = HandwritingModelDownloadState.Idle
+      pendingHandwriteTextId = null
+      pendingHandwriteShowToast = false
+      openHandwritingPadForText(textId, showToast)
+    } else {
+      val gen = ++handwritingModelCheckGeneration
+      pendingHandwriteTextId = textId
+      pendingHandwriteShowToast = showToast
+      handwritingModelDownloadState = HandwritingModelDownloadState.Checking
+      HandwritingModelDownloadController.checkEnglishModelStatus(context) { result ->
+        if (gen != handwritingModelCheckGeneration) return@checkEnglishModelStatus
+        result
+          .onSuccess { downloaded ->
+            cachedHandwritingModelDownloaded = downloaded
+            if (downloaded) {
+              val showStartedToast = pendingHandwriteShowToast
+              handwritingModelDownloadState = HandwritingModelDownloadState.Idle
+              pendingHandwriteTextId = null
+              pendingHandwriteShowToast = false
+              openHandwritingPadForText(textId, showStartedToast)
+            } else {
+              handwritingModelDownloadState = HandwritingModelDownloadState.ConfirmRequired()
+            }
+          }
+          .onFailure { error ->
+            handwritingModelDownloadState =
+              HandwritingModelDownloadState.Failed(
+                reason = error.localizedMessage,
+                kind =
+                  HandwritingModelDownloadController.classifyFailure(
+                    error,
+                    error.localizedMessage,
+                  ),
+              )
+          }
+      }
+    }
   }
   val startHandwritingModelDownload: () -> Unit = {
     handwritingModelDownloadJob?.cancel()
     handwritingModelDownloadJob =
       coroutineScope.launch {
         HandwritingModelDownloadController.downloadEnglishModel(context) { next ->
+          if (next is HandwritingModelDownloadState.Complete) {
+            cachedHandwritingModelDownloaded = true
+          }
           handwritingModelDownloadState = next
         }
       }
@@ -2171,8 +2235,7 @@ private fun FreeCanvasWorkspace(
   handwritingVisibleState.targetState = handwritingTextId != null && activeHandwritingTextItem != null
   val handwritingModelDialogVisibleState = remember { MutableTransitionState(false) }
   handwritingModelDialogVisibleState.targetState =
-    handwritingModelDownloadState !is HandwritingModelDownloadState.Idle &&
-      handwritingModelDownloadState !is HandwritingModelDownloadState.Checking
+    handwritingModelDownloadState !is HandwritingModelDownloadState.Idle
   val deleteHandwritingModelVisibleState = remember { MutableTransitionState(false) }
   deleteHandwritingModelVisibleState.targetState = showDeleteHandwritingModelDialog
   val imageSettingsVisibleState = remember { MutableTransitionState(false) }
@@ -2975,6 +3038,12 @@ private fun FreeCanvasWorkspace(
               editingPlacedTextId = textId
             }
           },
+          onDoubleTapTextItem = { textId ->
+            if (!uiState.isPdfViewMode) {
+              editingImageId = null
+              launchHandwritingForText(textId, true)
+            }
+          },
           onLongPressImageItem = { imageId ->
             if (!uiState.isPdfViewMode) {
               openPopover = OverlayPopover.NONE
@@ -3635,30 +3704,25 @@ private fun FreeCanvasWorkspace(
           editingPlacedTextId = null
         },
         onStartHandwriteFromPlacedText = { textId ->
-          repository.commitPlacedTextSliderEdit()
-          editingPlacedTextId = null
-          openPopover = OverlayPopover.NONE
-          handwritingModelDownloadState = HandwritingModelDownloadState.Checking
-          HandwritingModelDownloadController.isEnglishModelDownloaded(context) { downloaded ->
-            if (downloaded) {
-              handwritingModelDownloadState = HandwritingModelDownloadState.Idle
-              pendingHandwriteTextId = null
-              repository.beginHandwritingOnText(textId)
-              handwritingTextId = textId
-            } else {
-              pendingHandwriteTextId = textId
-              handwritingModelDownloadState = HandwritingModelDownloadState.ConfirmRequired()
-            }
-          }
+          launchHandwritingForText(textId, false)
         },
         onLongPressHandwriteFromPlacedText = {
-          HandwritingModelDownloadController.isEnglishModelDownloaded(context) { downloaded ->
-            if (downloaded) {
+          when (cachedHandwritingModelDownloaded) {
+            true -> {
+              view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
               showDeleteHandwritingModelDialog = true
-            } else {
-              repository.showHudMessage(
-                context.getString(R.string.handwriting_model_not_downloaded_toast)
-              )
+            }
+            false -> Unit
+            null -> {
+              HandwritingModelDownloadController.checkEnglishModelStatus(context) { result ->
+                result.onSuccess { downloaded ->
+                  cachedHandwritingModelDownloaded = downloaded
+                  if (downloaded) {
+                    view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    showDeleteHandwritingModelDialog = true
+                  }
+                }
+              }
             }
           }
         },
@@ -3708,10 +3772,7 @@ private fun FreeCanvasWorkspace(
 
       if (handwritingModelDialogActive) {
         val renderedDownloadState =
-          if (
-            handwritingModelDownloadState !is HandwritingModelDownloadState.Idle &&
-              handwritingModelDownloadState !is HandwritingModelDownloadState.Checking
-          ) {
+          if (handwritingModelDownloadState !is HandwritingModelDownloadState.Idle) {
             handwritingModelDownloadState
           } else {
             lastHandwritingModelDialogState
@@ -3722,15 +3783,26 @@ private fun FreeCanvasWorkspace(
           disableBlur = disableBlur,
           backdrop = settingsBackdrop,
           onStartDownload = startHandwritingModelDownload,
-          onRetryDownload = startHandwritingModelDownload,
+          onRetryDownload = {
+            val targetId = pendingHandwriteTextId
+            if (renderedDownloadState is HandwritingModelDownloadState.Failed &&
+              targetId != null &&
+              cachedHandwritingModelDownloaded == null
+            ) {
+              launchHandwritingForText(targetId, pendingHandwriteShowToast)
+            } else {
+              startHandwritingModelDownload()
+            }
+          },
           onDone = {
             val targetId = pendingHandwriteTextId
+            val showStartedToast = pendingHandwriteShowToast
             handwritingModelDownloadJob = null
             handwritingModelDownloadState = HandwritingModelDownloadState.Idle
             pendingHandwriteTextId = null
+            pendingHandwriteShowToast = false
             if (targetId != null && repository.state.value.textItems.any { it.id == targetId }) {
-              repository.beginHandwritingOnText(targetId)
-              handwritingTextId = targetId
+              openHandwritingPadForText(targetId, showStartedToast)
             }
           },
           onCancel = dismissHandwritingModelDialog,
@@ -4591,6 +4663,7 @@ private fun FreeCanvasWorkspace(
           handwritingTextId = null
           HandwritingModelDownloadController.deleteEnglishModel(context) { deleted ->
             if (deleted) {
+              cachedHandwritingModelDownloaded = false
               repository.showHudMessage(
                 context.getString(R.string.handwriting_model_deleted_toast)
               )

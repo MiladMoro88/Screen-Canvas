@@ -57,11 +57,14 @@ import com.sc.drawing.DrawingRepository
 import com.sc.drawing.GestureFingerGroup
 import com.sc.drawing.GestureTrigger
 import com.sc.drawing.ShapeCorrector
+import com.sc.freecanvas.FreeCanvasImageStorage
 import com.sc.freecanvas.readAndDecodeDcfPackageUri
 import com.sc.overlay.OverlayDrawingService
 import com.sc.overlay.OverlaySessionPositionMemory
+import com.sc.ui.AppDropParser
 import com.sc.ui.MainViewModel
 import com.sc.ui.ScreenCanvasScreen
+import com.sc.ui.parseAndValidateSettingsXml
 import com.sc.ui.theme.ScreenCanvasTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -135,13 +138,22 @@ class MainActivity : ComponentActivity() {
   private fun handleIncomingDocumentUris(uris: List<Uri>, intentMimeType: String?) {
     val repo = viewModel.freeCanvasRepository
     lifecycleScope.launch {
-      val (pdfUris, dcfUris) =
+      val batch =
         withContext(Dispatchers.IO) {
           repo.awaitInitialLoad()
-          uris.partition { uri -> isPdfUri(uri, intentMimeType) }
+          AppDropParser.parseUris(
+            context = applicationContext,
+            uris = uris,
+            mimeHints = if (!intentMimeType.isNullOrBlank()) listOf(intentMimeType) else emptyList(),
+          )
         }
 
+      var handledAny = false
+
+      // 1. PDFs (existing behavior: View-Only vs Import to Edit)
+      val pdfUris = batch.pdfItems.map { it.uri }
       if (pdfUris.isNotEmpty()) {
+        handledAny = true
         val stagedOk = viewModel.stageIncomingPdfUris(applicationContext, pdfUris)
         if (!stagedOk) {
           Toast.makeText(
@@ -152,28 +164,92 @@ class MainActivity : ComponentActivity() {
         }
       }
 
-      if (dcfUris.isNotEmpty()) {
-        if (pdfUris.isEmpty()) {
-          openFreeCanvasShortcutTrigger++
-        }
-        repo.setExternalImportLoading(true)
-        try {
-          val dcfPackages =
-            withContext(Dispatchers.IO) {
-              dcfUris.mapNotNull { uri -> readAndDecodeDcfPackageUri(applicationContext, uri) }
+      // 2. Settings XML (validate first, then ask user via slide-up confirmation popup)
+      val xmlItem = batch.settingsXmlItems.firstOrNull()
+      if (xmlItem != null) {
+        handledAny = true
+        val xmlValidation =
+          withContext(Dispatchers.IO) {
+            val xmlText =
+              runCatching {
+                contentResolver.openInputStream(xmlItem.uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                  it.readText()
+                }
+              }.getOrNull()
+            if (xmlText.isNullOrBlank()) {
+              null
+            } else {
+              val parsed = parseAndValidateSettingsXml(xmlText)
+              if (parsed.appliedCount > 0) {
+                Triple(xmlItem.displayName, xmlText, parsed.appliedCount)
+              } else {
+                null
+              }
             }
-          if (dcfPackages.isNotEmpty()) {
-            repo.beginDcfPackageImport(
-              context = applicationContext,
-              packages = dcfPackages,
-              openFirst = pdfUris.isEmpty(),
-            )
-          } else if (pdfUris.isEmpty()) {
-            repo.showHudMessage(getString(R.string.free_canvas_import_failed_toast))
           }
-        } finally {
-          repo.setExternalImportLoading(false)
+        if (xmlValidation != null) {
+          viewModel.stageExternalXmlRestore(
+            fileName = xmlValidation.first,
+            xmlText = xmlValidation.second,
+            appliedCount = xmlValidation.third,
+          )
+        } else {
+          Toast.makeText(
+            applicationContext,
+            getString(R.string.settings_import_invalid_xml_toast),
+            Toast.LENGTH_SHORT,
+          ).show()
         }
+      }
+
+      // 3. DCF & ZIP (ZIP accepted when internal DCF structure validates, ask before importing)
+      val dcfCandidates = batch.dcfItems
+      if (dcfCandidates.isNotEmpty()) {
+        handledAny = true
+        val dcfPackages =
+          withContext(Dispatchers.IO) {
+            dcfCandidates.mapNotNull { item ->
+              readAndDecodeDcfPackageUri(applicationContext, item.uri)
+            }
+          }
+        if (dcfPackages.isNotEmpty()) {
+          val summaryName =
+            if (dcfPackages.size == 1) {
+              dcfCandidates.firstOrNull()?.displayName
+                ?: dcfPackages.first().payloads.firstOrNull()?.name
+                ?: "canvas.dcf"
+            } else {
+              "${dcfPackages.size} canvas packages"
+            }
+          viewModel.stageExternalDcfImport(dcfPackages, summaryName)
+        } else {
+          Toast.makeText(
+            applicationContext,
+            getString(R.string.free_canvas_import_failed_toast),
+            Toast.LENGTH_SHORT,
+          ).show()
+        }
+      }
+
+      // 4. Images (ask user to create Infinite or Paged canvas and place the image there)
+      val imageItems = batch.imageItems
+      if (imageItems.isNotEmpty()) {
+        handledAny = true
+        val summaryName =
+          if (imageItems.size == 1) {
+            imageItems.first().displayName
+          } else {
+            "${imageItems.size} images"
+          }
+        viewModel.stageExternalImageChoice(imageItems.map { it.uri }, summaryName)
+      }
+
+      if (!handledAny && batch.unsupportedItems.isNotEmpty()) {
+        Toast.makeText(
+          applicationContext,
+          getString(R.string.free_canvas_import_failed_toast),
+          Toast.LENGTH_SHORT,
+        ).show()
       }
     }
   }
@@ -297,6 +373,12 @@ class MainActivity : ComponentActivity() {
         val lifecycleOwner = LocalLifecycleOwner.current
         val pendingExternalPdfChoice by
           viewModel.pendingExternalPdfChoice.collectAsStateWithLifecycle()
+        val pendingExternalXmlRestore by
+          viewModel.pendingExternalXmlRestore.collectAsStateWithLifecycle()
+        val pendingExternalDcfImport by
+          viewModel.pendingExternalDcfImport.collectAsStateWithLifecycle()
+        val pendingExternalImageChoice by
+          viewModel.pendingExternalImageChoice.collectAsStateWithLifecycle()
 
         DisposableEffect(uiState.screenAlwaysOn) {
           if (uiState.screenAlwaysOn) {
@@ -617,6 +699,72 @@ class MainActivity : ComponentActivity() {
           openWaterCanvasShortcutTrigger = openWaterCanvasShortcutTrigger,
           pendingExternalPdfChoice = pendingExternalPdfChoice,
           onDismissExternalPdfChoice = { viewModel.dismissExternalPdfChoice(applicationContext) },
+          pendingExternalXmlRestore = pendingExternalXmlRestore,
+          onDismissExternalXmlRestore = { viewModel.dismissExternalXmlRestore() },
+          onConsumeExternalXmlRestore = { viewModel.consumeExternalXmlRestore() },
+          pendingExternalDcfImport = pendingExternalDcfImport,
+          onDismissExternalDcfImport = { viewModel.dismissExternalDcfImport() },
+          onConfirmExternalDcfImport = {
+            val pending = viewModel.consumeExternalDcfImport() ?: return@ScreenCanvasScreen
+            lifecycleScope.launch {
+              val repo = viewModel.freeCanvasRepository
+              repo.setExternalImportLoading(true)
+              try {
+                repo.awaitInitialLoad()
+                repo.beginDcfPackageImport(
+                  context = applicationContext,
+                  packages = pending.packages,
+                  openFirst = true,
+                )
+                openFreeCanvasShortcutTrigger++
+              } finally {
+                repo.setExternalImportLoading(false)
+              }
+            }
+          },
+          pendingExternalImageChoice = pendingExternalImageChoice,
+          onDismissExternalImageChoice = { viewModel.dismissExternalImageChoice() },
+          onConfirmExternalImageChoice = { isPaged ->
+            val pending = viewModel.consumeExternalImageChoice() ?: return@ScreenCanvasScreen
+            lifecycleScope.launch {
+              val repo = viewModel.freeCanvasRepository
+              repo.setExternalImportLoading(true)
+              try {
+                repo.awaitInitialLoad()
+                if (isPaged) {
+                  repo.createNewPagedCanvasSlot()
+                } else {
+                  repo.createNewInfiniteCanvasSlot()
+                }
+                var failedCount = 0
+                for (imgUri in pending.uris) {
+                  val imported =
+                    withContext(Dispatchers.IO) {
+                      FreeCanvasImageStorage.importImageFromUri(applicationContext, imgUri)
+                    }
+                  if (imported != null) {
+                    repo.addImageAtViewportCenter(
+                      imageFileId = imported.imageFileId,
+                      naturalWidthPx = imported.naturalWidthPx,
+                      naturalHeightPx = imported.naturalHeightPx,
+                    )
+                  } else {
+                    failedCount++
+                  }
+                }
+                if (failedCount > 0) {
+                  Toast.makeText(
+                    applicationContext,
+                    getString(R.string.image_import_failed_toast),
+                    Toast.LENGTH_SHORT,
+                  ).show()
+                }
+                openFreeCanvasShortcutTrigger++
+              } finally {
+                repo.setExternalImportLoading(false)
+              }
+            }
+          },
           onChooseViewExternalPdf = {
             lifecycleScope.launch {
               val repo = viewModel.freeCanvasRepository

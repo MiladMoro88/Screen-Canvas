@@ -46,6 +46,12 @@ internal enum class HandwritingModelStatus {
   ERROR,
 }
 
+internal enum class HandwritingDownloadFailureKind {
+  NETWORK,
+  REGION_BLOCKED_403,
+  OTHER,
+}
+
 internal sealed interface HandwritingModelDownloadState {
   data object Idle : HandwritingModelDownloadState
 
@@ -67,7 +73,10 @@ internal sealed interface HandwritingModelDownloadState {
 
   data object Complete : HandwritingModelDownloadState
 
-  data class Failed(val reason: String? = null) : HandwritingModelDownloadState
+  data class Failed(
+    val reason: String? = null,
+    val kind: HandwritingDownloadFailureKind = HandwritingDownloadFailureKind.NETWORK,
+  ) : HandwritingModelDownloadState
 }
 
 internal object HandwritingModelFormatter {
@@ -148,25 +157,101 @@ internal object HandwritingModelDownloadController {
     return runCatching { DigitalInkRecognitionModel.builder(id).build() }.getOrNull()
   }
 
-  fun isEnglishModelDownloaded(context: Context, onResult: (Boolean) -> Unit) {
+  fun classifyFailure(error: Throwable?, message: String? = null): HandwritingDownloadFailureKind {
+    val combined = buildString {
+      if (!message.isNullOrBlank()) {
+        append(message).append(' ')
+      }
+      var current: Throwable? = error
+      var depth = 0
+      while (current != null && depth < 8) {
+        current.message?.let { append(it).append(' ') }
+        append(current::class.java.simpleName).append(' ')
+        current = current.cause
+        depth++
+      }
+    }.lowercase(Locale.US)
+
+    val is403OrRegion =
+      Regex("""\b403\b""").containsMatchIn(combined) ||
+        combined.contains("forbidden") ||
+        combined.contains("permission_denied") ||
+        combined.contains("permission denied") ||
+        combined.contains("access denied") ||
+        combined.contains("region") ||
+        combined.contains("country") ||
+        combined.contains("unsupported location") ||
+        combined.contains("not available in your") ||
+        combined.contains("blocked") ||
+        combined.contains("geo")
+    if (is403OrRegion) {
+      return HandwritingDownloadFailureKind.REGION_BLOCKED_403
+    }
+
+    var current: Throwable? = error
+    var depth = 0
+    while (current != null && depth < 8) {
+      val className = current::class.java.name.lowercase(Locale.US)
+      if (
+        current is java.net.UnknownHostException ||
+          current is java.net.ConnectException ||
+          current is java.net.SocketTimeoutException ||
+          current is java.net.SocketException ||
+          current is java.net.NoRouteToHostException ||
+          current is javax.net.ssl.SSLException ||
+          current is java.io.InterruptedIOException ||
+          current is java.io.IOException ||
+          className.contains("network") ||
+          className.contains("timeout")
+      ) {
+        return HandwritingDownloadFailureKind.NETWORK
+      }
+      current = current.cause
+      depth++
+    }
+
+    val looksLikeNetwork =
+      combined.contains("network") ||
+        combined.contains("internet") ||
+        combined.contains("offline") ||
+        combined.contains("timeout") ||
+        combined.contains("timed out") ||
+        combined.contains("unreachable") ||
+        combined.contains("resolve host") ||
+        combined.contains("connection") ||
+        combined.contains("socket") ||
+        combined.contains("dns") ||
+        combined.contains("ssl")
+    return if (looksLikeNetwork) {
+      HandwritingDownloadFailureKind.NETWORK
+    } else {
+      HandwritingDownloadFailureKind.OTHER
+    }
+  }
+
+  fun checkEnglishModelStatus(context: Context, onResult: (Result<Boolean>) -> Unit) {
     if (!ensureMlKitInitialized(context)) {
-      onResult(false)
+      onResult(Result.failure(IllegalStateException("ML Kit initialization failed")))
       return
     }
     val targetModel = createModel()
     val manager = runCatching { RemoteModelManager.getInstance() }.getOrNull()
     if (targetModel == null || manager == null) {
-      onResult(false)
+      onResult(Result.failure(IllegalStateException("Model manager unavailable")))
       return
     }
     runCatching {
       manager
         .isModelDownloaded(targetModel)
-        .addOnSuccessListener { downloaded -> onResult(downloaded) }
-        .addOnFailureListener { onResult(false) }
-    }.onFailure {
-      onResult(false)
+        .addOnSuccessListener { downloaded -> onResult(Result.success(downloaded)) }
+        .addOnFailureListener { error -> onResult(Result.failure(error)) }
+    }.onFailure { error ->
+      onResult(Result.failure(error))
     }
+  }
+
+  fun isEnglishModelDownloaded(context: Context, onResult: (Boolean) -> Unit) {
+    checkEnglishModelStatus(context) { result -> onResult(result.getOrDefault(false)) }
   }
 
   fun deleteEnglishModel(context: Context, onResult: (Boolean) -> Unit) {
@@ -204,13 +289,23 @@ internal object HandwritingModelDownloadController {
     onState: (HandwritingModelDownloadState) -> Unit,
   ) = coroutineScope {
     if (!ensureMlKitInitialized(context)) {
-      onState(HandwritingModelDownloadState.Failed("ML Kit initialization failed"))
+      onState(
+        HandwritingModelDownloadState.Failed(
+          reason = "ML Kit initialization failed",
+          kind = HandwritingDownloadFailureKind.OTHER,
+        )
+      )
       return@coroutineScope
     }
     val targetModel = createModel()
     val manager = runCatching { RemoteModelManager.getInstance() }.getOrNull()
     if (targetModel == null || manager == null) {
-      onState(HandwritingModelDownloadState.Failed("Model manager unavailable"))
+      onState(
+        HandwritingModelDownloadState.Failed(
+          reason = "Model manager unavailable",
+          kind = HandwritingDownloadFailureKind.OTHER,
+        )
+      )
       return@coroutineScope
     }
 
@@ -371,7 +466,13 @@ internal object HandwritingModelDownloadController {
       if (result.isSuccess) {
         onState(HandwritingModelDownloadState.Complete)
       } else {
-        onState(HandwritingModelDownloadState.Failed(result.exceptionOrNull()?.localizedMessage))
+        val error = result.exceptionOrNull()
+        onState(
+          HandwritingModelDownloadState.Failed(
+            reason = error?.localizedMessage,
+            kind = classifyFailure(error, error?.localizedMessage),
+          )
+        )
       }
     } catch (cancel: CancellationException) {
       withContext(NonCancellable) { pollJob.cancel() }
