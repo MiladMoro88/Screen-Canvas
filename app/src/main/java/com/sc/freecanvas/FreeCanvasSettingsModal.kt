@@ -67,6 +67,8 @@ import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FormatColorFill
@@ -80,6 +82,7 @@ import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Rotate90DegreesCw
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.Tune
@@ -228,6 +231,9 @@ internal fun FreeCanvasSettingsModal(
   onSelectCheckboxCheckedLineStyle: (CheckboxCheckedLineStyle) -> Unit = {},
   onImportFontClick: () -> Unit = {},
   onRequestDeleteImportedFont: (ImportedFontFamily) -> Unit = {},
+  downloadedHandwritingLanguages: Set<HandwritingLanguage> = emptySet(),
+  onRequestDownloadHandwritingModel: (HandwritingLanguage) -> Unit = {},
+  onRequestDeleteHandwritingModel: (HandwritingLanguage) -> Unit = {},
   onEraserSizeChange: (Float) -> Unit,
   onToggleStrokeEraser: (Boolean) -> Unit,
   onToggleRelativeSizeScaling: (Boolean) -> Unit,
@@ -706,6 +712,12 @@ internal fun FreeCanvasSettingsModal(
                   CheckboxCheckedLineStyleSection(
                     selectedStyle = uiState.checkboxCheckedLineStyle,
                     onSelectStyle = onSelectCheckboxCheckedLineStyle,
+                  )
+                  SettingsDivider()
+                  HandwritingDetectionModelsSection(
+                    downloadedLanguages = downloadedHandwritingLanguages,
+                    onDownloadModel = onRequestDownloadHandwritingModel,
+                    onDeleteModel = onRequestDeleteHandwritingModel,
                   )
                 }
 
@@ -2549,3 +2561,140 @@ internal fun PagedCanvasAutoRemoveToggleSection(
   )
 }
 
+@Composable
+internal fun HandwritingDetectionModelsSection(
+  downloadedLanguages: Set<HandwritingLanguage>,
+  onDownloadModel: (HandwritingLanguage) -> Unit,
+  onDeleteModel: (HandwritingLanguage) -> Unit,
+) {
+  Column(
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+    modifier = Modifier.fillMaxWidth().testTag("handwriting_detection_settings_section"),
+  ) {
+    SettingTitleRow(
+      icon = Icons.Rounded.Draw,
+      title = stringResource(R.string.free_canvas_handwriting_detection_title),
+    )
+
+    Column(
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+      modifier = Modifier.fillMaxWidth().testTag("handwriting_models_list_section"),
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.padding(start = 4.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Storage,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(16.dp),
+        )
+        Text(
+          text = stringResource(R.string.free_canvas_handwriting_models_list_title),
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+
+      val orderedModels =
+        listOf(HandwritingLanguage.PERSIAN, HandwritingLanguage.ENGLISH)
+      orderedModels.forEach { language ->
+        val isDownloaded = language in downloadedLanguages
+        val langName = handwritingLanguageDisplayName(language)
+        val statusText =
+          stringResource(
+            if (isDownloaded) R.string.handwriting_model_installed_status
+            else R.string.handwriting_model_not_installed_status
+          )
+        val actionCd =
+          stringResource(
+            if (isDownloaded) R.string.cd_delete_handwriting_model
+            else R.string.cd_download_handwriting_model,
+            langName,
+          )
+        val actionInteraction = remember { MutableInteractionSource() }
+        val actionTactile = rememberTactileMotion(actionInteraction, pressedScale = 0.88f)
+
+        Surface(
+          shape = RoundedCornerShape(16.dp),
+          color = MaterialTheme.colorScheme.surfaceContainerLow,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+          modifier =
+            Modifier.fillMaxWidth()
+              .testTag("handwriting_model_row_${language.languageTag}"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Column(
+              modifier = Modifier.weight(1f),
+              verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+              Text(
+                text = langName,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              Text(
+                text =
+                  "$statusText · " +
+                    stringResource(
+                      R.string.handwriting_model_size_estimate,
+                      HandwritingModelFormatter.formatBytes(language.estimatedSizeBytes),
+                    ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+
+            IconButton(
+              onClick = {
+                actionTactile.triggerClickBounce()
+                if (isDownloaded) onDeleteModel(language) else onDownloadModel(language)
+              },
+              interactionSource = actionInteraction,
+              modifier =
+                Modifier.size(48.dp)
+                  .tactileScale(actionTactile)
+                  .testTag(
+                    if (isDownloaded) "handwriting_model_delete_btn_${language.languageTag}"
+                    else "handwriting_model_download_btn_${language.languageTag}"
+                  ),
+            ) {
+              Surface(
+                shape = CircleShape,
+                color =
+                  if (isDownloaded) MaterialTheme.colorScheme.errorContainer
+                  else MaterialTheme.colorScheme.primaryContainer,
+                contentColor =
+                  if (isDownloaded) MaterialTheme.colorScheme.error
+                  else MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(34.dp),
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  Icon(
+                    imageVector =
+                      if (isDownloaded) Icons.Rounded.DeleteOutline else Icons.Rounded.Download,
+                    contentDescription = actionCd,
+                    tint =
+                      if (isDownloaded) MaterialTheme.colorScheme.error
+                      else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

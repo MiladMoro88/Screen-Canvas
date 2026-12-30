@@ -18,6 +18,11 @@ import com.google.mlkit.vision.digitalink.recognition.RecognitionContext
 import com.google.mlkit.vision.digitalink.recognition.WritingArea
 import java.util.Locale
 import kotlin.coroutines.resume
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -27,6 +32,80 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+
+internal enum class HandwritingLanguage(
+  val languageTag: String,
+  val badgeLabel: String,
+  val isRtl: Boolean,
+  val estimatedSizeBytes: Long,
+  val sourceLabel: String,
+) {
+  ENGLISH(
+    languageTag = "en-US",
+    badgeLabel = "En",
+    isRtl = false,
+    estimatedSizeBytes = HandwritingModelFormatter.ESTIMATED_EN_US_MODEL_BYTES,
+    sourceLabel = "Google ML Kit · en-US Digital Ink",
+  ),
+  PERSIAN(
+    languageTag = "fa",
+    badgeLabel = "فا",
+    isRtl = true,
+    estimatedSizeBytes = HandwritingModelFormatter.ESTIMATED_FA_MODEL_BYTES,
+    sourceLabel = "Google ML Kit · fa Digital Ink",
+  );
+
+  companion object {
+    fun fromLanguageTag(tag: String?): HandwritingLanguage? =
+      entries.firstOrNull { it.languageTag.equals(tag, ignoreCase = true) }
+  }
+}
+
+internal object HandwritingLanguagePreference {
+  private const val PREFS_NAME = "sc_handwriting_prefs"
+  private const val KEY_ACTIVE_LANGUAGE = "active_handwriting_language"
+
+  fun getStoredLanguage(context: Context): HandwritingLanguage? =
+    runCatching {
+      val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      HandwritingLanguage.fromLanguageTag(prefs.getString(KEY_ACTIVE_LANGUAGE, null))
+    }.getOrNull()
+
+  fun setStoredLanguage(context: Context, language: HandwritingLanguage) {
+    runCatching {
+      context.applicationContext
+        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_ACTIVE_LANGUAGE, language.languageTag)
+        .apply()
+    }
+  }
+
+  /**
+   * Resolves the active handwriting language:
+   * - If exactly one model is downloaded, always use that single language.
+   * - Otherwise honor the user's persisted handwriting language (independent of app language).
+   * - Only on initial launch (no stored choice yet), pick based on the app's current language.
+   */
+  fun resolveActiveLanguage(
+    isAppPersian: Boolean,
+    downloadedLanguages: Set<HandwritingLanguage>,
+    storedLanguage: HandwritingLanguage?,
+  ): HandwritingLanguage {
+    if (downloadedLanguages.size == 1) {
+      return downloadedLanguages.first()
+    }
+    if (storedLanguage != null && (downloadedLanguages.isEmpty() || storedLanguage in downloadedLanguages)) {
+      return storedLanguage
+    }
+    val initialFromApp =
+      if (isAppPersian) HandwritingLanguage.PERSIAN else HandwritingLanguage.ENGLISH
+    if (downloadedLanguages.isEmpty() || initialFromApp in downloadedLanguages) {
+      return initialFromApp
+    }
+    return downloadedLanguages.first()
+  }
+}
 
 internal data class HandwritingStrokePoint(
   val x: Float,
@@ -58,8 +137,14 @@ internal sealed interface HandwritingModelDownloadState {
   data object Checking : HandwritingModelDownloadState
 
   data class ConfirmRequired(
-    val sourceLabel: String = HandwritingModelFormatter.EN_US_MODEL_SOURCE_LABEL,
-    val estimatedSizeBytes: Long = HandwritingModelFormatter.ESTIMATED_EN_US_MODEL_BYTES,
+    val availableLanguages: List<HandwritingLanguage> = listOf(HandwritingLanguage.ENGLISH),
+    val selectedLanguages: Set<HandwritingLanguage> = availableLanguages.toSet(),
+    val sourceLabel: String =
+      if (selectedLanguages.size == 1) selectedLanguages.first().sourceLabel
+      else HandwritingModelFormatter.EN_US_MODEL_SOURCE_LABEL,
+    val estimatedSizeBytes: Long =
+      selectedLanguages.sumOf { it.estimatedSizeBytes }
+        .takeIf { selectedLanguages.isNotEmpty() } ?: 0L,
   ) : HandwritingModelDownloadState
 
   data class Downloading(
@@ -67,23 +152,37 @@ internal sealed interface HandwritingModelDownloadState {
     val totalBytes: Long,
     val speedBytesPerSec: Long?,
     val progressFraction: Float?,
+    val activeLanguage: HandwritingLanguage = HandwritingLanguage.ENGLISH,
+    val queueIndex: Int = 1,
+    val queueTotal: Int = 1,
   ) : HandwritingModelDownloadState
 
-  data object Installing : HandwritingModelDownloadState
+  data class Installing(
+    val activeLanguage: HandwritingLanguage = HandwritingLanguage.ENGLISH,
+    val queueIndex: Int = 1,
+    val queueTotal: Int = 1,
+  ) : HandwritingModelDownloadState
 
-  data object Complete : HandwritingModelDownloadState
+  data class Complete(
+    val downloadedLanguages: Set<HandwritingLanguage> = setOf(HandwritingLanguage.ENGLISH),
+  ) : HandwritingModelDownloadState
 
   data class Failed(
     val reason: String? = null,
     val kind: HandwritingDownloadFailureKind = HandwritingDownloadFailureKind.NETWORK,
+    val retryLanguages: List<HandwritingLanguage> = listOf(HandwritingLanguage.ENGLISH),
   ) : HandwritingModelDownloadState
 }
 
 internal object HandwritingModelFormatter {
   const val EN_US_LANGUAGE_TAG = "en-US"
+  const val FA_LANGUAGE_TAG = "fa"
   const val EN_US_MODEL_SOURCE_LABEL = "Google ML Kit · en-US Digital Ink"
+  const val FA_MODEL_SOURCE_LABEL = "Google ML Kit · fa Digital Ink"
   // Compressed archive size of en_us.20191208.compact.fst.zip from ML Kit's bundled manifest.json.
   const val ESTIMATED_EN_US_MODEL_BYTES = 10_457_976L
+  // Approximate compressed archive size of ML Kit's fa Digital Ink model.
+  const val ESTIMATED_FA_MODEL_BYTES = 10_457_976L
 
   fun formatBytes(bytes: Long): String {
     val safe = bytes.coerceAtLeast(0L)
@@ -147,12 +246,10 @@ internal object HandwritingModelDownloadController {
     }
   }
 
-  private fun createModel(): DigitalInkRecognitionModel? {
+  fun createModel(language: HandwritingLanguage): DigitalInkRecognitionModel? {
     val id =
       runCatching {
-        DigitalInkRecognitionModelIdentifier.fromLanguageTag(
-          HandwritingModelFormatter.EN_US_LANGUAGE_TAG
-        )
+        DigitalInkRecognitionModelIdentifier.fromLanguageTag(language.languageTag)
       }.getOrNull() ?: return null
     return runCatching { DigitalInkRecognitionModel.builder(id).build() }.getOrNull()
   }
@@ -229,12 +326,16 @@ internal object HandwritingModelDownloadController {
     }
   }
 
-  fun checkEnglishModelStatus(context: Context, onResult: (Result<Boolean>) -> Unit) {
+  fun checkModelStatus(
+    context: Context,
+    language: HandwritingLanguage,
+    onResult: (Result<Boolean>) -> Unit,
+  ) {
     if (!ensureMlKitInitialized(context)) {
       onResult(Result.failure(IllegalStateException("ML Kit initialization failed")))
       return
     }
-    val targetModel = createModel()
+    val targetModel = createModel(language)
     val manager = runCatching { RemoteModelManager.getInstance() }.getOrNull()
     if (targetModel == null || manager == null) {
       onResult(Result.failure(IllegalStateException("Model manager unavailable")))
@@ -250,16 +351,58 @@ internal object HandwritingModelDownloadController {
     }
   }
 
+  fun checkAllModelStatuses(
+    context: Context,
+    onResult: (Result<Map<HandwritingLanguage, Boolean>>) -> Unit,
+  ) {
+    if (!ensureMlKitInitialized(context)) {
+      onResult(Result.failure(IllegalStateException("ML Kit initialization failed")))
+      return
+    }
+    val languages = HandwritingLanguage.entries
+    val results = mutableMapOf<HandwritingLanguage, Boolean>()
+    var firstFailure: Throwable? = null
+    var completedCount = 0
+
+    for (language in languages) {
+      checkModelStatus(context, language) { result ->
+        result
+          .onSuccess { downloaded -> results[language] = downloaded }
+          .onFailure { error ->
+            if (firstFailure == null) firstFailure = error
+            results[language] = false
+          }
+        completedCount++
+        if (completedCount == languages.size) {
+          val failure = firstFailure
+          if (results.values.any { it } || failure == null) {
+            onResult(Result.success(results.toMap()))
+          } else {
+            onResult(Result.failure(failure))
+          }
+        }
+      }
+    }
+  }
+
+  fun checkEnglishModelStatus(context: Context, onResult: (Result<Boolean>) -> Unit) {
+    checkModelStatus(context, HandwritingLanguage.ENGLISH, onResult)
+  }
+
   fun isEnglishModelDownloaded(context: Context, onResult: (Boolean) -> Unit) {
     checkEnglishModelStatus(context) { result -> onResult(result.getOrDefault(false)) }
   }
 
-  fun deleteEnglishModel(context: Context, onResult: (Boolean) -> Unit) {
+  fun deleteModel(
+    context: Context,
+    language: HandwritingLanguage,
+    onResult: (Boolean) -> Unit,
+  ) {
     if (!ensureMlKitInitialized(context)) {
       onResult(false)
       return
     }
-    val targetModel = createModel()
+    val targetModel = createModel(language)
     val manager = runCatching { RemoteModelManager.getInstance() }.getOrNull()
     if (targetModel == null || manager == null) {
       onResult(false)
@@ -275,44 +418,86 @@ internal object HandwritingModelDownloadController {
     }
   }
 
-  /**
-   * Downloads and installs the ML Kit `en-US` Digital Ink model via [RemoteModelManager.download]
-   * so the model is registered inside ML Kit's internal storage and works locally offline.
-   *
-   * ML Kit 19.0.0 downloads internally via WorkManager + OkHttp3 rather than Android's system
-   * [DownloadManager], so live transfer speed and byte progress are tracked via
-   * [TrafficStats.getUidRxBytes] against the known compressed archive size (falling back to
-   * [DownloadManager] polling only when [TrafficStats] reports [TrafficStats.UNSUPPORTED]).
-   */
+  fun deleteEnglishModel(context: Context, onResult: (Boolean) -> Unit) {
+    deleteModel(context, HandwritingLanguage.ENGLISH, onResult)
+  }
+
   suspend fun downloadEnglishModel(
     context: Context,
     onState: (HandwritingModelDownloadState) -> Unit,
-  ) = coroutineScope {
+  ) {
+    downloadModels(context, listOf(HandwritingLanguage.ENGLISH), onState)
+  }
+
+  /**
+   * Downloads and installs one or more ML Kit Digital Ink models sequentially via
+   * [RemoteModelManager.download], reporting live progress and speed per model.
+   */
+  suspend fun downloadModels(
+    context: Context,
+    languages: List<HandwritingLanguage>,
+    onState: (HandwritingModelDownloadState) -> Unit,
+  ) {
+    val queue = languages.distinct()
+    if (queue.isEmpty()) return
+
     if (!ensureMlKitInitialized(context)) {
       onState(
         HandwritingModelDownloadState.Failed(
           reason = "ML Kit initialization failed",
           kind = HandwritingDownloadFailureKind.OTHER,
+          retryLanguages = queue,
         )
       )
-      return@coroutineScope
-    }
-    val targetModel = createModel()
-    val manager = runCatching { RemoteModelManager.getInstance() }.getOrNull()
-    if (targetModel == null || manager == null) {
-      onState(
-        HandwritingModelDownloadState.Failed(
-          reason = "Model manager unavailable",
-          kind = HandwritingDownloadFailureKind.OTHER,
-        )
-      )
-      return@coroutineScope
+      return
     }
 
-    val estimatedTotalBytes = HandwritingModelFormatter.ESTIMATED_EN_US_MODEL_BYTES
+    val downloaded = mutableSetOf<HandwritingLanguage>()
+    for ((idx, language) in queue.withIndex()) {
+      val result =
+        downloadSingleModel(
+          context = context,
+          language = language,
+          queueIndex = idx + 1,
+          queueTotal = queue.size,
+          onState = onState,
+        )
+      if (result.isSuccess) {
+        downloaded.add(language)
+      } else {
+        val error = result.exceptionOrNull()
+        onState(
+          HandwritingModelDownloadState.Failed(
+            reason = error?.localizedMessage,
+            kind = classifyFailure(error, error?.localizedMessage),
+            retryLanguages = queue.drop(idx),
+          )
+        )
+        return
+      }
+    }
+    onState(HandwritingModelDownloadState.Complete(downloaded.toSet()))
+  }
+
+  private suspend fun downloadSingleModel(
+    context: Context,
+    language: HandwritingLanguage,
+    queueIndex: Int,
+    queueTotal: Int,
+    onState: (HandwritingModelDownloadState) -> Unit,
+  ): Result<Unit> = coroutineScope {
+    val targetModel = createModel(language)
+    val manager = runCatching { RemoteModelManager.getInstance() }.getOrNull()
+    if (targetModel == null || manager == null) {
+      return@coroutineScope Result.failure(IllegalStateException("Model manager unavailable"))
+    }
+
+    val estimatedTotalBytes = language.estimatedSizeBytes
     val uid = Process.myUid()
-    val baselineRxBytes = runCatching { TrafficStats.getUidRxBytes(uid) }.getOrDefault(TrafficStats.UNSUPPORTED.toLong())
-    val useTrafficStats = baselineRxBytes != TrafficStats.UNSUPPORTED.toLong() && baselineRxBytes >= 0L
+    val baselineRxBytes =
+      runCatching { TrafficStats.getUidRxBytes(uid) }.getOrDefault(TrafficStats.UNSUPPORTED.toLong())
+    val useTrafficStats =
+      baselineRxBytes != TrafficStats.UNSUPPORTED.toLong() && baselineRxBytes >= 0L
 
     val downloadManager =
       if (useTrafficStats) null
@@ -327,6 +512,9 @@ internal object HandwritingModelDownloadController {
         totalBytes = estimatedTotalBytes,
         speedBytesPerSec = null,
         progressFraction = 0f,
+        activeLanguage = language,
+        queueIndex = queueIndex,
+        queueTotal = queueTotal,
       )
     )
 
@@ -371,9 +559,17 @@ internal object HandwritingModelDownloadController {
             val nextState =
               if (downloaded >= estimatedTotalBytes && stallMs > 400L) {
                 enteredInstalling = true
-                HandwritingModelDownloadState.Installing
+                HandwritingModelDownloadState.Installing(
+                  activeLanguage = language,
+                  queueIndex = queueIndex,
+                  queueTotal = queueTotal,
+                )
               } else if (enteredInstalling) {
-                HandwritingModelDownloadState.Installing
+                HandwritingModelDownloadState.Installing(
+                  activeLanguage = language,
+                  queueIndex = queueIndex,
+                  queueTotal = queueTotal,
+                )
               } else {
                 val fraction =
                   HandwritingModelFormatter.computeProgressFraction(downloaded, estimatedTotalBytes)
@@ -383,6 +579,9 @@ internal object HandwritingModelDownloadController {
                   totalBytes = estimatedTotalBytes,
                   speedBytesPerSec = effectiveSpeedBps,
                   progressFraction = fraction,
+                  activeLanguage = language,
+                  queueIndex = queueIndex,
+                  queueTotal = queueTotal,
                 )
               }
             withContext(Dispatchers.Main) { onState(nextState) }
@@ -424,7 +623,11 @@ internal object HandwritingModelDownloadController {
 
               val nextState =
                 if (isInstalling) {
-                  HandwritingModelDownloadState.Installing
+                  HandwritingModelDownloadState.Installing(
+                    activeLanguage = language,
+                    queueIndex = queueIndex,
+                    queueTotal = queueTotal,
+                  )
                 } else {
                   HandwritingModelDownloadState.Downloading(
                     downloadedBytes = snapshot.downloadedBytes,
@@ -437,6 +640,9 @@ internal object HandwritingModelDownloadController {
                         snapshot.downloadedBytes,
                         total,
                       ),
+                    activeLanguage = language,
+                    queueIndex = queueIndex,
+                    queueTotal = queueTotal,
                   )
                 }
               withContext(Dispatchers.Main) { onState(nextState) }
@@ -463,17 +669,7 @@ internal object HandwritingModelDownloadController {
           }
         }
       pollJob.cancel()
-      if (result.isSuccess) {
-        onState(HandwritingModelDownloadState.Complete)
-      } else {
-        val error = result.exceptionOrNull()
-        onState(
-          HandwritingModelDownloadState.Failed(
-            reason = error?.localizedMessage,
-            kind = classifyFailure(error, error?.localizedMessage),
-          )
-        )
-      }
+      result
     } catch (cancel: CancellationException) {
       withContext(NonCancellable) { pollJob.cancel() }
       throw cancel
@@ -569,11 +765,23 @@ internal object HandwritingTextFormatter {
       '%', '+', '=', '*', '_', '~', '`', '^',
     )
 
+  private val ALLOWED_PERSIAN_PUNCTUATION =
+    ALLOWED_PUNCTUATION + setOf('،', '؛', '؟', '«', '»', '٬', '٫', '٪')
+
   private val NO_LEADING_SPACE_CHARS =
-    setOf('.', ',', '!', '?', ':', ';', ')', ']', '%', '"', '\'')
+    setOf('.', ',', '!', '?', ':', ';', ')', ']', '%', '"', '\'', '،', '؛', '؟', '»', '٪')
 
   private val NO_TRAILING_SPACE_CHARS =
-    setOf(' ', '\n', '\t', '(', '[', '"', '/', '-')
+    setOf(' ', '\n', '\t', '(', '[', '"', '/', '-', '«')
+
+  fun normalizeHandwritingText(
+    raw: String,
+    language: HandwritingLanguage = HandwritingLanguage.ENGLISH,
+  ): String =
+    when (language) {
+      HandwritingLanguage.ENGLISH -> normalizeEnglishHandwritingText(raw)
+      HandwritingLanguage.PERSIAN -> normalizePersianHandwritingText(raw)
+    }
 
   /**
    * Filters a raw ML Kit recognition candidate strictly to English (ASCII letters, digits,
@@ -611,11 +819,58 @@ internal object HandwritingTextFormatter {
   }
 
   /**
-   * Appends recognized English words or punctuation into [existing] using natural English spacing
-   * (no space before closing punctuation like `. , ! ? : ;`, single space between words).
+   * Filters a raw ML Kit Persian recognition candidate to Persian/Arabic script, ZWNJ, digits,
+   * whitespace, and Persian/common punctuation.
    */
-  fun appendRecognizedWordWithSpacing(existing: String, incoming: String): String {
-    val cleanIncoming = normalizeEnglishHandwritingText(incoming)
+  fun normalizePersianHandwritingText(raw: String): String {
+    if (raw.isBlank()) return ""
+    val filtered = buildString(raw.length) {
+      for (ch in raw) {
+        val mapped =
+          when (ch) {
+            '\u2018', '\u2019' -> '\''
+            '\u201C', '\u201D' -> '"'
+            '\u2013', '\u2014' -> '-'
+            '\u2026' -> {
+              append("...")
+              continue
+            }
+            else -> ch
+          }
+        val isPersianOrArabicScript =
+          mapped in '\u0600'..'\u06FF' ||
+            mapped in '\u0750'..'\u077F' ||
+            mapped in '\u08A0'..'\u08FF' ||
+            mapped in '\uFB50'..'\uFDFF' ||
+            mapped in '\uFE70'..'\uFEFF'
+        val isZwnj = mapped == '\u200C'
+        val isDigit = mapped in '0'..'9' || mapped in '\u06F0'..'\u06F9' || mapped in '\u0660'..'\u0669'
+        if (
+          isPersianOrArabicScript ||
+            isZwnj ||
+            isDigit ||
+            mapped == ' ' ||
+            mapped in ALLOWED_PERSIAN_PUNCTUATION
+        ) {
+          append(mapped)
+        } else if (mapped.isWhitespace()) {
+          append(' ')
+        }
+      }
+    }
+    return filtered.replace(Regex("[ \\t\\r\\n]+"), " ").trim()
+  }
+
+  /**
+   * Appends recognized words or punctuation into [existing] using natural spacing for [language]
+   * (no space before closing punctuation or immediately after a newline).
+   */
+  fun appendRecognizedWordWithSpacing(
+    existing: String,
+    incoming: String,
+    language: HandwritingLanguage = HandwritingLanguage.ENGLISH,
+  ): String {
+    val cleanIncoming = normalizeHandwritingText(incoming, language)
     if (cleanIncoming.isEmpty()) return existing
     if (existing.isEmpty()) return cleanIncoming
     val lastChar = existing.last()
@@ -630,10 +885,105 @@ internal object HandwritingTextFormatter {
   }
 
   /**
-   * Removes the last character (or trailing space + char cleanly) from [existing].
+   * Removes the last character from [existing].
    */
   fun removeLastChar(existing: String): String =
     if (existing.isEmpty()) "" else existing.dropLast(1)
+}
+
+internal object HandwritingCheckboxGestureDetector {
+  /**
+   * Detects a single hand-drawn closed square or rounded square stroke (intended to be drawn on
+   * an empty textbox before the first character to enable checkbox-every-line mode).
+   */
+  fun isSquareOrRoundedSquare(stroke: HandwritingInkStroke): Boolean {
+    val pts = stroke.points
+    if (pts.size < 8) return false
+
+    var minX = Float.POSITIVE_INFINITY
+    var maxX = Float.NEGATIVE_INFINITY
+    var minY = Float.POSITIVE_INFINITY
+    var maxY = Float.NEGATIVE_INFINITY
+    var pathLen = 0f
+    var signedAreaSum = 0.0
+
+    for (i in pts.indices) {
+      val p = pts[i]
+      if (!p.x.isFinite() || !p.y.isFinite()) return false
+      if (p.x < minX) minX = p.x
+      if (p.x > maxX) maxX = p.x
+      if (p.y < minY) minY = p.y
+      if (p.y > maxY) maxY = p.y
+      if (i > 0) {
+        val prev = pts[i - 1]
+        pathLen += hypot(p.x - prev.x, p.y - prev.y)
+        signedAreaSum += prev.x.toDouble() * p.y.toDouble() - p.x.toDouble() * prev.y.toDouble()
+      }
+    }
+    // Close shoelace polygon for area estimate
+    val first = pts.first()
+    val last = pts.last()
+    signedAreaSum += last.x.toDouble() * first.y.toDouble() - first.x.toDouble() * last.y.toDouble()
+
+    val w = maxX - minX
+    val h = maxY - minY
+    val minSide = min(w, h)
+    val maxSide = max(w, h)
+    if (minSide < 24f || maxSide <= 0f) return false
+
+    val aspectRatio = minSide / maxSide
+    if (aspectRatio < 0.55f) return false
+
+    val diag = hypot(w, h)
+    if (diag <= 0f) return false
+
+    // Stroke must be reasonably closed.
+    val endGap = hypot(last.x - first.x, last.y - first.y)
+    if (endGap > diag * 0.42f) return false
+
+    // Path length must be close to the bounding rectangle perimeter (filters lines & scribbles).
+    val bboxPerimeter = 2f * (w + h)
+    val perimeterRatio = pathLen / bboxPerimeter
+    if (perimeterRatio < 0.72f || perimeterRatio > 1.65f) return false
+
+    // Distinguish squares / rounded squares from circles / ovals:
+    // A circle fills ~0.785 of its bounding box and its closest point to each corner is ~0.1464*diag.
+    // A square fills ~1.00 (corner dist ~0.00); a rounded square (r = 0.25*side) fills ~0.946 (corner dist ~0.073*diag).
+    val bboxArea = (w.toDouble() * h.toDouble()).coerceAtLeast(1.0)
+    val areaRatio = (abs(signedAreaSum) * 0.5) / bboxArea
+    if (areaRatio < 0.83) return false
+
+    val corners =
+      arrayOf(
+        minX to minY,
+        maxX to minY,
+        maxX to maxY,
+        minX to maxY,
+      )
+    var maxCornerDistRatio = 0f
+    for ((cx, cy) in corners) {
+      var bestCornerDist = Float.POSITIVE_INFINITY
+      for (p in pts) {
+        val d = hypot(p.x - cx, p.y - cy)
+        if (d < bestCornerDist) bestCornerDist = d
+      }
+      val ratio = bestCornerDist / diag
+      if (ratio > maxCornerDistRatio) maxCornerDistRatio = ratio
+    }
+    if (maxCornerDistRatio > 0.125f) return false
+
+    // Ensure points hug the four bounding-box edges on average (squares/rounded-squares stay very close to edges).
+    var edgeDistSum = 0f
+    for (p in pts) {
+      val dLeft = p.x - minX
+      val dRight = maxX - p.x
+      val dTop = p.y - minY
+      val dBottom = maxY - p.y
+      edgeDistSum += min(min(dLeft, dRight), min(dTop, dBottom))
+    }
+    val meanEdgeDistRatio = (edgeDistSum / pts.size) / sqrt(w * h)
+    return meanEdgeDistRatio <= 0.065f
+  }
 }
 
 internal interface HandwritingRecognizerEngine {
@@ -647,15 +997,14 @@ internal interface HandwritingRecognizerEngine {
   fun close()
 }
 
-internal class MlKitEnglishHandwritingEngine(
+internal open class MlKitHandwritingEngine(
   private val context: Context? = null,
+  val language: HandwritingLanguage = HandwritingLanguage.ENGLISH,
 ) : HandwritingRecognizerEngine {
   private val modelIdentifier: DigitalInkRecognitionModelIdentifier? by lazy {
     if (context != null) HandwritingModelDownloadController.ensureMlKitInitialized(context)
     runCatching {
-      DigitalInkRecognitionModelIdentifier.fromLanguageTag(
-        HandwritingModelFormatter.EN_US_LANGUAGE_TAG
-      )
+      DigitalInkRecognitionModelIdentifier.fromLanguageTag(language.languageTag)
     }.getOrNull()
   }
 
@@ -757,7 +1106,7 @@ internal class MlKitEnglishHandwritingEngine(
             val best =
               result.candidates
                 .asSequence()
-                .map { HandwritingTextFormatter.normalizeEnglishHandwritingText(it.text) }
+                .map { HandwritingTextFormatter.normalizeHandwritingText(it.text, language) }
                 .firstOrNull { it.isNotEmpty() }
             cont.resume(best)
           }

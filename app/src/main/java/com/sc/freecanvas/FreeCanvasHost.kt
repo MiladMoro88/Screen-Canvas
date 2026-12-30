@@ -1821,7 +1821,22 @@ private fun FreeCanvasWorkspace(
   var handwritingTextId by remember { mutableStateOf<Long?>(null) }
   var pendingHandwriteTextId by remember { mutableStateOf<Long?>(null) }
   var pendingHandwriteShowToast by remember { mutableStateOf(false) }
-  var cachedHandwritingModelDownloaded by remember { mutableStateOf<Boolean?>(null) }
+  var downloadedHandwritingLanguages by remember {
+    mutableStateOf<Set<HandwritingLanguage>>(emptySet())
+  }
+  var hasCheckedHandwritingModels by remember { mutableStateOf(false) }
+  val isAppPersianAtLaunch =
+    androidx.compose.ui.platform.LocalLayoutDirection.current ==
+      androidx.compose.ui.unit.LayoutDirection.Rtl
+  var selectedHandwritingLanguage by remember {
+    mutableStateOf(
+      HandwritingLanguagePreference.resolveActiveLanguage(
+        isAppPersian = isAppPersianAtLaunch,
+        downloadedLanguages = emptySet(),
+        storedLanguage = HandwritingLanguagePreference.getStoredLanguage(context),
+      )
+    )
+  }
   var handwritingModelCheckGeneration by remember { mutableStateOf(0) }
   var handwritingModelDownloadState by remember {
     mutableStateOf<HandwritingModelDownloadState>(HandwritingModelDownloadState.Idle)
@@ -1833,12 +1848,21 @@ private fun FreeCanvasWorkspace(
   if (handwritingModelDownloadState !is HandwritingModelDownloadState.Idle) {
     lastHandwritingModelDialogState = handwritingModelDownloadState
   }
-  LaunchedEffect(editingPlacedTextId) {
-    if (editingPlacedTextId != null) {
-      HandwritingModelDownloadController.checkEnglishModelStatus(context) { result ->
-        result.onSuccess { downloaded ->
-          cachedHandwritingModelDownloaded = downloaded
-        }
+  val applyHandwritingModelStatuses: (Map<HandwritingLanguage, Boolean>) -> Unit = { statusMap ->
+    val downloaded = statusMap.filterValues { it }.keys.toSet()
+    downloadedHandwritingLanguages = downloaded
+    hasCheckedHandwritingModels = true
+    selectedHandwritingLanguage =
+      HandwritingLanguagePreference.resolveActiveLanguage(
+        isAppPersian = isAppPersianAtLaunch,
+        downloadedLanguages = downloaded,
+        storedLanguage = HandwritingLanguagePreference.getStoredLanguage(context),
+      )
+  }
+  LaunchedEffect(editingPlacedTextId, showSettingsModal) {
+    if (editingPlacedTextId != null || showSettingsModal) {
+      HandwritingModelDownloadController.checkAllModelStatuses(context) { result ->
+        result.onSuccess { statusMap -> applyHandwritingModelStatuses(statusMap) }
       }
     }
   }
@@ -1864,7 +1888,7 @@ private fun FreeCanvasWorkspace(
     repository.commitPlacedTextSliderEdit()
     editingPlacedTextId = null
     openPopover = OverlayPopover.NONE
-    if (cachedHandwritingModelDownloaded == true) {
+    if (hasCheckedHandwritingModels && downloadedHandwritingLanguages.isNotEmpty()) {
       handwritingModelDownloadState = HandwritingModelDownloadState.Idle
       pendingHandwriteTextId = null
       pendingHandwriteShowToast = false
@@ -1874,19 +1898,27 @@ private fun FreeCanvasWorkspace(
       pendingHandwriteTextId = textId
       pendingHandwriteShowToast = showToast
       handwritingModelDownloadState = HandwritingModelDownloadState.Checking
-      HandwritingModelDownloadController.checkEnglishModelStatus(context) { result ->
-        if (gen != handwritingModelCheckGeneration) return@checkEnglishModelStatus
+      HandwritingModelDownloadController.checkAllModelStatuses(context) { result ->
+        if (gen != handwritingModelCheckGeneration) return@checkAllModelStatuses
         result
-          .onSuccess { downloaded ->
-            cachedHandwritingModelDownloaded = downloaded
-            if (downloaded) {
+          .onSuccess { statusMap ->
+            applyHandwritingModelStatuses(statusMap)
+            val downloaded = statusMap.filterValues { it }.keys
+            if (downloaded.isNotEmpty()) {
               val showStartedToast = pendingHandwriteShowToast
               handwritingModelDownloadState = HandwritingModelDownloadState.Idle
               pendingHandwriteTextId = null
               pendingHandwriteShowToast = false
               openHandwritingPadForText(textId, showStartedToast)
             } else {
-              handwritingModelDownloadState = HandwritingModelDownloadState.ConfirmRequired()
+              val defaultLang =
+                if (isAppPersianAtLaunch) HandwritingLanguage.PERSIAN
+                else HandwritingLanguage.ENGLISH
+              handwritingModelDownloadState =
+                HandwritingModelDownloadState.ConfirmRequired(
+                  availableLanguages = listOf(HandwritingLanguage.PERSIAN, HandwritingLanguage.ENGLISH),
+                  selectedLanguages = setOf(defaultLang),
+                )
             }
           }
           .onFailure { error ->
@@ -1898,24 +1930,65 @@ private fun FreeCanvasWorkspace(
                     error,
                     error.localizedMessage,
                   ),
+                retryLanguages =
+                  listOf(
+                    if (isAppPersianAtLaunch) HandwritingLanguage.PERSIAN
+                    else HandwritingLanguage.ENGLISH
+                  ),
               )
           }
       }
     }
   }
   val startHandwritingModelDownload: () -> Unit = {
-    handwritingModelDownloadJob?.cancel()
-    handwritingModelDownloadJob =
-      coroutineScope.launch {
-        HandwritingModelDownloadController.downloadEnglishModel(context) { next ->
-          if (next is HandwritingModelDownloadState.Complete) {
-            cachedHandwritingModelDownloaded = true
-          }
-          handwritingModelDownloadState = next
-        }
+    val queue =
+      when (val current = handwritingModelDownloadState) {
+        is HandwritingModelDownloadState.ConfirmRequired -> current.selectedLanguages.toList()
+        is HandwritingModelDownloadState.Failed -> current.retryLanguages
+        else -> emptyList()
       }
+    if (queue.isNotEmpty()) {
+      handwritingModelDownloadJob?.cancel()
+      handwritingModelDownloadJob =
+        coroutineScope.launch {
+          HandwritingModelDownloadController.downloadModels(context, queue) { next ->
+            if (next is HandwritingModelDownloadState.Complete) {
+              val updatedDownloaded = downloadedHandwritingLanguages + next.downloadedLanguages
+              downloadedHandwritingLanguages = updatedDownloaded
+              hasCheckedHandwritingModels = true
+              selectedHandwritingLanguage =
+                HandwritingLanguagePreference.resolveActiveLanguage(
+                  isAppPersian = isAppPersianAtLaunch,
+                  downloadedLanguages = updatedDownloaded,
+                  storedLanguage = HandwritingLanguagePreference.getStoredLanguage(context),
+                )
+            }
+            handwritingModelDownloadState = next
+          }
+        }
+    }
   }
-  var showDeleteHandwritingModelDialog by remember { mutableStateOf(false) }
+  val toggleHandwritingDownloadLanguage: (HandwritingLanguage) -> Unit = { lang ->
+    val current = handwritingModelDownloadState
+    if (current is HandwritingModelDownloadState.ConfirmRequired) {
+      val nextSelected =
+        if (lang in current.selectedLanguages) current.selectedLanguages - lang
+        else current.selectedLanguages + lang
+      handwritingModelDownloadState =
+        current.copy(
+          selectedLanguages = nextSelected,
+          sourceLabel =
+            if (nextSelected.size == 1) nextSelected.first().sourceLabel
+            else "Google ML Kit · en-US & fa",
+          estimatedSizeBytes = nextSelected.sumOf { it.estimatedSizeBytes },
+        )
+    }
+  }
+  var pendingDeleteHandwritingLanguage by remember { mutableStateOf<HandwritingLanguage?>(null) }
+  var lastDeleteHandwritingLanguage by remember { mutableStateOf(HandwritingLanguage.ENGLISH) }
+  if (pendingDeleteHandwritingLanguage != null) {
+    lastDeleteHandwritingLanguage = pendingDeleteHandwritingLanguage!!
+  }
   var editingImageId by remember { mutableStateOf<Long?>(null) }
   val imageBitmapProvider =
     remember(context) {
@@ -2120,7 +2193,7 @@ private fun FreeCanvasWorkspace(
       editingPlacedTextId = null
       handwritingTextId = null
       dismissHandwritingModelDialog()
-      showDeleteHandwritingModelDialog = false
+      pendingDeleteHandwritingLanguage = null
       editingImageId = null
     }
   }
@@ -2207,6 +2280,12 @@ private fun FreeCanvasWorkspace(
       handwritingTextId = null
     }
   }
+  // Bug fix (v2.6.3): When the user taps a textbox to open the keyboard, close the handwriting pad.
+  LaunchedEffect(uiState.editingTextId) {
+    if (uiState.editingTextId != null && handwritingTextId != null) {
+      handwritingTextId = null
+    }
+  }
   val activeImageItem =
     editingImageId?.let { targetId -> uiState.imageItems.firstOrNull { it.id == targetId } }
   LaunchedEffect(editingImageId, activeImageItem) {
@@ -2237,7 +2316,7 @@ private fun FreeCanvasWorkspace(
   handwritingModelDialogVisibleState.targetState =
     handwritingModelDownloadState !is HandwritingModelDownloadState.Idle
   val deleteHandwritingModelVisibleState = remember { MutableTransitionState(false) }
-  deleteHandwritingModelVisibleState.targetState = showDeleteHandwritingModelDialog
+  deleteHandwritingModelVisibleState.targetState = pendingDeleteHandwritingLanguage != null
   val imageSettingsVisibleState = remember { MutableTransitionState(false) }
   imageSettingsVisibleState.targetState = editingImageId != null && activeImageItem != null
   val openPdfViewOnlyUnsavedVisibleState = remember { MutableTransitionState(false) }
@@ -2307,7 +2386,6 @@ private fun FreeCanvasWorkspace(
       pendingOpenPdfViewOnlySlotId != null ||
       openPopover != OverlayPopover.NONE
   LaunchedEffect(hasInnerOverlay) { onInnerOverlayStateChanged(hasInnerOverlay) }
-  BackHandler(enabled = handwritingModelDialogActive) { dismissHandwritingModelDialog() }
   BackHandler(enabled = pendingRemovePageIndex != null) { pendingRemovePageIndex = null }
   BackHandler(enabled = showQuickActionsMenu) { showQuickActionsMenu = false }
   BackHandler(
@@ -2492,139 +2570,25 @@ private fun FreeCanvasWorkspace(
       adaptiveTextColorInfoBackProgress.snapTo(0f)
     }
   }
-  if (LocalOnBackPressedDispatcherOwner.current != null) {
-    PredictiveBackHandler(enabled = pendingShareResult != null) { progress ->
-      try {
-        progress.collect { backEvent ->
-          shareBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
-          topModalBackdrop?.invalidateConsumers()
-        }
-        coroutineScope.launch {
-          shareBackProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
-          )
-        }
-        pendingShareResult = null
-      } catch (e: CancellationException) {
-        coroutineScope.launch {
-          shareBackProgress.animateTo(
-            targetValue = 0f,
-            animationSpec = tween(durationMillis = 150, easing = TopBarDecelerateEasing),
-          )
-        }
-        throw e
-      }
-    }
-    PredictiveBackHandler(enabled = pendingPdfExportConfirm != null) { progress ->
-      try {
-        progress.collect { backEvent ->
-          pdfExportConfirmBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
-          topModalBackdrop?.invalidateConsumers()
-        }
-        coroutineScope.launch {
-          pdfExportConfirmBackProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
-          )
-        }
-        pendingPdfExportConfirm = null
-      } catch (e: CancellationException) {
-        coroutineScope.launch {
-          pdfExportConfirmBackProgress.animateTo(
-            targetValue = 0f,
-            animationSpec = tween(durationMillis = 150, easing = TopBarDecelerateEasing),
-          )
-        }
-        throw e
-      }
-    }
-    PredictiveBackHandler(enabled = pendingOpenPdfViewOnlySlotId != null) { progress ->
-      try {
-        progress.collect { backEvent ->
-          openPdfViewOnlyBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
-          settingsBackdrop?.invalidateConsumers()
-        }
-        coroutineScope.launch {
-          openPdfViewOnlyBackProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
-          )
-        }
-        pendingOpenPdfViewOnlySlotId = null
-      } catch (e: CancellationException) {
-        coroutineScope.launch {
-          openPdfViewOnlyBackProgress.animateTo(
-            targetValue = 0f,
-            animationSpec = tween(durationMillis = 150, easing = TopBarDecelerateEasing),
-          )
-        }
-        throw e
-      }
-    }
-    PredictiveBackHandler(enabled = pendingDeleteFont != null && showSettingsModal) { progress ->
-      try {
-        progress.collect { backEvent ->
-          deleteFontBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
-          topModalBackdrop?.invalidateConsumers()
-        }
-        coroutineScope.launch {
-          deleteFontBackProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
-          )
-        }
-        pendingDeleteFont = null
-      } catch (e: CancellationException) {
-        coroutineScope.launch {
-          deleteFontBackProgress.animateTo(
-            targetValue = 0f,
-            animationSpec = tween(durationMillis = 150, easing = TopBarDecelerateEasing),
-          )
-        }
-        throw e
-      }
-    }
-    PredictiveBackHandler(enabled = showAdaptiveTextColorInfo) { progress ->
-      try {
-        progress.collect { backEvent ->
-          adaptiveTextColorInfoBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
-          topModalBackdrop?.invalidateConsumers()
-        }
-        coroutineScope.launch {
-          adaptiveTextColorInfoBackProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
-          )
-        }
-        showAdaptiveTextColorInfo = false
-      } catch (e: CancellationException) {
-        coroutineScope.launch {
-          adaptiveTextColorInfoBackProgress.animateTo(
-            targetValue = 0f,
-            animationSpec = tween(durationMillis = 150, easing = TopBarDecelerateEasing),
-          )
-        }
-        throw e
-      }
-    }
-  } else {
-    BackHandler(enabled = showAdaptiveTextColorInfo) {
-      showAdaptiveTextColorInfo = false
-    }
-    BackHandler(enabled = pendingShareResult != null) {
-      pendingShareResult = null
-    }
-    BackHandler(enabled = pendingPdfExportConfirm != null) {
-      pendingPdfExportConfirm = null
-    }
-    BackHandler(enabled = pendingOpenPdfViewOnlySlotId != null) {
-      pendingOpenPdfViewOnlySlotId = null
-    }
-    BackHandler(enabled = pendingDeleteFont != null && showSettingsModal) {
-      pendingDeleteFont = null
-    }
-  }
+  FreeCanvasWorkspaceChildModalBackHandlers(
+    shareEnabled = pendingShareResult != null,
+    shareBackProgress = shareBackProgress,
+    onDismissShare = { pendingShareResult = null },
+    pdfExportConfirmEnabled = pendingPdfExportConfirm != null,
+    pdfExportConfirmBackProgress = pdfExportConfirmBackProgress,
+    onDismissPdfExportConfirm = { pendingPdfExportConfirm = null },
+    openPdfViewOnlyEnabled = pendingOpenPdfViewOnlySlotId != null,
+    openPdfViewOnlyBackProgress = openPdfViewOnlyBackProgress,
+    onDismissOpenPdfViewOnly = { pendingOpenPdfViewOnlySlotId = null },
+    deleteFontEnabled = pendingDeleteFont != null && showSettingsModal,
+    deleteFontBackProgress = deleteFontBackProgress,
+    onDismissDeleteFont = { pendingDeleteFont = null },
+    adaptiveTextColorInfoEnabled = showAdaptiveTextColorInfo,
+    adaptiveTextColorInfoBackProgress = adaptiveTextColorInfoBackProgress,
+    onDismissAdaptiveTextColorInfo = { showAdaptiveTextColorInfo = false },
+    topModalBackdrop = topModalBackdrop,
+    settingsBackdrop = settingsBackdrop,
+  )
 
   LaunchedEffect(isLandscape) {
     if (renderedTopBarLandscape != isLandscape) {
@@ -2825,6 +2789,7 @@ private fun FreeCanvasWorkspace(
                   shareModalActive ||
                   pdfExportConfirmModalActive ||
                   removePageConfirmModalActive ||
+                  handwritingModelDialogActive ||
                   deleteHandwritingModelDialogActive),
             scrollOffsetProvider = { uiState.panZoomRevision.toInt() },
           )
@@ -3687,7 +3652,9 @@ private fun FreeCanvasWorkspace(
           pendingDeleteFont != null ||
             showGestureConfigurator ||
             showAdaptiveTextColorInfo ||
-            editingPaletteTarget != null,
+            editingPaletteTarget != null ||
+            handwritingModelDialogActive ||
+            deleteHandwritingModelDialogActive,
         repository = repository,
         onDismissSettings = { showSettingsModal = false },
         onSetEditingPaletteTarget = { editingPaletteTarget = it },
@@ -3706,31 +3673,24 @@ private fun FreeCanvasWorkspace(
         onStartHandwriteFromPlacedText = { textId ->
           launchHandwritingForText(textId, false)
         },
-        onLongPressHandwriteFromPlacedText = {
-          when (cachedHandwritingModelDownloaded) {
-            true -> {
-              view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-              showDeleteHandwritingModelDialog = true
-            }
-            false -> Unit
-            null -> {
-              HandwritingModelDownloadController.checkEnglishModelStatus(context) { result ->
-                result.onSuccess { downloaded ->
-                  cachedHandwritingModelDownloaded = downloaded
-                  if (downloaded) {
-                    view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                    showDeleteHandwritingModelDialog = true
-                  }
-                }
-              }
-            }
-          }
-        },
         onDismissImageSettings = {
           repository.endImageCropChange()
           editingImageId = null
         },
         onClearEditingImageId = { editingImageId = null },
+        downloadedHandwritingLanguages = downloadedHandwritingLanguages,
+        onRequestDownloadHandwritingModel = { lang ->
+          pendingHandwriteTextId = null
+          pendingHandwriteShowToast = false
+          handwritingModelDownloadState =
+            HandwritingModelDownloadState.ConfirmRequired(
+              availableLanguages = listOf(lang),
+              selectedLanguages = setOf(lang),
+            )
+        },
+        onRequestDeleteHandwritingModel = { lang ->
+          pendingDeleteHandwritingLanguage = lang
+        },
       )
 
       val hwItemForPad = activeHandwritingTextItem ?: lastHandwritingTextItem
@@ -3749,7 +3709,25 @@ private fun FreeCanvasWorkspace(
           },
           disableBlur = disableBlur,
           backdrop = settingsBackdrop,
-          onAppendRecognizedText = repository::appendHandwrittenText,
+          activeLanguage = selectedHandwritingLanguage,
+          downloadedLanguages = downloadedHandwritingLanguages,
+          onSwitchLanguage = { next ->
+            selectedHandwritingLanguage = next
+            HandwritingLanguagePreference.setStoredLanguage(context, next)
+          },
+          onNewline = repository::appendNewlineToText,
+          onEnableCheckboxEveryLine = { id ->
+            repository.setTextItemCheckboxEveryLine(id, true)
+            repository.showHudMessage(
+              context.getString(R.string.handwriting_pad_checkbox_enabled_toast)
+            )
+          },
+          onAppendRecognizedText = { id, text ->
+            repository.appendHandwrittenText(id, text, selectedHandwritingLanguage)
+          },
+          onAppendRecognizedTextWithLanguage = { id, text, lang ->
+            repository.appendHandwrittenText(id, text, lang)
+          },
           onReplaceText = repository::replaceHandwrittenText,
           onBackspace = repository::backspaceHandwrittenText,
           onClose = {
@@ -3761,51 +3739,16 @@ private fun FreeCanvasWorkspace(
               repository.commitOrClearTextFocus()
             }
           },
-          onRequestModelDownload = {
+          onRequestModelDownload = { lang ->
             val targetId = handwritingTextId ?: hwItemForPad?.id
             handwritingTextId = null
             pendingHandwriteTextId = targetId
-            handwritingModelDownloadState = HandwritingModelDownloadState.ConfirmRequired()
+            handwritingModelDownloadState =
+              HandwritingModelDownloadState.ConfirmRequired(
+                availableLanguages = listOf(lang),
+                selectedLanguages = setOf(lang),
+              )
           },
-        )
-      }
-
-      if (handwritingModelDialogActive) {
-        val renderedDownloadState =
-          if (handwritingModelDownloadState !is HandwritingModelDownloadState.Idle) {
-            handwritingModelDownloadState
-          } else {
-            lastHandwritingModelDialogState
-          }
-        FreeCanvasHandwritingModelDownloadDialog(
-          state = renderedDownloadState,
-          visibleState = handwritingModelDialogVisibleState,
-          disableBlur = disableBlur,
-          backdrop = settingsBackdrop,
-          onStartDownload = startHandwritingModelDownload,
-          onRetryDownload = {
-            val targetId = pendingHandwriteTextId
-            if (renderedDownloadState is HandwritingModelDownloadState.Failed &&
-              targetId != null &&
-              cachedHandwritingModelDownloaded == null
-            ) {
-              launchHandwritingForText(targetId, pendingHandwriteShowToast)
-            } else {
-              startHandwritingModelDownload()
-            }
-          },
-          onDone = {
-            val targetId = pendingHandwriteTextId
-            val showStartedToast = pendingHandwriteShowToast
-            handwritingModelDownloadJob = null
-            handwritingModelDownloadState = HandwritingModelDownloadState.Idle
-            pendingHandwriteTextId = null
-            pendingHandwriteShowToast = false
-            if (targetId != null && repository.state.value.textItems.any { it.id == targetId }) {
-              openHandwritingPadForText(targetId, showStartedToast)
-            }
-          },
-          onCancel = dismissHandwritingModelDialog,
         )
       }
 
@@ -4452,229 +4395,460 @@ private fun FreeCanvasWorkspace(
       }
     }
 
-    if (removePageConfirmModalActive) {
-      val targetPageIdx = pendingRemovePageIndex ?: lastPendingRemovePageIndex
-      if (targetPageIdx != null) {
-        AnimatedVisibility(
-          visibleState = removePageConfirmVisibleState,
-          enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
-          exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
-        ) {
-          Box(
-            modifier =
-              Modifier.fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.40f))
-                .pointerInput(Unit) {
-                  detectTapGestures { pendingRemovePageIndex = null }
-                }
-          )
+    FreeCanvasWorkspaceTopDialogs(
+      removePageConfirmModalActive = removePageConfirmModalActive,
+      pendingRemovePageIndex = pendingRemovePageIndex,
+      lastPendingRemovePageIndex = lastPendingRemovePageIndex,
+      removePageConfirmVisibleState = removePageConfirmVisibleState,
+      isViewingPdf = uiState.isViewingPdf,
+      shareModalActive = shareModalActive,
+      pendingShareResult = pendingShareResult,
+      lastShareResult = lastShareResult,
+      shareVisibleState = shareVisibleState,
+      shareBackProgressValue = shareBackProgress.value,
+      pdfExportConfirmModalActive = pdfExportConfirmModalActive,
+      pendingPdfExportConfirm = pendingPdfExportConfirm,
+      lastPdfExportConfirm = lastPdfExportConfirm,
+      pdfExportConfirmVisibleState = pdfExportConfirmVisibleState,
+      pdfExportConfirmBackProgressValue = pdfExportConfirmBackProgress.value,
+      handwritingModelDialogActive = handwritingModelDialogActive,
+      handwritingModelDownloadState = handwritingModelDownloadState,
+      lastHandwritingModelDialogState = lastHandwritingModelDialogState,
+      handwritingModelDialogVisibleState = handwritingModelDialogVisibleState,
+      pendingHandwriteTextId = pendingHandwriteTextId,
+      pendingHandwriteShowToast = pendingHandwriteShowToast,
+      hasCheckedHandwritingModels = hasCheckedHandwritingModels,
+      downloadedHandwritingLanguages = downloadedHandwritingLanguages,
+      isAppPersianAtLaunch = isAppPersianAtLaunch,
+      deleteHandwritingModelDialogActive = deleteHandwritingModelDialogActive,
+      pendingDeleteHandwritingLanguage = pendingDeleteHandwritingLanguage,
+      lastDeleteHandwritingLanguage = lastDeleteHandwritingLanguage,
+      deleteHandwritingModelVisibleState = deleteHandwritingModelVisibleState,
+      disableBlur = disableBlur,
+      topModalBackdrop = topModalBackdrop,
+      repository = repository,
+      onDismissRemovePage = { pendingRemovePageIndex = null },
+      onDismissShare = { pendingShareResult = null },
+      onDismissPdfExportConfirm = { pendingPdfExportConfirm = null },
+      onLaunchExportPdf = launchExportPdf,
+      onToggleHandwritingDownloadLanguage = toggleHandwritingDownloadLanguage,
+      onStartHandwritingModelDownload = startHandwritingModelDownload,
+      onLaunchHandwritingForText = launchHandwritingForText,
+      onCompleteHandwritingDownload = {
+        val targetId = pendingHandwriteTextId
+        val showStartedToast = pendingHandwriteShowToast
+        handwritingModelDownloadJob = null
+        handwritingModelDownloadState = HandwritingModelDownloadState.Idle
+        pendingHandwriteTextId = null
+        pendingHandwriteShowToast = false
+        if (targetId != null && repository.state.value.textItems.any { it.id == targetId }) {
+          openHandwritingPadForText(targetId, showStartedToast)
         }
-
-        AnimatedVisibility(
-          visibleState = removePageConfirmVisibleState,
-          enter =
-            slideInVertically(
-              initialOffsetY = { it },
-              animationSpec =
-                spring(
-                  dampingRatio = Spring.DampingRatioNoBouncy,
-                  stiffness = 400f,
-                  visibilityThreshold = IntOffset.VisibilityThreshold,
-                ),
-            ),
-          exit =
-            slideOutVertically(
-              targetOffsetY = { it },
-              animationSpec = tween(180, easing = FastOutSlowInEasing),
-            ),
-          modifier = Modifier.fillMaxSize(),
-        ) {
-          FreeCanvasRemovePageConfirmDialog(
-            pageNumber = targetPageIdx + 1,
-            isPdfCanvas = uiState.isViewingPdf,
-            disableBlur = disableBlur,
-            backdrop = topModalBackdrop,
-            onDismiss = { pendingRemovePageIndex = null },
-            onConfirmDelete = {
-              val removed = repository.removePageAt(targetPageIdx)
-              pendingRemovePageIndex = null
-              if (removed) {
-                repository.showHudMessage(
-                  context.getString(R.string.quick_actions_page_removed_toast)
-                )
-              }
-            },
+      },
+      onDismissHandwritingModelDialog = dismissHandwritingModelDialog,
+      onClearPendingDeleteHandwritingLanguage = { pendingDeleteHandwritingLanguage = null },
+      onHandwritingLanguageDeleted = { langToDelete ->
+        handwritingTextId = null
+        val remaining = downloadedHandwritingLanguages - langToDelete
+        downloadedHandwritingLanguages = remaining
+        selectedHandwritingLanguage =
+          HandwritingLanguagePreference.resolveActiveLanguage(
+            isAppPersian = isAppPersianAtLaunch,
+            downloadedLanguages = remaining,
+            storedLanguage = HandwritingLanguagePreference.getStoredLanguage(context),
           )
-        }
-      }
-    }
-
-    // File Saved / Export Share modal blurs all stacked menus underneath (Save Info, Save/Load, Settings)
-    if (shareModalActive) {
-      val activeShare = pendingShareResult ?: lastShareResult
-      if (activeShare != null) {
-        AnimatedVisibility(
-          visibleState = shareVisibleState,
-          enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
-          exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
-        ) {
-          val backVal = shareBackProgress.value.coerceIn(0f, 1f)
-          Box(
-            modifier =
-              Modifier.fillMaxSize()
-                .background(
-                  Color.Black.copy(alpha = (0.40f * (1f - 0.72f * backVal)).coerceIn(0f, 0.40f))
-                )
-                .pointerInput(Unit) {
-                  detectTapGestures { pendingShareResult = null }
-                }
-          )
-        }
-
-        AnimatedVisibility(
-          visibleState = shareVisibleState,
-          enter =
-            slideInVertically(
-              initialOffsetY = { it },
-              animationSpec =
-                spring(
-                  dampingRatio = Spring.DampingRatioNoBouncy,
-                  stiffness = 400f,
-                  visibilityThreshold = IntOffset.VisibilityThreshold,
-                ),
-            ),
-          exit =
-            slideOutVertically(
-              targetOffsetY = { it },
-              animationSpec = tween(180, easing = FastOutSlowInEasing),
-            ),
-          modifier = Modifier.fillMaxSize(),
-        ) {
-          FreeCanvasExportShareDialog(
-            fileName = activeShare.displayName ?: "Canvas.$DCF_FILE_EXTENSION",
-            destinationDisplay =
-              activeShare.destinationDisplay ?: DEFAULT_EXPORT_LOCATION_DISPLAY,
-            isImage = activeShare.isImage,
-            isPdf = activeShare.mimeType == "application/pdf",
-            disableBlur = disableBlur,
-            backdrop = topModalBackdrop,
-            backProgress = shareBackProgress.value.coerceIn(0f, 1f),
-            onDismiss = { pendingShareResult = null },
-            onShare = {
-              val uri = activeShare.fileUri
-              if (uri != null) {
-                val sendIntent =
-                  Intent(Intent.ACTION_SEND).apply {
-                    type = activeShare.mimeType
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    putExtra(Intent.EXTRA_SUBJECT, activeShare.displayName)
-                    clipData = ClipData.newRawUri(activeShare.displayName, uri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                  }
-                val chooserTitle =
-                  when {
-                    activeShare.isImage ->
-                      context.getString(R.string.free_canvas_share_image_chooser_title)
-                    activeShare.mimeType == "application/pdf" ->
-                      context.getString(R.string.free_canvas_share_pdf_chooser_title)
-                    else ->
-                      context.getString(R.string.free_canvas_share_chooser_title)
-                  }
-                val chooser = Intent.createChooser(sendIntent, chooserTitle)
-                runCatching { context.startActivity(chooser) }
-              }
-              pendingShareResult = null
-            },
-          )
-        }
-      }
-    }
-
-    if (pdfExportConfirmModalActive) {
-      val activePayload = pendingPdfExportConfirm ?: lastPdfExportConfirm
-      if (activePayload != null) {
-        AnimatedVisibility(
-          visibleState = pdfExportConfirmVisibleState,
-          enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
-          exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
-        ) {
-          val backVal = pdfExportConfirmBackProgress.value.coerceIn(0f, 1f)
-          Box(
-            modifier =
-              Modifier.fillMaxSize()
-                .background(
-                  Color.Black.copy(alpha = (0.40f * (1f - 0.72f * backVal)).coerceIn(0f, 0.40f))
-                )
-                .pointerInput(Unit) {
-                  detectTapGestures { pendingPdfExportConfirm = null }
-                }
-          )
-        }
-
-        AnimatedVisibility(
-          visibleState = pdfExportConfirmVisibleState,
-          enter =
-            slideInVertically(
-              initialOffsetY = { it },
-              animationSpec =
-                spring(
-                  dampingRatio = Spring.DampingRatioNoBouncy,
-                  stiffness = 400f,
-                  visibilityThreshold = IntOffset.VisibilityThreshold,
-                ),
-            ),
-          exit =
-            slideOutVertically(
-              targetOffsetY = { it },
-              animationSpec = tween(180, easing = FastOutSlowInEasing),
-            ),
-          modifier = Modifier.fillMaxSize(),
-        ) {
-          FreeCanvasPdfExportConfirmDialog(
-            slotName = activePayload.first.name,
-            disableBlur = disableBlur,
-            backdrop = topModalBackdrop,
-            backProgress = pdfExportConfirmBackProgress.value.coerceIn(0f, 1f),
-            onDismiss = { pendingPdfExportConfirm = null },
-            onConfirmExport = {
-              val payload = pendingPdfExportConfirm ?: lastPdfExportConfirm
-              pendingPdfExportConfirm = null
-              if (payload != null) {
-                launchExportPdf(payload.first, payload.second)
-              }
-            },
-          )
-        }
-      }
-    }
-
-    // Hosted outside topModalBackdrop so liveBackdropBlur never creates a RenderNode recording cycle
-    // and BackHandler takes priority over FreeCanvasPlacedTextModal underneath.
-    if (deleteHandwritingModelDialogActive) {
-      BackHandler(enabled = showDeleteHandwritingModelDialog) {
-        showDeleteHandwritingModelDialog = false
-      }
-      FreeCanvasHandwritingModelDeleteDialog(
-        visibleState = deleteHandwritingModelVisibleState,
-        disableBlur = disableBlur,
-        backdrop = topModalBackdrop,
-        onConfirmDelete = {
-          showDeleteHandwritingModelDialog = false
-          handwritingTextId = null
-          HandwritingModelDownloadController.deleteEnglishModel(context) { deleted ->
-            if (deleted) {
-              cachedHandwritingModelDownloaded = false
-              repository.showHudMessage(
-                context.getString(R.string.handwriting_model_deleted_toast)
-              )
-            }
-          }
-        },
-        onCancel = { showDeleteHandwritingModelDialog = false },
-      )
-    }
+      },
+    )
 
     // Unsaved Close Confirm dialog is now hosted at FreeCanvasHost level for 70%/30% back choreography
+  }
+}
+
+@Composable
+private fun ChildModalPredictiveBackHandler(
+  enabled: Boolean,
+  backProgress: Animatable<Float, *>,
+  backdrop: BackdropCaptureState?,
+  onDismiss: () -> Unit,
+) {
+  val scope = rememberCoroutineScope()
+  if (LocalOnBackPressedDispatcherOwner.current != null) {
+    PredictiveBackHandler(enabled = enabled) { progress ->
+      try {
+        progress.collect { backEvent ->
+          backProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+          backdrop?.invalidateConsumers()
+        }
+        scope.launch {
+          backProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+          )
+        }
+        onDismiss()
+      } catch (e: CancellationException) {
+        scope.launch {
+          backProgress.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 150, easing = TopBarDecelerateEasing),
+          )
+        }
+        throw e
+      }
+    }
+  } else {
+    BackHandler(enabled = enabled, onBack = onDismiss)
+  }
+}
+
+@Composable
+private fun FreeCanvasWorkspaceChildModalBackHandlers(
+  shareEnabled: Boolean,
+  shareBackProgress: Animatable<Float, *>,
+  onDismissShare: () -> Unit,
+  pdfExportConfirmEnabled: Boolean,
+  pdfExportConfirmBackProgress: Animatable<Float, *>,
+  onDismissPdfExportConfirm: () -> Unit,
+  openPdfViewOnlyEnabled: Boolean,
+  openPdfViewOnlyBackProgress: Animatable<Float, *>,
+  onDismissOpenPdfViewOnly: () -> Unit,
+  deleteFontEnabled: Boolean,
+  deleteFontBackProgress: Animatable<Float, *>,
+  onDismissDeleteFont: () -> Unit,
+  adaptiveTextColorInfoEnabled: Boolean,
+  adaptiveTextColorInfoBackProgress: Animatable<Float, *>,
+  onDismissAdaptiveTextColorInfo: () -> Unit,
+  topModalBackdrop: BackdropCaptureState?,
+  settingsBackdrop: BackdropCaptureState?,
+) {
+  ChildModalPredictiveBackHandler(shareEnabled, shareBackProgress, topModalBackdrop, onDismissShare)
+  ChildModalPredictiveBackHandler(
+    pdfExportConfirmEnabled,
+    pdfExportConfirmBackProgress,
+    topModalBackdrop,
+    onDismissPdfExportConfirm,
+  )
+  ChildModalPredictiveBackHandler(
+    openPdfViewOnlyEnabled,
+    openPdfViewOnlyBackProgress,
+    settingsBackdrop,
+    onDismissOpenPdfViewOnly,
+  )
+  ChildModalPredictiveBackHandler(
+    deleteFontEnabled,
+    deleteFontBackProgress,
+    topModalBackdrop,
+    onDismissDeleteFont,
+  )
+  ChildModalPredictiveBackHandler(
+    adaptiveTextColorInfoEnabled,
+    adaptiveTextColorInfoBackProgress,
+    topModalBackdrop,
+    onDismissAdaptiveTextColorInfo,
+  )
+}
+
+@Composable
+private fun FreeCanvasWorkspaceTopDialogs(
+  removePageConfirmModalActive: Boolean,
+  pendingRemovePageIndex: Int?,
+  lastPendingRemovePageIndex: Int?,
+  removePageConfirmVisibleState: MutableTransitionState<Boolean>,
+  isViewingPdf: Boolean,
+  shareModalActive: Boolean,
+  pendingShareResult: FreeCanvasExportResult?,
+  lastShareResult: FreeCanvasExportResult?,
+  shareVisibleState: MutableTransitionState<Boolean>,
+  shareBackProgressValue: Float,
+  pdfExportConfirmModalActive: Boolean,
+  pendingPdfExportConfirm: Pair<FreeCanvasSaveSlot, FreeCanvasUiState>?,
+  lastPdfExportConfirm: Pair<FreeCanvasSaveSlot, FreeCanvasUiState>?,
+  pdfExportConfirmVisibleState: MutableTransitionState<Boolean>,
+  pdfExportConfirmBackProgressValue: Float,
+  handwritingModelDialogActive: Boolean,
+  handwritingModelDownloadState: HandwritingModelDownloadState,
+  lastHandwritingModelDialogState: HandwritingModelDownloadState,
+  handwritingModelDialogVisibleState: MutableTransitionState<Boolean>,
+  pendingHandwriteTextId: Long?,
+  pendingHandwriteShowToast: Boolean,
+  hasCheckedHandwritingModels: Boolean,
+  downloadedHandwritingLanguages: Set<HandwritingLanguage>,
+  isAppPersianAtLaunch: Boolean,
+  deleteHandwritingModelDialogActive: Boolean,
+  pendingDeleteHandwritingLanguage: HandwritingLanguage?,
+  lastDeleteHandwritingLanguage: HandwritingLanguage,
+  deleteHandwritingModelVisibleState: MutableTransitionState<Boolean>,
+  disableBlur: Boolean,
+  topModalBackdrop: BackdropCaptureState?,
+  repository: FreeCanvasRepository,
+  onDismissRemovePage: () -> Unit,
+  onDismissShare: () -> Unit,
+  onDismissPdfExportConfirm: () -> Unit,
+  onLaunchExportPdf: (FreeCanvasSaveSlot, FreeCanvasUiState) -> Unit,
+  onToggleHandwritingDownloadLanguage: (HandwritingLanguage) -> Unit,
+  onStartHandwritingModelDownload: () -> Unit,
+  onLaunchHandwritingForText: (Long, Boolean) -> Unit,
+  onCompleteHandwritingDownload: () -> Unit,
+  onDismissHandwritingModelDialog: () -> Unit,
+  onClearPendingDeleteHandwritingLanguage: () -> Unit,
+  onHandwritingLanguageDeleted: (HandwritingLanguage) -> Unit,
+) {
+  val context = LocalContext.current
+
+  if (removePageConfirmModalActive) {
+    val targetPageIdx = pendingRemovePageIndex ?: lastPendingRemovePageIndex
+    if (targetPageIdx != null) {
+      AnimatedVisibility(
+        visibleState = removePageConfirmVisibleState,
+        enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+        exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
+      ) {
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .background(Color.Black.copy(alpha = 0.40f))
+              .pointerInput(Unit) {
+                detectTapGestures { onDismissRemovePage() }
+              }
+        )
+      }
+
+      AnimatedVisibility(
+        visibleState = removePageConfirmVisibleState,
+        enter =
+          slideInVertically(
+            initialOffsetY = { it },
+            animationSpec =
+              spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = 400f,
+                visibilityThreshold = IntOffset.VisibilityThreshold,
+              ),
+          ),
+        exit =
+          slideOutVertically(
+            targetOffsetY = { it },
+            animationSpec = tween(180, easing = FastOutSlowInEasing),
+          ),
+        modifier = Modifier.fillMaxSize(),
+      ) {
+        FreeCanvasRemovePageConfirmDialog(
+          pageNumber = targetPageIdx + 1,
+          isPdfCanvas = isViewingPdf,
+          disableBlur = disableBlur,
+          backdrop = topModalBackdrop,
+          onDismiss = onDismissRemovePage,
+          onConfirmDelete = {
+            val removed = repository.removePageAt(targetPageIdx)
+            onDismissRemovePage()
+            if (removed) {
+              repository.showHudMessage(
+                context.getString(R.string.quick_actions_page_removed_toast)
+              )
+            }
+          },
+        )
+      }
+    }
+  }
+
+  // File Saved / Export Share modal blurs all stacked menus underneath (Save Info, Save/Load, Settings)
+  if (shareModalActive) {
+    val activeShare = pendingShareResult ?: lastShareResult
+    if (activeShare != null) {
+      AnimatedVisibility(
+        visibleState = shareVisibleState,
+        enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+        exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
+      ) {
+        val backVal = shareBackProgressValue.coerceIn(0f, 1f)
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .background(
+                Color.Black.copy(alpha = (0.40f * (1f - 0.72f * backVal)).coerceIn(0f, 0.40f))
+              )
+              .pointerInput(Unit) {
+                detectTapGestures { onDismissShare() }
+              }
+        )
+      }
+
+      AnimatedVisibility(
+        visibleState = shareVisibleState,
+        enter =
+          slideInVertically(
+            initialOffsetY = { it },
+            animationSpec =
+              spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = 400f,
+                visibilityThreshold = IntOffset.VisibilityThreshold,
+              ),
+          ),
+        exit =
+          slideOutVertically(
+            targetOffsetY = { it },
+            animationSpec = tween(180, easing = FastOutSlowInEasing),
+          ),
+        modifier = Modifier.fillMaxSize(),
+      ) {
+        FreeCanvasExportShareDialog(
+          fileName = activeShare.displayName ?: "Canvas.$DCF_FILE_EXTENSION",
+          destinationDisplay =
+            activeShare.destinationDisplay ?: DEFAULT_EXPORT_LOCATION_DISPLAY,
+          isImage = activeShare.isImage,
+          isPdf = activeShare.mimeType == "application/pdf",
+          disableBlur = disableBlur,
+          backdrop = topModalBackdrop,
+          backProgress = shareBackProgressValue.coerceIn(0f, 1f),
+          onDismiss = onDismissShare,
+          onShare = {
+            val uri = activeShare.fileUri
+            if (uri != null) {
+              val sendIntent =
+                Intent(Intent.ACTION_SEND).apply {
+                  type = activeShare.mimeType
+                  putExtra(Intent.EXTRA_STREAM, uri)
+                  putExtra(Intent.EXTRA_SUBJECT, activeShare.displayName)
+                  clipData = ClipData.newRawUri(activeShare.displayName, uri)
+                  addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+              val chooserTitle =
+                when {
+                  activeShare.isImage ->
+                    context.getString(R.string.free_canvas_share_image_chooser_title)
+                  activeShare.mimeType == "application/pdf" ->
+                    context.getString(R.string.free_canvas_share_pdf_chooser_title)
+                  else ->
+                    context.getString(R.string.free_canvas_share_chooser_title)
+                }
+              val chooser = Intent.createChooser(sendIntent, chooserTitle)
+              runCatching { context.startActivity(chooser) }
+            }
+            onDismissShare()
+          },
+        )
+      }
+    }
+  }
+
+  if (pdfExportConfirmModalActive) {
+    val activePayload = pendingPdfExportConfirm ?: lastPdfExportConfirm
+    if (activePayload != null) {
+      AnimatedVisibility(
+        visibleState = pdfExportConfirmVisibleState,
+        enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+        exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
+      ) {
+        val backVal = pdfExportConfirmBackProgressValue.coerceIn(0f, 1f)
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .background(
+                Color.Black.copy(alpha = (0.40f * (1f - 0.72f * backVal)).coerceIn(0f, 0.40f))
+              )
+              .pointerInput(Unit) {
+                detectTapGestures { onDismissPdfExportConfirm() }
+              }
+        )
+      }
+
+      AnimatedVisibility(
+        visibleState = pdfExportConfirmVisibleState,
+        enter =
+          slideInVertically(
+            initialOffsetY = { it },
+            animationSpec =
+              spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = 400f,
+                visibilityThreshold = IntOffset.VisibilityThreshold,
+              ),
+          ),
+        exit =
+          slideOutVertically(
+            targetOffsetY = { it },
+            animationSpec = tween(180, easing = FastOutSlowInEasing),
+          ),
+        modifier = Modifier.fillMaxSize(),
+      ) {
+        FreeCanvasPdfExportConfirmDialog(
+          slotName = activePayload.first.name,
+          disableBlur = disableBlur,
+          backdrop = topModalBackdrop,
+          backProgress = pdfExportConfirmBackProgressValue.coerceIn(0f, 1f),
+          onDismiss = onDismissPdfExportConfirm,
+          onConfirmExport = {
+            val payload = pendingPdfExportConfirm ?: lastPdfExportConfirm
+            onDismissPdfExportConfirm()
+            if (payload != null) {
+              onLaunchExportPdf(payload.first, payload.second)
+            }
+          },
+        )
+      }
+    }
+  }
+
+  // Hosted outside topModalBackdrop so liveBackdropBlur never creates a RenderNode recording cycle
+  // and properly blurs FreeCanvasSettingsModal / FreeCanvasPlacedTextModal underneath.
+  if (handwritingModelDialogActive) {
+    val renderedDownloadState =
+      if (handwritingModelDownloadState !is HandwritingModelDownloadState.Idle) {
+        handwritingModelDownloadState
+      } else {
+        lastHandwritingModelDialogState
+      }
+    FreeCanvasHandwritingModelDownloadDialog(
+      state = renderedDownloadState,
+      visibleState = handwritingModelDialogVisibleState,
+      disableBlur = disableBlur,
+      backdrop = topModalBackdrop,
+      onToggleLanguageSelection = onToggleHandwritingDownloadLanguage,
+      onStartDownload = onStartHandwritingModelDownload,
+      onRetryDownload = {
+        val targetId = pendingHandwriteTextId
+        if (renderedDownloadState is HandwritingModelDownloadState.Failed &&
+          targetId != null &&
+          !hasCheckedHandwritingModels
+        ) {
+          onLaunchHandwritingForText(targetId, pendingHandwriteShowToast)
+        } else {
+          onStartHandwritingModelDownload()
+        }
+      },
+      onDone = onCompleteHandwritingDownload,
+      onCancel = onDismissHandwritingModelDialog,
+    )
+  }
+
+  if (deleteHandwritingModelDialogActive) {
+    val deletingLang = pendingDeleteHandwritingLanguage ?: lastDeleteHandwritingLanguage
+    FreeCanvasHandwritingModelDeleteDialog(
+      visibleState = deleteHandwritingModelVisibleState,
+      disableBlur = disableBlur,
+      backdrop = topModalBackdrop,
+      language = deletingLang,
+      onConfirmDelete = {
+        val langToDelete = deletingLang
+        onClearPendingDeleteHandwritingLanguage()
+        HandwritingModelDownloadController.deleteModel(context, langToDelete) { deleted ->
+          if (deleted) {
+            onHandwritingLanguageDeleted(langToDelete)
+            val langName =
+              context.getString(
+                if (langToDelete == HandwritingLanguage.PERSIAN) R.string.handwriting_lang_persian
+                else R.string.handwriting_lang_english
+              )
+            repository.showHudMessage(
+              context.getString(R.string.handwriting_model_deleted_named_toast, langName)
+            )
+          }
+        }
+      },
+      onCancel = onClearPendingDeleteHandwritingLanguage,
+    )
   }
 }
 
@@ -4706,9 +4880,11 @@ private fun FreeCanvasWorkspaceSettingsAndItemModals(
   onOpenGestureConfigurator: () -> Unit,
   onDismissPlacedText: () -> Unit,
   onStartHandwriteFromPlacedText: (Long) -> Unit,
-  onLongPressHandwriteFromPlacedText: () -> Unit,
   onDismissImageSettings: () -> Unit,
   onClearEditingImageId: () -> Unit,
+  downloadedHandwritingLanguages: Set<HandwritingLanguage>,
+  onRequestDownloadHandwritingModel: (HandwritingLanguage) -> Unit,
+  onRequestDeleteHandwritingModel: (HandwritingLanguage) -> Unit,
 ) {
   if (settingsModalActive) {
     FreeCanvasSettingsModal(
@@ -4779,6 +4955,9 @@ private fun FreeCanvasWorkspaceSettingsAndItemModals(
       onSelectTextFont = repository::setDefaultFontSelection,
       onImportFontClick = onImportFontsClick,
       onRequestDeleteImportedFont = onRequestDeleteImportedFont,
+      downloadedHandwritingLanguages = downloadedHandwritingLanguages,
+      onRequestDownloadHandwritingModel = onRequestDownloadHandwritingModel,
+      onRequestDeleteHandwritingModel = onRequestDeleteHandwritingModel,
       onEraserSizeChange = repository::setAppEraserThickness,
       onToggleStrokeEraser = repository::setStrokeEraserEnabled,
       onToggleRelativeSizeScaling = repository::setRelativeSizeScaling,
@@ -4833,7 +5012,6 @@ private fun FreeCanvasWorkspaceSettingsAndItemModals(
         )
       },
       onStartHandwrite = onStartHandwriteFromPlacedText,
-      onLongPressHandwrite = { onLongPressHandwriteFromPlacedText() },
       onDeleteText = repository::deletePlacedTextItem,
     )
   }

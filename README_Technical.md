@@ -1,6 +1,6 @@
 # 🛠️ Screen Canvas — Technical Reference (`README_Technical.md`)
 
-Comprehensive technical reference, architecture guide, module/function catalog, data schemas, signing certificate details, and release workflow for **Screen Canvas**. Looking for the user-facing feature overview and guide? See **[`README.md`](./README.md)** or download **[v2.6.2 Releases](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.6.2)**.
+Comprehensive technical reference, architecture guide, module/function catalog, data schemas, signing certificate details, and release workflow for **Screen Canvas**. Looking for the user-facing feature overview and guide? See **[`README.md`](./README.md)** or download **[v2.6.3 Releases](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.6.3)**.
 
 ### 📑 Table of Contents
 1. [🧭 Project Identity & Runtime Summary](#1--project-identity--runtime-summary)
@@ -10,7 +10,7 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 5. [🧩 Module & Function Reference](#5--module--function-reference)
 6. [🗄️ DataStore Preference Keys](#6-️-datastore-preference-keys)
 7. [🧪 Automated Test Suite (`app/src/test/java/com/sc/`)](#7--automated-test-suite-appsrctestjavacomsc)
-8. [🗂️ Version History Summary (2.6.2 → 2.0.0-beta6)](#8-️-version-history-summary-262--200-beta6)
+8. [🗂️ Version History Summary (2.6.3 → 2.0.0-beta6)](#8-️-version-history-summary-263--200-beta6)
 
 ---
 
@@ -20,13 +20,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.6.2` |
-| **Version Code** | `105` |
+| **Version Name** | `2.6.3` |
+| **Version Code** | `106` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Release Output** | Automated via GitHub Actions (`.github/workflows/release.yml`) → [GitHub Releases (`v2.6.2`)](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.6.2) (no local `apk/` folder) |
+| **Release Output** | Automated via GitHub Actions (`.github/workflows/release.yml`) → [GitHub Releases (`v2.6.3`)](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.6.3) (no local `apk/` folder) |
 
 ### High-Level Architecture
 
@@ -478,7 +478,8 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - **`ReleaseV236RobolectricTest.kt`**: Covers `2.3.6`: title-free `AppLanguageSection`, `FreeCanvasFontOption.RUBIK` light-as-normal / regular-as-bold mapping, `detectTextLayoutDirection` / `wrapWithStrongBidiIsolate` first-strong-character bidi rules, `detectSystemDefaultLanguage` Persian detection, localized gesture finger groups/triggers/actions, and Persian Quick Settings tile / shortcut strings.
 - **`ReleaseV237RobolectricTest.kt`**: Covers `2.3.7`: localized `gestures_active_count` badge rendering in Persian (`GesturesSection`) and `MainActivity` handling `CONFIG_LOCALE` / `CONFIG_LAYOUT_DIRECTION` to avoid recreation flash on language switch.
 - **`ReleaseV238RobolectricTest.kt`**: Covers `2.3.8`: collision-free dynamic shortcuts localization (`dyn_launch_overlay`, `dyn_open_free_canvas`, `open_water_canvas`), `resolveOrientationFromDisplay` & `classifySensorOrientation` angle hysteresis, `AppLanguageSection` localized `"App Language"` / `"زبان برنامه"` header, `FREE_CANVAS_MIN_ZOOM = 0.125f`, `unit_px_value` formatting (`px` / `پیکسل`), and vertical `FreeCanvasToolOverlay` remaining on-screen in Persian RTL.
-- **`ReleaseV262RobolectricTest.kt`**: Covers `2.6.2`: `HandwritingModelDownloadController.classifyFailure` (HTTP 403/region block vs network vs other), `FreeCanvasHandwritingModelDownloadDialog` `Checking` loading state and differentiated error UI, `FreeCanvasHandwritingPadOverlay` auto-hiding `EN · Local` badge after 3s, `WaterCanvasUiState().pageDecoration == BIG_GRID`, and `ExternalXmlRestoreModal`, `ExternalDcfImportModal`, and `ExternalImageChoiceModal` callbacks.
+- **`ReleaseV263RobolectricTest.kt`**: Covers `2.6.3`: ML Kit `fa` model identifier, Persian text normalization and newline-safe spacing, `HandwritingLanguagePreference` resolution rules, RTL/LTR `computeHandwritingSlideShiftPx` directions, `HandwritingCheckboxGestureDetector` (squares/rounded-squares vs circles/lines), handwriting pad newline + conditional language switcher (`En`/`فا` hidden when 1 model downloaded) + removed `READY` overlay, multi-select download dialog toggling & dynamic size, drag-handle + model-specific `FreeCanvasHandwritingModelDeleteDialog`, and `HandwritingDetectionModelsSection` Download vs Trash actions.
+- **`ReleaseV262RobolectricTest.kt`**: Covers `2.6.2`: `HandwritingModelDownloadController.classifyFailure` (HTTP 403/region block vs network vs other), `FreeCanvasHandwritingModelDownloadDialog` `Checking` loading state and differentiated error UI, `FreeCanvasHandwritingPadOverlay` ready-overlay removal (updated for v2.6.3), `WaterCanvasUiState().pageDecoration == BIG_GRID`, and `ExternalXmlRestoreModal`, `ExternalDcfImportModal`, and `ExternalImageChoiceModal` callbacks.
 - **`ReleaseV261RobolectricTest.kt`**: Covers `2.6.1`: `FreeCanvasPlacedTextModal` pinned bottom actions (`placed_text_pinned_actions` containing **Handwrite** and **Delete** outside the scrollable region) and `onLongPressHandwrite` callback; `FreeCanvasHandwritingModelDownloadDialog` hiding the removed remaining-bytes node while displaying speed and suppressing raw Java exception codenames in `Failed`; and `FreeCanvasHandwritingModelDeleteDialog` rendering and Cancel/Delete callbacks.
 - **`ReleaseV260RobolectricTest.kt`**: Covers `2.6.0`: `HandwritingTextFormatter` English-only ASCII/punctuation filtering, smart punctuation spacing, and backspace trimming; `HandwritingModelFormatter` byte/speed/progress formatting; `FreeCanvasRepository` handwriting lifecycle (`beginHandwritingOnText`, `appendHandwrittenText`, `backspaceHandwrittenText`, `finishHandwritingOnText` with undo commit, unselect, and previous-tool preservation); `FreeCanvasPlacedTextModal` wide non-pilly **Handwrite** button above **Delete**; `FreeCanvasHandwritingPadOverlay` controls/status chips and exact `52.dp` height parity across Undo, Close, and Backspace; `FreeCanvasHandwritingModelDownloadDialog` confirm/downloading/complete/failed states; `FreeCanvasQuickActionsMenu` Insert category spacing parity with Bookmarks; and merged manifest `MlKitInitProvider` removal check.
 - **`ReleaseV254RobolectricTest.kt`**: Covers `2.5.4`: per-page `FreeCanvasPagedLayout` coordinate helpers (`visualYToPageLocalY`, `pageLocalYToDocY`, `docYToPageIndexAndLocalY`), zero-drift stroke start + append across pages 0, 1, 2, 3, and 5 (preserving `activeStrokeLockedPageIndex` through `startStrokeAtCanvasPoint`), `jumpToPage(page, topBarBottomPx)` landing exactly `topBarBottomPx + 10f` px from top (including page 1 via `minTopMarginPx`), `openSavedPdfSlotInViewMode` setting `pdfViewOpenedFromInAppSave = true`, `resetCanvasSession`/`resetToEmptyCanvas`/`createNewInfiniteCanvasSlot` clearing `imageItems` and `selectedImageId`, and `FreeCanvasFontStorage` multi-font variant grouping + role-score pruning (including variable font upright/italic pairs).
@@ -493,8 +494,15 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 
 ---
 
-## 8. 🗂️ Version History Summary (2.6.2 → 2.0.0-beta6)
+## 8. 🗂️ Version History Summary (2.6.3 → 2.0.0-beta6)
 
+- **2.6.3** (`versionCode = 106`):
+  - Added Persian (`fa`) ML Kit Digital Ink model support alongside English (`en-US`), with multi-model selection and sequential queue download in `FreeCanvasHandwritingModelDownloadDialog`.
+  - Added `HandwritingLanguage`, `HandwritingLanguagePreference` (`sc_handwriting_prefs` SharedPreferences, independent of app language after initial launch), Persian/Arabic + ZWNJ text normalization, and RTL right-sliding strokes on the handwriting pad.
+  - Replaced Undo with the `En`/`فا` language switcher (hidden when only one model is downloaded), removed the `READY` status badge overlay, and added a circular Newline (`KeyboardReturn`) button to the left of the switcher.
+  - Added `HandwritingCheckboxGestureDetector.isSquareOrRoundedSquare` to auto-enable `checkboxEveryLine` when drawing a square or rounded square on an empty textbox before the first character.
+  - Removed long-press delete from `FreeCanvasPlacedTextModal`'s Handwrite button and added `HandwritingDetectionModelsSection` (**Handwriting Detection → Models List**) inside `FreeCanvasSettingsModal`'s Text category with `48.dp`-target circular Download / red Delete icon buttons.
+  - Added `PopupDragHandleBar`, `swipeDownDismissHandle`, and `PredictiveBackHandler` slide-down dismissal to both `FreeCanvasHandwritingModelDownloadDialog` and `FreeCanvasHandwritingModelDeleteDialog`, hosted both outside `topModalBackdrop` for safe blur over `FreeCanvasSettingsModal`, and fixed tapping a textbox to open the keyboard so it closes the handwriting pad (`LaunchedEffect(uiState.editingTextId)`).
 - **2.6.2** (`versionCode = 105`):
   - **Immediate Checking Loading Popup & Slide-Up Transitions (`FreeCanvasHandwritingRecognizer.kt`, `FreeCanvasHandwritingModelDialog.kt`, `FreeCanvasHost.kt`)**: Added `checkEnglishModelStatus(context): Result<Boolean>`, kept `Checking` visible inside `FreeCanvasHandwritingModelDownloadDialog` with `CircularProgressIndicator`, cached downloaded state in `FreeCanvasHost` (refreshed when Text Settings opens, updated on download/delete) so long-pressing **Handwrite** opens `FreeCanvasHandwritingModelDeleteDialog` immediately when installed and is a silent no-op (no haptic/toast/dialog) when not downloaded, and switched both dialogs to `slideInVertically`/`slideOutVertically`.
   - **HTTP 403 / Region Block Classification**: Added `HandwritingDownloadFailureKind` (`NETWORK`, `REGION_BLOCKED_403`, `OTHER`) and `HandwritingModelDownloadController.classifyFailure` so `FailedContent` differentiates HTTP `403` / region blocks from network errors without raw Java exception codenames.

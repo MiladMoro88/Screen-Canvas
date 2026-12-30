@@ -577,4 +577,30 @@
     <string name="external_image_choice_subtitle">نوع بوم جدید را برای قرار دادن «%1$s» انتخاب کنید.</string>
     <string name="external_image_action_infinite">ساخت بوم نامحدود</string>
     <string name="external_image_action_paged">ساخت بوم صفحه‌بندی‌شده</string>
+    <!-- Version 2.6.3: Persian & English handwriting, RTL pad, gestures, Models List -->
+    <string name="handwriting_lang_english">انگلیسی</string>
+    <string name="handwriting_lang_persian">فارسی</string>
+    <string name="handwriting_model_select_prompt">مدل یا مدل‌های دست‌نویس مورد نظر را برای تشخیص آفلاین انتخاب کنید.</string>
+    <string name="handwriting_model_dialog_subtitle_v263">مدل‌های دست‌نویس را یک‌بار دانلود کنید تا تشخیص متن کاملاً آفلاین روی دستگاه شما انجام شود.</string>
+    <string name="handwriting_model_dialog_subtitle_single">مدل دست‌نویس %1$s را یک‌بار دانلود کنید تا تشخیص متن کاملاً آفلاین روی دستگاه شما انجام شود.</string>
+    <string name="handwriting_model_downloading_named">در حال دانلود %1$s…</string>
+    <string name="handwriting_model_downloading_queue">در حال دانلود %1$s (%2$d/%3$d)…</string>
+    <string name="handwriting_model_installing_named">در حال نصب محلی %1$s…</string>
+    <string name="handwriting_model_complete_subtitle_single">مدل دست‌نویس %1$s نصب شد و برای تشخیص محلی و آفلاین آماده است.</string>
+    <string name="handwriting_model_complete_subtitle_both">مدل‌های دست‌نویس انگلیسی و فارسی نصب شدند و برای تشخیص محلی و آفلاین آماده هستند.</string>
+    <string name="handwriting_model_delete_named_title">حذف مدل %1$s؟</string>
+    <string name="handwriting_model_delete_named_subtitle">آیا مدل دست‌نویس %1$s دانلودشده از دستگاه شما حذف شود؟ هر زمان می‌توانید آن را دوباره از تنظیمات متن دانلود کنید.</string>
+    <string name="handwriting_model_deleted_named_toast">مدل دست‌نویس %1$s حذف شد</string>
+    <string name="handwriting_pad_hint_en">کلمات انگلیسی یا علائم نگارشی را اینجا بنویسید</string>
+    <string name="handwriting_pad_hint_fa">کلمات فارسی یا علائم نگارشی را اینجا بنویسید</string>
+    <string name="handwriting_pad_downloading_named">در حال آماده‌سازی مدل %1$s…</string>
+    <string name="handwriting_pad_checkbox_enabled_toast">تیک‌باکس برای هر خط فعال شد</string>
+    <string name="cd_handwriting_pad_newline">خط جدید</string>
+    <string name="cd_handwriting_pad_switch_language">تغییر زبان دست‌نویس (فعلی: %1$s)</string>
+    <string name="free_canvas_handwriting_detection_title">تشخیص دست‌نویس</string>
+    <string name="free_canvas_handwriting_models_list_title">فهرست مدل‌ها</string>
+    <string name="handwriting_model_installed_status">دانلودشده</string>
+    <string name="handwriting_model_not_installed_status">دانلودنشده</string>
+    <string name="cd_download_handwriting_model">دانلود مدل دست‌نویس %1$s</string>
+    <string name="cd_delete_handwriting_model">حذف مدل دست‌نویس %1$s</string>
 </resources>

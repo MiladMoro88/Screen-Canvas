@@ -15,7 +15,6 @@ import com.sc.freecanvas.FreeCanvasHandwritingModelDownloadDialog
 import com.sc.freecanvas.FreeCanvasHandwritingPadOverlay
 import com.sc.freecanvas.FreeCanvasPageDecoration
 import com.sc.freecanvas.FreeCanvasUiState
-import com.sc.freecanvas.HANDWRITING_READY_BADGE_AUTO_HIDE_MS
 import com.sc.freecanvas.HandwritingDownloadFailureKind
 import com.sc.freecanvas.HandwritingInkStroke
 import com.sc.freecanvas.HandwritingModelDownloadController
@@ -148,9 +147,6 @@ class ReleaseV262RobolectricTest {
     }
 
     composeTestRule.mainClock.advanceTimeBy(100L)
-    composeTestRule.onNodeWithTag("handwriting_pad_status_chip").assertIsDisplayed()
-
-    composeTestRule.mainClock.advanceTimeBy(HANDWRITING_READY_BADGE_AUTO_HIDE_MS + 500L)
     composeTestRule.onNodeWithTag("handwriting_pad_status_chip").assertDoesNotExist()
   }
 

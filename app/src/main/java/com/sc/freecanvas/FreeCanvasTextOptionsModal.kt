@@ -412,7 +412,6 @@ internal fun FreeCanvasPlacedTextModal(
   onSelectPaletteColor: (Long, Int) -> Unit,
   onOpenCustomColorPicker: (FreeCanvasTextItem) -> Unit,
   onStartHandwrite: (Long) -> Unit = {},
-  onLongPressHandwrite: (Long) -> Unit = {},
   onDeleteText: (Long) -> Unit,
 ) {
   val context = LocalContext.current
@@ -1121,6 +1120,11 @@ internal fun FreeCanvasPlacedTextModal(
               val handwriteTactile = rememberTactileMotion(handwriteInteraction, pressedScale = 0.96f)
               val handwriteShape = RoundedCornerShape(18.dp)
               Surface(
+                onClick = {
+                  handwriteTactile.triggerClickBounce()
+                  onStartHandwrite(activeItem.id)
+                },
+                interactionSource = handwriteInteraction,
                 shape = handwriteShape,
                 color = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -1130,19 +1134,6 @@ internal fun FreeCanvasPlacedTextModal(
                   Modifier.fillMaxWidth()
                     .heightIn(min = 52.dp)
                     .tactileScale(handwriteTactile)
-                    .clip(handwriteShape)
-                    .combinedClickable(
-                      interactionSource = handwriteInteraction,
-                      indication = LocalIndication.current,
-                      role = Role.Button,
-                      onClick = {
-                        handwriteTactile.triggerClickBounce()
-                        onStartHandwrite(activeItem.id)
-                      },
-                      onLongClick = {
-                        onLongPressHandwrite(activeItem.id)
-                      },
-                    )
                     .testTag("placed_text_handwrite_button"),
               ) {
                 Row(

@@ -2908,8 +2908,12 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     }
   }
 
-  fun appendHandwrittenText(id: Long, recognizedText: String) {
-    val clean = HandwritingTextFormatter.normalizeEnglishHandwritingText(recognizedText)
+  internal fun appendHandwrittenText(
+    id: Long,
+    recognizedText: String,
+    language: HandwritingLanguage = HandwritingLanguage.ENGLISH,
+  ) {
+    val clean = HandwritingTextFormatter.normalizeHandwritingText(recognizedText, language)
     if (clean.isEmpty()) return
     _state.update { current ->
       var changed = false
@@ -2917,7 +2921,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         current.textItems.map { item ->
           if (item.id == id) {
             val nextText =
-              HandwritingTextFormatter.appendRecognizedWordWithSpacing(item.text, clean)
+              HandwritingTextFormatter.appendRecognizedWordWithSpacing(item.text, clean, language)
             if (nextText != item.text) {
               changed = true
               val remappedChecked =
@@ -2930,6 +2934,48 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             } else {
               item
             }
+          } else {
+            item
+          }
+        }
+      if (!changed) current else withRecomputedUnsavedChanges(current.copy(textItems = updated))
+    }
+  }
+
+  fun appendNewlineToText(id: Long) {
+    _state.update { current ->
+      var changed = false
+      val updated =
+        current.textItems.map { item ->
+          if (item.id == id) {
+            val nextText = item.text + "\n"
+            changed = true
+            val remappedChecked =
+              if (item.checkboxEveryLine) {
+                remapCheckedLineIndicesOnTextEdit(item.text, nextText, item.checkedLineIndices)
+              } else {
+                item.checkedLineIndices
+              }
+            item.copy(text = nextText, checkedLineIndices = remappedChecked)
+          } else {
+            item
+          }
+        }
+      if (!changed) current else withRecomputedUnsavedChanges(current.copy(textItems = updated))
+    }
+  }
+
+  fun setTextItemCheckboxEveryLine(id: Long, enabled: Boolean) {
+    _state.update { current ->
+      var changed = false
+      val updated =
+        current.textItems.map { item ->
+          if (item.id == id && item.checkboxEveryLine != enabled) {
+            changed = true
+            item.copy(
+              checkboxEveryLine = enabled,
+              checkedLineIndices = if (enabled) item.checkedLineIndices else emptySet(),
+            )
           } else {
             item
           }

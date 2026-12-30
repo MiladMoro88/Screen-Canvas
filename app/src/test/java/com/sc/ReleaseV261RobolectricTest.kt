@@ -49,7 +49,7 @@ class ReleaseV261RobolectricTest {
     val placed = repo.state.value.textItems.last()
     assertNotNull(placed)
 
-    var longPressedId: Long? = null
+    var handwriteClickedId: Long? = null
     composeTestRule.setContent {
       MaterialTheme {
         FreeCanvasPlacedTextModal(
@@ -67,8 +67,7 @@ class ReleaseV261RobolectricTest {
           onSelectFont = { _, _, _ -> },
           onSelectPaletteColor = { _, _ -> },
           onOpenCustomColorPicker = {},
-          onStartHandwrite = {},
-          onLongPressHandwrite = { longPressedId = it },
+          onStartHandwrite = { handwriteClickedId = it },
           onDeleteText = {},
         )
       }
@@ -78,9 +77,9 @@ class ReleaseV261RobolectricTest {
     val hwNode = composeTestRule.onNodeWithTag("placed_text_handwrite_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("placed_text_delete_button").assertIsDisplayed()
 
-    hwNode.performTouchInput { longClick() }
+    hwNode.performClick()
     composeTestRule.waitForIdle()
-    assertEquals(placed.id, longPressedId)
+    assertEquals(placed.id, handwriteClickedId)
   }
 
   @Test

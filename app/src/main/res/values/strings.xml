@@ -577,4 +577,30 @@
     <string name="external_image_choice_subtitle">Choose the type of canvas to create and place "%1$s" on.</string>
     <string name="external_image_action_infinite">Create an Infinite Canvas</string>
     <string name="external_image_action_paged">Create a Paged Canvas</string>
+    <!-- Version 2.6.3: Persian & English handwriting, RTL pad, gestures, Models List -->
+    <string name="handwriting_lang_english">English</string>
+    <string name="handwriting_lang_persian">Persian</string>
+    <string name="handwriting_model_select_prompt">Choose which handwriting model(s) to download for offline detection.</string>
+    <string name="handwriting_model_dialog_subtitle_v263">Download handwriting models once so recognition works completely offline on your device.</string>
+    <string name="handwriting_model_dialog_subtitle_single">Download the %1$s handwriting model once so recognition works completely offline on your device.</string>
+    <string name="handwriting_model_downloading_named">Downloading %1$s…</string>
+    <string name="handwriting_model_downloading_queue">Downloading %1$s (%2$d/%3$d)…</string>
+    <string name="handwriting_model_installing_named">Installing %1$s locally…</string>
+    <string name="handwriting_model_complete_subtitle_single">The %1$s handwriting model is installed and ready for offline local detection.</string>
+    <string name="handwriting_model_complete_subtitle_both">English and Persian handwriting models are installed and ready for offline local detection.</string>
+    <string name="handwriting_model_delete_named_title">Delete %1$s Model?</string>
+    <string name="handwriting_model_delete_named_subtitle">Remove the downloaded %1$s handwriting model from your device? You can download it again anytime from Text settings.</string>
+    <string name="handwriting_model_deleted_named_toast">%1$s handwriting model deleted</string>
+    <string name="handwriting_pad_hint_en">Write English words or punctuation here</string>
+    <string name="handwriting_pad_hint_fa">Write Persian words or punctuation here</string>
+    <string name="handwriting_pad_downloading_named">Preparing %1$s model…</string>
+    <string name="handwriting_pad_checkbox_enabled_toast">Checkbox every line enabled</string>
+    <string name="cd_handwriting_pad_newline">New line</string>
+    <string name="cd_handwriting_pad_switch_language">Switch handwriting language (currently %1$s)</string>
+    <string name="free_canvas_handwriting_detection_title">Handwriting Detection</string>
+    <string name="free_canvas_handwriting_models_list_title">Models List</string>
+    <string name="handwriting_model_installed_status">Downloaded</string>
+    <string name="handwriting_model_not_installed_status">Not downloaded</string>
+    <string name="cd_download_handwriting_model">Download %1$s handwriting model</string>
+    <string name="cd_delete_handwriting_model">Delete %1$s handwriting model</string>
 </resources>

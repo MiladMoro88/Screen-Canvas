@@ -209,29 +209,30 @@ class ReleaseV260RobolectricTest {
 
     composeTestRule.onNodeWithTag("handwriting_pad_overlay").assertIsDisplayed()
     val boardBounds = composeTestRule.onNodeWithTag("handwriting_pad_board").assertIsDisplayed().getUnclippedBoundsInRoot()
-    composeTestRule.onNodeWithTag("handwriting_pad_status_chip").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("handwriting_pad_status_chip").assertDoesNotExist()
 
-    val undoNode = composeTestRule.onNodeWithTag("handwriting_pad_undo_button").assertIsDisplayed()
+    val newlineNode = composeTestRule.onNodeWithTag("handwriting_pad_newline_button").assertIsDisplayed()
     val closeNode = composeTestRule.onNodeWithTag("handwriting_pad_close_button").assertIsDisplayed()
     val backspaceNode = composeTestRule.onNodeWithTag("handwriting_pad_backspace_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("handwriting_pad_language_switch_button").assertDoesNotExist()
 
-    val undoBounds = undoNode.getUnclippedBoundsInRoot()
+    val newlineBounds = newlineNode.getUnclippedBoundsInRoot()
     val closeBounds = closeNode.getUnclippedBoundsInRoot()
     val backspaceBounds = backspaceNode.getUnclippedBoundsInRoot()
 
-    // Verify row placement: Undo left of Close, Backspace right of Close, all below the writing board
-    assertTrue("Undo button should sit left of Close button", undoBounds.right <= closeBounds.left)
+    // Verify row placement: Newline left of Close, Backspace right of Close, all below the writing board
+    assertTrue("Newline button should sit left of Close button", newlineBounds.right <= closeBounds.left)
     assertTrue("Backspace button should sit right of Close button", closeBounds.right <= backspaceBounds.left)
     assertTrue("Backspace should sit below board (not hovering)", backspaceBounds.top >= boardBounds.bottom)
-    assertTrue("Undo should sit below board", undoBounds.top >= boardBounds.bottom)
+    assertTrue("Newline should sit below board", newlineBounds.top >= boardBounds.bottom)
 
-    // Verify circular Undo and Backspace heights exactly match Close button height (52.dp)
-    val undoHeight = (undoBounds.bottom - undoBounds.top).value
+    // Verify circular Newline and Backspace heights exactly match Close button height (52.dp)
+    val newlineHeight = (newlineBounds.bottom - newlineBounds.top).value
     val closeHeight = (closeBounds.bottom - closeBounds.top).value
     val backspaceHeight = (backspaceBounds.bottom - backspaceBounds.top).value
-    assertEquals("Undo button height should match Close button", closeHeight, undoHeight, 1.0f)
+    assertEquals("Newline button height should match Close button", closeHeight, newlineHeight, 1.0f)
     assertEquals("Backspace button height should match Close button", closeHeight, backspaceHeight, 1.0f)
-    assertEquals("Undo should be circular (width == height)", undoHeight, (undoBounds.right - undoBounds.left).value, 1.0f)
+    assertEquals("Newline should be circular (width == height)", newlineHeight, (newlineBounds.right - newlineBounds.left).value, 1.0f)
     assertEquals("Backspace should be circular (width == height)", backspaceHeight, (backspaceBounds.right - backspaceBounds.left).value, 1.0f)
     assertEquals(52f, closeHeight, 1.0f)
 
@@ -368,7 +369,7 @@ class ReleaseV260RobolectricTest {
     composeTestRule.setContent {
       MaterialTheme {
         FreeCanvasHandwritingModelDownloadDialog(
-          state = HandwritingModelDownloadState.Complete,
+          state = HandwritingModelDownloadState.Complete(),
           visibleState = MutableTransitionState(true),
           disableBlur = true,
           backdrop = null,

@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -38,10 +37,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
-import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -86,10 +84,13 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.sc.R
 import com.sc.ui.components.BackdropCaptureState
 import com.sc.ui.components.POPUP_BLUR_ACTIVE_ALPHA
@@ -103,22 +104,46 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 internal const val HANDWRITING_RECOGNIZE_DELAY_MS = 1000L
-internal const val HANDWRITING_READY_BADGE_AUTO_HIDE_MS = 3000L
 private const val HANDWRITING_FADED_INK_WEIGHT = 0.22f
 private const val HANDWRITING_SLIDE_MS = 320
 
 private data class FadedHandwritingBatch(
   val id: Long,
   val strokes: List<HandwritingInkStroke>,
-  val maxRightX: Float,
+  val slideDirection: Float, // -1f for LTR (left), +1f for RTL (right)
 )
 
 private data class HandwritingDetectionEntry(
   val previousText: String,
   val recognizedText: String,
   val strokes: List<HandwritingInkStroke>,
-  val maxRightX: Float,
 )
+
+/**
+ * Computes the signed horizontal slide translation for previously recognized strokes:
+ * negative (left) for LTR English, positive (right) for RTL Persian.
+ */
+internal fun computeHandwritingSlideShiftPx(
+  strokes: List<HandwritingInkStroke>,
+  boardWidthPx: Float,
+  isRtl: Boolean,
+): Float {
+  val width = boardWidthPx.coerceAtLeast(1f)
+  if (strokes.isEmpty()) return 0f
+  return if (isRtl) {
+    val minLeftX =
+      strokes.minOfOrNull { stroke -> stroke.points.minOfOrNull { it.x } ?: width * 0.5f }
+        ?: (width * 0.5f)
+    val desiredRightAnchor = width * 0.76f
+    (desiredRightAnchor - minLeftX).coerceAtLeast(width * 0.26f)
+  } else {
+    val maxRightX =
+      strokes.maxOfOrNull { stroke -> stroke.points.maxOfOrNull { it.x } ?: width * 0.5f }
+        ?: (width * 0.5f)
+    val desiredLeftAnchor = width * 0.24f
+    -(maxRightX - desiredLeftAnchor).coerceAtLeast(width * 0.26f)
+  }
+}
 
 @Composable
 internal fun FreeCanvasHandwritingPadOverlay(
@@ -134,8 +159,15 @@ internal fun FreeCanvasHandwritingPadOverlay(
   onReplaceText: (Long, String) -> Unit = { _, _ -> },
   onBackspace: (Long) -> Unit,
   onClose: () -> Unit,
-  onRequestModelDownload: (() -> Unit)? = null,
+  activeLanguage: HandwritingLanguage = HandwritingLanguage.ENGLISH,
+  downloadedLanguages: Set<HandwritingLanguage> = setOf(activeLanguage),
+  onSwitchLanguage: (HandwritingLanguage) -> Unit = {},
+  onNewline: (Long) -> Unit = {},
+  onEnableCheckboxEveryLine: (Long) -> Unit = {},
+  onAppendRecognizedTextWithLanguage: ((Long, String, HandwritingLanguage) -> Unit)? = null,
+  onRequestModelDownload: ((HandwritingLanguage) -> Unit)? = null,
   recognizerEngineFactory: (() -> HandwritingRecognizerEngine)? = null,
+  languageRecognizerEngineFactory: ((HandwritingLanguage) -> HandwritingRecognizerEngine)? = null,
   modifier: Modifier = Modifier,
 ) {
   val showing = visibleState.currentState || visibleState.targetState
@@ -146,32 +178,26 @@ internal fun FreeCanvasHandwritingPadOverlay(
   val blurEnabled = !disableBlur && backdrop != null
   val latestInkColor by rememberUpdatedState(inkColor)
   val latestTextId by rememberUpdatedState(textId)
+  val latestActiveLanguage by rememberUpdatedState(activeLanguage)
   val latestExistingTextProvider by rememberUpdatedState(existingTextProvider)
   val latestOnAppend by rememberUpdatedState(onAppendRecognizedText)
+  val latestOnAppendWithLang by rememberUpdatedState(onAppendRecognizedTextWithLanguage)
   val latestOnReplace by rememberUpdatedState(onReplaceText)
   val latestOnBackspace by rememberUpdatedState(onBackspace)
+  val latestOnNewline by rememberUpdatedState(onNewline)
+  val latestOnEnableCheckbox by rememberUpdatedState(onEnableCheckboxEveryLine)
 
   val engine =
-    remember(textId) {
-      recognizerEngineFactory?.invoke()
-        ?: MlKitEnglishHandwritingEngine(context.applicationContext)
+    remember(textId, activeLanguage) {
+      languageRecognizerEngineFactory?.invoke(activeLanguage)
+        ?: recognizerEngineFactory?.invoke()
+        ?: MlKitHandwritingEngine(context.applicationContext, activeLanguage)
     }
-  var modelStatus by remember(textId) { mutableStateOf(HandwritingModelStatus.CHECKING) }
-  var showReadyBadge by remember(textId) { mutableStateOf(true) }
+  var modelStatus by remember(textId, activeLanguage) { mutableStateOf(HandwritingModelStatus.CHECKING) }
 
   DisposableEffect(engine) {
     engine.ensureModelReady { status -> modelStatus = status }
     onDispose { engine.close() }
-  }
-
-  LaunchedEffect(textId, modelStatus, visible) {
-    if (visible && modelStatus == HandwritingModelStatus.READY) {
-      showReadyBadge = true
-      delay(HANDWRITING_READY_BADGE_AUTO_HIDE_MS)
-      showReadyBadge = false
-    } else if (modelStatus != HandwritingModelStatus.READY) {
-      showReadyBadge = true
-    }
   }
 
   val activeStrokes = remember(textId) { mutableStateListOf<HandwritingInkStroke>() }
@@ -184,7 +210,18 @@ internal fun FreeCanvasHandwritingPadOverlay(
   var recognizeJob by remember { mutableStateOf<Job?>(null) }
   var gestureRevision by remember(textId) { mutableIntStateOf(0) }
   var isRecognizing by remember(textId) { mutableStateOf(false) }
-  var slideTargetShiftPx by remember(textId) { mutableFloatStateOf(0f) }
+  var slideTargetSignedShiftPx by remember(textId) { mutableFloatStateOf(0f) }
+
+  // Clear pending/faded ink when switching language so LTR/RTL batches never mix.
+  LaunchedEffect(activeLanguage) {
+    recognizeJob?.cancel()
+    gestureRevision++
+    activeStrokes.clear()
+    currentStrokePoints = emptyList()
+    fadedBatch = null
+    slideTargetSignedShiftPx = 0f
+    isRecognizing = false
+  }
 
   // Cancel any delayed recognition when hidden or disposed.
   DisposableEffect(visible, textId) {
@@ -194,6 +231,7 @@ internal fun FreeCanvasHandwritingPadOverlay(
   fun scheduleRecognition() {
     recognizeJob?.cancel()
     val revisionAtSchedule = gestureRevision
+    val languageAtSchedule = latestActiveLanguage
     recognizeJob =
       coroutineScope.launch {
         delay(HANDWRITING_RECOGNIZE_DELAY_MS)
@@ -202,25 +240,38 @@ internal fun FreeCanvasHandwritingPadOverlay(
         if (strokesSnapshot.isEmpty()) return@launch
         val targetId = latestTextId ?: return@launch
 
+        val preContext = latestExistingTextProvider()
+        // Auto-enable "checkbox every line" ONLY when textbox is empty and user draws a square / rounded square.
+        if (
+          preContext.isBlank() &&
+            strokesSnapshot.size == 1 &&
+            HandwritingCheckboxGestureDetector.isSquareOrRoundedSquare(strokesSnapshot.first())
+        ) {
+          activeStrokes.clear()
+          currentStrokePoints = emptyList()
+          fadedBatch = null
+          latestOnEnableCheckbox(targetId)
+          return@launch
+        }
+
         isRecognizing = true
         val width = boardSize.width.toFloat().coerceAtLeast(1f)
         val height = boardSize.height.toFloat().coerceAtLeast(1f)
-        val preContext = latestExistingTextProvider()
+        val signedShift =
+          computeHandwritingSlideShiftPx(
+            strokes = strokesSnapshot,
+            boardWidthPx = width,
+            isRtl = languageAtSchedule.isRtl,
+          )
 
-        val maxRightX =
-          strokesSnapshot.maxOfOrNull { stroke -> stroke.points.maxOfOrNull { it.x } ?: 0f }
-            ?: (width * 0.5f)
-        val desiredLeftAnchor = width * 0.24f
-        val computedShift = (maxRightX - desiredLeftAnchor).coerceAtLeast(width * 0.26f)
-
-        // Immediately unrender any older faded batch and slide this newly finished batch left.
+        // Immediately unrender any older faded batch and slide this finished batch left (EN) or right (FA).
         fadedBatch =
           FadedHandwritingBatch(
             id = nextBatchId++,
             strokes = strokesSnapshot,
-            maxRightX = maxRightX,
+            slideDirection = if (languageAtSchedule.isRtl) 1f else -1f,
           )
-        slideTargetShiftPx = computedShift
+        slideTargetSignedShiftPx = signedShift
         activeStrokes.clear()
         currentStrokePoints = emptyList()
         fadedSlideProgress.snapTo(0f)
@@ -243,6 +294,7 @@ internal fun FreeCanvasHandwritingPadOverlay(
           }.getOrNull()
 
         isRecognizing = false
+        if (revisionAtSchedule != gestureRevision) return@launch
         if (!recognized.isNullOrBlank()) {
           val textBeforeAppend = latestExistingTextProvider()
           detectionHistory.add(
@@ -250,10 +302,14 @@ internal fun FreeCanvasHandwritingPadOverlay(
               previousText = textBeforeAppend,
               recognizedText = recognized,
               strokes = strokesSnapshot,
-              maxRightX = maxRightX,
             )
           )
-          latestOnAppend(targetId, recognized)
+          val appendWithLang = latestOnAppendWithLang
+          if (appendWithLang != null) {
+            appendWithLang(targetId, recognized, languageAtSchedule)
+          } else {
+            latestOnAppend(targetId, recognized)
+          }
         }
       }
   }
@@ -288,14 +344,20 @@ internal fun FreeCanvasHandwritingPadOverlay(
     if (boardFillColor.luminance() > 0.5f) Color.Black.copy(alpha = 0.40f)
     else Color.White.copy(alpha = 0.46f)
 
-  val undoInteraction = remember { MutableInteractionSource() }
-  val undoTactile = rememberTactileMotion(undoInteraction, pressedScale = 0.90f)
+  val newlineInteraction = remember { MutableInteractionSource() }
+  val newlineTactile = rememberTactileMotion(newlineInteraction, pressedScale = 0.90f)
+  val langSwitchInteraction = remember { MutableInteractionSource() }
+  val langSwitchTactile = rememberTactileMotion(langSwitchInteraction, pressedScale = 0.90f)
   val backspaceInteraction = remember { MutableInteractionSource() }
   val backspaceTactile = rememberTactileMotion(backspaceInteraction, pressedScale = 0.90f)
   val closeInteraction = remember { MutableInteractionSource() }
   val closeTactile = rememberTactileMotion(closeInteraction, pressedScale = 0.96f)
 
-  val canUndo = detectionHistory.isNotEmpty()
+  val showLanguageSwitcher = downloadedLanguages.size > 1
+  val activeLanguageName = handwritingLanguageDisplayName(activeLanguage)
+  val nextLanguage =
+    if (activeLanguage == HandwritingLanguage.ENGLISH) HandwritingLanguage.PERSIAN
+    else HandwritingLanguage.ENGLISH
 
   Box(
     modifier = modifier.fillMaxSize(),
@@ -357,7 +419,7 @@ internal fun FreeCanvasHandwritingPadOverlay(
                   .border(BorderStroke(1.dp, boardBorderColor), boardShape)
                   .clipToBounds()
                   .onSizeChanged { boardSize = it }
-                  .pointerInput(textId) {
+                  .pointerInput(textId, activeLanguage) {
                     awaitEachGesture {
                       val down = awaitFirstDown(requireUnconsumed = false)
                       down.consume()
@@ -419,11 +481,11 @@ internal fun FreeCanvasHandwritingPadOverlay(
                   pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f),
                 )
 
-                // Previous recognized batch sliding left with an opaque dimmed color so overlaps never darken
+                // Previous recognized batch sliding left (EN) or right (FA) with an opaque dimmed color so overlaps never darken
                 val faded = fadedBatch
                 if (faded != null && faded.strokes.isNotEmpty()) {
                   val p = fadedSlideProgress.value.coerceIn(0f, 1f)
-                  val translateX = -slideTargetShiftPx * p
+                  val translateX = slideTargetSignedShiftPx * p
                   val dimFraction = (1f - HANDWRITING_FADED_INK_WEIGHT) * p
                   val dimmedOpaqueColor =
                     lerp(
@@ -460,52 +522,30 @@ internal fun FreeCanvasHandwritingPadOverlay(
               // Centered subtle hint when board is empty
               if (activeStrokes.isEmpty() && currentStrokePoints.isEmpty() && fadedBatch == null) {
                 Text(
-                  text = stringResource(R.string.handwriting_pad_hint),
+                  text =
+                    stringResource(
+                      if (activeLanguage == HandwritingLanguage.PERSIAN) {
+                        R.string.handwriting_pad_hint_fa
+                      } else {
+                        R.string.handwriting_pad_hint_en
+                      }
+                    ),
                   style = MaterialTheme.typography.bodyMedium,
                   color = hintTextColor,
-                  modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
+                  modifier =
+                    Modifier.align(Alignment.Center)
+                      .padding(horizontal = 24.dp)
+                      .testTag("handwriting_pad_hint_text"),
                 )
               }
 
-              // Discreet local English model status badge at top-start
+              // Show status badge only for non-READY states (READY overlay removed per v2.6.3).
               val statusModifier =
                 Modifier.align(Alignment.TopStart)
                   .padding(10.dp)
                   .testTag("handwriting_pad_status_chip")
               when (modelStatus) {
-                HandwritingModelStatus.READY -> {
-                  androidx.compose.animation.AnimatedVisibility(
-                    visible = showReadyBadge,
-                    enter = fadeIn(tween(180)),
-                    exit = fadeOut(tween(300)),
-                    modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
-                  ) {
-                    Surface(
-                      shape = RoundedCornerShape(10.dp),
-                      color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f),
-                      modifier = Modifier.testTag("handwriting_pad_status_chip"),
-                    ) {
-                      Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                      ) {
-                        Icon(
-                          imageVector = Icons.Rounded.Translate,
-                          contentDescription = null,
-                          tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                          modifier = Modifier.size(13.dp),
-                        )
-                        Text(
-                          text = stringResource(R.string.handwriting_pad_badge_en),
-                          style = MaterialTheme.typography.labelSmall,
-                          fontWeight = FontWeight.SemiBold,
-                          color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                      }
-                    }
-                  }
-                }
+                HandwritingModelStatus.READY -> Unit
                 HandwritingModelStatus.CHECKING,
                 HandwritingModelStatus.DOWNLOADING -> {
                   Surface(
@@ -525,13 +565,14 @@ internal fun FreeCanvasHandwritingPadOverlay(
                       )
                       Text(
                         text =
-                          stringResource(
-                            if (modelStatus == HandwritingModelStatus.DOWNLOADING) {
-                              R.string.handwriting_pad_downloading
-                            } else {
-                              R.string.handwriting_pad_checking
-                            }
-                          ),
+                          if (modelStatus == HandwritingModelStatus.DOWNLOADING) {
+                            stringResource(
+                              R.string.handwriting_pad_downloading_named,
+                              activeLanguageName,
+                            )
+                          } else {
+                            stringResource(R.string.handwriting_pad_checking)
+                          },
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -550,7 +591,7 @@ internal fun FreeCanvasHandwritingPadOverlay(
                         .clickable(role = Role.Button) {
                           val triggerDownload = onRequestModelDownload
                           if (triggerDownload != null) {
-                            triggerDownload()
+                            triggerDownload(activeLanguage)
                           } else {
                             engine.ensureModelReady { status -> modelStatus = status }
                           }
@@ -590,67 +631,90 @@ internal fun FreeCanvasHandwritingPadOverlay(
               }
             }
 
-            // Bottom action row: [Undo]  [   Close (Check)   ]  [Backspace]
+            // Bottom action row: [Newline] ([Language Switcher] when both downloaded) [   Close (Check)   ] [Backspace]
             Row(
               modifier = Modifier.fillMaxWidth(),
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              // Circular icon-only Undo button matching Close button height (52.dp)
-              val undoContainerColor =
-                if (canUndo) MaterialTheme.colorScheme.surfaceContainerHighest
-                else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.45f)
-              val undoContentColor =
-                if (canUndo) MaterialTheme.colorScheme.onSurface
-                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+              // Circular icon-only Newline button matching Close button height (52.dp)
               Surface(
                 shape = CircleShape,
-                color = undoContainerColor,
-                contentColor = undoContentColor,
-                border =
-                  BorderStroke(
-                    1.dp,
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (canUndo) 0.65f else 0.30f),
-                  ),
-                shadowElevation = if (canUndo) 2.dp else 0.dp,
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                shadowElevation = 2.dp,
                 modifier =
                   Modifier.size(52.dp)
-                    .tactileScale(undoTactile)
+                    .tactileScale(newlineTactile)
                     .clip(CircleShape)
                     .clickable(
-                      enabled = canUndo,
-                      interactionSource = undoInteraction,
+                      interactionSource = newlineInteraction,
                       indication = null,
                       role = Role.Button,
                       onClick = {
-                        undoTactile.triggerClickBounce()
-                        if (detectionHistory.isEmpty()) return@clickable
+                        newlineTactile.triggerClickBounce()
                         recognizeJob?.cancel()
                         gestureRevision++
-                        val last = detectionHistory.removeAt(detectionHistory.lastIndex)
-                        latestTextId?.let { id -> latestOnReplace(id, last.previousText) }
                         activeStrokes.clear()
-                        activeStrokes.addAll(last.strokes)
                         currentStrokePoints = emptyList()
-                        val previousEntry = detectionHistory.lastOrNull()
-                        fadedBatch =
-                          previousEntry?.let {
-                            FadedHandwritingBatch(
-                              id = nextBatchId++,
-                              strokes = it.strokes,
-                              maxRightX = it.maxRightX,
-                            )
-                          }
+                        fadedBatch = null
+                        latestTextId?.let { id -> latestOnNewline(id) }
                       },
                     )
-                    .testTag("handwriting_pad_undo_button"),
+                    .testTag("handwriting_pad_newline_button"),
               ) {
                 Box(contentAlignment = Alignment.Center) {
                   Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.Undo,
-                    contentDescription = stringResource(R.string.cd_handwriting_pad_undo),
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardReturn,
+                    contentDescription = stringResource(R.string.cd_handwriting_pad_newline),
                     modifier = Modifier.size(22.dp),
                   )
+                }
+              }
+
+              // Language Switcher circular button ("En" / "فا") — ONLY visible when BOTH models are downloaded
+              if (showLanguageSwitcher) {
+                val switchCd =
+                  stringResource(R.string.cd_handwriting_pad_switch_language, activeLanguageName)
+                Surface(
+                  shape = CircleShape,
+                  color = MaterialTheme.colorScheme.secondaryContainer,
+                  contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                  border =
+                    BorderStroke(
+                      1.dp,
+                      MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f),
+                    ),
+                  shadowElevation = 2.dp,
+                  modifier =
+                    Modifier.size(52.dp)
+                      .tactileScale(langSwitchTactile)
+                      .clip(CircleShape)
+                      .clickable(
+                        interactionSource = langSwitchInteraction,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = {
+                          langSwitchTactile.triggerClickBounce()
+                          onSwitchLanguage(nextLanguage)
+                        },
+                      )
+                      .semantics { contentDescription = switchCd }
+                      .testTag("handwriting_pad_language_switch_button"),
+                ) {
+                  Box(contentAlignment = Alignment.Center) {
+                    Text(
+                      text = activeLanguage.badgeLabel,
+                      style =
+                        MaterialTheme.typography.titleSmall.copy(
+                          fontWeight = FontWeight.Bold,
+                          fontSize = 15.sp,
+                        ),
+                      color = MaterialTheme.colorScheme.onSecondaryContainer,
+                      maxLines = 1,
+                    )
+                  }
                 }
               }
 

@@ -2,8 +2,8 @@
 
 Draw, annotate, highlight, check off tasks, and take notes anywhere on Android — right on top of any app with the floating **Overlay**, or inside **Free Canvas**, an expansive workspace with multi-page PDF annotation, images, rich text boxes with per-line checkboxes, custom fonts, and portable `.dcf` packages.
 
-> **[⬇️ Download Screen Canvas v2.6.2 (Releases Page)](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.6.2)**  
-> **Latest version:** `2.6.2` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
+> **[⬇️ Download Screen Canvas v2.6.3 (Releases Page)](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.6.3)**  
+> **Latest version:** `2.6.3` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
 > **Developers:** Looking for architecture details, module maps, DataStore keys, build workflow, or full technical history? See **[`README_Technical.md`](./README_Technical.md)**.
 
 ### 📑 Navigation
@@ -38,7 +38,7 @@ Draw, annotate, highlight, check off tasks, and take notes anywhere on Android �
 
 ## 🚀 Getting Started
 
-1. **Install the APK** — Click [here to open the releases page of version 2.6.2](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.6.2) to download and install the APK on Android 7.0 (API 24) or newer.
+1. **Install the APK** — Click [here to open the releases page of version 2.6.3](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.6.3) to download and install the APK on Android 7.0 (API 24) or newer.
 2. **Allow Overlay Permission (for Overlay mode)** — Tap **Show Overlay** (or the permission prompt) on the Main Menu and grant *Display over other apps*. After granting permission, Screen Canvas simply stops asking — tap **Show Overlay** whenever you want to launch it. Free Canvas works right away without extra permissions.
 3. **Quick Ways to Launch**
    - **Quick Settings Tile:** Add the *Screen Canvas* tile to your notification shade to toggle the floating overlay from anywhere.
@@ -196,7 +196,15 @@ Every setting in Screen Canvas is listed below. You can also find any option ins
 
 ## 🗒️ Changelog
 
-### 2.6.2 (Latest)
+### 2.6.3 (Latest)
+- 🇮🇷 **Persian + English Handwriting Models:** The initial download popup now lets you choose **English**, **Persian**, or **both** offline Digital Ink models — downloading both back-to-back with live progress and speed.
+- ↔️ **RTL Persian Handwriting Pad & Switcher:** When writing in Persian, previous words slide **to the right** instead of left. A new circular **`En` / `فا`** language switcher replaces the old Undo button (automatically hidden when only one model is downloaded), stays independent of the app language after initial launch, and removes the old `EN · Local` overlay badge.
+- ↵ **Newline Button:** Added a circular **Next Line** (`↵`) button to the left of the language switcher so you can start a new line right from the handwriting pad.
+- ☑️ **Smart Checkbox Gesture:** Drawing a **square or rounded square** on an empty text box (before the first character) automatically turns on **Checkbox every line** for that box.
+- 🗂️ **Handwriting Models List in Text Settings:** Moved model management out of long-pressing **Handwrite** into **Free Canvas Settings → Text → Handwriting Detection → Models List**, with circular Download / red Trash buttons for both Persian and English.
+- 🔙 **Predictive Back & Keyboard Fixes:** Added a top drag handle, swipe-down dismiss, and predictive back slide-down animation to the handwriting model download and delete dialogs, and fixed tapping a text box to open the keyboard so it cleanly closes the handwriting pad.
+
+### 2.6.2
 - ⏳ **Instant Model Loading Popup:** Tapping **Handwrite** when the model isn't ready immediately slides up a loading popup while checking model status and download metadata, with clear error handling if retrieval fails.
 - 🤫 **Safer Hold on Handwrite:** Long-pressing **Handwrite** now slides up the delete-model popup immediately when the model is installed, and silently does nothing if the model isn't downloaded yet.
 - 🌍 **Clearer Region vs. Network Errors:** Download popups now distinguish HTTP `403` / region-restricted errors from general internet connection issues (without raw Java exception text).
