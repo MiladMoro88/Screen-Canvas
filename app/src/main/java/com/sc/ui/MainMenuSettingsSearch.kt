@@ -18,6 +18,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -144,6 +146,9 @@ internal data class MenuSettingsCallbacks(
   val onToggleFreeCanvasShapeAutoCorrection: (Boolean) -> Unit,
   val onToggleFreeCanvasAlignToEightAxis: (Boolean) -> Unit,
   val onToggleRelativeSizeScaling: (Boolean) -> Unit,
+  val onToggleMathFunctionsDetection: (Boolean) -> Unit = {},
+  val onRequestDownloadHandwritingModel: (com.sc.freecanvas.HandwritingLanguage) -> Unit = {},
+  val onRequestDeleteHandwritingModel: (com.sc.freecanvas.HandwritingLanguage) -> Unit = {},
   val onOpenPalettePicker: (MenuPaletteEditRequest) -> Unit,
   val onToggleSyncSettings: (Boolean) -> Unit,
   val onSelectOverlayBrushSlot: (Int) -> Unit = {},
@@ -293,6 +298,10 @@ internal fun rememberFilteredMainMenuSettings(
   val exportLocTitle = stringResource(R.string.save_export_location_title)
   val relScalingTitle = stringResource(R.string.relative_size_scaling_title)
   val relScalingSub = stringResource(R.string.relative_size_scaling_subtitle)
+  val handwritingModelsTitle = stringResource(R.string.free_canvas_handwriting_detection_title)
+  val handwritingModelsSub = stringResource(R.string.free_canvas_handwriting_models_list_title)
+  val mathDetectionTitle = stringResource(R.string.math_functions_detection_title)
+  val mathDetectionSub = stringResource(R.string.math_functions_detection_subtitle)
   val syncTitle = stringResource(R.string.sync_settings_title)
   val syncSub = stringResource(R.string.sync_settings_subtitle)
   val settingsRootLabel = stringResource(R.string.settings_title)
@@ -310,7 +319,7 @@ internal fun rememberFilteredMainMenuSettings(
 
   // Note: Water Canvas settings are intentionally never indexed in search.
   val allItems =
-    remember(uiState, freeCanvasState, callbacks, synced, overlaySharedPrefix, overlayGesturesBreadcrumb, freeCanvasBreadcrumbPrefix, overlayBrushSizeSub, overlayHighlightSizeSub, overlayEraserSizeSub, fcBrushSizeSub, fcHighlightSizeSub, fcTextSizeSub, fcEraserSizeSub) {
+    remember(uiState, freeCanvasState, callbacks, synced, overlaySharedPrefix, overlayGesturesBreadcrumb, freeCanvasBreadcrumbPrefix, overlayBrushSizeSub, overlayHighlightSizeSub, overlayEraserSizeSub, fcBrushSizeSub, fcHighlightSizeSub, fcTextSizeSub, fcEraserSizeSub, handwritingModelsTitle, handwritingModelsSub, mathDetectionTitle, mathDetectionSub) {
     buildList {
       // App Settings
       add(
@@ -999,6 +1008,22 @@ internal fun rememberFilteredMainMenuSettings(
           )
         }
       )
+      add(
+        MainMenuSettingSearchItem(
+          id = "fc_handwriting_models",
+          breadcrumb = "$freeCanvasBreadcrumbPrefix > $grpText",
+          title = handwritingModelsTitle,
+          subtitle = handwritingModelsSub,
+          keywords = "handwriting detection models list english persian download delete ml kit digital ink",
+        ) {
+          val downloaded by com.sc.freecanvas.HandwritingModelStatusStore.downloaded.collectAsState()
+          com.sc.freecanvas.HandwritingDetectionModelsSection(
+            downloadedLanguages = downloaded,
+            onDownloadModel = callbacks.onRequestDownloadHandwritingModel,
+            onDeleteModel = callbacks.onRequestDeleteHandwritingModel,
+          )
+        }
+      )
 
       if (!synced) {
         add(
@@ -1141,6 +1166,22 @@ internal fun rememberFilteredMainMenuSettings(
           }
         )
       }
+      add(
+        MainMenuSettingSearchItem(
+          id = "fc_math_functions_detection",
+          breadcrumb = "$freeCanvasBreadcrumbPrefix > $grpTools",
+          title = mathDetectionTitle,
+          subtitle = mathDetectionSub,
+          keywords = "mathematical functions detection math solver sqrt sin cos tan fraction radical equation x",
+        ) {
+          com.sc.freecanvas.MathematicalFunctionsDetectionSection(
+            enabled = freeCanvasState.mathFunctionsDetectionEnabled,
+            cardTag = "math_functions_detection_card",
+            switchTag = "math_functions_detection_switch",
+            onToggle = callbacks.onToggleMathFunctionsDetection,
+          )
+        }
+      )
       add(
         MainMenuSettingSearchItem(
           id = "fc_relative_scaling",

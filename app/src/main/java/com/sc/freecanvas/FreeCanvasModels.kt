@@ -489,6 +489,7 @@ data class FreeCanvasUiState(
   val savedHighlightThicknessPx: Float = 50f,
   val highlightOpacityPercent: Int = 50,
   val eraserThicknessPx: Float = 50f,
+  val mathFunctionsDetectionEnabled: Boolean = true,
   val relativeSizeScaling: Boolean = true,
   val overlayDirection: OverlayDirection = OverlayDirection.VERTICAL,
   val horizontalLeftToRight: Boolean = false,

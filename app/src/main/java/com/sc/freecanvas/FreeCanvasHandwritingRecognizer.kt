@@ -61,6 +61,41 @@ internal enum class HandwritingLanguage(
   }
 }
 
+/**
+ * Single shared in-memory store for downloaded handwriting models so Main Menu Settings
+ * and Free Canvas Settings always stay in sync.
+ */
+internal object HandwritingModelStatusStore {
+  private val _downloaded = kotlinx.coroutines.flow.MutableStateFlow<Set<HandwritingLanguage>>(emptySet())
+  val downloaded: kotlinx.coroutines.flow.StateFlow<Set<HandwritingLanguage>> = _downloaded
+
+  private val _hasChecked = kotlinx.coroutines.flow.MutableStateFlow(false)
+  val hasChecked: kotlinx.coroutines.flow.StateFlow<Boolean> = _hasChecked
+
+  fun updateFromStatusMap(statusMap: Map<HandwritingLanguage, Boolean>) {
+    _downloaded.value = statusMap.filterValues { it }.keys.toSet()
+    _hasChecked.value = true
+  }
+
+  fun markDownloaded(languages: Collection<HandwritingLanguage>) {
+    if (languages.isEmpty()) return
+    _downloaded.value = _downloaded.value + languages
+    _hasChecked.value = true
+  }
+
+  fun markDeleted(language: HandwritingLanguage) {
+    _downloaded.value = _downloaded.value - language
+    _hasChecked.value = true
+  }
+
+  fun refresh(context: Context, onComplete: ((Result<Map<HandwritingLanguage, Boolean>>) -> Unit)? = null) {
+    HandwritingModelDownloadController.checkAllModelStatuses(context) { result ->
+      result.onSuccess { statusMap -> updateFromStatusMap(statusMap) }
+      onComplete?.invoke(result)
+    }
+  }
+}
+
 internal object HandwritingLanguagePreference {
   private const val PREFS_NAME = "sc_handwriting_prefs"
   private const val KEY_ACTIVE_LANGUAGE = "active_handwriting_language"

@@ -2,8 +2,8 @@
 
 Draw, annotate, highlight, check off tasks, and take notes anywhere on Android — right on top of any app with the floating **Overlay**, or inside **Free Canvas**, an expansive workspace with multi-page PDF annotation, images, rich text boxes with per-line checkboxes, custom fonts, and portable `.dcf` packages.
 
-> **[⬇️ Download Screen Canvas v2.6.3 (Releases Page)](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.6.3)**  
-> **Latest version:** `2.6.3` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
+> **[⬇️ Download Screen Canvas v2.7.0 (Releases Page)](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.7.0)**  
+> **Latest version:** `2.7.0` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
 > **Developers:** Looking for architecture details, module maps, DataStore keys, build workflow, or full technical history? See **[`README_Technical.md`](./README_Technical.md)**.
 
 ### 📑 Navigation
@@ -38,7 +38,7 @@ Draw, annotate, highlight, check off tasks, and take notes anywhere on Android �
 
 ## 🚀 Getting Started
 
-1. **Install the APK** — Click [here to open the releases page of version 2.6.3](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.6.3) to download and install the APK on Android 7.0 (API 24) or newer.
+1. **Install the APK** — Click [here to open the releases page of version 2.7.0](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.7.0) to download and install the APK on Android 7.0 (API 24) or newer.
 2. **Allow Overlay Permission (for Overlay mode)** — Tap **Show Overlay** (or the permission prompt) on the Main Menu and grant *Display over other apps*. After granting permission, Screen Canvas simply stops asking — tap **Show Overlay** whenever you want to launch it. Free Canvas works right away without extra permissions.
 3. **Quick Ways to Launch**
    - **Quick Settings Tile:** Add the *Screen Canvas* tile to your notification shade to toggle the floating overlay from anywhere.
@@ -196,7 +196,14 @@ Every setting in Screen Canvas is listed below. You can also find any option ins
 
 ## 🗒️ Changelog
 
-### 2.6.3 (Latest)
+### 2.7.0 (Latest)
+- 🧮 **Mathematical Functions Detection (Handwriting Pad):** Write arithmetic, `sqrt(...)`, `sin`/`cos`/`tan` (degrees default), `log`/`ln`, `π`, `e`, or single-variable `x` equations followed by `=` in English (or Persian digits with `+ - × ÷ / ^`) to pop up **Mathematical result: [expression = result]**. Tap to insert plain text, swipe away, or ignore for 3 seconds to dismiss.
+- ✍️ **2D Brush Math Detection (Free Canvas):** Draw math directly with the brush — including fractions, radicals (`√`), superscript exponents, `π`, trig/log functions, and `x` equations — ending with `=`. Uses an ephemeral rolling buffer of your last 25 strokes, prompts to download the English Digital Ink model if missing, solves equations (formatting symmetric roots as `x=±3`), and inserts the answer as **handwritten-style undoable strokes** right after `=`!
+- 🎛️ **New Toggle in Tools Settings:** Added **Mathematical Functions Detection** (ON by default) directly above **Relative Size Scaling** in both Free Canvas Settings and Main Menu Settings / Search (also included in XML settings backups).
+- 🗂️ **Handwriting Models in Main Menu Settings:** Fixed the **Handwriting Detection → Models List** section so it now appears in **both** Free Canvas Settings and Main Menu Settings / Search, powered by one shared live model status store.
+- ☑️ **Per-Line RTL / LTR Checkboxes:** Checkboxed lines in a text box now place the rounded square on the **right** when that line starts with Persian/Arabic and on the **left** when it starts with English — per line, not per textbox.
+
+### 2.6.3
 - 🇮🇷 **Persian + English Handwriting Models:** The initial download popup now lets you choose **English**, **Persian**, or **both** offline Digital Ink models — downloading both back-to-back with live progress and speed.
 - ↔️ **RTL Persian Handwriting Pad & Switcher:** When writing in Persian, previous words slide **to the right** instead of left. A new circular **`En` / `فا`** language switcher replaces the old Undo button (automatically hidden when only one model is downloaded), stays independent of the app language after initial launch, and removes the old `EN · Local` overlay badge.
 - ↵ **Newline Button:** Added a circular **Next Line** (`↵`) button to the left of the language switcher so you can start a new line right from the handwriting pad.

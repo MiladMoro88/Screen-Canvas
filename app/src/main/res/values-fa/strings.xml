@@ -603,4 +603,9 @@
     <string name="handwriting_model_not_installed_status">دانلودنشده</string>
     <string name="cd_download_handwriting_model">دانلود مدل دست‌نویس %1$s</string>
     <string name="cd_delete_handwriting_model">حذف مدل دست‌نویس %1$s</string>
+    <!-- Version 2.7.0: Mathematical Functions Detection -->
+    <string name="math_functions_detection_title">تشخیص توابع ریاضی</string>
+    <string name="math_functions_detection_subtitle">تشخیص عبارت‌ها و معادلات x منتهی به = در دست‌نویس و قلم</string>
+    <string name="math_result_popup_title">نتیجه ریاضی:</string>
+    <string name="math_result_inserted_toast">نتیجه ریاضی درج شد</string>
 </resources>

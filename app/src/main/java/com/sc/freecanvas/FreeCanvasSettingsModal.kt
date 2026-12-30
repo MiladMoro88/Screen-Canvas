@@ -74,6 +74,7 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FormatColorFill
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.FormatSize
+import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MyLocation
@@ -236,6 +237,7 @@ internal fun FreeCanvasSettingsModal(
   onRequestDeleteHandwritingModel: (HandwritingLanguage) -> Unit = {},
   onEraserSizeChange: (Float) -> Unit,
   onToggleStrokeEraser: (Boolean) -> Unit,
+  onToggleMathFunctionsDetection: (Boolean) -> Unit = {},
   onToggleRelativeSizeScaling: (Boolean) -> Unit,
   onBrowseExportLocation: () -> Unit = {},
   onResetExportLocation: () -> Unit = {},
@@ -822,6 +824,13 @@ internal fun FreeCanvasSettingsModal(
                     onToggleAlignToEightAxis = onToggleAlignToEightAxis,
                   )
                   SettingsDivider()
+                  MathematicalFunctionsDetectionSection(
+                    enabled = uiState.mathFunctionsDetectionEnabled,
+                    cardTag = "math_functions_detection_card",
+                    switchTag = "math_functions_detection_switch",
+                    onToggle = onToggleMathFunctionsDetection,
+                  )
+                  SettingsDivider()
                   RelativeSizeScalingSection(
                     enabled = uiState.relativeSizeScaling,
                     cardTag = "relative_size_scaling_card",
@@ -1158,6 +1167,31 @@ internal fun TextDefaultFontSection(
       )
     }
   }
+}
+
+@Composable
+internal fun MathematicalFunctionsDetectionSection(
+  enabled: Boolean,
+  cardTag: String = "math_functions_detection_card",
+  switchTag: String = "math_functions_detection_switch",
+  onToggle: (Boolean) -> Unit,
+) {
+  SettingsToggleCard(
+    title = stringResource(R.string.math_functions_detection_title),
+    subtitle = stringResource(R.string.math_functions_detection_subtitle),
+    checked = enabled,
+    cardTag = cardTag,
+    switchTag = switchTag,
+    onToggle = onToggle,
+    iconContent = {
+      Icon(
+        imageVector = Icons.Rounded.Functions,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(20.dp),
+      )
+    },
+  )
 }
 
 @Composable

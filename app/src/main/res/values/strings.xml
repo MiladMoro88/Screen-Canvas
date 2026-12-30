@@ -603,4 +603,9 @@
     <string name="handwriting_model_not_installed_status">Not downloaded</string>
     <string name="cd_download_handwriting_model">Download %1$s handwriting model</string>
     <string name="cd_delete_handwriting_model">Delete %1$s handwriting model</string>
+    <!-- Version 2.7.0: Mathematical Functions Detection -->
+    <string name="math_functions_detection_title">Mathematical Functions Detection</string>
+    <string name="math_functions_detection_subtitle">Detect expressions and x equations ending with = in handwriting and brush strokes</string>
+    <string name="math_result_popup_title">Mathematical result:</string>
+    <string name="math_result_inserted_toast">Math result inserted</string>
 </resources>

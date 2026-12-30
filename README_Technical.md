@@ -1,6 +1,6 @@
 # 🛠️ Screen Canvas — Technical Reference (`README_Technical.md`)
 
-Comprehensive technical reference, architecture guide, module/function catalog, data schemas, signing certificate details, and release workflow for **Screen Canvas**. Looking for the user-facing feature overview and guide? See **[`README.md`](./README.md)** or download **[v2.6.3 Releases](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.6.3)**.
+Comprehensive technical reference, architecture guide, module/function catalog, data schemas, signing certificate details, and release workflow for **Screen Canvas**. Looking for the user-facing feature overview and guide? See **[`README.md`](./README.md)** or download **[v2.7.0 Releases](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.7.0)**.
 
 ### 📑 Table of Contents
 1. [🧭 Project Identity & Runtime Summary](#1--project-identity--runtime-summary)
@@ -10,7 +10,7 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 5. [🧩 Module & Function Reference](#5--module--function-reference)
 6. [🗄️ DataStore Preference Keys](#6-️-datastore-preference-keys)
 7. [🧪 Automated Test Suite (`app/src/test/java/com/sc/`)](#7--automated-test-suite-appsrctestjavacomsc)
-8. [🗂️ Version History Summary (2.6.3 → 2.0.0-beta6)](#8-️-version-history-summary-263--200-beta6)
+8. [🗂️ Version History Summary (2.7.0 → 2.0.0-beta6)](#8-️-version-history-summary-270--200-beta6)
 
 ---
 
@@ -20,13 +20,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.6.3` |
-| **Version Code** | `106` |
+| **Version Name** | `2.7.0` |
+| **Version Code** | `107` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Release Output** | Automated via GitHub Actions (`.github/workflows/release.yml`) → [GitHub Releases (`v2.6.3`)](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.6.3) (no local `apk/` folder) |
+| **Release Output** | Automated via GitHub Actions (`.github/workflows/release.yml`) → [GitHub Releases (`v2.7.0`)](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.7.0) (no local `apk/` folder) |
 
 ### High-Level Architecture
 
@@ -478,6 +478,7 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - **`ReleaseV236RobolectricTest.kt`**: Covers `2.3.6`: title-free `AppLanguageSection`, `FreeCanvasFontOption.RUBIK` light-as-normal / regular-as-bold mapping, `detectTextLayoutDirection` / `wrapWithStrongBidiIsolate` first-strong-character bidi rules, `detectSystemDefaultLanguage` Persian detection, localized gesture finger groups/triggers/actions, and Persian Quick Settings tile / shortcut strings.
 - **`ReleaseV237RobolectricTest.kt`**: Covers `2.3.7`: localized `gestures_active_count` badge rendering in Persian (`GesturesSection`) and `MainActivity` handling `CONFIG_LOCALE` / `CONFIG_LAYOUT_DIRECTION` to avoid recreation flash on language switch.
 - **`ReleaseV238RobolectricTest.kt`**: Covers `2.3.8`: collision-free dynamic shortcuts localization (`dyn_launch_overlay`, `dyn_open_free_canvas`, `open_water_canvas`), `resolveOrientationFromDisplay` & `classifySensorOrientation` angle hysteresis, `AppLanguageSection` localized `"App Language"` / `"زبان برنامه"` header, `FREE_CANVAS_MIN_ZOOM = 0.125f`, `unit_px_value` formatting (`px` / `پیکسل`), and vertical `FreeCanvasToolOverlay` remaining on-screen in Persian RTL.
+- **`ReleaseV270RobolectricTest.kt`**: Covers `2.7.0`: pure Kotlin `FreeCanvasMathEngine` (degrees default, `sqrt`/`sin`/`cos`/`tan`/`log`/`π`, Persian digits/ops, linear/quadratic/trig `x` solver with `x=±3` formatting), `mathFunctionsDetectionEnabled` default `true`, `FreeCanvasMathStrokeBuffer` (25-stroke cap) + `FreeCanvasMath2DAnalyzer` (`=` trigger & 2D fraction recognition), `FreeCanvasMathStrokeRenderer` undoable stroke insertion, per-line RTL/LTR checkbox placement (`isLineFirstStrongRtl` & `buildCheckboxTextLayout`), `HandwritingModelStatusStore` shared sync, and `FreeCanvasMathResultPopup` tap-to-accept UI.
 - **`ReleaseV263RobolectricTest.kt`**: Covers `2.6.3`: ML Kit `fa` model identifier, Persian text normalization and newline-safe spacing, `HandwritingLanguagePreference` resolution rules, RTL/LTR `computeHandwritingSlideShiftPx` directions, `HandwritingCheckboxGestureDetector` (squares/rounded-squares vs circles/lines), handwriting pad newline + conditional language switcher (`En`/`فا` hidden when 1 model downloaded) + removed `READY` overlay, multi-select download dialog toggling & dynamic size, drag-handle + model-specific `FreeCanvasHandwritingModelDeleteDialog`, and `HandwritingDetectionModelsSection` Download vs Trash actions.
 - **`ReleaseV262RobolectricTest.kt`**: Covers `2.6.2`: `HandwritingModelDownloadController.classifyFailure` (HTTP 403/region block vs network vs other), `FreeCanvasHandwritingModelDownloadDialog` `Checking` loading state and differentiated error UI, `FreeCanvasHandwritingPadOverlay` ready-overlay removal (updated for v2.6.3), `WaterCanvasUiState().pageDecoration == BIG_GRID`, and `ExternalXmlRestoreModal`, `ExternalDcfImportModal`, and `ExternalImageChoiceModal` callbacks.
 - **`ReleaseV261RobolectricTest.kt`**: Covers `2.6.1`: `FreeCanvasPlacedTextModal` pinned bottom actions (`placed_text_pinned_actions` containing **Handwrite** and **Delete** outside the scrollable region) and `onLongPressHandwrite` callback; `FreeCanvasHandwritingModelDownloadDialog` hiding the removed remaining-bytes node while displaying speed and suppressing raw Java exception codenames in `Failed`; and `FreeCanvasHandwritingModelDeleteDialog` rendering and Cancel/Delete callbacks.
@@ -494,8 +495,15 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 
 ---
 
-## 8. 🗂️ Version History Summary (2.6.3 → 2.0.0-beta6)
+## 8. 🗂️ Version History Summary (2.7.0 → 2.0.0-beta6)
 
+- **2.7.0** (`versionCode = 107`):
+  - Added pure Kotlin `FreeCanvasMathEngine` (degrees default, arithmetic, `sqrt`/`sin`/`cos`/`tan`/`asin`/`acos`/`atan`/`log`/`ln`/`abs`, `π`/`e`, Persian digit/operator normalization, linear/quadratic + numerical bisection `x` solver with `x=±r` formatting).
+  - Added `FreeCanvasMath2DAnalyzer` + ephemeral 25-stroke `FreeCanvasMathStrokeBuffer` (geometric `=` trigger, fractions, radicals `√`, superscripts, ML Kit `en-US` symbol clustering with download prompt fallback when `en-US` is missing).
+  - Added procedural vector `FreeCanvasMathStrokeRenderer` inserting handwritten-style undoable `DrawingStroke`s aligned to the expression's baseline/height, and `FreeCanvasMathResultPopup` (tap to insert, swipe or 3s auto-dismiss).
+  - Added `Mathematical Functions Detection` toggle (default ON, persisted via `free_canvas_math_functions_detection` & Settings XML) above `Relative Size Scaling` across Free Canvas Settings, Main Menu Settings, and Search.
+  - Added shared `HandwritingModelStatusStore` and mirrored `HandwritingDetectionModelsSection` + download/delete dialogs into Main Menu Settings (`ScreenCanvasScreen.kt`) and Search.
+  - Fixed checkboxed textbox lines to place the rounded square on the right for lines starting with Persian/Arabic and on the left for lines starting with English (`isLineFirstStrongRtl`, per-line `buildCheckboxTextLayout`, live editor `TextDirection.Content` + RTL/LTR hit-testing).
 - **2.6.3** (`versionCode = 106`):
   - Added Persian (`fa`) ML Kit Digital Ink model support alongside English (`en-US`), with multi-model selection and sequential queue download in `FreeCanvasHandwritingModelDownloadDialog`.
   - Added `HandwritingLanguage`, `HandwritingLanguagePreference` (`sc_handwriting_prefs` SharedPreferences, independent of app language after initial launch), Persian/Arabic + ZWNJ text normalization, and RTL right-sliding strokes on the handwriting pad.

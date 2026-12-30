@@ -99,6 +99,12 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   private var activeStrokeLockedPageIndex: Int? = null
   @Volatile internal var onSharedSettingsChanged: ((SharedCanvasSettings) -> Unit)? = null
   @Volatile private var isApplyingSyncedSettings = false
+  internal val mathStrokeBuffer = FreeCanvasMathStrokeBuffer(MAX_MATH_RECENT_STROKES)
+  private val _brushMathCandidate =
+    MutableStateFlow<Pair<Long, List<BrushMathStrokeRecord>>?>(null)
+  internal val brushMathCandidate: StateFlow<Pair<Long, List<BrushMathStrokeRecord>>?> =
+    _brushMathCandidate.asStateFlow()
+  private var nextBrushMathCandidateToken = 1L
 
   init {
     val ctx = appContext
@@ -165,6 +171,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               DrawingRepository.MIN_ERASER_THICKNESS_PX,
               DrawingRepository.MAX_ERASER_THICKNESS_PX,
             )
+          val savedMathFunctionsDetection = prefs[FreeCanvasPrefKeys.MATH_FUNCTIONS_DETECTION]
           val savedRelativeScaling =
             prefs[FreeCanvasPrefKeys.RELATIVE_SIZE_SCALING]
               ?: prefs[FreeCanvasPrefKeys.RELATIVE_BRUSH_SCALING]
@@ -371,6 +378,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
               savedHighlightThicknessPx = resolvedHighlight,
               highlightOpacityPercent = savedHighlightOpacity ?: current.highlightOpacityPercent,
               eraserThicknessPx = savedEraser ?: current.eraserThicknessPx,
+              mathFunctionsDetectionEnabled =
+                savedMathFunctionsDetection ?: current.mathFunctionsDetectionEnabled,
               relativeSizeScaling = savedRelativeScaling ?: current.relativeSizeScaling,
               selectedColor = savedColorArgb?.let { Color(it) } ?: current.selectedColor,
               paletteColors = savedPalette ?: current.paletteColors,
@@ -1914,6 +1923,83 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       }
     }
     notifySharedSettingsChanged()
+  }
+
+  fun setMathFunctionsDetection(enabled: Boolean) {
+    _state.update { it.copy(mathFunctionsDetectionEnabled = enabled) }
+    if (!enabled) {
+      _brushMathCandidate.value = null
+    }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.freeCanvasDataStore.edit { prefs ->
+          prefs[FreeCanvasPrefKeys.MATH_FUNCTIONS_DETECTION] = enabled
+        }
+      }
+    }
+  }
+
+  internal fun consumeBrushMathCandidate(expectedToken: Long) {
+    if (_brushMathCandidate.value?.first == expectedToken) {
+      _brushMathCandidate.value = null
+    }
+  }
+
+  internal fun insertMathResultStrokes(result: Math2DAnalysisResult): Boolean {
+    var inserted = false
+    _state.update { current ->
+      val newStrokes =
+        FreeCanvasMathStrokeRenderer.renderResultStrokes(
+          text = result.evaluation.insertText,
+          anchorLeftX = result.anchorLeftX,
+          anchorCenterY = result.anchorCenterY,
+          expressionHeight = result.expressionHeight,
+          color = result.color,
+          strokeWidthPx = result.strokeWidthPx,
+          allocateStrokeId = { nextStrokeId++ },
+          allocateZOrder = { nextZOrder++ },
+        )
+      if (newStrokes.isEmpty()) return@update current
+      inserted = true
+      withRecomputedUnsavedChanges(
+        current.copy(
+          undoHistory =
+            current.undoHistory +
+              FreeCanvasHistorySnapshot(current.strokes, current.textItems, current.imageItems),
+          strokes = current.strokes + newStrokes,
+          redoHistory = emptyList(),
+        )
+      )
+    }
+    if (inserted) {
+      mathStrokeBuffer.clear()
+    }
+    return inserted
+  }
+
+  internal fun appendMathResultToText(textId: Long, insertText: String) {
+    if (insertText.isEmpty()) return
+    _state.update { current ->
+      var changed = false
+      val updated =
+        current.textItems.map { item ->
+          if (item.id == textId) {
+            val base =
+              if (insertText.startsWith(",")) item.text.trimEnd()
+              else item.text
+            val nextText = base + insertText
+            if (nextText != item.text) {
+              changed = true
+              item.copy(text = nextText)
+            } else {
+              item
+            }
+          } else {
+            item
+          }
+        }
+      if (!changed) current else withRecomputedUnsavedChanges(current.copy(textItems = updated))
+    }
   }
 
   fun setRelativeSizeScaling(enabled: Boolean) {
@@ -4329,7 +4415,21 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       }
       withRecomputedUnsavedChanges(nextState)
     }
+    val committedStroke = _state.value.strokes.lastOrNull()
     updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
+    if (committedStroke != null && committedStroke.tool == DrawingTool.BRUSH) {
+      mathStrokeBuffer.recordStroke(
+        stroke = committedStroke,
+        startTimeMs = if (startedAtMs > 0L) startedAtMs else nowMs - 80L,
+        endTimeMs = nowMs,
+      )
+      if (_state.value.mathFunctionsDetectionEnabled) {
+        val snapshot = mathStrokeBuffer.snapshot()
+        if (FreeCanvasMath2DAnalyzer.detectTrailingEqualsSign(snapshot) != null) {
+          _brushMathCandidate.value = (nextBrushMathCandidateToken++ to snapshot)
+        }
+      }
+    }
   }
 
   fun refineActiveStroke(): Boolean {

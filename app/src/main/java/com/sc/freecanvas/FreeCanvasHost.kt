@@ -1848,7 +1848,21 @@ private fun FreeCanvasWorkspace(
   if (handwritingModelDownloadState !is HandwritingModelDownloadState.Idle) {
     lastHandwritingModelDialogState = handwritingModelDownloadState
   }
+  var mathSuggestion by remember { mutableStateOf<MathSuggestionState?>(null) }
+  var mathSuggestionTextId by remember { mutableStateOf<Long?>(null) }
+  var nextMathSuggestionId by remember { mutableStateOf(1L) }
+  val sharedDownloadedHandwriting by HandwritingModelStatusStore.downloaded.collectAsStateWithLifecycle()
+  LaunchedEffect(sharedDownloadedHandwriting) {
+    downloadedHandwritingLanguages = sharedDownloadedHandwriting
+    selectedHandwritingLanguage =
+      HandwritingLanguagePreference.resolveActiveLanguage(
+        isAppPersian = isAppPersianAtLaunch,
+        downloadedLanguages = sharedDownloadedHandwriting,
+        storedLanguage = HandwritingLanguagePreference.getStoredLanguage(context),
+      )
+  }
   val applyHandwritingModelStatuses: (Map<HandwritingLanguage, Boolean>) -> Unit = { statusMap ->
+    HandwritingModelStatusStore.updateFromStatusMap(statusMap)
     val downloaded = statusMap.filterValues { it }.keys.toSet()
     downloadedHandwritingLanguages = downloaded
     hasCheckedHandwritingModels = true
@@ -1953,6 +1967,7 @@ private fun FreeCanvasWorkspace(
         coroutineScope.launch {
           HandwritingModelDownloadController.downloadModels(context, queue) { next ->
             if (next is HandwritingModelDownloadState.Complete) {
+              HandwritingModelStatusStore.markDownloaded(next.downloadedLanguages)
               val updatedDownloaded = downloadedHandwritingLanguages + next.downloadedLanguages
               downloadedHandwritingLanguages = updatedDownloaded
               hasCheckedHandwritingModels = true
@@ -3724,9 +3739,28 @@ private fun FreeCanvasWorkspace(
           },
           onAppendRecognizedText = { id, text ->
             repository.appendHandwrittenText(id, text, selectedHandwritingLanguage)
+            if (uiState.mathFunctionsDetectionEnabled && text.contains('=')) {
+              val updatedLine =
+                repository.state.value.textItems.firstOrNull { it.id == id }?.text.orEmpty()
+              val evaluated =
+                FreeCanvasMathEngine.evaluateFromHandwritingLine(updatedLine, selectedHandwritingLanguage)
+              if (evaluated != null) {
+                mathSuggestionTextId = id
+                mathSuggestion = MathSuggestionState(id = nextMathSuggestionId++, evaluation = evaluated)
+              }
+            }
           },
           onAppendRecognizedTextWithLanguage = { id, text, lang ->
             repository.appendHandwrittenText(id, text, lang)
+            if (uiState.mathFunctionsDetectionEnabled && text.contains('=')) {
+              val updatedLine =
+                repository.state.value.textItems.firstOrNull { it.id == id }?.text.orEmpty()
+              val evaluated = FreeCanvasMathEngine.evaluateFromHandwritingLine(updatedLine, lang)
+              if (evaluated != null) {
+                mathSuggestionTextId = id
+                mathSuggestion = MathSuggestionState(id = nextMathSuggestionId++, evaluation = evaluated)
+              }
+            }
           },
           onReplaceText = repository::replaceHandwrittenText,
           onBackspace = repository::backspaceHandwrittenText,
@@ -4238,162 +4272,51 @@ private fun FreeCanvasWorkspace(
       }
     } // End topModalBackdrop Box
 
-    // Color picker modal blurs all stacked overlays underneath (including FreeCanvasSettingsModal)
-    if (colorPickerActive) {
-      AnimatedColorPickerModal(
-        editingTarget = editingPaletteTarget,
-        visibleState = colorPickerVisibleState,
-        brushPaletteColors = uiState.paletteColors,
-        highlightPaletteColors = uiState.highlightPaletteColors,
-        textPaletteColors = uiState.textPaletteColors,
-        disableBlur = disableBlur,
-        screenBackdrop = topModalBackdrop,
-        onDismiss = { editingPaletteTarget = null },
-        onApplyColor = { target, color ->
-          when (target) {
-            is PaletteEditTarget.Brush -> repository.setPaletteColor(target.slotIndex, color)
-            is PaletteEditTarget.Highlight ->
-              repository.setHighlightPaletteColor(target.slotIndex, color)
-            is PaletteEditTarget.CanvasBackground -> repository.setCustomBackgroundColor(color)
-            is PaletteEditTarget.TextPalette ->
-              repository.setTextPaletteColor(target.slotIndex, color)
-            is PaletteEditTarget.PlacedTextCustom ->
-              repository.updatePlacedTextCustomColor(target.textId, color)
-            is PaletteEditTarget.WaterBrushCustom -> Unit
-          }
-        },
-        onResetColor = { target ->
-          when (target) {
-            is PaletteEditTarget.Brush -> repository.resetPaletteColor(target.slotIndex)
-            is PaletteEditTarget.Highlight ->
-              repository.resetHighlightPaletteColor(target.slotIndex)
-            is PaletteEditTarget.CanvasBackground -> repository.resetCanvasBackgroundColor()
-            is PaletteEditTarget.TextPalette ->
-              repository.resetTextPaletteColor(target.slotIndex)
-            is PaletteEditTarget.PlacedTextCustom ->
-              repository.updatePlacedTextPaletteColor(target.textId, 0)
-            is PaletteEditTarget.WaterBrushCustom -> Unit
-          }
-        },
-      )
-    }
+    FreeCanvasWorkspaceSecondaryModals(
+      colorPickerActive = colorPickerActive,
+      editingPaletteTarget = editingPaletteTarget,
+      colorPickerVisibleState = colorPickerVisibleState,
+      uiState = uiState,
+      disableBlur = disableBlur,
+      topModalBackdrop = topModalBackdrop,
+      repository = repository,
+      onDismissColorPicker = { editingPaletteTarget = null },
+      gestureModalActive = gestureModalActive,
+      showGestureConfigurator = showGestureConfigurator,
+      gestureVisibleState = gestureVisibleState,
+      onDismissGesture = { showGestureConfigurator = false },
+      adaptiveTextColorInfoActive = adaptiveTextColorInfoActive,
+      adaptiveTextColorInfoVisibleState = adaptiveTextColorInfoVisibleState,
+      adaptiveTextColorInfoBackProgress = adaptiveTextColorInfoBackProgress.value,
+      onDismissAdaptiveTextColorInfo = { showAdaptiveTextColorInfo = false },
+      deleteFontActive = deleteFontActive,
+      targetDeleteFont = pendingDeleteFont ?: lastPendingDeleteFont,
+      deleteFontVisibleState = deleteFontVisibleState,
+      deleteFontBackProgress = deleteFontBackProgress.value,
+      onDismissDeleteFont = { pendingDeleteFont = null },
+    )
 
-    // Separate Free Canvas Gesture Settings blurs all stacked overlays underneath
-    if (gestureModalActive) {
-      GestureConfiguratorModal(
-        visible = showGestureConfigurator,
-        visibleState = gestureVisibleState,
-        savedBindings = uiState.gestureBindings,
-        disableBlur = disableBlur,
-        screenBackdrop = topModalBackdrop,
-        availableFingerGroups = FreeCanvasGestureDefaults.supportedFingerGroups,
-        availableActions = FreeCanvasGestureDefaults.supportedActions,
-        subtitleText = stringResource(R.string.free_canvas_gestures_subtitle),
-        onDismiss = { showGestureConfigurator = false },
-        onSave = repository::setGestureBindings,
-      )
-    }
-    if (adaptiveTextColorInfoActive) {
-      AnimatedVisibility(
-        visibleState = adaptiveTextColorInfoVisibleState,
-        enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
-        exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
-      ) {
-        val backVal = adaptiveTextColorInfoBackProgress.value.coerceIn(0f, 1f)
-        Box(
-          modifier =
-            Modifier.fillMaxSize()
-              .background(
-                Color.Black.copy(alpha = (0.40f * (1f - 0.72f * backVal)).coerceIn(0f, 0.40f))
-              )
-              .pointerInput(Unit) {
-                detectTapGestures { showAdaptiveTextColorInfo = false }
-              }
-        )
-      }
-      AnimatedVisibility(
-        visibleState = adaptiveTextColorInfoVisibleState,
-        enter =
-          slideInVertically(
-            initialOffsetY = { it },
-            animationSpec =
-              spring(
-                dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = 400f,
-                visibilityThreshold = IntOffset.VisibilityThreshold,
-              ),
-          ),
-        exit =
-          slideOutVertically(
-            targetOffsetY = { it },
-            animationSpec = tween(180, easing = FastOutSlowInEasing),
-          ),
-        modifier = Modifier.fillMaxSize(),
-      ) {
-        AdaptiveTextColorInfoDialog(
-          resetKey = adaptiveTextColorInfoActive,
-          disableBlur = disableBlur,
-          backdrop = topModalBackdrop,
-          backProgress = adaptiveTextColorInfoBackProgress.value.coerceIn(0f, 1f),
-          onDismiss = { showAdaptiveTextColorInfo = false },
-        )
-      }
-    }
-    // Separate Delete Font confirm modal blurs FreeCanvasSettingsModal underneath it
-    if (deleteFontActive) {
-      val targetFont = pendingDeleteFont ?: lastPendingDeleteFont
-      if (targetFont != null) {
-        AnimatedVisibility(
-          visibleState = deleteFontVisibleState,
-          enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
-          exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
-        ) {
-          val backVal = deleteFontBackProgress.value.coerceIn(0f, 1f)
-          Box(
-            modifier =
-              Modifier.fillMaxSize()
-                .background(
-                  Color.Black.copy(alpha = (0.42f * (1f - 0.72f * backVal)).coerceIn(0f, 0.42f))
-                )
-                .pointerInput(Unit) {
-                  detectTapGestures { pendingDeleteFont = null }
-                }
+    FreeCanvasMathDetectionHost(
+      repository = repository,
+      mathDetectionEnabled = uiState.mathFunctionsDetectionEnabled,
+      suggestion = mathSuggestion,
+      onUpdateSuggestion = { next -> mathSuggestion = next },
+      onAllocateSuggestionId = { nextMathSuggestionId++ },
+      onClearSuggestionTextId = { mathSuggestionTextId = null },
+      suggestionTextId = mathSuggestionTextId,
+      onRequestEnglishModelDownload = {
+        handwritingModelDownloadState =
+          HandwritingModelDownloadState.ConfirmRequired(
+            availableLanguages = listOf(HandwritingLanguage.ENGLISH),
+            selectedLanguages = setOf(HandwritingLanguage.ENGLISH),
           )
-        }
-
-        AnimatedVisibility(
-          visibleState = deleteFontVisibleState,
-          enter =
-            slideInVertically(
-              initialOffsetY = { it },
-              animationSpec =
-                spring(
-                  dampingRatio = Spring.DampingRatioNoBouncy,
-                  stiffness = 400f,
-                  visibilityThreshold = IntOffset.VisibilityThreshold,
-                ),
-            ),
-          exit =
-            slideOutVertically(
-              targetOffsetY = { it },
-              animationSpec = tween(180, easing = FastOutSlowInEasing),
-            ),
-          modifier = Modifier.fillMaxSize(),
-        ) {
-          FreeCanvasDeleteFontConfirmDialog(
-            font = targetFont,
-            disableBlur = disableBlur,
-            backdrop = topModalBackdrop,
-            backProgress = deleteFontBackProgress.value.coerceIn(0f, 1f),
-            onDismiss = { pendingDeleteFont = null },
-            onConfirmDelete = {
-              repository.deleteImportedFont(targetFont.id)
-              pendingDeleteFont = null
-            },
-          )
-        }
-      }
-    }
+      },
+      onApplyStatuses = applyHandwritingModelStatuses,
+      modifier =
+        Modifier.align(Alignment.TopCenter)
+          .statusBarsPadding()
+          .padding(top = 76.dp, start = 16.dp, end = 16.dp),
+    )
 
     FreeCanvasWorkspaceTopDialogs(
       removePageConfirmModalActive = removePageConfirmModalActive,
@@ -4448,6 +4371,7 @@ private fun FreeCanvasWorkspace(
       onDismissHandwritingModelDialog = dismissHandwritingModelDialog,
       onClearPendingDeleteHandwritingLanguage = { pendingDeleteHandwritingLanguage = null },
       onHandwritingLanguageDeleted = { langToDelete ->
+        HandwritingModelStatusStore.markDeleted(langToDelete)
         handwritingTextId = null
         val remaining = downloadedHandwritingLanguages - langToDelete
         downloadedHandwritingLanguages = remaining
@@ -4461,6 +4385,184 @@ private fun FreeCanvasWorkspace(
     )
 
     // Unsaved Close Confirm dialog is now hosted at FreeCanvasHost level for 70%/30% back choreography
+  }
+}
+
+@Composable
+private fun FreeCanvasWorkspaceSecondaryModals(
+  colorPickerActive: Boolean,
+  editingPaletteTarget: PaletteEditTarget?,
+  colorPickerVisibleState: MutableTransitionState<Boolean>,
+  uiState: FreeCanvasUiState,
+  disableBlur: Boolean,
+  topModalBackdrop: BackdropCaptureState?,
+  repository: FreeCanvasRepository,
+  onDismissColorPicker: () -> Unit,
+  gestureModalActive: Boolean,
+  showGestureConfigurator: Boolean,
+  gestureVisibleState: MutableTransitionState<Boolean>,
+  onDismissGesture: () -> Unit,
+  adaptiveTextColorInfoActive: Boolean,
+  adaptiveTextColorInfoVisibleState: MutableTransitionState<Boolean>,
+  adaptiveTextColorInfoBackProgress: Float,
+  onDismissAdaptiveTextColorInfo: () -> Unit,
+  deleteFontActive: Boolean,
+  targetDeleteFont: ImportedFontFamily?,
+  deleteFontVisibleState: MutableTransitionState<Boolean>,
+  deleteFontBackProgress: Float,
+  onDismissDeleteFont: () -> Unit,
+) {
+  if (colorPickerActive) {
+    AnimatedColorPickerModal(
+      editingTarget = editingPaletteTarget,
+      visibleState = colorPickerVisibleState,
+      brushPaletteColors = uiState.paletteColors,
+      highlightPaletteColors = uiState.highlightPaletteColors,
+      textPaletteColors = uiState.textPaletteColors,
+      disableBlur = disableBlur,
+      screenBackdrop = topModalBackdrop,
+      onDismiss = onDismissColorPicker,
+      onApplyColor = { target, color ->
+        when (target) {
+          is PaletteEditTarget.Brush -> repository.setPaletteColor(target.slotIndex, color)
+          is PaletteEditTarget.Highlight ->
+            repository.setHighlightPaletteColor(target.slotIndex, color)
+          is PaletteEditTarget.CanvasBackground -> repository.setCustomBackgroundColor(color)
+          is PaletteEditTarget.TextPalette ->
+            repository.setTextPaletteColor(target.slotIndex, color)
+          is PaletteEditTarget.PlacedTextCustom ->
+            repository.updatePlacedTextCustomColor(target.textId, color)
+          is PaletteEditTarget.WaterBrushCustom -> Unit
+        }
+      },
+      onResetColor = { target ->
+        when (target) {
+          is PaletteEditTarget.Brush -> repository.resetPaletteColor(target.slotIndex)
+          is PaletteEditTarget.Highlight ->
+            repository.resetHighlightPaletteColor(target.slotIndex)
+          is PaletteEditTarget.CanvasBackground -> repository.resetCanvasBackgroundColor()
+          is PaletteEditTarget.TextPalette ->
+            repository.resetTextPaletteColor(target.slotIndex)
+          is PaletteEditTarget.PlacedTextCustom ->
+            repository.updatePlacedTextPaletteColor(target.textId, 0)
+          is PaletteEditTarget.WaterBrushCustom -> Unit
+        }
+      },
+    )
+  }
+
+  if (gestureModalActive) {
+    GestureConfiguratorModal(
+      visible = showGestureConfigurator,
+      visibleState = gestureVisibleState,
+      savedBindings = uiState.gestureBindings,
+      disableBlur = disableBlur,
+      screenBackdrop = topModalBackdrop,
+      availableFingerGroups = FreeCanvasGestureDefaults.supportedFingerGroups,
+      availableActions = FreeCanvasGestureDefaults.supportedActions,
+      subtitleText = stringResource(R.string.free_canvas_gestures_subtitle),
+      onDismiss = onDismissGesture,
+      onSave = repository::setGestureBindings,
+    )
+  }
+
+  if (adaptiveTextColorInfoActive) {
+    AnimatedVisibility(
+      visibleState = adaptiveTextColorInfoVisibleState,
+      enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+      exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
+    ) {
+      val backVal = adaptiveTextColorInfoBackProgress.coerceIn(0f, 1f)
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .background(
+              Color.Black.copy(alpha = (0.40f * (1f - 0.72f * backVal)).coerceIn(0f, 0.40f))
+            )
+            .pointerInput(Unit) {
+              detectTapGestures { onDismissAdaptiveTextColorInfo() }
+            }
+      )
+    }
+    AnimatedVisibility(
+      visibleState = adaptiveTextColorInfoVisibleState,
+      enter =
+        slideInVertically(
+          initialOffsetY = { it },
+          animationSpec =
+            spring(
+              dampingRatio = Spring.DampingRatioNoBouncy,
+              stiffness = 400f,
+              visibilityThreshold = IntOffset.VisibilityThreshold,
+            ),
+        ),
+      exit =
+        slideOutVertically(
+          targetOffsetY = { it },
+          animationSpec = tween(180, easing = FastOutSlowInEasing),
+        ),
+      modifier = Modifier.fillMaxSize(),
+    ) {
+      AdaptiveTextColorInfoDialog(
+        resetKey = adaptiveTextColorInfoActive,
+        disableBlur = disableBlur,
+        backdrop = topModalBackdrop,
+        backProgress = adaptiveTextColorInfoBackProgress.coerceIn(0f, 1f),
+        onDismiss = onDismissAdaptiveTextColorInfo,
+      )
+    }
+  }
+
+  if (deleteFontActive && targetDeleteFont != null) {
+    AnimatedVisibility(
+      visibleState = deleteFontVisibleState,
+      enter = fadeIn(tween(150, easing = LinearOutSlowInEasing)),
+      exit = fadeOut(tween(130, easing = FastOutSlowInEasing)),
+    ) {
+      val backVal = deleteFontBackProgress.coerceIn(0f, 1f)
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .background(
+              Color.Black.copy(alpha = (0.42f * (1f - 0.72f * backVal)).coerceIn(0f, 0.42f))
+            )
+            .pointerInput(Unit) {
+              detectTapGestures { onDismissDeleteFont() }
+            }
+      )
+    }
+
+    AnimatedVisibility(
+      visibleState = deleteFontVisibleState,
+      enter =
+        slideInVertically(
+          initialOffsetY = { it },
+          animationSpec =
+            spring(
+              dampingRatio = Spring.DampingRatioNoBouncy,
+              stiffness = 400f,
+              visibilityThreshold = IntOffset.VisibilityThreshold,
+            ),
+        ),
+      exit =
+        slideOutVertically(
+          targetOffsetY = { it },
+          animationSpec = tween(180, easing = FastOutSlowInEasing),
+        ),
+      modifier = Modifier.fillMaxSize(),
+    ) {
+      FreeCanvasDeleteFontConfirmDialog(
+        font = targetDeleteFont,
+        disableBlur = disableBlur,
+        backdrop = topModalBackdrop,
+        backProgress = deleteFontBackProgress.coerceIn(0f, 1f),
+        onDismiss = onDismissDeleteFont,
+        onConfirmDelete = {
+          repository.deleteImportedFont(targetDeleteFont.id)
+          onDismissDeleteFont()
+        },
+      )
+    }
   }
 }
 
@@ -4545,6 +4647,93 @@ private fun FreeCanvasWorkspaceChildModalBackHandlers(
     adaptiveTextColorInfoBackProgress,
     topModalBackdrop,
     onDismissAdaptiveTextColorInfo,
+  )
+}
+
+@Composable
+private fun FreeCanvasMathDetectionHost(
+  repository: FreeCanvasRepository,
+  mathDetectionEnabled: Boolean,
+  suggestion: MathSuggestionState?,
+  onUpdateSuggestion: (MathSuggestionState?) -> Unit,
+  onAllocateSuggestionId: () -> Long,
+  onClearSuggestionTextId: () -> Unit,
+  suggestionTextId: Long?,
+  onRequestEnglishModelDownload: () -> Unit,
+  onApplyStatuses: (Map<HandwritingLanguage, Boolean>) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val context = LocalContext.current
+  val candidate by repository.brushMathCandidate.collectAsStateWithLifecycle()
+  val englishEngine =
+    remember(context) { MlKitHandwritingEngine(context.applicationContext, HandwritingLanguage.ENGLISH) }
+  DisposableEffect(englishEngine) {
+    onDispose { englishEngine.close() }
+  }
+
+  LaunchedEffect(candidate?.first, mathDetectionEnabled) {
+    val active = candidate ?: return@LaunchedEffect
+    if (!mathDetectionEnabled) {
+      repository.consumeBrushMathCandidate(active.first)
+      return@LaunchedEffect
+    }
+    repository.consumeBrushMathCandidate(active.first)
+    val downloadedNow = HandwritingModelStatusStore.downloaded.value
+    val englishReady =
+      if (HandwritingModelStatusStore.hasChecked.value) {
+        HandwritingLanguage.ENGLISH in downloadedNow
+      } else {
+        kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+          HandwritingModelDownloadController.checkAllModelStatuses(context) { result ->
+            val ok =
+              result
+                .onSuccess { onApplyStatuses(it) }
+                .getOrNull()
+                ?.get(HandwritingLanguage.ENGLISH) == true
+            if (cont.isActive) cont.resumeWith(Result.success(ok))
+          }
+        }
+      }
+    if (!englishReady) {
+      onRequestEnglishModelDownload()
+      return@LaunchedEffect
+    }
+    val analyzed =
+      kotlinx.coroutines.withContext(Dispatchers.Default) {
+        FreeCanvasMath2DAnalyzer.analyze2DExpression(active.second, englishEngine)
+      }
+    if (analyzed != null) {
+      onClearSuggestionTextId()
+      onUpdateSuggestion(
+        MathSuggestionState(
+          id = onAllocateSuggestionId(),
+          evaluation = analyzed.evaluation,
+          brushResult = analyzed,
+        )
+      )
+    }
+  }
+
+  FreeCanvasMathResultPopup(
+    suggestion = suggestion,
+    onAccept = { accepted ->
+      val brushRes = accepted.brushResult
+      if (brushRes != null) {
+        val inserted = repository.insertMathResultStrokes(brushRes)
+        if (inserted) {
+          repository.showHudMessage(context.getString(R.string.math_result_inserted_toast))
+        }
+      } else if (suggestionTextId != null) {
+        repository.appendMathResultToText(suggestionTextId, accepted.evaluation.insertText)
+      }
+      onClearSuggestionTextId()
+      onUpdateSuggestion(null)
+    },
+    onDismiss = {
+      onClearSuggestionTextId()
+      onUpdateSuggestion(null)
+    },
+    modifier = modifier,
   )
 }
 
@@ -4960,6 +5149,7 @@ private fun FreeCanvasWorkspaceSettingsAndItemModals(
       onRequestDeleteHandwritingModel = onRequestDeleteHandwritingModel,
       onEraserSizeChange = repository::setAppEraserThickness,
       onToggleStrokeEraser = repository::setStrokeEraserEnabled,
+      onToggleMathFunctionsDetection = repository::setMathFunctionsDetection,
       onToggleRelativeSizeScaling = repository::setRelativeSizeScaling,
       onBrowseExportLocation = onBrowseExportLocation,
       onResetExportLocation = { repository.setExportLocation(null, null) },

@@ -132,11 +132,17 @@ import com.sc.freecanvas.ExternalXmlRestoreModal
 import com.sc.freecanvas.FreeCanvasBackgroundPresets
 import com.sc.freecanvas.FreeCanvasDeleteFontConfirmDialog
 import com.sc.freecanvas.FreeCanvasGestureDefaults
+import com.sc.freecanvas.FreeCanvasHandwritingModelDeleteDialog
+import com.sc.freecanvas.FreeCanvasHandwritingModelDownloadDialog
 import com.sc.freecanvas.FreeCanvasHost
 import com.sc.freecanvas.FreeCanvasImportKind
 import com.sc.freecanvas.FreeCanvasNewDialog
 import com.sc.freecanvas.FreeCanvasRepository
 import com.sc.freecanvas.FreeCanvasUiState
+import com.sc.freecanvas.HandwritingLanguage
+import com.sc.freecanvas.HandwritingModelDownloadController
+import com.sc.freecanvas.HandwritingModelDownloadState
+import com.sc.freecanvas.HandwritingModelStatusStore
 import com.sc.freecanvas.ImportedFontFamily
 import com.sc.freecanvas.deriveDisplayPathFromTreeUri
 import com.sc.freecanvas.readAndDecodeDcfPackageUri
@@ -273,6 +279,26 @@ fun ScreenCanvasScreen(
   if (pendingDeleteFont != null) {
     lastPendingDeleteFont = pendingDeleteFont
   }
+  var menuHandwritingModelDownloadState by remember {
+    mutableStateOf<HandwritingModelDownloadState>(HandwritingModelDownloadState.Idle)
+  }
+  var lastMenuHandwritingDialogState by remember {
+    mutableStateOf<HandwritingModelDownloadState>(HandwritingModelDownloadState.ConfirmRequired())
+  }
+  if (menuHandwritingModelDownloadState !is HandwritingModelDownloadState.Idle) {
+    lastMenuHandwritingDialogState = menuHandwritingModelDownloadState
+  }
+  var menuHandwritingDownloadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+  var menuPendingDeleteHandwritingLang by remember { mutableStateOf<HandwritingLanguage?>(null) }
+  var menuLastDeleteHandwritingLang by remember { mutableStateOf(HandwritingLanguage.ENGLISH) }
+  if (menuPendingDeleteHandwritingLang != null) {
+    menuLastDeleteHandwritingLang = menuPendingDeleteHandwritingLang!!
+  }
+  val menuHwDownloadVisibleState = remember { MutableTransitionState(false) }
+  val menuHwDeleteVisibleState = remember { MutableTransitionState(false) }
+  menuHwDownloadVisibleState.targetState =
+    menuHandwritingModelDownloadState !is HandwritingModelDownloadState.Idle
+  menuHwDeleteVisibleState.targetState = menuPendingDeleteHandwritingLang != null
   val gestureModalVisibleState = remember { MutableTransitionState(false) }
   val colorPickerVisibleState = remember { MutableTransitionState(false) }
   val resetConfirmVisibleState = remember { MutableTransitionState(false) }
@@ -379,6 +405,7 @@ fun ScreenCanvasScreen(
               old.gestureBindings == new.gestureBindings &&
               old.shapeAutoCorrectionEnabled == new.shapeAutoCorrectionEnabled &&
               old.alignToEightAxisEnabled == new.alignToEightAxisEnabled &&
+              old.mathFunctionsDetectionEnabled == new.mathFunctionsDetectionEnabled &&
               old.relativeSizeScaling == new.relativeSizeScaling &&
               old.isPdfViewMode == new.isPdfViewMode &&
               old.pdfViewOpenedFromInAppSave == new.pdfViewOpenedFromInAppSave
@@ -480,6 +507,12 @@ fun ScreenCanvasScreen(
   var waterSubModalBlockingBack by remember { mutableStateOf(false) }
 
   val context = LocalContext.current
+  LaunchedEffect(Unit) {
+    HandwritingModelStatusStore.refresh(context)
+  }
+  androidx.compose.runtime.DisposableEffect(Unit) {
+    onDispose { menuHandwritingDownloadJob?.cancel() }
+  }
   val view = LocalView.current
   val density = LocalDensity.current
   val layoutDirection = LocalLayoutDirection.current
@@ -703,6 +736,10 @@ fun ScreenCanvasScreen(
         settingsImportErrorsActive ||
         adaptiveTextColorInfoActive ||
         deleteFontActive ||
+        menuHwDownloadVisibleState.currentState ||
+        menuHwDownloadVisibleState.targetState ||
+        menuHwDeleteVisibleState.currentState ||
+        menuHwDeleteVisibleState.targetState ||
         externalPdfChoiceActive ||
         externalXmlRestoreActive ||
         externalDcfImportActive ||
@@ -1018,7 +1055,18 @@ fun ScreenCanvasScreen(
         onToggleFreeCanvasShapeAutoCorrection =
           effectiveFreeCanvasRepo::setShapeAutoCorrectionEnabled,
         onToggleFreeCanvasAlignToEightAxis = effectiveFreeCanvasRepo::setAlignToEightAxisEnabled,
+        onToggleMathFunctionsDetection = effectiveFreeCanvasRepo::setMathFunctionsDetection,
         onToggleRelativeSizeScaling = effectiveFreeCanvasRepo::setRelativeSizeScaling,
+        onRequestDownloadHandwritingModel = { lang ->
+          menuHandwritingModelDownloadState =
+            HandwritingModelDownloadState.ConfirmRequired(
+              availableLanguages = listOf(lang),
+              selectedLanguages = setOf(lang),
+            )
+        },
+        onRequestDeleteHandwritingModel = { lang ->
+          menuPendingDeleteHandwritingLang = lang
+        },
         onOpenPalettePicker = { req -> editingPaletteRequest = req },
         onToggleSyncSettings = { wantEnabled ->
           if (wantEnabled) {
@@ -2745,6 +2793,98 @@ fun ScreenCanvasScreen(
             )
           }
         }
+      }
+
+      if (menuHwDownloadVisibleState.currentState || menuHwDownloadVisibleState.targetState) {
+        val renderedMenuDownloadState =
+          if (menuHandwritingModelDownloadState !is HandwritingModelDownloadState.Idle) {
+            menuHandwritingModelDownloadState
+          } else {
+            lastMenuHandwritingDialogState
+          }
+        val startMenuDownload: () -> Unit = {
+          val queue =
+            when (val current = menuHandwritingModelDownloadState) {
+              is HandwritingModelDownloadState.ConfirmRequired -> current.selectedLanguages.toList()
+              is HandwritingModelDownloadState.Failed -> current.retryLanguages
+              else -> emptyList()
+            }
+          if (queue.isNotEmpty()) {
+            menuHandwritingDownloadJob?.cancel()
+            menuHandwritingDownloadJob =
+              menuScope.launch {
+                HandwritingModelDownloadController.downloadModels(context, queue) { next ->
+                  if (next is HandwritingModelDownloadState.Complete) {
+                    HandwritingModelStatusStore.markDownloaded(next.downloadedLanguages)
+                  }
+                  menuHandwritingModelDownloadState = next
+                }
+              }
+          }
+        }
+        FreeCanvasHandwritingModelDownloadDialog(
+          state = renderedMenuDownloadState,
+          visibleState = menuHwDownloadVisibleState,
+          disableBlur = uiState.disableBlur,
+          backdrop = screenBackdrop,
+          onToggleLanguageSelection = { lang ->
+            val current = menuHandwritingModelDownloadState
+            if (current is HandwritingModelDownloadState.ConfirmRequired) {
+              val nextSelected =
+                if (lang in current.selectedLanguages) current.selectedLanguages - lang
+                else current.selectedLanguages + lang
+              menuHandwritingModelDownloadState =
+                current.copy(
+                  selectedLanguages = nextSelected,
+                  sourceLabel =
+                    if (nextSelected.size == 1) nextSelected.first().sourceLabel
+                    else "Google ML Kit · en-US & fa",
+                  estimatedSizeBytes = nextSelected.sumOf { it.estimatedSizeBytes },
+                )
+            }
+          },
+          onStartDownload = startMenuDownload,
+          onRetryDownload = startMenuDownload,
+          onDone = {
+            menuHandwritingDownloadJob = null
+            menuHandwritingModelDownloadState = HandwritingModelDownloadState.Idle
+          },
+          onCancel = {
+            menuHandwritingDownloadJob?.cancel()
+            menuHandwritingDownloadJob = null
+            menuHandwritingModelDownloadState = HandwritingModelDownloadState.Idle
+          },
+        )
+      }
+
+      if (menuHwDeleteVisibleState.currentState || menuHwDeleteVisibleState.targetState) {
+        val deletingLang = menuPendingDeleteHandwritingLang ?: menuLastDeleteHandwritingLang
+        FreeCanvasHandwritingModelDeleteDialog(
+          visibleState = menuHwDeleteVisibleState,
+          disableBlur = uiState.disableBlur,
+          backdrop = screenBackdrop,
+          language = deletingLang,
+          onConfirmDelete = {
+            val langToDelete = deletingLang
+            menuPendingDeleteHandwritingLang = null
+            HandwritingModelDownloadController.deleteModel(context, langToDelete) { deleted ->
+              if (deleted) {
+                HandwritingModelStatusStore.markDeleted(langToDelete)
+                val langName =
+                  context.getString(
+                    if (langToDelete == HandwritingLanguage.PERSIAN) R.string.handwriting_lang_persian
+                    else R.string.handwriting_lang_english
+                  )
+                Toast.makeText(
+                  context,
+                  context.getString(R.string.handwriting_model_deleted_named_toast, langName),
+                  Toast.LENGTH_SHORT,
+                ).show()
+              }
+            }
+          },
+          onCancel = { menuPendingDeleteHandwritingLang = null },
+        )
       }
 
       if (resetConfirmActive) {

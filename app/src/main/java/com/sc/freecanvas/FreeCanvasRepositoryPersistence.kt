@@ -33,6 +33,7 @@ internal object FreeCanvasPrefKeys {
   val HIGHLIGHT_THICKNESS = floatPreferencesKey("free_canvas_highlight_thickness_px")
   val HIGHLIGHT_OPACITY_PERCENT = intPreferencesKey("free_canvas_highlight_opacity_percent")
   val ERASER_THICKNESS = floatPreferencesKey("free_canvas_eraser_thickness_px")
+  val MATH_FUNCTIONS_DETECTION = booleanPreferencesKey("free_canvas_math_functions_detection")
   val RELATIVE_SIZE_SCALING = booleanPreferencesKey("free_canvas_relative_size_scaling")
   val RELATIVE_BRUSH_SCALING = booleanPreferencesKey("free_canvas_relative_brush_scaling")
   val RELATIVE_HIGHLIGHT_SCALING =

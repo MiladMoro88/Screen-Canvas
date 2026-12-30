@@ -88,6 +88,7 @@ internal data class ValidatedSettingsPatch(
   val fcSelectedHighlightColor: Color? = null,
   val fcPaletteColors: List<Color>? = null,
   val fcHighlightPaletteColors: List<Color>? = null,
+  val fcMathFunctionsDetectionEnabled: Boolean? = null,
   val fcRelativeSizeScaling: Boolean? = null,
   val fcStrokeEraserEnabled: Boolean? = null,
   val fcShapeAutoCorrectionEnabled: Boolean? = null,
@@ -284,6 +285,7 @@ internal fun buildSettingsExportXml(
       "highlightPaletteColors",
       freeCanvasState.highlightPaletteColors.joinToString(",") { formatArgbHex(it) },
     )
+    appendSetting("    ", "mathFunctionsDetectionEnabled", freeCanvasState.mathFunctionsDetectionEnabled.toString())
     appendSetting("    ", "relativeSizeScaling", freeCanvasState.relativeSizeScaling.toString())
     appendSetting("    ", "strokeEraserEnabled", freeCanvasState.strokeEraserEnabled.toString())
     appendSetting("    ", "shapeAutoCorrectionEnabled", freeCanvasState.shapeAutoCorrectionEnabled.toString())
@@ -854,6 +856,11 @@ internal fun parseAndValidateSettingsXml(xmlContent: String): SettingsImportResu
                           patch = patch.copy(fcHighlightPaletteColors = it)
                           appliedCount++
                         }
+                      "mathFunctionsDetectionEnabled" ->
+                        parseBooleanStrict(rawValue, fullKey)?.let {
+                          patch = patch.copy(fcMathFunctionsDetectionEnabled = it)
+                          appliedCount++
+                        }
                       "relativeSizeScaling" ->
                         parseBooleanStrict(rawValue, fullKey)?.let {
                           patch = patch.copy(fcRelativeSizeScaling = it)
@@ -1144,6 +1151,7 @@ internal fun applyValidatedSettingsImport(
     freeCanvasRepo.setHighlightPaletteColor(idx, color)
   }
   p.fcSelectedHighlightColor?.let(freeCanvasRepo::selectHighlightColor)
+  p.fcMathFunctionsDetectionEnabled?.let(freeCanvasRepo::setMathFunctionsDetection)
   p.fcRelativeSizeScaling?.let(freeCanvasRepo::setRelativeSizeScaling)
   p.fcStrokeEraserEnabled?.let(freeCanvasRepo::setStrokeEraserEnabled)
   p.fcShapeAutoCorrectionEnabled?.let(freeCanvasRepo::setShapeAutoCorrectionEnabled)

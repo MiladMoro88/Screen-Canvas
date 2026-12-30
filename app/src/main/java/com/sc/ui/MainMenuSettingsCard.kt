@@ -58,6 +58,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,8 +94,12 @@ import com.sc.freecanvas.CanvasGeneralSubsectionHeader
 import com.sc.freecanvas.CheckboxCheckedLineStyleSection
 import com.sc.freecanvas.FreeCanvasTextPalette
 import com.sc.freecanvas.FreeCanvasUiState
+import com.sc.freecanvas.HandwritingDetectionModelsSection
+import com.sc.freecanvas.HandwritingLanguage
+import com.sc.freecanvas.HandwritingModelStatusStore
 import com.sc.freecanvas.InfiniteCanvasSubsectionHeader
 import com.sc.freecanvas.InfiniteCanvasViewpointMarkerToggleSection
+import com.sc.freecanvas.MathematicalFunctionsDetectionSection
 import com.sc.freecanvas.PageDecorationSection
 import com.sc.freecanvas.PagedCanvasAutoAddToggleSection
 import com.sc.freecanvas.PagedCanvasAutoRemoveToggleSection
@@ -641,6 +646,13 @@ private fun UnsyncedCanvasCategories(
           onToggleAlignToEightAxis = callbacks.onToggleFreeCanvasAlignToEightAxis,
         )
         SettingsDivider()
+        MathematicalFunctionsDetectionSection(
+          enabled = freeCanvasState.mathFunctionsDetectionEnabled,
+          cardTag = "math_functions_detection_card",
+          switchTag = "math_functions_detection_switch",
+          onToggle = callbacks.onToggleMathFunctionsDetection,
+        )
+        SettingsDivider()
         RelativeSizeScalingSection(
           enabled = freeCanvasState.relativeSizeScaling,
           cardTag = "relative_size_scaling_card",
@@ -824,6 +836,13 @@ private fun SyncedGeneralSettingsCategory(
           freeCanvasState.gestureBindings.values.count { it != GestureAction.NONE },
         subtitle = stringResource(R.string.free_canvas_gestures_subtitle),
         onOpenConfigurator = callbacks.onOpenFreeCanvasGestures,
+      )
+      SettingsDivider()
+      MathematicalFunctionsDetectionSection(
+        enabled = freeCanvasState.mathFunctionsDetectionEnabled,
+        cardTag = "math_functions_detection_card",
+        switchTag = "math_functions_detection_switch",
+        onToggle = callbacks.onToggleMathFunctionsDetection,
       )
       SettingsDivider()
       RelativeSizeScalingSection(
@@ -1170,6 +1189,13 @@ private fun FreeCanvasTextSubgroup(
       onSelectFont = callbacks.onSelectFreeCanvasFont,
       onImportFontClick = callbacks.onImportFontClick,
       onRequestDeleteFont = callbacks.onRequestDeleteFont,
+    )
+    val downloadedHandwriting by HandwritingModelStatusStore.downloaded.collectAsState()
+    SettingsDivider()
+    HandwritingDetectionModelsSection(
+      downloadedLanguages = downloadedHandwriting,
+      onDownloadModel = callbacks.onRequestDownloadHandwritingModel,
+      onDeleteModel = callbacks.onRequestDeleteHandwritingModel,
     )
   }
 }

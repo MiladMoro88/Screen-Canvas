@@ -71,6 +71,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -692,7 +693,25 @@ internal fun drawCheckboxCheckedLineOnAndroidCanvas(
   }
 }
 
-private data class CheckboxLogicalLineLayout(
+internal fun isLineFirstStrongRtl(line: String): Boolean {
+  var i = 0
+  while (i < line.length) {
+    val cp = line.codePointAt(i)
+    when (Character.getDirectionality(cp)) {
+      Character.DIRECTIONALITY_RIGHT_TO_LEFT,
+      Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC,
+      Character.DIRECTIONALITY_RIGHT_TO_LEFT_EMBEDDING,
+      Character.DIRECTIONALITY_RIGHT_TO_LEFT_OVERRIDE -> return true
+      Character.DIRECTIONALITY_LEFT_TO_RIGHT,
+      Character.DIRECTIONALITY_LEFT_TO_RIGHT_EMBEDDING,
+      Character.DIRECTIONALITY_LEFT_TO_RIGHT_OVERRIDE -> return false
+    }
+    i += Character.charCount(cp)
+  }
+  return false
+}
+
+internal data class CheckboxLogicalLineLayout(
   val logicalLineIndex: Int,
   val textLayout: StaticLayout,
   val topY: Float,
@@ -700,9 +719,10 @@ private data class CheckboxLogicalLineLayout(
   val checkboxCenterY: Float,
   val textStartX: Float,
   val maxSubLineWidth: Float,
+  val isRtl: Boolean = false,
 )
 
-private data class CheckboxTextLayout(
+internal data class CheckboxTextLayout(
   val lines: List<CheckboxLogicalLineLayout>,
   val totalWidth: Float,
   val totalHeight: Float,
@@ -710,7 +730,7 @@ private data class CheckboxTextLayout(
   val checkboxGap: Float,
 )
 
-private fun buildCheckboxTextLayout(
+internal fun buildCheckboxTextLayout(
   displayText: String,
   paint: TextPaint,
   fontSizeWorld: Float,
@@ -721,18 +741,34 @@ private fun buildCheckboxTextLayout(
   val maxTextWidth = max(480, (fontSizeWorld * 14f).roundToInt())
   val lineGap = fontSizeWorld * 0.22f
   val logicalLines = displayText.split('\n')
+
+  // First pass: measure text layouts & detect per-line directionality so totalW fits all lines cleanly.
+  data class PreparedLine(
+    val idx: Int,
+    val isRtl: Boolean,
+    val layout: StaticLayout,
+    val subWidest: Float,
+    val effectiveLineH: Float,
+    val firstSubLineH: Float,
+    val topY: Float,
+    val cbCenterY: Float,
+  )
+
   var yCursor = 0f
   var widestText = 0f
-  val built = ArrayList<CheckboxLogicalLineLayout>(logicalLines.size)
+  val prepared = ArrayList<PreparedLine>(logicalLines.size)
 
   for (idx in logicalLines.indices) {
     val rawLine = logicalLines[idx]
+    val lineIsRtl = isLineFirstStrongRtl(rawLine)
     val measureTarget = if (rawLine.isEmpty()) " " else rawLine
     val lineWidthPx =
       max(1, kotlin.math.ceil(paint.measureText(measureTarget)).toInt().coerceAtMost(maxTextWidth))
+    val alignment =
+      if (lineIsRtl) Layout.Alignment.ALIGN_OPPOSITE else Layout.Alignment.ALIGN_NORMAL
     val layout =
       StaticLayout.Builder.obtain(rawLine, 0, rawLine.length, paint, lineWidthPx)
-        .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+        .setAlignment(alignment)
         .setIncludePad(false)
         .build()
     var subWidest = 0f
@@ -744,22 +780,43 @@ private fun buildCheckboxTextLayout(
       if (layout.lineCount > 0) (layout.getLineBottom(0) - layout.getLineTop(0)).toFloat().coerceAtLeast(fontSizeWorld * 0.9f)
       else fontSizeWorld * 1.1f
     val cbCenterY = yCursor + firstSubLineH * 0.5f
-    built.add(
-      CheckboxLogicalLineLayout(
-        logicalLineIndex = idx,
-        textLayout = layout,
+    prepared.add(
+      PreparedLine(
+        idx = idx,
+        isRtl = lineIsRtl,
+        layout = layout,
+        subWidest = subWidest,
+        effectiveLineH = effectiveLineH,
+        firstSubLineH = firstSubLineH,
         topY = yCursor,
-        checkboxCenterX = checkboxSize * 0.5f,
-        checkboxCenterY = cbCenterY,
-        textStartX = gutterW,
-        maxSubLineWidth = subWidest,
+        cbCenterY = cbCenterY,
       )
     )
     widestText = max(widestText, subWidest)
     yCursor += effectiveLineH + if (idx < logicalLines.lastIndex) lineGap else 0f
   }
+
   val totalW = gutterW + max(widestText, fontSizeWorld * 1.2f)
   val totalH = max(yCursor, fontSizeWorld * 1.15f)
+  val built =
+    prepared.map { line ->
+      val cbCenterX =
+        if (line.isRtl) totalW - checkboxSize * 0.5f
+        else checkboxSize * 0.5f
+      val textStartX =
+        if (line.isRtl) (totalW - gutterW - line.layout.width.toFloat()).coerceAtLeast(0f)
+        else gutterW
+      CheckboxLogicalLineLayout(
+        logicalLineIndex = line.idx,
+        textLayout = line.layout,
+        topY = line.topY,
+        checkboxCenterX = cbCenterX,
+        checkboxCenterY = line.cbCenterY,
+        textStartX = textStartX,
+        maxSubLineWidth = line.subWidest,
+        isRtl = line.isRtl,
+      )
+    }
   return CheckboxTextLayout(
     lines = built,
     totalWidth = totalW,
@@ -1591,6 +1648,9 @@ internal fun FreeCanvasTextLayer(
               fontStyle = effectiveStyle,
               textDecoration = effectiveDecoration,
               textAlign = if (editingItem.checkboxEveryLine) TextAlign.Start else TextAlign.Center,
+              textDirection =
+                if (editingItem.checkboxEveryLine) TextDirection.Content
+                else TextDirection.Unspecified,
               platformStyle = noFontPadStyle,
             ),
           cursorBrush = SolidColor(textColor),
@@ -1630,91 +1690,109 @@ internal fun FreeCanvasTextLayer(
                   }
                   starts
                 }
+              val lineIsRtlFlags =
+                remember(fieldValue.text) {
+                  fieldValue.text.split('\n').map { isLineFirstStrongRtl(it) }
+                }
+              val hasAnyRtlLine = lineIsRtlFlags.any { it }
+              val hasAnyLtrLine = lineIsRtlFlags.any { !it }
               val cbPx = (editingItem.fontSizeWorld * 0.78f).coerceAtLeast(10f)
               val gapPx = (editingItem.fontSizeWorld * 0.34f).coerceAtLeast(6f)
               val gutterPx = cbPx + gapPx
+              val padStartDp = if (hasAnyLtrLine) cbEditorGapDp + cbEditorSizeDp else 0.dp
+              val padEndDp = if (hasAnyRtlLine) cbEditorGapDp + cbEditorSizeDp else 0.dp
+              val startGutterPx = if (hasAnyLtrLine) gutterPx else 0f
               Box(
                 modifier =
-                  Modifier.pointerInput(editingItem.id, fieldValue.text, editorTextLayoutResult) {
+                  Modifier.pointerInput(editingItem.id, fieldValue.text, editorTextLayoutResult, hasAnyLtrLine, hasAnyRtlLine) {
                     detectTapGestures { tapOffset ->
                       val tlr = editorTextLayoutResult
-                      if (tapOffset.x <= gutterPx + 14f) {
-                        val tappedLine =
-                          if (tlr == null || fieldValue.text.isEmpty()) {
-                            0
-                          } else {
-                            val hitVisualLine =
-                              tlr.getLineForVerticalPosition(tapOffset.y.coerceIn(0f, tlr.size.height.toFloat()))
-                            val hitCharOffset = tlr.getLineStart(hitVisualLine)
-                            fieldValue.text.substring(0, hitCharOffset.coerceIn(0, fieldValue.text.length))
-                              .count { it == '\n' }
-                          }
+                      val tappedLine =
+                        if (tlr == null || fieldValue.text.isEmpty()) {
+                          0
+                        } else {
+                          val hitVisualLine =
+                            tlr.getLineForVerticalPosition(tapOffset.y.coerceIn(0f, tlr.size.height.toFloat()))
+                          val hitCharOffset = tlr.getLineStart(hitVisualLine)
+                          fieldValue.text.substring(0, hitCharOffset.coerceIn(0, fieldValue.text.length))
+                            .count { it == '\n' }
+                        }
+                      val tappedRtl = lineIsRtlFlags.getOrElse(tappedLine) { false }
+                      val hitCheckbox =
+                        if (tappedRtl) {
+                          tapOffset.x >= size.width - gutterPx - 14f
+                        } else {
+                          tapOffset.x <= gutterPx + 14f
+                        }
+                      if (hitCheckbox) {
                         onToggleCheckboxLine(editingItem.id, tappedLine)
                       }
                     }
                   }
                     .drawBehind {
-                    val tlr = editorTextLayoutResult
-                    val nativeCanvas = drawContext.canvas.nativeCanvas
-                    val textArgb = textColor.toArgb()
-                    if (tlr == null || fieldValue.text.isEmpty()) {
-                      val isChecked = 0 in editingItem.checkedLineIndices
-                      drawSingleCheckboxIconOnAndroidCanvas(
-                        canvas = nativeCanvas,
-                        centerX = cbPx * 0.5f,
-                        centerY = size.height * 0.5f,
-                        size = cbPx,
-                        checked = isChecked,
-                        textColorArgb = textArgb,
-                      )
-                    } else {
-                      val textStr = fieldValue.text
-                      for (logicalIdx in logicalStarts.indices) {
-                        val startChar = logicalStarts[logicalIdx].coerceIn(0, tlr.layoutInput.text.length)
-                        val visualStartLine =
-                          tlr.getLineForOffset(startChar).coerceIn(0, tlr.lineCount - 1)
-                        val lineTop = tlr.getLineTop(visualStartLine)
-                        val lineBottom = tlr.getLineBottom(visualStartLine)
-                        val isChecked = logicalIdx in editingItem.checkedLineIndices
+                      val tlr = editorTextLayoutResult
+                      val nativeCanvas = drawContext.canvas.nativeCanvas
+                      val textArgb = textColor.toArgb()
+                      if (tlr == null || fieldValue.text.isEmpty()) {
+                        val isChecked = 0 in editingItem.checkedLineIndices
+                        val emptyRtl = lineIsRtlFlags.firstOrNull() == true
                         drawSingleCheckboxIconOnAndroidCanvas(
                           canvas = nativeCanvas,
-                          centerX = cbPx * 0.5f,
-                          centerY = (lineTop + lineBottom) * 0.5f,
+                          centerX = if (emptyRtl) size.width - cbPx * 0.5f else cbPx * 0.5f,
+                          centerY = size.height * 0.5f,
                           size = cbPx,
                           checked = isChecked,
                           textColorArgb = textArgb,
                         )
-                        if (isChecked) {
-                          val nextStart =
-                            if (logicalIdx + 1 < logicalStarts.size) {
-                              (logicalStarts[logicalIdx + 1] - 1).coerceIn(startChar, textStr.length)
-                            } else {
-                              textStr.length
-                            }
-                          val visualEndLine =
-                            tlr.getLineForOffset(nextStart.coerceAtMost(tlr.layoutInput.text.length))
-                              .coerceIn(visualStartLine, tlr.lineCount - 1)
-                          for (vLine in visualStartLine..visualEndLine) {
-                            val sl = gutterPx + tlr.getLineLeft(vLine)
-                            val sr = gutterPx + tlr.getLineRight(vLine)
-                            val smy = (tlr.getLineTop(vLine) + tlr.getLineBottom(vLine)) * 0.5f
-                            if (sr > sl + 1f) {
-                              drawCheckboxCheckedLineOnAndroidCanvas(
-                                canvas = nativeCanvas,
-                                startX = sl,
-                                endX = sr,
-                                centerY = smy,
-                                fontSizeWorld = editingItem.fontSizeWorld,
-                                style = checkboxCheckedLineStyle,
-                                lineColorArgb = checkedLineColor,
-                              )
+                      } else {
+                        val textStr = fieldValue.text
+                        for (logicalIdx in logicalStarts.indices) {
+                          val startChar = logicalStarts[logicalIdx].coerceIn(0, tlr.layoutInput.text.length)
+                          val visualStartLine =
+                            tlr.getLineForOffset(startChar).coerceIn(0, tlr.lineCount - 1)
+                          val lineTop = tlr.getLineTop(visualStartLine)
+                          val lineBottom = tlr.getLineBottom(visualStartLine)
+                          val isChecked = logicalIdx in editingItem.checkedLineIndices
+                          val rowIsRtl = lineIsRtlFlags.getOrElse(logicalIdx) { false }
+                          drawSingleCheckboxIconOnAndroidCanvas(
+                            canvas = nativeCanvas,
+                            centerX = if (rowIsRtl) size.width - cbPx * 0.5f else cbPx * 0.5f,
+                            centerY = (lineTop + lineBottom) * 0.5f,
+                            size = cbPx,
+                            checked = isChecked,
+                            textColorArgb = textArgb,
+                          )
+                          if (isChecked) {
+                            val nextStart =
+                              if (logicalIdx + 1 < logicalStarts.size) {
+                                (logicalStarts[logicalIdx + 1] - 1).coerceIn(startChar, textStr.length)
+                              } else {
+                                textStr.length
+                              }
+                            val visualEndLine =
+                              tlr.getLineForOffset(nextStart.coerceAtMost(tlr.layoutInput.text.length))
+                                .coerceIn(visualStartLine, tlr.lineCount - 1)
+                            for (vLine in visualStartLine..visualEndLine) {
+                              val sl = startGutterPx + tlr.getLineLeft(vLine)
+                              val sr = startGutterPx + tlr.getLineRight(vLine)
+                              val smy = (tlr.getLineTop(vLine) + tlr.getLineBottom(vLine)) * 0.5f
+                              if (sr > sl + 1f) {
+                                drawCheckboxCheckedLineOnAndroidCanvas(
+                                  canvas = nativeCanvas,
+                                  startX = sl,
+                                  endX = sr,
+                                  centerY = smy,
+                                  fontSizeWorld = editingItem.fontSizeWorld,
+                                  style = checkboxCheckedLineStyle,
+                                  lineColorArgb = checkedLineColor,
+                                )
+                              }
                             }
                           }
                         }
                       }
                     }
-                  }
-                  .padding(start = cbEditorGapDp + cbEditorSizeDp),
+                  .padding(start = padStartDp, end = padEndDp),
               ) {
                 if (fieldValue.text.isEmpty()) {
                   Text(
