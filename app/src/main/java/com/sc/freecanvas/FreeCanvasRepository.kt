@@ -97,6 +97,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   private var lastCommittedEdgePreEraseStrokes: List<DrawingStroke>? = null
   private var lastCommittedEdgeTimeMs = 0L
   private var activeStrokeLockedPageIndex: Int? = null
+  private var crossPageGesturePreSnapshot: List<DrawingStroke>? = null
+  private var crossPageCommittedAnySegment: Boolean = false
   @Volatile internal var onSharedSettingsChanged: ((SharedCanvasSettings) -> Unit)? = null
   @Volatile private var isApplyingSyncedSettings = false
   internal val mathStrokeBuffer = FreeCanvasMathStrokeBuffer(MAX_MATH_RECENT_STROKES)
@@ -4109,6 +4111,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     val current = _state.value
     val paged = current.effectivePagedLayout
     if (paged != null) {
+      crossPageGesturePreSnapshot = current.strokes
+      crossPageCommittedAnySegment = false
       val visPt = current.viewToVisualWorld(viewPoint)
       if (visPt.x < 0f || visPt.x > paged.pageWidth) {
         activeStrokeLockedPageIndex = null
@@ -4129,6 +4133,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       startStrokeAtCanvasPoint(docPt, preserveLockedPage = true)
       return
     }
+    crossPageGesturePreSnapshot = null
+    crossPageCommittedAnySegment = false
     activeStrokeLockedPageIndex = null
     val canvasPoint = current.viewToCanvas(viewPoint)
     startStrokeAtCanvasPoint(canvasPoint, preserveLockedPage = false)
@@ -4203,34 +4209,87 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     val panY = if (snap.panOffset.y.isFinite()) snap.panOffset.y else 0f
     val invZoom = 1f / safeZoom
     val paged = snap.effectivePagedLayout
-    val canvasPoints = ArrayList<Offset>(viewPoints.size)
     if (paged != null) {
-      val resolvedPage =
-        activeStrokeLockedPageIndex
-          ?: snap.activeStroke?.points?.firstOrNull()?.let { paged.pageIndexAtDocY(it.y) }
-          ?: lastStrokeEraserPoint?.let { paged.pageIndexAtDocY(it.y) }
-          ?: paged.pageIndexAtVisualY((viewPoints.first().y - panY) * invZoom, snap.seamlessPages)
-      val safePage = resolvedPage.coerceIn(0, paged.safePageCount - 1)
-      activeStrokeLockedPageIndex = safePage
+      if (isStrokeErasingGesture) {
+        val eraserPts = ArrayList<Offset>(viewPoints.size)
+        for (i in viewPoints.indices) {
+          val pt = viewPoints[i]
+          val rawX = (pt.x - panX) * invZoom
+          val rawVisY = (pt.y - panY) * invZoom
+          val pageIdx = paged.pageIndexAtVisualY(rawVisY, snap.seamlessPages)
+          if (rawX in 0f..paged.pageWidth && paged.isVisualYOnPage(rawVisY, pageIdx, snap.seamlessPages)) {
+            val localY = paged.visualYToPageLocalY(rawVisY, pageIdx, snap.seamlessPages)
+            eraserPts.add(Offset(rawX.coerceIn(0f, paged.pageWidth), paged.pageLocalYToDocY(pageIdx, localY)))
+          }
+        }
+        if (eraserPts.isNotEmpty()) appendCanvasPoints(eraserPts)
+        return
+      }
+      val batch = ArrayList<Offset>(viewPoints.size)
       for (i in viewPoints.indices) {
         val pt = viewPoints[i]
         val rawX = (pt.x - panX) * invZoom
         val rawVisY = (pt.y - panY) * invZoom
-        val localY = paged.visualYToPageLocalY(rawVisY, safePage, snap.seamlessPages)
-        canvasPoints.add(
+        val pageIdx = paged.pageIndexAtVisualY(rawVisY, snap.seamlessPages)
+        val onPage =
+          rawX in 0f..paged.pageWidth &&
+            paged.isVisualYOnPage(rawVisY, pageIdx, snap.seamlessPages)
+        if (!onPage) {
+          if (batch.isNotEmpty()) {
+            appendCanvasPoints(batch.toList())
+            batch.clear()
+          }
+          commitActiveSegmentWithoutUndo()
+          activeStrokeLockedPageIndex = null
+          continue
+        }
+        val localY = paged.visualYToPageLocalY(rawVisY, pageIdx, snap.seamlessPages)
+        val docPt =
           Offset(
             x = rawX.coerceIn(0f, paged.pageWidth),
-            y = paged.pageLocalYToDocY(safePage, localY),
+            y = paged.pageLocalYToDocY(pageIdx, localY),
           )
-        )
+        if (activeStrokeLockedPageIndex != null && activeStrokeLockedPageIndex != pageIdx) {
+          if (batch.isNotEmpty()) {
+            appendCanvasPoints(batch.toList())
+            batch.clear()
+          }
+          commitActiveSegmentWithoutUndo()
+          activeStrokeLockedPageIndex = pageIdx
+          startStrokeAtCanvasPoint(docPt, preserveLockedPage = true)
+        } else if (_state.value.activeStroke == null) {
+          activeStrokeLockedPageIndex = pageIdx
+          startStrokeAtCanvasPoint(docPt, preserveLockedPage = true)
+        } else {
+          batch.add(docPt)
+        }
       }
-    } else {
-      for (i in viewPoints.indices) {
-        val pt = viewPoints[i]
-        canvasPoints.add(Offset((pt.x - panX) * invZoom, (pt.y - panY) * invZoom))
+      if (batch.isNotEmpty()) {
+        appendCanvasPoints(batch)
       }
+      return
+    }
+    val canvasPoints = ArrayList<Offset>(viewPoints.size)
+    for (i in viewPoints.indices) {
+      val pt = viewPoints[i]
+      canvasPoints.add(Offset((pt.x - panX) * invZoom, (pt.y - panY) * invZoom))
     }
     appendCanvasPoints(canvasPoints)
+  }
+
+  private fun commitActiveSegmentWithoutUndo() {
+    _state.update { current ->
+      val active = current.activeStroke ?: return@update current
+      if (crossPageGesturePreSnapshot == null) {
+        crossPageGesturePreSnapshot = current.strokes
+      }
+      crossPageCommittedAnySegment = true
+      current.copy(
+        strokes = current.strokes + active,
+        activeStroke = null,
+        eraserCursorCanvasPosition = null,
+      )
+    }
   }
 
   fun appendCanvasPoints(newPoints: List<Offset>) {
@@ -4342,6 +4401,10 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       return
     }
 
+    val preCrossPageSnapshot = crossPageGesturePreSnapshot
+    val committedCrossPageSegments = crossPageCommittedAnySegment
+    crossPageGesturePreSnapshot = null
+    crossPageCommittedAnySegment = false
     val preAreaSnapshot = if (isAreaErasingGesture) preAreaEraseSnapshot else null
     val preRefineSnapshot = preRefineStrokesSnapshot
     val insertBeforeId = pendingInsertBeforeStrokeId
@@ -4354,29 +4417,44 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     var updatedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
     var currentDarkTheme = false
     _state.update { current ->
-      val active = current.activeStroke ?: return@update current
-      lastCommittedEdgeStrokeId =
-        if (startedFromEdge && (nowMs - startedAtMs) <= 1200L) active.id else null
-      lastCommittedEdgeTimeMs = nowMs
-      val undoBaseStrokes = preAreaSnapshot ?: preRefineSnapshot ?: current.strokes
+      val active = current.activeStroke
+      if (active == null && !committedCrossPageSegments) return@update current
+      if (active != null) {
+        lastCommittedEdgeStrokeId =
+          if (startedFromEdge && (nowMs - startedAtMs) <= 1200L) active.id else null
+        lastCommittedEdgeTimeMs = nowMs
+      }
+      val undoBaseStrokes =
+        if (committedCrossPageSegments && preCrossPageSnapshot != null) {
+          preCrossPageSnapshot
+        } else {
+          preAreaSnapshot ?: preRefineSnapshot ?: current.strokes
+        }
       val insertIdx =
-        if (insertBeforeId != null) {
+        if (active != null && insertBeforeId != null) {
           current.strokes.indexOfFirst { it.id == insertBeforeId }
         } else {
           -1
         }
       val nextStrokes =
-        if (insertIdx >= 0) {
-          current.strokes.toMutableList().apply { add(insertIdx, active) }.toList()
-        } else {
-          current.strokes + active
+        when {
+          active == null -> current.strokes
+          insertIdx >= 0 -> current.strokes.toMutableList().apply { add(insertIdx, active) }.toList()
+          else -> current.strokes + active
         }
       val paged = current.effectivePagedLayout
+      val strokesToCheckForAutoAdd =
+        if (committedCrossPageSegments && preCrossPageSnapshot != null) {
+          nextStrokes.drop(preCrossPageSnapshot.size)
+        } else {
+          listOfNotNull(active)
+        }
       val shouldAutoAdd =
         paged != null &&
           current.autoAddPagesEnabled &&
-          !active.isEraser &&
-          active.points.any { pt -> paged.pageIndexAtDocY(pt.y) == paged.safePageCount - 1 }
+          strokesToCheckForAutoAdd.any { s ->
+            !s.isEraser && s.points.any { pt -> paged.pageIndexAtDocY(pt.y) == paged.safePageCount - 1 }
+          }
       val nextPagedLayout =
         if (shouldAutoAdd) paged?.copy(pageCount = paged.safePageCount + 1)
         else current.pagedLayout

@@ -1,5 +1,6 @@
 package com.sc.freecanvas
 
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -150,6 +151,7 @@ internal fun FreeCanvasToolOverlay(
   backdrop: BackdropCaptureState?,
   topBarBottomPx: Int,
   topBarLeftPx: Int = 0,
+  bottomObscuredPx: Int = 0,
   onDismissPopover: () -> Unit,
   onSelectTool: (DrawingTool) -> Unit,
   onClickTextTool: () -> Unit,
@@ -191,8 +193,9 @@ internal fun FreeCanvasToolOverlay(
     val safeLeftPx = topBarLeftPx.coerceAtLeast(0)
     val minXPx = marginPx + safeLeftPx
     val safeTopPx = (topBarBottomPx + marginPx).coerceAtLeast(marginPx)
+    val safeBottomPx = bottomObscuredPx.coerceAtLeast(0)
     val usableW = (parentW - safeLeftPx).coerceAtLeast(1)
-    val usableH = (parentH - safeTopPx).coerceAtLeast(1)
+    val usableH = (parentH - safeTopPx - safeBottomPx).coerceAtLeast(1)
     val maxPillW =
       (maxWidth - 20.dp - with(density) { safeLeftPx.toDp() }).coerceAtLeast(64.dp)
     val maxPillH =
@@ -230,7 +233,7 @@ internal fun FreeCanvasToolOverlay(
 
     fun defaultPositionFor(direction: OverlayDirection, w: Int, h: Int): Offset {
       val maxX = (parentW - w - marginPx).coerceAtLeast(minXPx)
-      val maxY = (parentH - h - marginPx).coerceAtLeast(safeTopPx)
+      val maxY = (parentH - safeBottomPx - h - marginPx).coerceAtLeast(safeTopPx)
       return if (direction == OverlayDirection.HORIZONTAL) {
         val x = (safeLeftPx + ((usableW - w) / 2)).coerceIn(minXPx, maxX)
         Offset(x.toFloat(), safeTopPx.toFloat())
@@ -247,7 +250,7 @@ internal fun FreeCanvasToolOverlay(
       h: Int,
     ): Pair<Offset, Boolean> {
       val maxX = (parentW - w - marginPx).coerceAtLeast(minXPx)
-      val maxY = (parentH - h - marginPx).coerceAtLeast(safeTopPx)
+      val maxY = (parentH - safeBottomPx - h - marginPx).coerceAtLeast(safeTopPx)
       val saved =
         if (isBubbleCollapsed) {
           OverlaySessionPositionMemory.freeCanvasSession.getBubble(landscape, direction)
@@ -296,10 +299,10 @@ internal fun FreeCanvasToolOverlay(
       }
     }
 
-    LaunchedEffect(pillSize, isHorizontal, isLandscapeNow, parentW, parentH, safeTopPx, minXPx) {
+    LaunchedEffect(pillSize, isHorizontal, isLandscapeNow, parentW, parentH, safeTopPx, minXPx, safeBottomPx) {
       if (pillSize.width <= 0 || pillSize.height <= 0) return@LaunchedEffect
       val maxX = (parentW - pillSize.width - marginPx).coerceAtLeast(minXPx).toFloat()
-      val maxY = (parentH - pillSize.height - marginPx).coerceAtLeast(safeTopPx).toFloat()
+      val maxY = (parentH - safeBottomPx - pillSize.height - marginPx).coerceAtLeast(safeTopPx).toFloat()
       val currentKey = Pair(isLandscapeNow, uiState.overlayDirection)
       if (!initializedPlacement || currentKey != lastPlacementKey) {
         val (targetPos, targetRight) =
@@ -317,12 +320,21 @@ internal fun FreeCanvasToolOverlay(
       } else if (!isDragging) {
         if (!isHorizontal) {
           pillOffsetX.snapTo(if (anchoredRight) maxX else minXPx.toFloat())
-          pillOffsetY.snapTo(pillOffsetY.value.coerceIn(safeTopPx.toFloat(), maxY))
+          val targetY = pillOffsetY.value.coerceIn(safeTopPx.toFloat(), maxY)
+          if (safeBottomPx > 0 && pillOffsetY.value > maxY + 1f) {
+            pillOffsetY.animateTo(targetY, tween(230, easing = FreeCollapseEasing))
+          } else {
+            pillOffsetY.snapTo(targetY)
+          }
         } else {
           val centerY = pillOffsetY.value + pillSize.height / 2f
-          val snappedY = if (centerY > (safeTopPx + parentH) / 2f) maxY else safeTopPx.toFloat()
+          val snappedY = if (centerY > (safeTopPx + parentH - safeBottomPx) / 2f) maxY else safeTopPx.toFloat()
           pillOffsetX.snapTo(pillOffsetX.value.coerceIn(minXPx.toFloat(), maxX))
-          pillOffsetY.snapTo(snappedY)
+          if (safeBottomPx > 0 && pillOffsetY.value > maxY + 1f) {
+            pillOffsetY.animateTo(snappedY, tween(230, easing = FreeCollapseEasing))
+          } else {
+            pillOffsetY.snapTo(snappedY)
+          }
         }
       }
     }
@@ -727,22 +739,47 @@ internal fun FreeCanvasToolOverlay(
           OverlayPopover.CLEAR_CONFIRM -> eraserButtonOffsetInPillY
           else -> 0
         }
+      val popoverBackProgress = remember { Animatable(0f) }
+      LaunchedEffect(openPopover) {
+        if (openPopover == OverlayPopover.NONE) {
+          popoverBackProgress.snapTo(0f)
+        }
+      }
+      PredictiveBackHandler(enabled = openPopover != OverlayPopover.NONE) { progress ->
+        try {
+          progress.collect { backEvent ->
+            popoverBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+          }
+          onDismissPopover()
+        } catch (_: kotlin.coroutines.cancellation.CancellationException) {
+          popoverBackProgress.animateTo(0f, spring())
+        }
+      }
+
       val anchorY =
         if (!isHorizontal) {
           (pillOffsetY.value.roundToInt() + localOffsetY).coerceIn(
             safeTopPx,
-            (parentH - with(density) { 260.dp.roundToPx() }).coerceAtLeast(safeTopPx),
+            (parentH - safeBottomPx - with(density) { 260.dp.roundToPx() }).coerceAtLeast(safeTopPx),
           )
         } else {
           val centerY = pillOffsetY.value.roundToInt() + measuredH / 2
-          if (centerY < (safeTopPx + parentH) / 2) {
+          if (centerY < (safeTopPx + parentH - safeBottomPx) / 2) {
             (pillOffsetY.value.roundToInt() + measuredH + gapPx).coerceAtLeast(safeTopPx)
           } else {
             (pillOffsetY.value.roundToInt() - with(density) { 210.dp.roundToPx() } - gapPx).coerceAtLeast(safeTopPx)
           }
         }
 
-      Box(modifier = Modifier.absoluteOffset { IntOffset(anchorX, anchorY) }) {
+      Box(
+        modifier =
+          Modifier.absoluteOffset { IntOffset(anchorX, anchorY) }
+            .graphicsLayer {
+              val p = popoverBackProgress.value.coerceIn(0f, 1f)
+              translationY = p * with(density) { 88.dp.toPx() }
+              alpha = (1f - p * 0.35f).coerceIn(0f, 1f)
+            }
+      ) {
         AnimatedVisibility(
           visibleState = anchoredVisibleState,
           enter =
@@ -781,6 +818,7 @@ internal fun FreeCanvasToolOverlay(
                   transparency = uiState.overlayTransparency,
                   backdrop = backdrop,
                   blurEnabled = blurEnabled,
+                  enableEdgeFadeout = true,
                   onThicknessChange = onBrushThicknessChange,
                   onSelectColor = { color ->
                     onSelectColor(color)
@@ -797,6 +835,7 @@ internal fun FreeCanvasToolOverlay(
                   transparency = uiState.overlayTransparency,
                   backdrop = backdrop,
                   blurEnabled = blurEnabled,
+                  enableEdgeFadeout = true,
                   onThicknessChange = onHighlightThicknessChange,
                   onSelectColor = { color ->
                     onSelectHighlightColor(color)
@@ -813,6 +852,7 @@ internal fun FreeCanvasToolOverlay(
                   transparency = uiState.overlayTransparency,
                   backdrop = backdrop,
                   blurEnabled = blurEnabled,
+                  enableEdgeFadeout = true,
                   onFontSizeChange = onTextFontSizeChange,
                   onSelectColorIndex = { colorIndex ->
                     onSelectTextColorIndex(colorIndex)
@@ -826,6 +866,7 @@ internal fun FreeCanvasToolOverlay(
                   transparency = uiState.overlayTransparency,
                   backdrop = backdrop,
                   blurEnabled = blurEnabled,
+                  enableEdgeFadeout = true,
                   onConfirmClear = {
                     onClearCanvas()
                     onDismissPopover()
@@ -840,8 +881,31 @@ internal fun FreeCanvasToolOverlay(
     }
 
     if (centeredShowing) {
+      val centeredBackProgress = remember { Animatable(0f) }
+      LaunchedEffect(openPopover) {
+        if (openPopover == OverlayPopover.NONE) {
+          centeredBackProgress.snapTo(0f)
+        }
+      }
+      PredictiveBackHandler(enabled = openPopover != OverlayPopover.NONE) { progress ->
+        try {
+          progress.collect { backEvent ->
+            centeredBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+          }
+          onDismissPopover()
+        } catch (_: kotlin.coroutines.cancellation.CancellationException) {
+          centeredBackProgress.animateTo(0f, spring())
+        }
+      }
       Box(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier =
+          Modifier.fillMaxSize()
+            .padding(16.dp)
+            .graphicsLayer {
+              val p = centeredBackProgress.value.coerceIn(0f, 1f)
+              translationY = p * with(density) { 88.dp.toPx() }
+              alpha = (1f - p * 0.35f).coerceIn(0f, 1f)
+            },
         contentAlignment = Alignment.Center,
       ) {
         AnimatedVisibility(

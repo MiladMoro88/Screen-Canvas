@@ -86,6 +86,7 @@ internal fun FloatingTextSettingsMenu(
   transparency: OverlayTransparency = OverlayTransparency.OPAQUE,
   backdrop: BackdropCaptureState? = null,
   blurEnabled: Boolean = false,
+  enableEdgeFadeout: Boolean = false,
   onFontSizeChange: (Float) -> Unit,
   onSelectColorIndex: (Int) -> Unit,
   onToggleCheckboxEveryLine: (Boolean) -> Unit = {},
@@ -113,6 +114,7 @@ internal fun FloatingTextSettingsMenu(
     modifier =
       Modifier.width(220.dp)
         .applySwipeDownDismiss(swipeState)
+        .overlayPopupBottomFade(enabled = enableEdgeFadeout, swipeOffsetPx = swipeState.offsetPx)
         .testTag("overlay_text_settings_menu"),
   ) {
     Column(

@@ -1,10 +1,12 @@
 package com.sc.freecanvas
 
 import android.os.SystemClock
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -75,6 +77,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
@@ -94,10 +97,14 @@ import androidx.compose.ui.unit.sp
 import com.sc.R
 import com.sc.ui.components.BackdropCaptureState
 import com.sc.ui.components.POPUP_BLUR_ACTIVE_ALPHA
+import com.sc.ui.components.PopupDragHandleBar
 import com.sc.ui.components.SingleLineAutoSizeText
 import com.sc.ui.components.liveBackdropBlur
+import com.sc.ui.components.rememberSwipeDownDismissState
 import com.sc.ui.components.rememberTactileMotion
+import com.sc.ui.components.swipeDownDismissHandle
 import com.sc.ui.components.tactileScale
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -168,9 +175,15 @@ internal fun FreeCanvasHandwritingPadOverlay(
   onRequestModelDownload: ((HandwritingLanguage) -> Unit)? = null,
   recognizerEngineFactory: (() -> HandwritingRecognizerEngine)? = null,
   languageRecognizerEngineFactory: ((HandwritingLanguage) -> HandwritingRecognizerEngine)? = null,
+  backEnabled: Boolean = true,
+  onPadHeightChanged: (Int) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val showing = visibleState.currentState || visibleState.targetState
+  DisposableEffect(visible) {
+    if (!visible) onPadHeightChanged(0)
+    onDispose { onPadHeightChanged(0) }
+  }
   if (!showing) return
 
   val context = LocalContext.current
@@ -314,13 +327,35 @@ internal fun FreeCanvasHandwritingPadOverlay(
       }
   }
 
+  val swipeState = rememberSwipeDownDismissState(dismissThreshold = 68.dp, onDismiss = onClose)
+  val backProgress = remember { Animatable(0f) }
+  var padHeightPx by remember { mutableIntStateOf(0) }
+  LaunchedEffect(visible) {
+    if (visible) {
+      swipeState.snapZero()
+      backProgress.snapTo(0f)
+    } else {
+      onPadHeightChanged(0)
+    }
+  }
+  PredictiveBackHandler(enabled = visible && backEnabled) { progress ->
+    try {
+      progress.collect { backEvent ->
+        backProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+      }
+      onClose()
+    } catch (_: CancellationException) {
+      backProgress.animateTo(0f, spring())
+    }
+  }
+
   val dockShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
   val dockTint =
-    MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+    MaterialTheme.colorScheme.surfaceContainerLow.copy(
       alpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 0.96f
     )
   val dockBorder =
-    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (blurEnabled) 0.42f else 0.65f))
+    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (blurEnabled) 0.55f else 0.65f))
 
   val boardHeight = if (isLandscape) 136.dp else 174.dp
   val boardShape = RoundedCornerShape(22.dp)
@@ -328,14 +363,14 @@ internal fun FreeCanvasHandwritingPadOverlay(
   val contrastWithBase = colorContrastRatio(latestInkColor, baseBoardColor)
   val boardFillColor =
     if (contrastWithBase >= 2.2f) {
-      baseBoardColor.copy(alpha = if (blurEnabled) 0.58f else 0.78f)
+      baseBoardColor.copy(alpha = if (blurEnabled) 0.48f else 0.78f)
     } else if (latestInkColor.luminance() > 0.5f) {
-      Color(0xFF1A1C20).copy(alpha = if (blurEnabled) 0.66f else 0.84f)
+      Color(0xFF1A1C20).copy(alpha = if (blurEnabled) 0.56f else 0.84f)
     } else {
-      Color(0xFFF6F7FA).copy(alpha = if (blurEnabled) 0.72f else 0.88f)
+      Color(0xFFF6F7FA).copy(alpha = if (blurEnabled) 0.62f else 0.88f)
     }
   val opaqueBoardBase =
-    boardFillColor.compositeOver(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 1f))
+    boardFillColor.compositeOver(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 1f))
   val boardBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
   val guideLineColor =
     if (boardFillColor.luminance() > 0.5f) Color.Black.copy(alpha = 0.14f)
@@ -380,15 +415,24 @@ internal fun FreeCanvasHandwritingPadOverlay(
         shape = dockShape,
         color = Color.Transparent,
         border = dockBorder,
-        shadowElevation = 10.dp,
+        shadowElevation = if (blurEnabled) 4.dp else 10.dp,
         modifier =
           Modifier.fillMaxWidth()
             .widthIn(max = 760.dp)
+            .onSizeChanged { size ->
+              padHeightPx = size.height
+              if (visible) onPadHeightChanged(size.height)
+            }
+            .graphicsLayer {
+              val backShift = backProgress.value * padHeightPx.toFloat().coerceAtLeast(180f)
+              translationY = swipeState.offsetPx + backShift
+              alpha = (1f - backProgress.value * 0.25f).coerceIn(0f, 1f)
+            }
             .liveBackdropBlur(
               backdrop = backdrop,
               enabled = blurEnabled,
               shape = dockShape,
-              alwaysLive = false,
+              alwaysLive = true,
             )
             .background(dockTint, dockShape)
             .navigationBarsPadding()
@@ -406,9 +450,19 @@ internal fun FreeCanvasHandwritingPadOverlay(
           Column(
             modifier =
               Modifier.fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier =
+                Modifier.fillMaxWidth()
+                  .swipeDownDismissHandle(swipeState)
+                  .padding(top = 6.dp, bottom = 2.dp)
+                  .testTag("handwriting_pad_drag_handle"),
+            ) {
+              PopupDragHandleBar(verticalPadding = 2.dp)
+            }
             // Semi-opaque rounded-rectangle writing board
             Box(
               modifier =

@@ -686,6 +686,26 @@ internal class FreeCanvasTouchContainer(
           return true
         }
         if (!touchNavMoved) {
+          val stateNow = repository.state.value
+          if (stateNow.textItems.isNotEmpty()) {
+            val worldPt = stateNow.viewToCanvas(pt)
+            val hitCheckbox =
+              hitTestTextCheckboxWorld(
+                items = stateNow.textItems,
+                worldPt = worldPt,
+                context = context,
+                zoom = stateNow.renderScale,
+                importedFonts = stateNow.importedFonts,
+                fallbackFontOption = stateNow.defaultTextFont,
+                fallbackCustomFontId = stateNow.defaultCustomFontId,
+              )
+            if (hitCheckbox != null) {
+              onUserActivity()
+              repository.toggleTextItemCheckboxLine(hitCheckbox.first, hitCheckbox.second)
+              resetTouchNavSingleFingerState(clearDoubleTapHistory = true)
+              return true
+            }
+          }
           lastSingleTapUpMs = SystemClock.uptimeMillis()
           lastSingleTapDownPt = downViewPt
           resetTouchNavSingleFingerState(clearDoubleTapHistory = false)

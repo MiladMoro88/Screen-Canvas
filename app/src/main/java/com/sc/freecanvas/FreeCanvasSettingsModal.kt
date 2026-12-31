@@ -1237,7 +1237,10 @@ internal fun SaveExportLocationSection(
 
     Surface(
       shape = RoundedCornerShape(14.dp),
-      color = MaterialTheme.colorScheme.surfaceContainerLow,
+      color =
+        MaterialTheme.colorScheme.surfaceContainer.copy(
+          alpha = if (com.sc.ui.components.LocalBlurEnabled.current) 0.86f else 1f
+        ),
       border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
       modifier = Modifier.fillMaxWidth(),
     ) {
@@ -1390,7 +1393,10 @@ internal fun AutoSaveSection(
     ) {
       Surface(
         shape = drawerShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color =
+          MaterialTheme.colorScheme.surfaceContainer.copy(
+            alpha = if (com.sc.ui.components.LocalBlurEnabled.current) 0.86f else 1f
+          ),
         border = null,
         modifier =
           Modifier.fillMaxWidth()
@@ -2654,7 +2660,10 @@ internal fun HandwritingDetectionModelsSection(
 
         Surface(
           shape = RoundedCornerShape(16.dp),
-          color = MaterialTheme.colorScheme.surfaceContainerLow,
+          color =
+            MaterialTheme.colorScheme.surfaceContainer.copy(
+              alpha = if (com.sc.ui.components.LocalBlurEnabled.current) 0.86f else 1f
+            ),
           border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
           modifier =
             Modifier.fillMaxWidth()

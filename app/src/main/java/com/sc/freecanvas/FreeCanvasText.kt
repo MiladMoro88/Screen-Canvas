@@ -870,37 +870,7 @@ internal fun computeVisibleTextPlacementCenter(
   pillBounds: Rect?,
 ): Offset {
   if (viewportSize.width <= 0 || viewportSize.height <= 0) return Offset.Zero
-  val vw = viewportSize.width.toFloat()
-  val vh = viewportSize.height.toFloat()
-  var safeLeft = topBarLeftPx.toFloat().coerceIn(0f, vw * 0.4f)
-  var safeRight = vw
-  var safeTop = topBarBottomPx.toFloat().coerceIn(0f, vh * 0.4f)
-  var safeBottom = vh
-
-  if (pillBounds != null && pillBounds.width > 0f && pillBounds.height > 0f) {
-    val isHorizontalPill = pillBounds.width >= pillBounds.height
-    if (isHorizontalPill) {
-      val pillCenterY = (pillBounds.top + pillBounds.bottom) * 0.5f
-      if (pillCenterY < vh * 0.5f) {
-        safeTop = max(safeTop, pillBounds.bottom.coerceIn(0f, vh * 0.45f))
-      } else {
-        safeBottom = minOf(safeBottom, pillBounds.top.coerceIn(vh * 0.55f, vh))
-      }
-    } else {
-      val pillCenterX = (pillBounds.left + pillBounds.right) * 0.5f
-      if (pillCenterX < vw * 0.5f) {
-        safeLeft = max(safeLeft, pillBounds.right.coerceIn(0f, vw * 0.45f))
-      } else {
-        safeRight = minOf(safeRight, pillBounds.left.coerceIn(vw * 0.55f, vw))
-      }
-    }
-  }
-
-  val centerX =
-    if (safeRight > safeLeft + 1f) (safeLeft + safeRight) * 0.5f else vw * 0.5f
-  val centerY =
-    if (safeBottom > safeTop + 1f) (safeTop + safeBottom) * 0.5f else vh * 0.5f
-  return Offset(centerX, centerY)
+  return Offset(viewportSize.width * 0.5f, viewportSize.height * 0.5f)
 }
 
 internal fun measureTextItemWorldBox(

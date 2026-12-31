@@ -289,6 +289,8 @@ fun ScreenCanvasScreen(
     lastMenuHandwritingDialogState = menuHandwritingModelDownloadState
   }
   var menuHandwritingDownloadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+  var pendingEnableMathAfterMenuDownload by remember { mutableStateOf(false) }
+  var menuHandwritingCheckGeneration by remember { mutableStateOf(0) }
   var menuPendingDeleteHandwritingLang by remember { mutableStateOf<HandwritingLanguage?>(null) }
   var menuLastDeleteHandwritingLang by remember { mutableStateOf(HandwritingLanguage.ENGLISH) }
   if (menuPendingDeleteHandwritingLang != null) {
@@ -1055,7 +1057,58 @@ fun ScreenCanvasScreen(
         onToggleFreeCanvasShapeAutoCorrection =
           effectiveFreeCanvasRepo::setShapeAutoCorrectionEnabled,
         onToggleFreeCanvasAlignToEightAxis = effectiveFreeCanvasRepo::setAlignToEightAxisEnabled,
-        onToggleMathFunctionsDetection = effectiveFreeCanvasRepo::setMathFunctionsDetection,
+        onToggleMathFunctionsDetection = { enabled ->
+          if (!enabled) {
+            pendingEnableMathAfterMenuDownload = false
+            effectiveFreeCanvasRepo.setMathFunctionsDetection(false)
+          } else if (HandwritingModelStatusStore.hasChecked.value) {
+            if (HandwritingModelStatusStore.shouldPromptEnglishModelForMathDetection(true)) {
+              pendingEnableMathAfterMenuDownload = true
+              menuHandwritingModelDownloadState =
+                HandwritingModelDownloadState.ConfirmRequired(
+                  availableLanguages = listOf(HandwritingLanguage.ENGLISH),
+                  selectedLanguages = setOf(HandwritingLanguage.ENGLISH),
+                )
+            } else {
+              pendingEnableMathAfterMenuDownload = false
+              effectiveFreeCanvasRepo.setMathFunctionsDetection(true)
+            }
+          } else {
+            val gen = ++menuHandwritingCheckGeneration
+            pendingEnableMathAfterMenuDownload = true
+            menuHandwritingModelDownloadState = HandwritingModelDownloadState.Checking
+            HandwritingModelStatusStore.refresh(context) { result ->
+              if (gen != menuHandwritingCheckGeneration) return@refresh
+              result
+                .onSuccess { statusMap ->
+                  val downloaded = statusMap.filterValues { it }.keys.toSet()
+                  if (HandwritingModelStatusStore.shouldPromptEnglishModelForMathDetection(true, downloaded)) {
+                    menuHandwritingModelDownloadState =
+                      HandwritingModelDownloadState.ConfirmRequired(
+                        availableLanguages = listOf(HandwritingLanguage.ENGLISH),
+                        selectedLanguages = setOf(HandwritingLanguage.ENGLISH),
+                      )
+                  } else {
+                    pendingEnableMathAfterMenuDownload = false
+                    menuHandwritingModelDownloadState = HandwritingModelDownloadState.Idle
+                    effectiveFreeCanvasRepo.setMathFunctionsDetection(true)
+                  }
+                }
+                .onFailure { error ->
+                  menuHandwritingModelDownloadState =
+                    HandwritingModelDownloadState.Failed(
+                      reason = error.localizedMessage,
+                      kind =
+                        HandwritingModelDownloadController.classifyFailure(
+                          error,
+                          error.localizedMessage,
+                        ),
+                      retryLanguages = listOf(HandwritingLanguage.ENGLISH),
+                    )
+                }
+            }
+          }
+        },
         onToggleRelativeSizeScaling = effectiveFreeCanvasRepo::setRelativeSizeScaling,
         onRequestDownloadHandwritingModel = { lang ->
           menuHandwritingModelDownloadState =
@@ -2816,6 +2869,10 @@ fun ScreenCanvasScreen(
                 HandwritingModelDownloadController.downloadModels(context, queue) { next ->
                   if (next is HandwritingModelDownloadState.Complete) {
                     HandwritingModelStatusStore.markDownloaded(next.downloadedLanguages)
+                    if (pendingEnableMathAfterMenuDownload && HandwritingLanguage.ENGLISH in next.downloadedLanguages) {
+                      effectiveFreeCanvasRepo.setMathFunctionsDetection(true)
+                      pendingEnableMathAfterMenuDownload = false
+                    }
                   }
                   menuHandwritingModelDownloadState = next
                 }
@@ -2846,12 +2903,16 @@ fun ScreenCanvasScreen(
           onStartDownload = startMenuDownload,
           onRetryDownload = startMenuDownload,
           onDone = {
+            menuHandwritingCheckGeneration++
             menuHandwritingDownloadJob = null
+            pendingEnableMathAfterMenuDownload = false
             menuHandwritingModelDownloadState = HandwritingModelDownloadState.Idle
           },
           onCancel = {
+            menuHandwritingCheckGeneration++
             menuHandwritingDownloadJob?.cancel()
             menuHandwritingDownloadJob = null
+            pendingEnableMathAfterMenuDownload = false
             menuHandwritingModelDownloadState = HandwritingModelDownloadState.Idle
           },
         )

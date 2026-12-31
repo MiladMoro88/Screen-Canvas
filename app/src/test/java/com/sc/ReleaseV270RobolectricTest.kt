@@ -57,6 +57,13 @@ class ReleaseV270RobolectricTest {
     assertEquals("14", FreeCanvasMathEngine.evaluateExpression("2*(3+4)=")?.resultText)
     assertEquals("16", FreeCanvasMathEngine.evaluateExpression("2^4=")?.resultText)
     assertEquals("3.141593", FreeCanvasMathEngine.evaluateExpression("pi=")?.resultText)
+    // Paren-less named functions and unary sign
+    assertEquals("13", FreeCanvasMathEngine.evaluateExpression("sqrt169=")?.resultText)
+    assertEquals("0.5", FreeCanvasMathEngine.evaluateExpression("sin30=")?.resultText)
+    assertEquals("-0.5", FreeCanvasMathEngine.evaluateExpression("sin-30=")?.resultText)
+    assertEquals("1", FreeCanvasMathEngine.evaluateExpression("cos0=")?.resultText)
+    assertEquals("1", FreeCanvasMathEngine.evaluateExpression("tan45=")?.resultText)
+    assertEquals("2", FreeCanvasMathEngine.evaluateExpression("log100=")?.resultText)
   }
 
   @Test
@@ -99,9 +106,29 @@ class ReleaseV270RobolectricTest {
   }
 
   @Test
-  fun mathFunctionsDetectionDefaultsToTrue() {
+  fun mathFunctionsDetectionDefaultsToFalseAndPromptsForEnglishWhenMissing() {
     val state = FreeCanvasUiState()
-    assertTrue(state.mathFunctionsDetectionEnabled)
+    assertFalse(state.mathFunctionsDetectionEnabled)
+    assertFalse(HandwritingModelStatusStore.shouldPromptEnglishModelForMathDetection(false, emptySet()))
+    assertTrue(HandwritingModelStatusStore.shouldPromptEnglishModelForMathDetection(true, emptySet()))
+    assertTrue(
+      HandwritingModelStatusStore.shouldPromptEnglishModelForMathDetection(
+        true,
+        setOf(HandwritingLanguage.PERSIAN),
+      )
+    )
+    assertFalse(
+      HandwritingModelStatusStore.shouldPromptEnglishModelForMathDetection(
+        true,
+        setOf(HandwritingLanguage.ENGLISH),
+      )
+    )
+    assertFalse(
+      HandwritingModelStatusStore.shouldPromptEnglishModelForMathDetection(
+        true,
+        setOf(HandwritingLanguage.ENGLISH, HandwritingLanguage.PERSIAN),
+      )
+    )
   }
 
   @Test
@@ -264,7 +291,7 @@ class ReleaseV270RobolectricTest {
   }
 
   @Test
-  fun mathResultPopupAutoDismissesAfterThreeSeconds() {
+  fun mathResultPopupAutoDismissesAfterFiveSeconds() {
     val suggestion =
       mutableStateOf<MathSuggestionState?>(
         MathSuggestionState(
@@ -286,6 +313,104 @@ class ReleaseV270RobolectricTest {
     assertNotNull(suggestion.value)
     composeTestRule.mainClock.advanceTimeBy(3_000L)
     composeTestRule.waitForIdle()
+    assertNotNull("Popup must still be visible after 3s now that timeout is 5s", suggestion.value)
+    composeTestRule.mainClock.advanceTimeBy(2_000L)
+    composeTestRule.waitForIdle()
     assertNull(suggestion.value)
+  }
+
+  @Test
+  fun deadCenterTextPlacementIgnoresOverlayAndTopBarBounds() {
+    val center =
+      com.sc.freecanvas.computeVisibleTextPlacementCenter(
+        viewportSize = androidx.compose.ui.unit.IntSize(1080, 2400),
+        topBarBottomPx = 240,
+        topBarLeftPx = 120,
+        pillBounds = androidx.compose.ui.geometry.Rect(920f, 600f, 1060f, 1600f),
+      )
+    assertEquals(540f, center.x, 0.01f)
+    assertEquals(1200f, center.y, 0.01f)
+  }
+
+  @Test
+  fun persianHandwritingPunctuationNormalizesToPersianSymbolsOutsideMath() {
+    assertEquals(
+      "سلام، خوبی؟ بله؛",
+      com.sc.freecanvas.HandwritingTextFormatter.normalizePersianHandwritingText("سلام, خوبی? بله;"),
+    )
+    assertEquals(
+      "1,5+2=",
+      com.sc.freecanvas.HandwritingTextFormatter.normalizePersianHandwritingText("1,5+2="),
+    )
+  }
+
+  @Test
+  fun crossPageDrawingInPagedCanvasClipsGapAndUndoesAsOneGesture() {
+    val repo = FreeCanvasRepository.createForTesting()
+    repo.createNewPagedCanvasSlot()
+    repo.appendPageAfter(0)
+    repo.setSeamlessPages(false)
+    val layout = repo.state.value.effectivePagedLayout!!
+    val pageW = layout.pageWidth
+    val pageH = layout.pageHeight
+    val gap = layout.pageGap(seamless = false)
+    val page1StartY = pageH + gap
+    repo.updateViewportSize(androidx.compose.ui.unit.IntSize(pageW.toInt(), (pageH * 2.5f).toInt()))
+    repo.setZoomAndPanExact(1f, Offset.Zero)
+    val scale = repo.state.value.renderScale
+    val pan = repo.state.value.panOffset
+    fun toView(x: Float, visY: Float) = Offset(x * scale + pan.x, visY * scale + pan.y)
+
+    repo.startStrokeAtViewPoint(toView(100f, pageH - 120f))
+    repo.appendViewPoints(
+      listOf(
+        toView(100f, pageH - 20f),
+        toView(100f, pageH + gap * 0.5f), // inside gap — must be excluded
+        toView(100f, page1StartY + 20f),
+        toView(100f, page1StartY + 120f),
+      )
+    )
+    repo.finishStroke()
+
+    val strokes = repo.state.value.strokes
+    assertEquals("Cross-page stroke should split into two page segments", 2, strokes.size)
+    assertTrue(strokes[0].points.all { layout.pageIndexAtDocY(it.y) == 0 })
+    assertTrue(strokes[1].points.all { layout.pageIndexAtDocY(it.y) == 1 })
+
+    repo.undo()
+    assertTrue("Single undo must remove both cross-page segments", repo.state.value.strokes.isEmpty())
+  }
+
+  @Test
+  fun modelDownloadAndDeleteDialogsExposeDragHandles() {
+    val downloadVisible = androidx.compose.animation.core.MutableTransitionState(true)
+    val deleteVisible = androidx.compose.animation.core.MutableTransitionState(true)
+    composeTestRule.setContent {
+      MaterialTheme {
+        com.sc.freecanvas.FreeCanvasHandwritingModelDownloadDialog(
+          state =
+            com.sc.freecanvas.HandwritingModelDownloadState.ConfirmRequired(
+              availableLanguages = listOf(HandwritingLanguage.ENGLISH),
+              selectedLanguages = setOf(HandwritingLanguage.ENGLISH),
+            ),
+          visibleState = downloadVisible,
+          disableBlur = true,
+          backdrop = null,
+          onStartDownload = {},
+          onRetryDownload = {},
+          onDone = {},
+          onCancel = {},
+        )
+        com.sc.freecanvas.FreeCanvasHandwritingModelDeleteDialog(
+          visibleState = deleteVisible,
+          disableBlur = true,
+          backdrop = null,
+          onConfirmDelete = {},
+          onCancel = {},
+        )
+      }
+    }
+    composeTestRule.onNodeWithTag("handwriting_model_download_drag_handle").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("handwriting_model_delete_drag_handle").assertIsDisplayed()
   }
 }

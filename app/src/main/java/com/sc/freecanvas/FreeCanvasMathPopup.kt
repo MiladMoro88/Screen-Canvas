@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -23,7 +24,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material3.Icon
@@ -40,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -49,10 +51,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sc.R
+import com.sc.ui.components.BackdropCaptureState
+import com.sc.ui.components.POPUP_BLUR_ACTIVE_ALPHA
+import com.sc.ui.components.liveBackdropBlur
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-internal const val MATH_RESULT_POPUP_AUTO_DISMISS_MS = 3_000L
+internal const val MATH_RESULT_POPUP_AUTO_DISMISS_MS = 5_000L
 
 internal data class MathSuggestionState(
   val id: Long,
@@ -61,14 +66,16 @@ internal data class MathSuggestionState(
 )
 
 /**
- * Floating toast-like popup shown after detecting a mathematical expression ending with `=`
- * (or an equation in `x`). Tap to insert the result; swipe away or ignore for 3 seconds to dismiss.
+ * Floating pill-shaped popup shown after detecting a mathematical expression ending with `=`
+ * (or an equation in `x`). Tap to insert the result; swipe away or ignore for 5 seconds to dismiss.
  */
 @Composable
 internal fun FreeCanvasMathResultPopup(
   suggestion: MathSuggestionState?,
   onAccept: (MathSuggestionState) -> Unit,
   onDismiss: () -> Unit,
+  backdrop: BackdropCaptureState? = null,
+  disableBlur: Boolean = true,
   modifier: Modifier = Modifier,
 ) {
   val scope = rememberCoroutineScope()
@@ -77,6 +84,9 @@ internal fun FreeCanvasMathResultPopup(
   val progress = remember(suggestion?.id) { Animatable(1f) }
   var dragOffsetX by remember(suggestion?.id) { mutableFloatStateOf(0f) }
   var dragOffsetY by remember(suggestion?.id) { mutableFloatStateOf(0f) }
+  val blurEnabled = !disableBlur && backdrop != null
+  val containerAlpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 1f
+  val pillShape = CircleShape
 
   LaunchedEffect(suggestion?.id) {
     if (suggestion != null) {
@@ -110,10 +120,14 @@ internal fun FreeCanvasMathResultPopup(
     val dragFade =
       (1f - ((abs(dragOffsetX) + abs(dragOffsetY)) / (dismissThresholdPx * 2.2f))).coerceIn(0.25f, 1f)
     Surface(
-      shape = RoundedCornerShape(20.dp),
-      color = MaterialTheme.colorScheme.surfaceContainerHigh,
-      tonalElevation = 6.dp,
-      shadowElevation = 8.dp,
+      shape = pillShape,
+      color = Color.Transparent,
+      border =
+        BorderStroke(
+          1.dp,
+          MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (blurEnabled) 0.6f else 0.45f),
+        ),
+      shadowElevation = if (blurEnabled) 2.dp else 8.dp,
       modifier =
         Modifier.widthIn(min = 220.dp, max = 380.dp)
           .heightIn(min = 48.dp)
@@ -145,56 +159,69 @@ internal fun FreeCanvasMathResultPopup(
               },
             )
           }
-          .clip(RoundedCornerShape(20.dp))
+          .clip(pillShape)
           .clickable { onAccept(active) }
           .testTag("math_result_popup"),
     ) {
-      Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-        ) {
-          Box(
-            contentAlignment = Alignment.Center,
-            modifier =
-              Modifier.size(34.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(MaterialTheme.colorScheme.primaryContainer),
+      Box(
+        modifier =
+          Modifier.liveBackdropBlur(
+            backdrop = backdrop,
+            enabled = blurEnabled,
+            shape = pillShape,
+            alwaysLive = true,
+          )
+            .background(
+              MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = containerAlpha)
+            )
+      ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 20.dp, top = 8.dp, bottom = 8.dp),
           ) {
-            Icon(
-              imageVector = Icons.Rounded.Functions,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.onPrimaryContainer,
-              modifier = Modifier.size(20.dp),
-            )
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier =
+                Modifier.size(34.dp)
+                  .clip(CircleShape)
+                  .background(MaterialTheme.colorScheme.primaryContainer),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Functions,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(20.dp),
+              )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = stringResource(R.string.math_result_popup_title),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = active.evaluation.displayExpression,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("math_result_popup_expression"),
+              )
+            }
           }
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = stringResource(R.string.math_result_popup_title),
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.primary,
-              fontWeight = FontWeight.SemiBold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-              text = active.evaluation.displayExpression,
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurface,
-              fontWeight = FontWeight.SemiBold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.testTag("math_result_popup_expression"),
-            )
-          }
+          Box(
+            modifier =
+              Modifier.fillMaxWidth(progress.value.coerceIn(0f, 1f))
+                .height(3.dp)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.72f))
+          )
         }
-        Box(
-          modifier =
-            Modifier.fillMaxWidth(progress.value.coerceIn(0f, 1f))
-              .height(3.dp)
-              .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.72f))
-        )
       }
     }
   }

@@ -62,6 +62,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -1819,6 +1820,7 @@ private fun FreeCanvasWorkspace(
   var lastPendingDeleteFont by remember { mutableStateOf<ImportedFontFamily?>(null) }
   var editingPlacedTextId by remember { mutableStateOf<Long?>(null) }
   var handwritingTextId by remember { mutableStateOf<Long?>(null) }
+  var handwritingPadHeightPx by remember { mutableIntStateOf(0) }
   var pendingHandwriteTextId by remember { mutableStateOf<Long?>(null) }
   var pendingHandwriteShowToast by remember { mutableStateOf(false) }
   var downloadedHandwritingLanguages by remember {
@@ -1851,6 +1853,7 @@ private fun FreeCanvasWorkspace(
   var mathSuggestion by remember { mutableStateOf<MathSuggestionState?>(null) }
   var mathSuggestionTextId by remember { mutableStateOf<Long?>(null) }
   var nextMathSuggestionId by remember { mutableStateOf(1L) }
+  var pendingEnableMathAfterDownload by remember { mutableStateOf(false) }
   val sharedDownloadedHandwriting by HandwritingModelStatusStore.downloaded.collectAsStateWithLifecycle()
   LaunchedEffect(sharedDownloadedHandwriting) {
     downloadedHandwritingLanguages = sharedDownloadedHandwriting
@@ -1890,6 +1893,7 @@ private fun FreeCanvasWorkspace(
     handwritingModelDownloadState = HandwritingModelDownloadState.Idle
     pendingHandwriteTextId = null
     pendingHandwriteShowToast = false
+    pendingEnableMathAfterDownload = false
   }
   val openHandwritingPadForText: (Long, Boolean) -> Unit = { textId, showToast ->
     repository.beginHandwritingOnText(textId)
@@ -1911,8 +1915,15 @@ private fun FreeCanvasWorkspace(
       val gen = ++handwritingModelCheckGeneration
       pendingHandwriteTextId = textId
       pendingHandwriteShowToast = showToast
-      handwritingModelDownloadState = HandwritingModelDownloadState.Checking
+      val checkingDelayJob =
+        coroutineScope.launch {
+          delay(260L)
+          if (gen == handwritingModelCheckGeneration && handwritingModelDownloadState == HandwritingModelDownloadState.Idle) {
+            handwritingModelDownloadState = HandwritingModelDownloadState.Checking
+          }
+        }
       HandwritingModelDownloadController.checkAllModelStatuses(context) { result ->
+        checkingDelayJob.cancel()
         if (gen != handwritingModelCheckGeneration) return@checkAllModelStatuses
         result
           .onSuccess { statusMap ->
@@ -1977,6 +1988,10 @@ private fun FreeCanvasWorkspace(
                   downloadedLanguages = updatedDownloaded,
                   storedLanguage = HandwritingLanguagePreference.getStoredLanguage(context),
                 )
+              if (pendingEnableMathAfterDownload && HandwritingLanguage.ENGLISH in next.downloadedLanguages) {
+                repository.setMathFunctionsDetection(true)
+                pendingEnableMathAfterDownload = false
+              }
             }
             handwritingModelDownloadState = next
           }
@@ -2062,109 +2077,51 @@ private fun FreeCanvasWorkspace(
   val exportProgress by exportProgressFlow.collectAsState()
 
   val launchExportImage: (FreeCanvasSaveSlot, FreeCanvasUiState) -> Unit = { slot, stateSnapshot ->
-    val activePdfPageIndex =
-      if (
-        slot.isPdfDocument &&
-          (stateSnapshot.isPdfViewMode || stateSnapshot.activeSaveSlotId == slot.id) &&
-          stateSnapshot.activePdfDocument != null
-      ) {
-        computePdfScrollMetrics(
-          doc = stateSnapshot.activePdfDocument,
-          panOffset = stateSnapshot.panOffset,
-          zoom = stateSnapshot.zoom,
-          viewportSize = stateSnapshot.viewportSize,
-          minZoom = stateSnapshot.minZoom,
-          maxZoom = stateSnapshot.maxZoom,
-        ).currentPage - 1
-      } else {
-        0
-      }
-    val viewportCrop =
-      if (slot.isInfiniteCanvas && stateSnapshot.activeSaveSlotId == slot.id) {
-        computeViewportExportCrop(stateSnapshot)
-      } else {
-        null
-      }
-    coroutineScope.launch {
-      exportProgressFlow.value = 0.02f
-      val result =
-        try {
-          withContext(Dispatchers.IO) {
-            exportFreeCanvasSlotToPng(
-              context = context,
-              slot = slot,
-              uiState = stateSnapshot,
-              targetPdfPageIndex = activePdfPageIndex,
-              currentViewport = viewportCrop,
-              onProgress = { prog ->
-                exportProgressFlow.value = prog.coerceIn(0f, 1f)
-              },
-            )
-          }
-        } finally {
-          exportProgressFlow.value = null
-        }
-      if (result.success && result.displayName != null) {
+    launchFreeCanvasExport(
+      kind = FreeCanvasExportKind.IMAGE,
+      slot = slot,
+      stateSnapshot = stateSnapshot,
+      coroutineScope = coroutineScope,
+      context = context,
+      repository = repository,
+      exportProgressFlow = exportProgressFlow,
+      onExportSuccess = { result ->
         lastShareResult = result
         pendingShareResult = result
-      } else {
-        repository.showHudMessage(context.getString(R.string.free_canvas_export_failed_toast))
-      }
-    }
+      },
+    )
   }
 
   val launchExportPdf: (FreeCanvasSaveSlot, FreeCanvasUiState) -> Unit = { slot, stateSnapshot ->
-    coroutineScope.launch {
-      exportProgressFlow.value = 0.02f
-      val result =
-        try {
-          withContext(Dispatchers.IO) {
-            exportFreeCanvasSlotToPdf(
-              context = context,
-              slot = slot,
-              uiState = stateSnapshot,
-              onProgress = { prog ->
-                exportProgressFlow.value = prog.coerceIn(0f, 1f)
-              },
-            )
-          }
-        } finally {
-          exportProgressFlow.value = null
-        }
-      if (result.success && result.displayName != null) {
+    launchFreeCanvasExport(
+      kind = FreeCanvasExportKind.PDF,
+      slot = slot,
+      stateSnapshot = stateSnapshot,
+      coroutineScope = coroutineScope,
+      context = context,
+      repository = repository,
+      exportProgressFlow = exportProgressFlow,
+      onExportSuccess = { result ->
         lastShareResult = result
         pendingShareResult = result
-      } else {
-        repository.showHudMessage(context.getString(R.string.free_canvas_export_failed_toast))
-      }
-    }
+      },
+    )
   }
 
   val launchExportFile: (FreeCanvasSaveSlot, FreeCanvasUiState) -> Unit = { slot, stateSnapshot ->
-    coroutineScope.launch {
-      exportProgressFlow.value = 0.02f
-      val result =
-        try {
-          withContext(Dispatchers.IO) {
-            exportFreeCanvasSlotToDcf(
-              context = context,
-              slot = slot,
-              uiState = stateSnapshot,
-              onProgress = { prog ->
-                exportProgressFlow.value = prog.coerceIn(0f, 1f)
-              },
-            )
-          }
-        } finally {
-          exportProgressFlow.value = null
-        }
-      if (result.success && result.displayName != null) {
+    launchFreeCanvasExport(
+      kind = FreeCanvasExportKind.DCF,
+      slot = slot,
+      stateSnapshot = stateSnapshot,
+      coroutineScope = coroutineScope,
+      context = context,
+      repository = repository,
+      exportProgressFlow = exportProgressFlow,
+      onExportSuccess = { result ->
         lastShareResult = result
         pendingShareResult = result
-      } else {
-        repository.showHudMessage(context.getString(R.string.free_canvas_export_failed_toast))
-      }
-    }
+      },
+    )
   }
 
   val requestCloseWithCheck: () -> Unit = {
@@ -2215,67 +2172,14 @@ private fun FreeCanvasWorkspace(
   LaunchedEffect(renderedTopBarLandscape) {
     showQuickActionsMenu = false
   }
-  LaunchedEffect(uiState.pendingAnimatedPanToken) {
-    val token = uiState.pendingAnimatedPanToken
-    val latestInitial = repository.state.value
-    val targetPan = latestInitial.pendingAnimatedPanTarget
-    val targetZoom = latestInitial.pendingAnimatedZoomTarget
-    if (targetPan != null && token > 0L && latestInitial.pendingAnimatedPanToken == token) {
-      val startPan = latestInitial.panOffset
-      val startZoom = latestInitial.zoom
-      val distance = (targetPan - startPan).getDistance()
-      val zoomDelta = if (targetZoom != null) kotlin.math.abs(targetZoom - startZoom) else 0f
-      if (distance < 0.25f && zoomDelta < 0.0005f) {
-        if (targetZoom != null) {
-          repository.setZoomAndPanExact(targetZoom, targetPan)
-        } else {
-          repository.setPanOffsetExact(targetPan)
-        }
-        repository.consumeAnimatedPanTarget(token)
-        return@LaunchedEffect
-      }
-      val durationMs = (360f + (distance / 2400f).coerceIn(0f, 1f) * 240f).roundToInt()
-      val progress = Animatable(0f)
-      try {
-        progress.animateTo(
-          targetValue = 1f,
-          animationSpec =
-            tween(
-              durationMillis = durationMs,
-              easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f),
-            ),
-        ) {
-          val live = repository.state.value
-          if (live.pendingAnimatedPanToken != token || live.pendingAnimatedPanTarget == null) {
-            return@animateTo
-          }
-          val t = value
-          val interpPan =
-            Offset(
-              x = startPan.x + (targetPan.x - startPan.x) * t,
-              y = startPan.y + (targetPan.y - startPan.y) * t,
-            )
-          if (targetZoom != null) {
-            val interpZoom = startZoom + (targetZoom - startZoom) * t
-            repository.setZoomAndPanExact(interpZoom, interpPan)
-          } else {
-            repository.setPanOffsetExact(interpPan)
-          }
-        }
-        val finalLive = repository.state.value
-        if (finalLive.pendingAnimatedPanToken == token && finalLive.pendingAnimatedPanTarget != null) {
-          val finalZoom = finalLive.pendingAnimatedZoomTarget
-          if (finalZoom != null) {
-            repository.setZoomAndPanExact(finalZoom, finalLive.pendingAnimatedPanTarget)
-          } else {
-            repository.setPanOffsetExact(finalLive.pendingAnimatedPanTarget)
-          }
-        }
-      } finally {
-        repository.consumeAnimatedPanTarget(token)
-      }
-    }
-  }
+  FreeCanvasAnimatedPanEffect(
+    pendingAnimatedPanToken = uiState.pendingAnimatedPanToken,
+    repository = repository,
+  )
+  FreeCanvasImePanShiftEffect(
+    editingTextId = uiState.editingTextId,
+    repository = repository,
+  )
 
   val activePlacedTextItem =
     editingPlacedTextId?.let { targetId -> uiState.textItems.firstOrNull { it.id == targetId } }
@@ -2403,23 +2307,6 @@ private fun FreeCanvasWorkspace(
   LaunchedEffect(hasInnerOverlay) { onInnerOverlayStateChanged(hasInnerOverlay) }
   BackHandler(enabled = pendingRemovePageIndex != null) { pendingRemovePageIndex = null }
   BackHandler(enabled = showQuickActionsMenu) { showQuickActionsMenu = false }
-  BackHandler(
-    enabled =
-      handwritingTextId != null &&
-        editingPlacedTextId == null &&
-        editingImageId == null &&
-        !showSettingsModal &&
-        !showSaveModal &&
-        !showSaveInfoModal
-  ) {
-    val closingId = handwritingTextId
-    handwritingTextId = null
-    if (closingId != null) {
-      repository.finishHandwritingOnText(closingId)
-    } else {
-      repository.commitOrClearTextFocus()
-    }
-  }
 
   var activityPulseToken by remember { mutableIntStateOf(0) }
   var isTopBarAutoHidden by remember { mutableStateOf(false) }
@@ -2513,27 +2400,12 @@ private fun FreeCanvasWorkspace(
 
   BackHandler(
     enabled =
-      openPopover != OverlayPopover.NONE &&
-        !showSettingsModal &&
-        !showSaveModal &&
-        !showSaveInfoModal &&
-        pendingShareResult == null &&
-        pendingPdfExportConfirm == null &&
-        pendingOpenPdfViewOnlySlotId == null &&
-        !showGestureConfigurator &&
-        editingPaletteTarget == null &&
-        editingPlacedTextId == null &&
-        editingImageId == null
-  ) {
-    openPopover = OverlayPopover.NONE
-  }
-
-  BackHandler(
-    enabled =
       editingPlacedTextId != null &&
         editingPaletteTarget == null &&
         !showGestureConfigurator &&
-        !showAdaptiveTextColorInfo
+        !showAdaptiveTextColorInfo &&
+        !handwritingModelDialogActive &&
+        !deleteHandwritingModelDialogActive
   ) {
     repository.commitPlacedTextSliderEdit()
     editingPlacedTextId = null
@@ -2544,7 +2416,9 @@ private fun FreeCanvasWorkspace(
         editingPlacedTextId == null &&
         editingPaletteTarget == null &&
         !showGestureConfigurator &&
-        !showAdaptiveTextColorInfo
+        !showAdaptiveTextColorInfo &&
+        !handwritingModelDialogActive &&
+        !deleteHandwritingModelDialogActive
   ) {
     repository.endImageCropChange()
     editingImageId = null
@@ -2911,7 +2785,21 @@ private fun FreeCanvasWorkspace(
             zoom = uiState.renderScale,
             checkboxCheckedLineStyle = uiState.checkboxCheckedLineStyle,
             onToggleCheckboxLine = repository::toggleTextItemCheckboxLine,
-            onUpdateEditingText = repository::updateEditingText,
+            onUpdateEditingText = { editId, updatedText ->
+              val prevText =
+                repository.state.value.textItems.firstOrNull { it.id == editId }?.text.orEmpty()
+              repository.updateEditingText(editId, updatedText)
+              handleKeyboardMathUpdate(
+                mathEnabled = uiState.mathFunctionsDetectionEnabled,
+                editId = editId,
+                previousText = prevText,
+                updatedText = updatedText,
+                onMatched = { id, evaluated ->
+                  mathSuggestionTextId = id
+                  mathSuggestion = MathSuggestionState(id = nextMathSuggestionId++, evaluation = evaluated)
+                },
+              )
+            },
             onCommitEditingText = repository::commitOrClearTextFocus,
             onDeletingTextFinished = repository::clearDeletingText,
           )
@@ -3158,6 +3046,7 @@ private fun FreeCanvasWorkspace(
             backdrop = canvasBackdrop,
             topBarBottomPx = activeTopBarBottomPx,
             topBarLeftPx = activeTopBarLeftPx,
+            bottomObscuredPx = handwritingPadHeightPx,
             onDismissPopover = { openPopover = OverlayPopover.NONE },
             onSelectTool = { tool ->
               openPopover = OverlayPopover.NONE
@@ -3166,14 +3055,7 @@ private fun FreeCanvasWorkspace(
             onPillBoundsChanged = { overlayPillBounds = it },
             onClickTextTool = {
               openPopover = OverlayPopover.NONE
-              val safeCenter =
-                computeVisibleTextPlacementCenter(
-                  viewportSize = uiState.viewportSize,
-                  topBarBottomPx = activeTopBarBottomPx,
-                  topBarLeftPx = activeTopBarLeftPx,
-                  pillBounds = overlayPillBounds,
-                )
-              repository.placeNewTextAtViewportCenter(safeViewCenter = safeCenter)
+              repository.placeNewTextAtViewportCenter(safeViewCenter = null)
             },
             onToggleTouchMode = {
               openPopover = OverlayPopover.NONE
@@ -3706,85 +3588,66 @@ private fun FreeCanvasWorkspace(
         onRequestDeleteHandwritingModel = { lang ->
           pendingDeleteHandwritingLanguage = lang
         },
+        onToggleMathFunctionsDetection = { enabled ->
+          handleFreeCanvasMathDetectionToggle(
+            enabled = enabled,
+            context = context,
+            repository = repository,
+            hasCheckedModels = hasCheckedHandwritingModels,
+            downloadedLanguages = downloadedHandwritingLanguages,
+            nextCheckGeneration = { ++handwritingModelCheckGeneration },
+            currentCheckGeneration = { handwritingModelCheckGeneration },
+            onApplyStatuses = applyHandwritingModelStatuses,
+            onClearPendingHandwrite = {
+              pendingHandwriteTextId = null
+              pendingHandwriteShowToast = false
+            },
+            onSetPendingEnableMath = { pendingEnableMathAfterDownload = it },
+            onSetDownloadState = { handwritingModelDownloadState = it },
+          )
+        },
       )
 
-      val hwItemForPad = activeHandwritingTextItem ?: lastHandwritingTextItem
-      if (handwritingVisibleState.currentState || handwritingVisibleState.targetState) {
-        FreeCanvasHandwritingPadOverlay(
-          visible = handwritingTextId != null && activeHandwritingTextItem != null,
-          visibleState = handwritingVisibleState,
-          isLandscape = isLandscape,
-          textId = hwItemForPad?.id,
-          inkColor =
-            hwItemForPad?.resolvedColor(uiState.canvasBackgroundColor, uiState.textPaletteColors)
-              ?: FreeCanvasTextPalette.resolveContrastAutoColor(uiState.canvasBackgroundColor),
-          existingTextProvider = {
-            val targetId = hwItemForPad?.id ?: return@FreeCanvasHandwritingPadOverlay ""
-            repository.state.value.textItems.firstOrNull { it.id == targetId }?.text.orEmpty()
-          },
-          disableBlur = disableBlur,
-          backdrop = settingsBackdrop,
-          activeLanguage = selectedHandwritingLanguage,
-          downloadedLanguages = downloadedHandwritingLanguages,
-          onSwitchLanguage = { next ->
-            selectedHandwritingLanguage = next
-            HandwritingLanguagePreference.setStoredLanguage(context, next)
-          },
-          onNewline = repository::appendNewlineToText,
-          onEnableCheckboxEveryLine = { id ->
-            repository.setTextItemCheckboxEveryLine(id, true)
-            repository.showHudMessage(
-              context.getString(R.string.handwriting_pad_checkbox_enabled_toast)
+      FreeCanvasWorkspaceHandwritingPadHost(
+        visibleState = handwritingVisibleState,
+        visible = handwritingTextId != null && activeHandwritingTextItem != null,
+        hwItemForPad = activeHandwritingTextItem ?: lastHandwritingTextItem,
+        handwritingTextId = handwritingTextId,
+        isLandscape = isLandscape,
+        uiState = uiState,
+        repository = repository,
+        disableBlur = disableBlur,
+        canvasBackdrop = canvasBackdrop,
+        backEnabled =
+          editingPlacedTextId == null &&
+            editingImageId == null &&
+            !showSettingsModal &&
+            !showSaveModal &&
+            !showSaveInfoModal &&
+            !handwritingModelDialogActive &&
+            !deleteHandwritingModelDialogActive,
+        activeLanguage = selectedHandwritingLanguage,
+        downloadedLanguages = downloadedHandwritingLanguages,
+        onPadHeightChanged = { handwritingPadHeightPx = it },
+        onSwitchLanguage = { next ->
+          selectedHandwritingLanguage = next
+          HandwritingLanguagePreference.setStoredLanguage(context, next)
+        },
+        onMathSuggestion = { id, evaluated ->
+          mathSuggestionTextId = id
+          mathSuggestion = MathSuggestionState(id = nextMathSuggestionId++, evaluation = evaluated)
+        },
+        onClearHandwritingTextId = { handwritingTextId = null },
+        onRequestModelDownload = { targetId, lang ->
+          handwritingTextId = null
+          pendingHandwriteTextId = targetId
+          handwritingModelDownloadState =
+            HandwritingModelDownloadState.ConfirmRequired(
+              availableLanguages = listOf(lang),
+              selectedLanguages = setOf(lang),
             )
-          },
-          onAppendRecognizedText = { id, text ->
-            repository.appendHandwrittenText(id, text, selectedHandwritingLanguage)
-            if (uiState.mathFunctionsDetectionEnabled && text.contains('=')) {
-              val updatedLine =
-                repository.state.value.textItems.firstOrNull { it.id == id }?.text.orEmpty()
-              val evaluated =
-                FreeCanvasMathEngine.evaluateFromHandwritingLine(updatedLine, selectedHandwritingLanguage)
-              if (evaluated != null) {
-                mathSuggestionTextId = id
-                mathSuggestion = MathSuggestionState(id = nextMathSuggestionId++, evaluation = evaluated)
-              }
-            }
-          },
-          onAppendRecognizedTextWithLanguage = { id, text, lang ->
-            repository.appendHandwrittenText(id, text, lang)
-            if (uiState.mathFunctionsDetectionEnabled && text.contains('=')) {
-              val updatedLine =
-                repository.state.value.textItems.firstOrNull { it.id == id }?.text.orEmpty()
-              val evaluated = FreeCanvasMathEngine.evaluateFromHandwritingLine(updatedLine, lang)
-              if (evaluated != null) {
-                mathSuggestionTextId = id
-                mathSuggestion = MathSuggestionState(id = nextMathSuggestionId++, evaluation = evaluated)
-              }
-            }
-          },
-          onReplaceText = repository::replaceHandwrittenText,
-          onBackspace = repository::backspaceHandwrittenText,
-          onClose = {
-            val closingId = handwritingTextId ?: hwItemForPad?.id
-            handwritingTextId = null
-            if (closingId != null) {
-              repository.finishHandwritingOnText(closingId)
-            } else {
-              repository.commitOrClearTextFocus()
-            }
-          },
-          onRequestModelDownload = { lang ->
-            val targetId = handwritingTextId ?: hwItemForPad?.id
-            handwritingTextId = null
-            pendingHandwriteTextId = targetId
-            handwritingModelDownloadState =
-              HandwritingModelDownloadState.ConfirmRequired(
-                availableLanguages = listOf(lang),
-                selectedLanguages = setOf(lang),
-              )
-          },
-        )
-      }
+        },
+      )
 
       FreeCanvasWorkspaceSaveModalHost(
         saveModalActive = saveModalActive,
@@ -4150,126 +4013,27 @@ private fun FreeCanvasWorkspace(
       )
 
       // HUD Toast rendered above workspace modals so Save/Load/Export/Delete/Import toasts are always visible
-      AnimatedVisibility(
+      FreeCanvasHudToastPill(
         visible = showHudBanner && uiState.gestureHudMessage != null,
-        enter =
-          fadeIn(tween(180, easing = FastOutSlowInEasing)) +
-            scaleIn(initialScale = 0.9f, animationSpec = tween(180, easing = FastOutSlowInEasing)) +
-            slideInVertically(
-              initialOffsetY = { -it / 2 },
-              animationSpec = tween(180, easing = FastOutSlowInEasing),
-            ),
-        exit =
-          fadeOut(tween(140, easing = FastOutSlowInEasing)) +
-            scaleOut(targetScale = 0.9f, animationSpec = tween(140, easing = FastOutSlowInEasing)) +
-            slideOutVertically(
-              targetOffsetY = { -it / 2 },
-              animationSpec = tween(140, easing = FastOutSlowInEasing),
-            ),
+        message = uiState.gestureHudMessage.orEmpty(),
+        overlayTransparency = uiState.overlayTransparency,
+        selectedColor = uiState.selectedColor,
+        selectedHighlightColor = uiState.selectedHighlightColor,
+        autoSavedToastText = autoSavedToastText,
+        savedActiveToastText = savedActiveToastText,
+        savedToastPrefix = savedToastPrefix,
+        loadedToastPrefix = loadedToastPrefix,
+        exportedToastPrefix = exportedToastPrefix,
+        pdfSoonText = pdfSoonText,
+        importedSingleToastPrefix = importedSingleToastPrefix,
+        deletedToastPrefix = deletedToastPrefix,
+        textSoonText = textSoonText,
+        jumpedPageToastPrefix = jumpedPageToastPrefix,
         modifier =
           Modifier.align(Alignment.TopCenter)
             .then(if (isLandscape) Modifier else Modifier.statusBarsPadding())
             .padding(top = toastTopDp),
-      ) {
-        val hudAlpha = hudToastContainerAlpha(uiState.overlayTransparency)
-        val hudBg by
-          animateColorAsState(
-            targetValue = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = hudAlpha),
-            animationSpec = tween(180, easing = FastOutSlowInEasing),
-            label = "freeCanvasHudBg",
-          )
-        Surface(
-          shape = CircleShape,
-          color = hudBg,
-          contentColor = MaterialTheme.colorScheme.onSurface,
-          shadowElevation = hudToastShadowElevation(uiState.overlayTransparency),
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = hudAlpha)),
-          modifier = Modifier.testTag("free_canvas_hud_toast"),
-        ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            val msg = uiState.gestureHudMessage.orEmpty()
-            val iconTint =
-              when {
-                msg == "Brush Selected" || msg == "Brush Active" -> uiState.selectedColor
-                msg == "Highlighter Selected" || msg == "Highlighter Active" ->
-                  uiState.selectedHighlightColor
-                msg == "Eraser Selected" || msg == "Eraser Active" ->
-                  MaterialTheme.colorScheme.tertiary
-                msg == "Canvas Cleared" || msg.startsWith(deletedToastPrefix) ->
-                  MaterialTheme.colorScheme.error
-                else -> MaterialTheme.colorScheme.primary
-              }
-            when {
-              msg == "Touch Mode Active" ->
-                Icon(Icons.Rounded.TouchApp, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
-              msg == "Brush Selected" || msg == "Brush Active" ->
-                Icon(Icons.Rounded.Brush, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
-              msg == "Highlighter Selected" || msg == "Highlighter Active" ->
-                Icon(
-                  painter = painterResource(id = R.drawable.ic_highlighter_tool),
-                  contentDescription = null,
-                  tint = iconTint,
-                  modifier = Modifier.size(16.dp),
-                )
-              msg == "Eraser Selected" || msg == "Eraser Active" ->
-                Icon(
-                  painter = painterResource(id = R.drawable.ic_eraser_tool),
-                  contentDescription = null,
-                  tint = iconTint,
-                  modifier = Modifier.size(16.dp),
-                )
-              msg == autoSavedToastText ||
-                msg == savedActiveToastText ||
-                msg.startsWith(savedToastPrefix) ->
-                Icon(Icons.Rounded.Save, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
-              msg.startsWith(loadedToastPrefix) ->
-                Icon(Icons.Rounded.FileOpen, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
-              msg.startsWith(exportedToastPrefix) ->
-                Icon(Icons.Rounded.Download, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
-              msg == pdfSoonText ->
-                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
-              msg.startsWith(importedSingleToastPrefix) ||
-                msg.startsWith("Imported ") ||
-                msg.startsWith("Installed variants ") ->
-                Icon(Icons.Rounded.UploadFile, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
-              msg.startsWith(deletedToastPrefix) ->
-                Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
-              msg == textSoonText ||
-                msg.contains("not available for ") ->
-                Icon(Icons.Rounded.Title, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
-              msg == "Undo" ->
-                Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
-              msg == "Redo" ->
-                Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
-              msg == "Canvas Cleared" ->
-                Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
-              msg.startsWith("Overlay: ") ->
-                Icon(Icons.Rounded.SwapVert, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
-              msg.startsWith("Left-to-Right") ->
-                Icon(Icons.Rounded.SwapHoriz, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
-              msg.startsWith("Stroke Eraser") ->
-                Icon(Icons.Rounded.LayersClear, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
-              msg.startsWith("Shape Correction") ->
-                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
-              msg.startsWith("Overlay ") ->
-                Icon(Icons.Rounded.UnfoldLess, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
-              msg.startsWith(jumpedPageToastPrefix) || msg.startsWith("Jumped to ") ->
-                Icon(Icons.Rounded.FindInPage, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
-              else ->
-                Icon(Icons.Rounded.Brush, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
-            }
-            Text(
-              text = msg,
-              style = MaterialTheme.typography.labelLarge,
-              fontWeight = FontWeight.Bold,
-            )
-          }
-        }
-      }
+      )
     } // End topModalBackdrop Box
 
     FreeCanvasWorkspaceSecondaryModals(
@@ -4312,6 +4076,8 @@ private fun FreeCanvasWorkspace(
           )
       },
       onApplyStatuses = applyHandwritingModelStatuses,
+      backdrop = canvasBackdrop,
+      disableBlur = disableBlur,
       modifier =
         Modifier.align(Alignment.TopCenter)
           .statusBarsPadding()
@@ -4385,6 +4151,438 @@ private fun FreeCanvasWorkspace(
     )
 
     // Unsaved Close Confirm dialog is now hosted at FreeCanvasHost level for 70%/30% back choreography
+  }
+}
+
+private enum class FreeCanvasExportKind {
+  IMAGE,
+  PDF,
+  DCF,
+}
+
+private fun launchFreeCanvasExport(
+  kind: FreeCanvasExportKind,
+  slot: FreeCanvasSaveSlot,
+  stateSnapshot: FreeCanvasUiState,
+  coroutineScope: kotlinx.coroutines.CoroutineScope,
+  context: android.content.Context,
+  repository: FreeCanvasRepository,
+  exportProgressFlow: kotlinx.coroutines.flow.MutableStateFlow<Float?>,
+  onExportSuccess: (FreeCanvasExportResult) -> Unit,
+) {
+  val activePdfPageIndex =
+    if (
+      kind == FreeCanvasExportKind.IMAGE &&
+        slot.isPdfDocument &&
+        (stateSnapshot.isPdfViewMode || stateSnapshot.activeSaveSlotId == slot.id) &&
+        stateSnapshot.activePdfDocument != null
+    ) {
+      computePdfScrollMetrics(
+        doc = stateSnapshot.activePdfDocument,
+        panOffset = stateSnapshot.panOffset,
+        zoom = stateSnapshot.zoom,
+        viewportSize = stateSnapshot.viewportSize,
+        minZoom = stateSnapshot.minZoom,
+        maxZoom = stateSnapshot.maxZoom,
+      ).currentPage - 1
+    } else {
+      0
+    }
+  val viewportCrop =
+    if (
+      kind == FreeCanvasExportKind.IMAGE &&
+        slot.isInfiniteCanvas &&
+        stateSnapshot.activeSaveSlotId == slot.id
+    ) {
+      computeViewportExportCrop(stateSnapshot)
+    } else {
+      null
+    }
+  coroutineScope.launch {
+    exportProgressFlow.value = 0.02f
+    val result =
+      try {
+        withContext(Dispatchers.IO) {
+          when (kind) {
+            FreeCanvasExportKind.IMAGE ->
+              exportFreeCanvasSlotToPng(
+                context = context,
+                slot = slot,
+                uiState = stateSnapshot,
+                targetPdfPageIndex = activePdfPageIndex,
+                currentViewport = viewportCrop,
+                onProgress = { prog -> exportProgressFlow.value = prog.coerceIn(0f, 1f) },
+              )
+            FreeCanvasExportKind.PDF ->
+              exportFreeCanvasSlotToPdf(
+                context = context,
+                slot = slot,
+                uiState = stateSnapshot,
+                onProgress = { prog -> exportProgressFlow.value = prog.coerceIn(0f, 1f) },
+              )
+            FreeCanvasExportKind.DCF ->
+              exportFreeCanvasSlotToDcf(
+                context = context,
+                slot = slot,
+                uiState = stateSnapshot,
+                onProgress = { prog -> exportProgressFlow.value = prog.coerceIn(0f, 1f) },
+              )
+          }
+        }
+      } finally {
+        exportProgressFlow.value = null
+      }
+    if (result.success && result.displayName != null) {
+      onExportSuccess(result)
+    } else {
+      repository.showHudMessage(context.getString(R.string.free_canvas_export_failed_toast))
+    }
+  }
+}
+
+@Composable
+private fun FreeCanvasImePanShiftEffect(
+  editingTextId: Long?,
+  repository: FreeCanvasRepository,
+) {
+  val density = LocalDensity.current
+  val context = LocalContext.current
+  val imeBottomPx = androidx.compose.foundation.layout.WindowInsets.ime.getBottom(density)
+  LaunchedEffect(editingTextId, imeBottomPx) {
+    val activeId = editingTextId ?: return@LaunchedEffect
+    if (imeBottomPx <= 0) return@LaunchedEffect
+    val state = repository.state.value
+    if (state.viewportSize.height <= 0) return@LaunchedEffect
+    val item = state.textItems.firstOrNull { it.id == activeId } ?: return@LaunchedEffect
+    val box =
+      measureTextItemWorldBox(
+        item = item,
+        context = context,
+        importedFonts = state.importedFonts,
+        fallbackFontOption = state.defaultTextFont,
+        fallbackCustomFontId = state.defaultCustomFontId,
+      )
+    val halfBoxHeightWorld = (box.heightWorld + box.padYWorld * 2f) * 0.5f
+    val itemBottomWorldY =
+      state.effectivePagedLayout?.docYToVisualY(item.centerY + halfBoxHeightWorld, state.seamlessPages)
+        ?: (item.centerY + halfBoxHeightWorld)
+    val itemBottomViewY = itemBottomWorldY * state.renderScale + state.panOffset.y
+    val marginPx = with(density) { 28.dp.toPx() }
+    val safeBottomViewY = state.viewportSize.height.toFloat() - imeBottomPx.toFloat() - marginPx
+    val overlapPx = itemBottomViewY - safeBottomViewY
+    if (overlapPx > 2f) {
+      val startPan = state.panOffset
+      val targetPan = Offset(startPan.x, startPan.y - overlapPx)
+      val progress = Animatable(0f)
+      progress.animateTo(
+        targetValue = 1f,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+      ) {
+        repository.setPanOffsetExact(
+          Offset(
+            x = startPan.x + (targetPan.x - startPan.x) * value,
+            y = startPan.y + (targetPan.y - startPan.y) * value,
+          )
+        )
+      }
+    }
+  }
+}
+
+private fun handleKeyboardMathUpdate(
+  mathEnabled: Boolean,
+  editId: Long?,
+  previousText: String,
+  updatedText: String,
+  onMatched: (Long, MathEvaluationResult) -> Unit,
+) {
+  if (!mathEnabled || editId == null) return
+  if (updatedText.length <= previousText.length) return
+  val prevLine = previousText.substringAfterLast('\n')
+  val currLine = updatedText.substringAfterLast('\n')
+  if (!currLine.contains('=')) return
+  if (currLine.count { it == '=' } <= prevLine.count { it == '=' }) return
+  val isRtlLine = isLineFirstStrongRtl(currLine)
+  val lang = if (isRtlLine) HandwritingLanguage.PERSIAN else HandwritingLanguage.ENGLISH
+  val evaluated =
+    FreeCanvasMathEngine.evaluateFromHandwritingLine(currLine, lang)
+      ?: if (isRtlLine) FreeCanvasMathEngine.evaluateFromHandwritingLine(currLine, HandwritingLanguage.ENGLISH) else null
+  if (evaluated != null) {
+    onMatched(editId, evaluated)
+  }
+}
+
+@Composable
+private fun FreeCanvasAnimatedPanEffect(
+  pendingAnimatedPanToken: Long,
+  repository: FreeCanvasRepository,
+) {
+  LaunchedEffect(pendingAnimatedPanToken) {
+    val token = pendingAnimatedPanToken
+    val latestInitial = repository.state.value
+    val targetPan = latestInitial.pendingAnimatedPanTarget
+    val targetZoom = latestInitial.pendingAnimatedZoomTarget
+    if (targetPan != null && token > 0L && latestInitial.pendingAnimatedPanToken == token) {
+      val startPan = latestInitial.panOffset
+      val startZoom = latestInitial.zoom
+      val distance = (targetPan - startPan).getDistance()
+      val zoomDelta = if (targetZoom != null) kotlin.math.abs(targetZoom - startZoom) else 0f
+      if (distance < 0.25f && zoomDelta < 0.0005f) {
+        if (targetZoom != null) {
+          repository.setZoomAndPanExact(targetZoom, targetPan)
+        } else {
+          repository.setPanOffsetExact(targetPan)
+        }
+        repository.consumeAnimatedPanTarget(token)
+        return@LaunchedEffect
+      }
+      val durationMs = (360f + (distance / 2400f).coerceIn(0f, 1f) * 240f).roundToInt()
+      val progress = Animatable(0f)
+      try {
+        progress.animateTo(
+          targetValue = 1f,
+          animationSpec =
+            tween(
+              durationMillis = durationMs,
+              easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f),
+            ),
+        ) {
+          val live = repository.state.value
+          if (live.pendingAnimatedPanToken != token || live.pendingAnimatedPanTarget == null) {
+            return@animateTo
+          }
+          val t = value
+          val interpPan =
+            Offset(
+              x = startPan.x + (targetPan.x - startPan.x) * t,
+              y = startPan.y + (targetPan.y - startPan.y) * t,
+            )
+          if (targetZoom != null) {
+            val interpZoom = startZoom + (targetZoom - startZoom) * t
+            repository.setZoomAndPanExact(interpZoom, interpPan)
+          } else {
+            repository.setPanOffsetExact(interpPan)
+          }
+        }
+        val finalLive = repository.state.value
+        if (finalLive.pendingAnimatedPanToken == token && finalLive.pendingAnimatedPanTarget != null) {
+          val finalZoom = finalLive.pendingAnimatedZoomTarget
+          if (finalZoom != null) {
+            repository.setZoomAndPanExact(finalZoom, finalLive.pendingAnimatedPanTarget)
+          } else {
+            repository.setPanOffsetExact(finalLive.pendingAnimatedPanTarget)
+          }
+        }
+      } finally {
+        repository.consumeAnimatedPanTarget(token)
+      }
+    }
+  }
+}
+
+private fun handleFreeCanvasMathDetectionToggle(
+  enabled: Boolean,
+  context: android.content.Context,
+  repository: FreeCanvasRepository,
+  hasCheckedModels: Boolean,
+  downloadedLanguages: Set<HandwritingLanguage>,
+  nextCheckGeneration: () -> Int,
+  currentCheckGeneration: () -> Int,
+  onApplyStatuses: (Map<HandwritingLanguage, Boolean>) -> Unit,
+  onClearPendingHandwrite: () -> Unit,
+  onSetPendingEnableMath: (Boolean) -> Unit,
+  onSetDownloadState: (HandwritingModelDownloadState) -> Unit,
+) {
+  if (!enabled) {
+    onSetPendingEnableMath(false)
+    repository.setMathFunctionsDetection(false)
+    return
+  }
+  if (hasCheckedModels) {
+    if (HandwritingModelStatusStore.shouldPromptEnglishModelForMathDetection(true, downloadedLanguages)) {
+      onClearPendingHandwrite()
+      onSetPendingEnableMath(true)
+      onSetDownloadState(
+        HandwritingModelDownloadState.ConfirmRequired(
+          availableLanguages = listOf(HandwritingLanguage.ENGLISH),
+          selectedLanguages = setOf(HandwritingLanguage.ENGLISH),
+        )
+      )
+    } else {
+      onSetPendingEnableMath(false)
+      repository.setMathFunctionsDetection(true)
+    }
+    return
+  }
+  val gen = nextCheckGeneration()
+  onClearPendingHandwrite()
+  onSetPendingEnableMath(true)
+  onSetDownloadState(HandwritingModelDownloadState.Checking)
+  HandwritingModelDownloadController.checkAllModelStatuses(context) { result ->
+    if (gen != currentCheckGeneration()) return@checkAllModelStatuses
+    result
+      .onSuccess { statusMap ->
+        onApplyStatuses(statusMap)
+        val downloaded = statusMap.filterValues { it }.keys.toSet()
+        if (HandwritingModelStatusStore.shouldPromptEnglishModelForMathDetection(true, downloaded)) {
+          onSetDownloadState(
+            HandwritingModelDownloadState.ConfirmRequired(
+              availableLanguages = listOf(HandwritingLanguage.ENGLISH),
+              selectedLanguages = setOf(HandwritingLanguage.ENGLISH),
+            )
+          )
+        } else {
+          onSetPendingEnableMath(false)
+          onSetDownloadState(HandwritingModelDownloadState.Idle)
+          repository.setMathFunctionsDetection(true)
+        }
+      }
+      .onFailure { error ->
+        onSetDownloadState(
+          HandwritingModelDownloadState.Failed(
+            reason = error.localizedMessage,
+            kind = HandwritingModelDownloadController.classifyFailure(error, error.localizedMessage),
+            retryLanguages = listOf(HandwritingLanguage.ENGLISH),
+          )
+        )
+      }
+  }
+}
+
+@Composable
+private fun FreeCanvasHudToastPill(
+  visible: Boolean,
+  message: String,
+  overlayTransparency: com.sc.drawing.OverlayTransparency,
+  selectedColor: Color,
+  selectedHighlightColor: Color,
+  autoSavedToastText: String,
+  savedActiveToastText: String,
+  savedToastPrefix: String,
+  loadedToastPrefix: String,
+  exportedToastPrefix: String,
+  pdfSoonText: String,
+  importedSingleToastPrefix: String,
+  deletedToastPrefix: String,
+  textSoonText: String,
+  jumpedPageToastPrefix: String,
+  modifier: Modifier = Modifier,
+) {
+  AnimatedVisibility(
+    visible = visible,
+    enter =
+      fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+        scaleIn(initialScale = 0.9f, animationSpec = tween(180, easing = FastOutSlowInEasing)) +
+        slideInVertically(
+          initialOffsetY = { -it / 2 },
+          animationSpec = tween(180, easing = FastOutSlowInEasing),
+        ),
+    exit =
+      fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+        scaleOut(targetScale = 0.9f, animationSpec = tween(140, easing = FastOutSlowInEasing)) +
+        slideOutVertically(
+          targetOffsetY = { -it / 2 },
+          animationSpec = tween(140, easing = FastOutSlowInEasing),
+        ),
+    modifier = modifier,
+  ) {
+    val hudAlpha = hudToastContainerAlpha(overlayTransparency)
+    val hudBg by
+      animateColorAsState(
+        targetValue = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = hudAlpha),
+        animationSpec = tween(180, easing = FastOutSlowInEasing),
+        label = "freeCanvasHudBg",
+      )
+    Surface(
+      shape = CircleShape,
+      color = hudBg,
+      contentColor = MaterialTheme.colorScheme.onSurface,
+      shadowElevation = hudToastShadowElevation(overlayTransparency),
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = hudAlpha)),
+      modifier = Modifier.testTag("free_canvas_hud_toast"),
+    ) {
+      Row(
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        val iconTint =
+          when {
+            message == "Brush Selected" || message == "Brush Active" -> selectedColor
+            message == "Highlighter Selected" || message == "Highlighter Active" ->
+              selectedHighlightColor
+            message == "Eraser Selected" || message == "Eraser Active" ->
+              MaterialTheme.colorScheme.tertiary
+            message == "Canvas Cleared" || message.startsWith(deletedToastPrefix) ->
+              MaterialTheme.colorScheme.error
+            else -> MaterialTheme.colorScheme.primary
+          }
+        when {
+          message == "Touch Mode Active" ->
+            Icon(Icons.Rounded.TouchApp, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+          message == "Brush Selected" || message == "Brush Active" ->
+            Icon(Icons.Rounded.Brush, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+          message == "Highlighter Selected" || message == "Highlighter Active" ->
+            Icon(
+              painter = painterResource(id = R.drawable.ic_highlighter_tool),
+              contentDescription = null,
+              tint = iconTint,
+              modifier = Modifier.size(16.dp),
+            )
+          message == "Eraser Selected" || message == "Eraser Active" ->
+            Icon(
+              painter = painterResource(id = R.drawable.ic_eraser_tool),
+              contentDescription = null,
+              tint = iconTint,
+              modifier = Modifier.size(16.dp),
+            )
+          message == autoSavedToastText ||
+            message == savedActiveToastText ||
+            message.startsWith(savedToastPrefix) ->
+            Icon(Icons.Rounded.Save, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+          message.startsWith(loadedToastPrefix) ->
+            Icon(Icons.Rounded.FileOpen, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+          message.startsWith(exportedToastPrefix) ->
+            Icon(Icons.Rounded.Download, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+          message == pdfSoonText ->
+            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+          message.startsWith(importedSingleToastPrefix) ||
+            message.startsWith("Imported ") ||
+            message.startsWith("Installed variants ") ->
+            Icon(Icons.Rounded.UploadFile, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+          message.startsWith(deletedToastPrefix) ->
+            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+          message == textSoonText ||
+            message.contains("not available for ") ->
+            Icon(Icons.Rounded.Title, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+          message == "Undo" ->
+            Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+          message == "Redo" ->
+            Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+          message == "Canvas Cleared" ->
+            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+          message.startsWith("Overlay: ") ->
+            Icon(Icons.Rounded.SwapVert, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+          message.startsWith("Left-to-Right") ->
+            Icon(Icons.Rounded.SwapHoriz, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+          message.startsWith("Stroke Eraser") ->
+            Icon(Icons.Rounded.LayersClear, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+          message.startsWith("Shape Correction") ->
+            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+          message.startsWith("Overlay ") ->
+            Icon(Icons.Rounded.UnfoldLess, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+          message.startsWith(jumpedPageToastPrefix) || message.startsWith("Jumped to ") ->
+            Icon(Icons.Rounded.FindInPage, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+          else ->
+            Icon(Icons.Rounded.Brush, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+        }
+        Text(
+          text = message,
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+    }
   }
 }
 
@@ -4651,6 +4849,91 @@ private fun FreeCanvasWorkspaceChildModalBackHandlers(
 }
 
 @Composable
+private fun FreeCanvasWorkspaceHandwritingPadHost(
+  visibleState: MutableTransitionState<Boolean>,
+  visible: Boolean,
+  hwItemForPad: FreeCanvasTextItem?,
+  handwritingTextId: Long?,
+  isLandscape: Boolean,
+  uiState: FreeCanvasUiState,
+  repository: FreeCanvasRepository,
+  disableBlur: Boolean,
+  canvasBackdrop: BackdropCaptureState?,
+  backEnabled: Boolean,
+  activeLanguage: HandwritingLanguage,
+  downloadedLanguages: Set<HandwritingLanguage>,
+  onPadHeightChanged: (Int) -> Unit,
+  onSwitchLanguage: (HandwritingLanguage) -> Unit,
+  onMathSuggestion: (Long, MathEvaluationResult) -> Unit,
+  onClearHandwritingTextId: () -> Unit,
+  onRequestModelDownload: (Long?, HandwritingLanguage) -> Unit,
+) {
+  if (!(visibleState.currentState || visibleState.targetState)) return
+  val context = LocalContext.current
+  FreeCanvasHandwritingPadOverlay(
+    visible = visible,
+    visibleState = visibleState,
+    isLandscape = isLandscape,
+    textId = hwItemForPad?.id,
+    inkColor =
+      hwItemForPad?.resolvedColor(uiState.canvasBackgroundColor, uiState.textPaletteColors)
+        ?: FreeCanvasTextPalette.resolveContrastAutoColor(uiState.canvasBackgroundColor),
+    existingTextProvider = {
+      val targetId = hwItemForPad?.id ?: return@FreeCanvasHandwritingPadOverlay ""
+      repository.state.value.textItems.firstOrNull { it.id == targetId }?.text.orEmpty()
+    },
+    disableBlur = disableBlur,
+    backdrop = canvasBackdrop,
+    backEnabled = backEnabled,
+    onPadHeightChanged = onPadHeightChanged,
+    activeLanguage = activeLanguage,
+    downloadedLanguages = downloadedLanguages,
+    onSwitchLanguage = onSwitchLanguage,
+    onNewline = repository::appendNewlineToText,
+    onEnableCheckboxEveryLine = { id ->
+      repository.setTextItemCheckboxEveryLine(id, true)
+      repository.showHudMessage(
+        context.getString(R.string.handwriting_pad_checkbox_enabled_toast)
+      )
+    },
+    onAppendRecognizedText = { id, text ->
+      repository.appendHandwrittenText(id, text, activeLanguage)
+      if (uiState.mathFunctionsDetectionEnabled && text.contains('=')) {
+        val updatedLine =
+          repository.state.value.textItems.firstOrNull { it.id == id }?.text.orEmpty()
+        FreeCanvasMathEngine.evaluateFromHandwritingLine(updatedLine, activeLanguage)?.let {
+          onMathSuggestion(id, it)
+        }
+      }
+    },
+    onAppendRecognizedTextWithLanguage = { id, text, lang ->
+      repository.appendHandwrittenText(id, text, lang)
+      if (uiState.mathFunctionsDetectionEnabled && text.contains('=')) {
+        val updatedLine =
+          repository.state.value.textItems.firstOrNull { it.id == id }?.text.orEmpty()
+        FreeCanvasMathEngine.evaluateFromHandwritingLine(updatedLine, lang)?.let {
+          onMathSuggestion(id, it)
+        }
+      }
+    },
+    onReplaceText = repository::replaceHandwrittenText,
+    onBackspace = repository::backspaceHandwrittenText,
+    onClose = {
+      val closingId = handwritingTextId ?: hwItemForPad?.id
+      onClearHandwritingTextId()
+      if (closingId != null) {
+        repository.finishHandwritingOnText(closingId)
+      } else {
+        repository.commitOrClearTextFocus()
+      }
+    },
+    onRequestModelDownload = { lang ->
+      onRequestModelDownload(handwritingTextId ?: hwItemForPad?.id, lang)
+    },
+  )
+}
+
+@Composable
 private fun FreeCanvasMathDetectionHost(
   repository: FreeCanvasRepository,
   mathDetectionEnabled: Boolean,
@@ -4661,6 +4944,8 @@ private fun FreeCanvasMathDetectionHost(
   suggestionTextId: Long?,
   onRequestEnglishModelDownload: () -> Unit,
   onApplyStatuses: (Map<HandwritingLanguage, Boolean>) -> Unit,
+  backdrop: BackdropCaptureState? = null,
+  disableBlur: Boolean = true,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -4733,6 +5018,8 @@ private fun FreeCanvasMathDetectionHost(
       onClearSuggestionTextId()
       onUpdateSuggestion(null)
     },
+    backdrop = backdrop,
+    disableBlur = disableBlur,
     modifier = modifier,
   )
 }
@@ -5074,6 +5361,7 @@ private fun FreeCanvasWorkspaceSettingsAndItemModals(
   downloadedHandwritingLanguages: Set<HandwritingLanguage>,
   onRequestDownloadHandwritingModel: (HandwritingLanguage) -> Unit,
   onRequestDeleteHandwritingModel: (HandwritingLanguage) -> Unit,
+  onToggleMathFunctionsDetection: (Boolean) -> Unit,
 ) {
   if (settingsModalActive) {
     FreeCanvasSettingsModal(
@@ -5149,7 +5437,7 @@ private fun FreeCanvasWorkspaceSettingsAndItemModals(
       onRequestDeleteHandwritingModel = onRequestDeleteHandwritingModel,
       onEraserSizeChange = repository::setAppEraserThickness,
       onToggleStrokeEraser = repository::setStrokeEraserEnabled,
-      onToggleMathFunctionsDetection = repository::setMathFunctionsDetection,
+      onToggleMathFunctionsDetection = onToggleMathFunctionsDetection,
       onToggleRelativeSizeScaling = repository::setRelativeSizeScaling,
       onBrowseExportLocation = onBrowseExportLocation,
       onResetExportLocation = { repository.setExportLocation(null, null) },

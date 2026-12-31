@@ -88,6 +88,11 @@ internal object HandwritingModelStatusStore {
     _hasChecked.value = true
   }
 
+  fun shouldPromptEnglishModelForMathDetection(
+    requestedEnabled: Boolean,
+    downloadedLanguages: Set<HandwritingLanguage> = _downloaded.value,
+  ): Boolean = requestedEnabled && HandwritingLanguage.ENGLISH !in downloadedLanguages
+
   fun refresh(context: Context, onComplete: ((Result<Map<HandwritingLanguage, Boolean>>) -> Unit)? = null) {
     HandwritingModelDownloadController.checkAllModelStatuses(context) { result ->
       result.onSuccess { statusMap -> updateFromStatusMap(statusMap) }
@@ -859,6 +864,8 @@ internal object HandwritingTextFormatter {
    */
   fun normalizePersianHandwritingText(raw: String): String {
     if (raw.isBlank()) return ""
+    val looksLikeMath =
+      raw.any { it == '=' || it == '+' || it == '×' || it == '÷' || it == '^' || it == '/' || it == '*' }
     val filtered = buildString(raw.length) {
       for (ch in raw) {
         val mapped =
@@ -870,6 +877,9 @@ internal object HandwritingTextFormatter {
               append("...")
               continue
             }
+            ',' -> if (looksLikeMath) ',' else '،'
+            ';' -> if (looksLikeMath) ';' else '؛'
+            '?' -> if (looksLikeMath) '?' else '؟'
             else -> ch
           }
         val isPersianOrArabicScript =

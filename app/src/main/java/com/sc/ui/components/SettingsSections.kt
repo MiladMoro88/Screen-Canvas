@@ -1702,7 +1702,10 @@ internal fun ShapeAutoCorrectionSection(
       ) {
         Surface(
           shape = drawerShape,
-          color = MaterialTheme.colorScheme.surfaceContainerLow,
+          color =
+            MaterialTheme.colorScheme.surfaceContainer.copy(
+              alpha = if (LocalBlurEnabled.current) 0.86f else 1f
+            ),
           border = null,
           modifier =
             Modifier.fillMaxWidth()

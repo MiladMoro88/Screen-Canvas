@@ -544,7 +544,7 @@ internal object FreeCanvasMathEngine {
                 if (!matchSym(')')) return null
                 inside
               } else {
-                parsePower() ?: return null
+                parseUnary() ?: return null
               }
             Expr.FuncCall(t.text, arg)
           } else {

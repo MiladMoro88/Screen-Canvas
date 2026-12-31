@@ -118,7 +118,9 @@ internal fun FreeCanvasHandwritingModelDownloadDialog(
   val blurEnabled = !disableBlur && backdrop != null
   val coroutineScope = rememberCoroutineScope()
   val backProgress = remember { Animatable(0f) }
-  val swipeState = rememberSwipeDownDismissState(resetKey = visible, onDismiss = onCancel)
+  val dismissAction: () -> Unit =
+    if (state is HandwritingModelDownloadState.Complete) onDone else onCancel
+  val swipeState = rememberSwipeDownDismissState(resetKey = visible, onDismiss = dismissAction)
   val modalTransitioning = visibleState.currentState != visibleState.targetState
 
   LaunchedEffect(visible) {
@@ -159,7 +161,7 @@ internal fun FreeCanvasHandwritingModelDownloadDialog(
             animationSpec = tween(durationMillis = 115, easing = HwDialogAccelerateEasing),
           )
         }
-        onCancel()
+        dismissAction()
       } catch (e: CancellationException) {
         coroutineScope.launch {
           backProgress.animateTo(
@@ -171,7 +173,7 @@ internal fun FreeCanvasHandwritingModelDownloadDialog(
       }
     }
   } else {
-    BackHandler(enabled = visible) { onCancel() }
+    BackHandler(enabled = visible) { dismissAction() }
   }
 
   val dialogShape = RoundedCornerShape(28.dp)
@@ -254,6 +256,7 @@ internal fun FreeCanvasHandwritingModelDownloadDialog(
                 }
               }
               .pointerInput(Unit) { detectTapGestures {} }
+              .swipeDownDismissHandle(swipeState)
               .testTag("handwriting_model_download_dialog"),
         ) {
           Column(
@@ -268,17 +271,18 @@ internal fun FreeCanvasHandwritingModelDownloadDialog(
                 },
               )
                 .background(popupTint)
-                .padding(horizontal = 22.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(start = 22.dp, end = 22.dp, top = 8.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
           ) {
             Box(
               modifier =
                 Modifier.fillMaxWidth()
+                  .padding(vertical = 4.dp)
                   .swipeDownDismissHandle(swipeState)
                   .testTag("handwriting_model_download_drag_handle"),
               contentAlignment = Alignment.Center,
             ) {
-              PopupDragHandleBar(verticalPadding = 0.dp)
+              PopupDragHandleBar(width = 40.dp, height = 4.dp, verticalPadding = 4.dp)
             }
 
             when (state) {
@@ -1108,6 +1112,7 @@ internal fun FreeCanvasHandwritingModelDeleteDialog(
                 }
               }
               .pointerInput(Unit) { detectTapGestures {} }
+              .swipeDownDismissHandle(swipeState)
               .testTag("handwriting_model_delete_dialog"),
         ) {
           Column(
@@ -1122,17 +1127,18 @@ internal fun FreeCanvasHandwritingModelDeleteDialog(
                 },
               )
                 .background(popupTint)
-                .padding(horizontal = 22.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(start = 22.dp, end = 22.dp, top = 8.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
           ) {
             Box(
               modifier =
                 Modifier.fillMaxWidth()
+                  .padding(vertical = 4.dp)
                   .swipeDownDismissHandle(swipeState)
                   .testTag("handwriting_model_delete_drag_handle"),
               contentAlignment = Alignment.Center,
             ) {
-              PopupDragHandleBar(verticalPadding = 0.dp)
+              PopupDragHandleBar(width = 40.dp, height = 4.dp, verticalPadding = 4.dp)
             }
 
             Row(
