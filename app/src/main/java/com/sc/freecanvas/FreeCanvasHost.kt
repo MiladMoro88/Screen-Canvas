@@ -212,6 +212,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -4949,56 +4950,55 @@ private fun FreeCanvasMathDetectionHost(
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
-  val candidate by repository.brushMathCandidate.collectAsStateWithLifecycle()
   val englishEngine =
     remember(context) { MlKitHandwritingEngine(context.applicationContext, HandwritingLanguage.ENGLISH) }
   DisposableEffect(englishEngine) {
     onDispose { englishEngine.close() }
   }
 
-  LaunchedEffect(candidate?.first, mathDetectionEnabled) {
-    val active = candidate ?: return@LaunchedEffect
-    if (!mathDetectionEnabled) {
-      repository.consumeBrushMathCandidate(active.first)
-      return@LaunchedEffect
-    }
-    repository.consumeBrushMathCandidate(active.first)
-    val downloadedNow = HandwritingModelStatusStore.downloaded.value
-    val englishReadyResult: Result<Boolean> =
-      if (HandwritingModelStatusStore.hasChecked.value) {
-        Result.success(HandwritingLanguage.ENGLISH in downloadedNow)
-      } else {
-        kotlinx.coroutines.suspendCancellableCoroutine { cont ->
-          HandwritingModelDownloadController.checkAllModelStatuses(context) { result ->
-            val mapped =
-              result
-                .onSuccess { onApplyStatuses(it) }
-                .map { it[HandwritingLanguage.ENGLISH] == true }
-            if (cont.isActive) cont.resumeWith(Result.success(mapped))
+  LaunchedEffect(repository, mathDetectionEnabled) {
+    if (!mathDetectionEnabled) return@LaunchedEffect
+    repository.brushMathCandidate.collectLatest { active ->
+      if (active == null) return@collectLatest
+      val (token, strokes) = active
+      try {
+        val downloadedNow = HandwritingModelStatusStore.downloaded.value
+        val englishReadyResult: Result<Boolean> =
+          if (HandwritingModelStatusStore.hasChecked.value) {
+            Result.success(HandwritingLanguage.ENGLISH in downloadedNow)
+          } else {
+            kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+              HandwritingModelDownloadController.checkAllModelStatuses(context) { result ->
+                val mapped =
+                  result
+                    .onSuccess { onApplyStatuses(it) }
+                    .map { it[HandwritingLanguage.ENGLISH] == true }
+                if (cont.isActive) cont.resumeWith(Result.success(mapped))
+              }
+            }
           }
+        val englishReady = englishReadyResult.getOrNull() ?: return@collectLatest
+        if (!englishReady) {
+          onRequestEnglishModelDownload()
+          return@collectLatest
         }
+        val analyzed =
+          kotlinx.coroutines.withContext(Dispatchers.Default) {
+            FreeCanvasMath2DAnalyzer.analyze2DExpression(strokes, englishEngine)
+          }
+        if (analyzed != null) {
+          onClearSuggestionTextId()
+          onUpdateSuggestion(
+            MathSuggestionState(
+              id = onAllocateSuggestionId(),
+              evaluation = analyzed.evaluation,
+              brushResult = analyzed,
+            )
+          )
+        }
+      } finally {
+        repository.consumeBrushMathCandidate(token)
       }
-    val englishReady = englishReadyResult.getOrNull()
-    if (englishReady == null) {
-      return@LaunchedEffect
-    }
-    if (!englishReady) {
-      onRequestEnglishModelDownload()
-      return@LaunchedEffect
-    }
-    val analyzed =
-      kotlinx.coroutines.withContext(Dispatchers.Default) {
-        FreeCanvasMath2DAnalyzer.analyze2DExpression(active.second, englishEngine)
-      }
-    if (analyzed != null) {
-      onClearSuggestionTextId()
-      onUpdateSuggestion(
-        MathSuggestionState(
-          id = onAllocateSuggestionId(),
-          evaluation = analyzed.evaluation,
-          brushResult = analyzed,
-        )
-      )
     }
   }
 

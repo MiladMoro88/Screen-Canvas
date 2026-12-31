@@ -1243,6 +1243,7 @@ internal open class MlKitHandwritingEngine(
               writingAreaHeight.coerceAtLeast(1f),
             )
           )
+          .setPreContext("")
           .build()
       }.getOrNull()
 

@@ -137,6 +137,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun setAlignToEightAxisEnabled(enabled: Boolean) =
     repository.setAlignToEightAxisEnabled(enabled)
 
+  fun setMathFunctionsDetection(enabled: Boolean) =
+    repository.setMathFunctionsDetection(enabled)
+
   fun setScreenAlwaysOn(enabled: Boolean) = repository.setScreenAlwaysOn(enabled)
 
   fun setAutoHideTopBarInFreeCanvas(enabled: Boolean) =

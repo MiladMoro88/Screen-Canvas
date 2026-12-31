@@ -110,6 +110,7 @@ internal data class MenuSettingsCallbacks(
   val onToggleOverlayStrokeEraser: (Boolean) -> Unit,
   val onToggleOverlayShapeAutoCorrection: (Boolean) -> Unit,
   val onToggleOverlayAlignToEightAxis: (Boolean) -> Unit,
+  val onToggleOverlayMathFunctionsDetection: (Boolean) -> Unit = {},
   val onOpenOverlayGestures: () -> Unit,
   val onSelectFreeCanvasBg: (Color) -> Unit,
   val onOpenFreeCanvasBgPicker: () -> Unit,
@@ -643,6 +644,22 @@ internal fun rememberFilteredMainMenuSettings(
           )
         }
       )
+      add(
+        MainMenuSettingSearchItem(
+          id = "overlay_math_functions_detection",
+          breadcrumb = "$overlaySharedPrefix > $grpTools",
+          title = mathDetectionTitle,
+          subtitle = mathDetectionSub,
+          keywords = "mathematical functions detection math solver sqrt sin cos tan fraction radical equation x overlay",
+        ) {
+          com.sc.freecanvas.MathematicalFunctionsDetectionSection(
+            enabled = uiState.mathFunctionsDetectionEnabled,
+            cardTag = if (synced) "math_functions_detection_card" else "overlay_math_functions_detection_card",
+            switchTag = if (synced) "math_functions_detection_switch" else "overlay_math_functions_detection_switch",
+            onToggle = callbacks.onToggleOverlayMathFunctionsDetection,
+          )
+        }
+      )
 
       // Free Canvas Exclusive Settings (always visible)
       add(
@@ -1166,22 +1183,24 @@ internal fun rememberFilteredMainMenuSettings(
           }
         )
       }
-      add(
-        MainMenuSettingSearchItem(
-          id = "fc_math_functions_detection",
-          breadcrumb = "$freeCanvasBreadcrumbPrefix > $grpTools",
-          title = mathDetectionTitle,
-          subtitle = mathDetectionSub,
-          keywords = "mathematical functions detection math solver sqrt sin cos tan fraction radical equation x",
-        ) {
-          com.sc.freecanvas.MathematicalFunctionsDetectionSection(
-            enabled = freeCanvasState.mathFunctionsDetectionEnabled,
-            cardTag = "math_functions_detection_card",
-            switchTag = "math_functions_detection_switch",
-            onToggle = callbacks.onToggleMathFunctionsDetection,
-          )
-        }
-      )
+      if (!synced) {
+        add(
+          MainMenuSettingSearchItem(
+            id = "fc_math_functions_detection",
+            breadcrumb = "$freeCanvasBreadcrumbPrefix > $grpTools",
+            title = mathDetectionTitle,
+            subtitle = mathDetectionSub,
+            keywords = "mathematical functions detection math solver sqrt sin cos tan fraction radical equation x",
+          ) {
+            com.sc.freecanvas.MathematicalFunctionsDetectionSection(
+              enabled = freeCanvasState.mathFunctionsDetectionEnabled,
+              cardTag = "math_functions_detection_card",
+              switchTag = "math_functions_detection_switch",
+              onToggle = callbacks.onToggleMathFunctionsDetection,
+            )
+          }
+        )
+      }
       add(
         MainMenuSettingSearchItem(
           id = "fc_relative_scaling",

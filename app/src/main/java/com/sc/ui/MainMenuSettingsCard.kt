@@ -529,6 +529,13 @@ private fun UnsyncedCanvasCategories(
           alignToEightAxisEnabled = uiState.alignToEightAxisEnabled,
           onToggleAlignToEightAxis = callbacks.onToggleOverlayAlignToEightAxis,
         )
+        SettingsDivider()
+        MathematicalFunctionsDetectionSection(
+          enabled = uiState.mathFunctionsDetectionEnabled,
+          cardTag = "overlay_math_functions_detection_card",
+          switchTag = "overlay_math_functions_detection_switch",
+          onToggle = callbacks.onToggleOverlayMathFunctionsDetection,
+        )
       }
     }
 
@@ -766,6 +773,13 @@ private fun SyncedGeneralSettingsCategory(
         alignToEightAxisEnabled = uiState.alignToEightAxisEnabled,
         onToggleAlignToEightAxis = callbacks.onToggleOverlayAlignToEightAxis,
       )
+      SettingsDivider()
+      MathematicalFunctionsDetectionSection(
+        enabled = uiState.mathFunctionsDetectionEnabled,
+        cardTag = "math_functions_detection_card",
+        switchTag = "math_functions_detection_switch",
+        onToggle = callbacks.onToggleOverlayMathFunctionsDetection,
+      )
     }
 
     // Subsection 2: Overlay (Gestures only)
@@ -836,13 +850,6 @@ private fun SyncedGeneralSettingsCategory(
           freeCanvasState.gestureBindings.values.count { it != GestureAction.NONE },
         subtitle = stringResource(R.string.free_canvas_gestures_subtitle),
         onOpenConfigurator = callbacks.onOpenFreeCanvasGestures,
-      )
-      SettingsDivider()
-      MathematicalFunctionsDetectionSection(
-        enabled = freeCanvasState.mathFunctionsDetectionEnabled,
-        cardTag = "math_functions_detection_card",
-        switchTag = "math_functions_detection_switch",
-        onToggle = callbacks.onToggleMathFunctionsDetection,
       )
       SettingsDivider()
       RelativeSizeScalingSection(

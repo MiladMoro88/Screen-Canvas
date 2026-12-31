@@ -677,6 +677,7 @@ class MainActivity : ComponentActivity() {
           onToggleStrokeEraser = viewModel::setStrokeEraserEnabled,
           onToggleShapeAutoCorrection = viewModel::setShapeAutoCorrectionEnabled,
           onToggleAlignToEightAxis = viewModel::setAlignToEightAxisEnabled,
+          onToggleOverlayMathFunctionsDetection = viewModel::setMathFunctionsDetection,
           onToggleScreenAlwaysOn = viewModel::setScreenAlwaysOn,
           onToggleAutoHideTopBarInFreeCanvas = viewModel::setAutoHideTopBarInFreeCanvas,
           onToggleRotateScreenIndependently = viewModel::setRotateScreenIndependently,

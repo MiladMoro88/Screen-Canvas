@@ -300,6 +300,7 @@ data class DrawingUiState(
   val strokeEraserEnabled: Boolean = true,
   val shapeAutoCorrectionEnabled: Boolean = true,
   val alignToEightAxisEnabled: Boolean = true,
+  val mathFunctionsDetectionEnabled: Boolean = false,
   val syncSettingsEnabled: Boolean = false,
   val easterEggDiscovered: Boolean = false,
   val easterEggEnabled: Boolean = false,
@@ -349,5 +350,6 @@ data class SharedCanvasSettings(
   val strokeEraserEnabled: Boolean,
   val shapeAutoCorrectionEnabled: Boolean,
   val alignToEightAxisEnabled: Boolean,
+  val mathFunctionsDetectionEnabled: Boolean = false,
 )
 

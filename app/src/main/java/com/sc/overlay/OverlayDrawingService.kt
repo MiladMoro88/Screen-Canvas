@@ -74,6 +74,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.sc.R
 import com.sc.drawing.DrawingRepository
 import com.sc.drawing.DrawingTool
 import com.sc.drawing.GestureAction
@@ -82,7 +83,14 @@ import com.sc.drawing.OverlayDirection
 import com.sc.drawing.OverlaySize
 import com.sc.drawing.OverlayTransparency
 import com.sc.drawing.SettingsSyncCoordinator
+import com.sc.freecanvas.FreeCanvasMath2DAnalyzer
+import com.sc.freecanvas.FreeCanvasMathResultPopup
 import com.sc.freecanvas.FreeCanvasRepository
+import com.sc.freecanvas.HandwritingLanguage
+import com.sc.freecanvas.HandwritingModelDownloadController
+import com.sc.freecanvas.HandwritingModelStatusStore
+import com.sc.freecanvas.MathSuggestionState
+import com.sc.freecanvas.MlKitHandwritingEngine
 import com.sc.ui.components.AppHaptics
 import com.sc.ui.components.GestureConfiguratorModal
 import com.sc.ui.theme.ScreenCanvasTheme
@@ -93,9 +101,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 
 private val BUTTERY_EASE_OUT = PathInterpolator(0.22f, 1f, 0.36f, 1f)
 private val OVERLAY_HISTORY_NONEMPTY_MARKER = listOf(emptyList<com.sc.drawing.DrawingStroke>())
@@ -165,6 +176,12 @@ class OverlayDrawingService : Service() {
   private val openPopoverState = mutableStateOf(OverlayPopover.NONE)
   private val popoverOriginState = mutableStateOf(TransformOrigin(0f, 0.08f))
   private var popoverCloseJob: Job? = null
+
+  private var overlayMathEngine: MlKitHandwritingEngine? = null
+  private var overlayMathJob: Job? = null
+  private var mathPopupView: ComposeView? = null
+  private val overlayMathSuggestionState = mutableStateOf<MathSuggestionState?>(null)
+  private var nextOverlayMathSuggestionId = 1L
 
   private var isStopping = false
 
@@ -357,6 +374,7 @@ class OverlayDrawingService : Service() {
         )
       }
     }
+    startOverlayMathObserver(owner)
 
     // 2. Draggable Material You overlay pill (Vertical: right edge; Horizontal: top-right edge)
     val initialScreenSize = getUsableScreenSize()
@@ -1588,11 +1606,159 @@ class OverlayDrawingService : Service() {
     }
   }
 
+  private fun getOverlayStatusBarTopInsetPx(): Int {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      val insetTop =
+        runCatching {
+          windowManager.currentWindowMetrics.windowInsets
+            .getInsetsIgnoringVisibility(WindowInsets.Type.statusBars())
+            .top
+        }.getOrDefault(0)
+      if (insetTop > 0) return insetTop
+    }
+    val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
+    return if (resId > 0) resources.getDimensionPixelSize(resId) else 0
+  }
+
+  private fun startOverlayMathObserver(owner: OverlayLifecycleOwner) {
+    overlayMathJob?.cancel()
+    overlayMathJob =
+      serviceScope.launch {
+        repository.state
+          .map { it.mathFunctionsDetectionEnabled }
+          .distinctUntilChanged()
+          .collectLatest { enabled ->
+            if (!enabled) {
+              hideOverlayMathPopup()
+              return@collectLatest
+            }
+            val engine =
+              overlayMathEngine
+                ?: MlKitHandwritingEngine(applicationContext, HandwritingLanguage.ENGLISH).also {
+                  overlayMathEngine = it
+                }
+            repository.brushMathCandidate.collectLatest { active ->
+              if (active == null) return@collectLatest
+              val (token, strokes) = active
+              try {
+                val downloadedNow = HandwritingModelStatusStore.downloaded.value
+                val englishReadyResult: Result<Boolean> =
+                  if (HandwritingModelStatusStore.hasChecked.value) {
+                    Result.success(HandwritingLanguage.ENGLISH in downloadedNow)
+                  } else {
+                    suspendCancellableCoroutine { cont ->
+                      HandwritingModelDownloadController.checkAllModelStatuses(applicationContext) {
+                        result ->
+                        val mapped =
+                          result
+                            .onSuccess { statusMap ->
+                              HandwritingModelStatusStore.updateFromStatusMap(statusMap)
+                            }
+                            .map { it[HandwritingLanguage.ENGLISH] == true }
+                        if (cont.isActive) cont.resumeWith(Result.success(mapped))
+                      }
+                    }
+                  }
+                val englishReady = englishReadyResult.getOrNull() ?: return@collectLatest
+                if (!englishReady) {
+                  repository.showHudMessage(
+                    getString(R.string.math_english_model_required_toast)
+                  )
+                  return@collectLatest
+                }
+                val analyzed =
+                  withContext(Dispatchers.Default) {
+                    FreeCanvasMath2DAnalyzer.analyze2DExpression(strokes, engine)
+                  }
+                if (analyzed != null && !isStopping) {
+                  showOverlayMathPopup(
+                    owner = owner,
+                    suggestion =
+                      MathSuggestionState(
+                        id = nextOverlayMathSuggestionId++,
+                        evaluation = analyzed.evaluation,
+                        brushResult = analyzed,
+                      ),
+                  )
+                }
+              } finally {
+                repository.consumeBrushMathCandidate(token)
+              }
+            }
+          }
+      }
+  }
+
+  private fun showOverlayMathPopup(owner: OverlayLifecycleOwner, suggestion: MathSuggestionState) {
+    overlayMathSuggestionState.value = suggestion
+    if (mathPopupView != null) return
+    val topMarginPx =
+      getOverlayStatusBarTopInsetPx() + (12f * resources.displayMetrics.density).roundToInt()
+    val mParams =
+      WindowManager.LayoutParams(
+          WindowManager.LayoutParams.WRAP_CONTENT,
+          WindowManager.LayoutParams.WRAP_CONTENT,
+          overlayWindowType(),
+          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+          PixelFormat.TRANSLUCENT,
+        )
+        .apply {
+          gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+          y = topMarginPx
+        }
+    val popupCompose =
+      ComposeView(this).apply {
+        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        setViewTreeLifecycleOwner(owner)
+        setViewTreeViewModelStoreOwner(owner)
+        setViewTreeSavedStateRegistryOwner(owner)
+        setContent {
+          val appLanguage by
+            remember(repository) {
+              repository.state.map { it.appLanguage }.distinctUntilChanged()
+            }.collectAsStateWithLifecycle(initialValue = repository.state.value.appLanguage)
+          val activeSuggestion by overlayMathSuggestionState
+          ScreenCanvasTheme(appLanguage = appLanguage) {
+            FreeCanvasMathResultPopup(
+              suggestion = activeSuggestion,
+              onAccept = { accepted ->
+                val brushRes = accepted.brushResult
+                if (brushRes != null && repository.insertMathResultStrokes(brushRes)) {
+                  repository.showHudMessage(getString(R.string.math_result_inserted_toast))
+                }
+                hideOverlayMathPopup()
+              },
+              onDismiss = { hideOverlayMathPopup() },
+              backdrop = null,
+              disableBlur = true,
+              modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+          }
+        }
+      }
+    mathPopupView = popupCompose
+    val added = runCatching { windowManager.addView(popupCompose, mParams) }.isSuccess
+    if (!added) {
+      mathPopupView = null
+    }
+  }
+
+  private fun hideOverlayMathPopup() {
+    overlayMathSuggestionState.value = null
+    val view = mathPopupView
+    mathPopupView = null
+    removeViewSafely(view)
+  }
+
   private fun stopOverlayGracefully(fromGesture: Boolean = false) {
     if (isStopping) return
     isStopping = true
     edgeSnapAnimator?.cancel()
     popoverCloseJob?.cancel()
+    overlayMathJob?.cancel()
+    overlayMathJob = null
+    hideOverlayMathPopup()
     openPopoverState.value = OverlayPopover.NONE
     popoverVisibleState.value = false
     pillVisibleState.value = false
@@ -1628,6 +1794,11 @@ class OverlayDrawingService : Service() {
   override fun onDestroy() {
     super.onDestroy()
     edgeSnapAnimator?.cancel()
+    overlayMathJob?.cancel()
+    overlayMathJob = null
+    hideOverlayMathPopup()
+    overlayMathEngine?.close()
+    overlayMathEngine = null
     sessionPositionMemory.clear()
     repository.resetOverlaySession()
     val appCtx = applicationContext
@@ -1635,9 +1806,11 @@ class OverlayDrawingService : Service() {
       ScreenCanvasTileService.requestTileSync(appCtx)
     }
     serviceScope.cancel()
+    removeViewSafely(mathPopupView)
     removeViewSafely(popoverView)
     removeViewSafely(pillView)
     removeViewSafely(canvasContainer)
+    mathPopupView = null
     popoverView = null
     pillView = null
     canvasContainer = null

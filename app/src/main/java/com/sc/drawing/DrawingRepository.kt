@@ -15,6 +15,12 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.sc.R
+import com.sc.freecanvas.BrushMathStrokeRecord
+import com.sc.freecanvas.FreeCanvasMath2DAnalyzer
+import com.sc.freecanvas.FreeCanvasMathStrokeBuffer
+import com.sc.freecanvas.FreeCanvasMathStrokeRenderer
+import com.sc.freecanvas.MAX_MATH_RECENT_STROKES
+import com.sc.freecanvas.Math2DAnalysisResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +52,13 @@ class DrawingRepository private constructor(private val appContext: Context?) {
   private var preAreaEraseSnapshot: List<DrawingStroke>? = null
   private var preRefineStrokesSnapshot: List<DrawingStroke>? = null
   private var pendingInsertBeforeStrokeId: Long? = null
+  private var activeStrokeStartTimeMs = 0L
+  internal val mathStrokeBuffer = FreeCanvasMathStrokeBuffer(MAX_MATH_RECENT_STROKES)
+  private val _brushMathCandidate =
+    MutableStateFlow<Pair<Long, List<BrushMathStrokeRecord>>?>(null)
+  internal val brushMathCandidate: StateFlow<Pair<Long, List<BrushMathStrokeRecord>>?> =
+    _brushMathCandidate.asStateFlow()
+  private var nextBrushMathCandidateToken = 1L
   @Volatile internal var onSharedSettingsChanged: ((SharedCanvasSettings) -> Unit)? = null
   @Volatile private var isApplyingSyncedSettings = false
 
@@ -104,6 +117,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
           val savedStrokeEraser = prefs[KEY_STROKE_ERASER]
           val savedShapeAutoCorrection = prefs[KEY_SHAPE_AUTO_CORRECTION]
           val savedAlignToEightAxis = prefs[KEY_ALIGN_TO_EIGHT_AXIS]
+          val savedMathFunctionsDetection = prefs[KEY_MATH_FUNCTIONS_DETECTION]
           val savedScreenAlwaysOn = prefs[KEY_SCREEN_ALWAYS_ON]
           val savedAutoHideTopBar = prefs[KEY_AUTO_HIDE_TOPBAR_IN_FREE_CANVAS]
           val savedRotateScreenIndependently = prefs[KEY_ROTATE_SCREEN_INDEPENDENTLY]
@@ -160,6 +174,8 @@ class DrawingRepository private constructor(private val appContext: Context?) {
                 savedShapeAutoCorrection ?: current.shapeAutoCorrectionEnabled,
               alignToEightAxisEnabled =
                 savedAlignToEightAxis ?: current.alignToEightAxisEnabled,
+              mathFunctionsDetectionEnabled =
+                savedMathFunctionsDetection ?: current.mathFunctionsDetectionEnabled,
               screenAlwaysOn = savedScreenAlwaysOn ?: current.screenAlwaysOn,
               autoHideTopBarInFreeCanvas =
                 savedAutoHideTopBar ?: current.autoHideTopBarInFreeCanvas,
@@ -414,6 +430,57 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     notifySharedSettingsChangedIfSynced()
   }
 
+  fun setMathFunctionsDetection(enabled: Boolean) {
+    _state.update { it.copy(mathFunctionsDetectionEnabled = enabled) }
+    if (!enabled) {
+      _brushMathCandidate.value = null
+    }
+    appContext?.let { ctx ->
+      scope.launch {
+        ctx.drawingDataStore.edit { prefs -> prefs[KEY_MATH_FUNCTIONS_DETECTION] = enabled }
+      }
+    }
+    notifySharedSettingsChangedIfSynced()
+  }
+
+  internal fun consumeBrushMathCandidate(expectedToken: Long) {
+    if (_brushMathCandidate.value?.first == expectedToken) {
+      _brushMathCandidate.value = null
+    }
+  }
+
+  internal fun insertMathResultStrokes(result: Math2DAnalysisResult): Boolean {
+    var inserted = false
+    _state.update { current ->
+      val newStrokes =
+        FreeCanvasMathStrokeRenderer.renderResultStrokes(
+          text = result.evaluation.insertText,
+          anchorLeftX = result.anchorLeftX,
+          anchorCenterY = result.anchorCenterY,
+          expressionHeight = result.expressionHeight,
+          color = result.color,
+          strokeWidthPx = result.strokeWidthPx,
+          allocateStrokeId = { nextStrokeId++ },
+          allocateZOrder = { 0L },
+        )
+      if (newStrokes.isEmpty()) return@update current
+      inserted = true
+      current.copy(
+        undoHistory = current.undoHistory + listOf(current.strokes),
+        strokes = current.strokes + newStrokes,
+        redoHistory = emptyList(),
+      )
+    }
+    if (inserted) {
+      mathStrokeBuffer.clear()
+    }
+    return inserted
+  }
+
+  internal fun showHudMessage(message: String) {
+    showGestureHud(message)
+  }
+
   fun setScreenAlwaysOn(enabled: Boolean) {
     _state.update { it.copy(screenAlwaysOn = enabled) }
     appContext?.let { ctx ->
@@ -495,6 +562,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
       strokeEraserEnabled = s.strokeEraserEnabled,
       shapeAutoCorrectionEnabled = s.shapeAutoCorrectionEnabled,
       alignToEightAxisEnabled = s.alignToEightAxisEnabled,
+      mathFunctionsDetectionEnabled = s.mathFunctionsDetectionEnabled,
     )
   }
 
@@ -541,6 +609,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
           strokeEraserEnabled = snapshot.strokeEraserEnabled,
           shapeAutoCorrectionEnabled = snapshot.shapeAutoCorrectionEnabled,
           alignToEightAxisEnabled = snapshot.alignToEightAxisEnabled,
+          mathFunctionsDetectionEnabled = snapshot.mathFunctionsDetectionEnabled,
         )
       }
       val serializedPalette = resolvedPalette.joinToString(",") { it.toArgb().toString() }
@@ -566,6 +635,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
             prefs[KEY_STROKE_ERASER] = snapshot.strokeEraserEnabled
             prefs[KEY_SHAPE_AUTO_CORRECTION] = snapshot.shapeAutoCorrectionEnabled
             prefs[KEY_ALIGN_TO_EIGHT_AXIS] = snapshot.alignToEightAxisEnabled
+            prefs[KEY_MATH_FUNCTIONS_DETECTION] = snapshot.mathFunctionsDetectionEnabled
           }
         }
       }
@@ -782,6 +852,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
         strokeWidthPx = current.currentThicknessPx,
         tool = activeTool,
       )
+    activeStrokeStartTimeMs = if (activeTool == DrawingTool.BRUSH) System.currentTimeMillis() else 0L
     _state.update { stateNow ->
       stateNow.copy(
         strokes = stateNow.strokes,
@@ -864,9 +935,14 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     val preAreaSnapshot = if (isAreaErasingGesture) preAreaEraseSnapshot else null
     val preRefineSnapshot = preRefineStrokesSnapshot
     val insertBeforeId = pendingInsertBeforeStrokeId
+    val startedAtMs = activeStrokeStartTimeMs
+    val nowMs = System.currentTimeMillis()
+    activeStrokeStartTimeMs = 0L
     clearEraseTracking()
+    var committedStroke: DrawingStroke? = null
     _state.update { current ->
       val active = current.activeStroke ?: return@update current
+      committedStroke = active
       val undoBase = preAreaSnapshot ?: preRefineSnapshot ?: current.strokes
       val insertIdx =
         if (insertBeforeId != null) {
@@ -887,6 +963,24 @@ class DrawingRepository private constructor(private val appContext: Context?) {
         activeStroke = null,
         eraserCursorPosition = null,
       )
+    }
+    val recordedStroke = committedStroke
+    if (recordedStroke != null && recordedStroke.tool == DrawingTool.BRUSH) {
+      val safeStartMs =
+        if (startedAtMs in 1L..nowMs && (nowMs - startedAtMs) <= 60_000L) startedAtMs
+        else nowMs - 80L
+      mathStrokeBuffer.recordStroke(
+        stroke = recordedStroke,
+        startTimeMs = safeStartMs,
+        endTimeMs = nowMs,
+        renderScale = 1f,
+      )
+      if (_state.value.mathFunctionsDetectionEnabled) {
+        val snapshot = mathStrokeBuffer.snapshot()
+        if (FreeCanvasMath2DAnalyzer.detectTrailingEqualsSign(snapshot) != null) {
+          _brushMathCandidate.value = (nextBrushMathCandidateToken++ to snapshot)
+        }
+      }
     }
   }
 
@@ -1023,6 +1117,8 @@ class DrawingRepository private constructor(private val appContext: Context?) {
 
   fun clearCanvas() {
     clearEraseTracking()
+    mathStrokeBuffer.clear()
+    _brushMathCandidate.value = null
     _state.update {
       it.copy(
         strokes = emptyList(),
@@ -1038,6 +1134,8 @@ class DrawingRepository private constructor(private val appContext: Context?) {
 
   fun resetOverlaySession() {
     clearEraseTracking()
+    mathStrokeBuffer.clear()
+    _brushMathCandidate.value = null
     _state.update {
       it.copy(
         strokes = emptyList(),
@@ -1375,6 +1473,8 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     private val KEY_STROKE_ERASER = booleanPreferencesKey("stroke_eraser_enabled")
     private val KEY_SHAPE_AUTO_CORRECTION = booleanPreferencesKey("shape_auto_correction_enabled")
     private val KEY_ALIGN_TO_EIGHT_AXIS = booleanPreferencesKey("align_to_eight_axis_enabled")
+    private val KEY_MATH_FUNCTIONS_DETECTION =
+      booleanPreferencesKey("math_functions_detection_enabled")
     private val KEY_SCREEN_ALWAYS_ON = booleanPreferencesKey("screen_always_on")
     private val KEY_AUTO_HIDE_TOPBAR_IN_FREE_CANVAS =
       booleanPreferencesKey("auto_hide_topbar_in_free_canvas")

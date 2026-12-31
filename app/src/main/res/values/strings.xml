@@ -608,4 +608,5 @@
     <string name="math_functions_detection_subtitle">Detect expressions and x equations ending with = in handwriting and brush strokes</string>
     <string name="math_result_popup_title">Mathematical result:</string>
     <string name="math_result_inserted_toast">Math result inserted</string>
+    <string name="math_english_model_required_toast">Download the English handwriting model in Settings to detect math</string>
 </resources>

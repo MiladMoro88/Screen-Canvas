@@ -2,8 +2,10 @@ package com.sc
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import com.sc.drawing.DrawingRepository
 import com.sc.drawing.DrawingStroke
 import com.sc.drawing.DrawingTool
+import com.sc.drawing.SettingsSyncCoordinator
 import com.sc.freecanvas.FreeCanvasMath2DAnalyzer
 import com.sc.freecanvas.FreeCanvasMathEngine
 import com.sc.freecanvas.FreeCanvasMathStrokeBuffer
@@ -16,6 +18,10 @@ import com.sc.freecanvas.HandwritingModelStatus
 import com.sc.freecanvas.HandwritingRecognizerEngine
 import com.sc.freecanvas.HandwritingStrokePoint
 import com.sc.freecanvas.HandwritingTextFormatter
+import com.sc.freecanvas.Math2DAnalysisResult
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -295,5 +301,134 @@ class ReleaseV271RobolectricTest {
       "Oval must NOT be detected as checkbox gesture",
       HandwritingCheckboxGestureDetector.isSquareOrRoundedSquare(HandwritingInkStroke(ovalPts)),
     )
+  }
+
+  @Test
+  fun overlayDrawingRepositoryEmitsBrushMathCandidateAndInsertsUndoableStrokes() {
+    val repo = DrawingRepository.createForTesting()
+    assertFalse(repo.state.value.mathFunctionsDetectionEnabled)
+
+    repo.setMathFunctionsDetection(true)
+    assertTrue(repo.state.value.mathFunctionsDetectionEnabled)
+
+    // Draw "1 =" in overlay brush coordinates
+    repo.startStroke(Offset(100f, 100f))
+    repo.appendPoints(listOf(Offset(140f, 150f)))
+    repo.finishStroke()
+
+    repo.startStroke(Offset(180f, 115f))
+    repo.appendPoints(listOf(Offset(230f, 115f)))
+    repo.finishStroke()
+
+    repo.startStroke(Offset(180f, 138f))
+    repo.appendPoints(listOf(Offset(230f, 138f)))
+    repo.finishStroke()
+
+    val emitted = repo.brushMathCandidate.value
+    assertNotNull("Overlay DrawingRepository must emit brushMathCandidate on trailing =", emitted)
+    assertEquals(3, emitted!!.second.size)
+
+    // Inserting math result strokes adds undoable strokes and clears buffer
+    val eval = FreeCanvasMathEngine.evaluateExpression("2+2=")
+    assertNotNull(eval)
+    val beforeCount = repo.state.value.strokes.size
+    val inserted =
+      repo.insertMathResultStrokes(
+        Math2DAnalysisResult(
+          evaluation = eval!!,
+          anchorLeftX = 240f,
+          anchorCenterY = 126f,
+          expressionHeight = 50f,
+          color = Color.Black,
+          strokeWidthPx = 6f,
+        )
+      )
+    assertTrue(inserted)
+    assertTrue(repo.state.value.strokes.size > beforeCount)
+    assertTrue(repo.mathStrokeBuffer.snapshot().isEmpty())
+
+    repo.undo()
+    assertEquals(beforeCount, repo.state.value.strokes.size)
+
+    // Clearing canvas and resetting session clear pending candidate & buffer
+    repo.startStroke(Offset(100f, 100f))
+    repo.appendPoints(listOf(Offset(140f, 150f)))
+    repo.finishStroke()
+    repo.clearCanvas()
+    assertTrue(repo.mathStrokeBuffer.snapshot().isEmpty())
+    assertNull(repo.brushMathCandidate.value)
+
+    repo.startStroke(Offset(100f, 100f))
+    repo.appendPoints(listOf(Offset(140f, 150f)))
+    repo.finishStroke()
+    repo.resetOverlaySession()
+    assertTrue(repo.mathStrokeBuffer.snapshot().isEmpty())
+    assertNull(repo.brushMathCandidate.value)
+  }
+
+  @Test
+  fun settingsSyncCoordinatorSyncsMathFunctionsDetectionWhenEnabledOnly() {
+    val overlayRepo = DrawingRepository.createForTesting()
+    val freeCanvasRepo = FreeCanvasRepository.createForTesting()
+    SettingsSyncCoordinator.bind(overlayRepo, freeCanvasRepo)
+
+    // Unsynced: independent toggles
+    overlayRepo.setSyncSettingsEnabled(false)
+    overlayRepo.setMathFunctionsDetection(true)
+    assertFalse(freeCanvasRepo.state.value.mathFunctionsDetectionEnabled)
+
+    freeCanvasRepo.setMathFunctionsDetection(true)
+    overlayRepo.setMathFunctionsDetection(false)
+    assertTrue(freeCanvasRepo.state.value.mathFunctionsDetectionEnabled)
+
+    // Synced: Free Canvas mirrors to Overlay on enable, and updates flow bidirectionally
+    freeCanvasRepo.setMathFunctionsDetection(false)
+    overlayRepo.setMathFunctionsDetection(true)
+    SettingsSyncCoordinator.enableSyncOverridingOverlay(overlayRepo, freeCanvasRepo)
+    assertFalse(overlayRepo.state.value.mathFunctionsDetectionEnabled)
+
+    overlayRepo.setMathFunctionsDetection(true)
+    assertTrue(freeCanvasRepo.state.value.mathFunctionsDetectionEnabled)
+
+    freeCanvasRepo.setMathFunctionsDetection(false)
+    assertFalse(overlayRepo.state.value.mathFunctionsDetectionEnabled)
+  }
+
+  @Test
+  fun brushMathCandidateCollectorDoesNotSelfCancelBeforeRecognitionCompletes() = runBlocking {
+    val repo = DrawingRepository.createForTesting()
+    repo.setMathFunctionsDetection(true)
+
+    var deliveredResult: String? = null
+    val collectorJob =
+      launch {
+        repo.brushMathCandidate.collectLatest { active ->
+          if (active == null) return@collectLatest
+          val (token, _) = active
+          try {
+            // Simulate async model check + ML Kit recognition
+            delay(25L)
+            deliveredResult = "4"
+          } finally {
+            repo.consumeBrushMathCandidate(token)
+          }
+        }
+      }
+
+    repo.startStroke(Offset(100f, 100f))
+    repo.appendPoints(listOf(Offset(140f, 150f)))
+    repo.finishStroke()
+    repo.startStroke(Offset(180f, 115f))
+    repo.appendPoints(listOf(Offset(230f, 115f)))
+    repo.finishStroke()
+    repo.startStroke(Offset(180f, 138f))
+    repo.appendPoints(listOf(Offset(230f, 138f)))
+    repo.finishStroke()
+
+    delay(80L)
+    collectorJob.cancel()
+
+    assertEquals("4", deliveredResult)
+    assertNull("Candidate token must be consumed after collector finishes", repo.brushMathCandidate.value)
   }
 }

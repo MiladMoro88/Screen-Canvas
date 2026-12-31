@@ -1939,6 +1939,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         }
       }
     }
+    notifySharedSettingsChanged()
   }
 
   internal fun consumeBrushMathCandidate(expectedToken: Long) {
@@ -2069,6 +2070,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       strokeEraserEnabled = s.strokeEraserEnabled,
       shapeAutoCorrectionEnabled = s.shapeAutoCorrectionEnabled,
       alignToEightAxisEnabled = s.alignToEightAxisEnabled,
+      mathFunctionsDetectionEnabled = s.mathFunctionsDetectionEnabled,
     )
   }
 
@@ -2122,6 +2124,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
           strokeEraserEnabled = snapshot.strokeEraserEnabled,
           shapeAutoCorrectionEnabled = snapshot.shapeAutoCorrectionEnabled,
           alignToEightAxisEnabled = snapshot.alignToEightAxisEnabled,
+          mathFunctionsDetectionEnabled = snapshot.mathFunctionsDetectionEnabled,
         )
       }
       val serializedPalette = resolvedPalette.joinToString(",") { it.toArgb().toString() }
@@ -2147,6 +2150,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
             prefs[FreeCanvasPrefKeys.STROKE_ERASER] = snapshot.strokeEraserEnabled
             prefs[FreeCanvasPrefKeys.SHAPE_AUTO_CORRECTION] = snapshot.shapeAutoCorrectionEnabled
             prefs[FreeCanvasPrefKeys.ALIGN_TO_EIGHT_AXIS] = snapshot.alignToEightAxisEnabled
+            prefs[FreeCanvasPrefKeys.MATH_FUNCTIONS_DETECTION] =
+              snapshot.mathFunctionsDetectionEnabled
           }
         }
       }

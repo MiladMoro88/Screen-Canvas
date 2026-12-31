@@ -197,6 +197,7 @@ fun ScreenCanvasScreen(
   onSaveGestureBindings: (Map<GestureTrigger, GestureAction>) -> Unit = {},
   onToggleShapeAutoCorrection: (Boolean) -> Unit = {},
   onToggleAlignToEightAxis: (Boolean) -> Unit = {},
+  onToggleOverlayMathFunctionsDetection: (Boolean) -> Unit = {},
   onToggleScreenAlwaysOn: (Boolean) -> Unit = {},
   onToggleAutoHideTopBarInFreeCanvas: (Boolean) -> Unit = {},
   onToggleRotateScreenIndependently: (Boolean) -> Unit = {},
@@ -290,6 +291,7 @@ fun ScreenCanvasScreen(
   }
   var menuHandwritingDownloadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
   var pendingEnableMathAfterMenuDownload by remember { mutableStateOf(false) }
+  var pendingEnableOverlayMathAfterMenuDownload by remember { mutableStateOf(false) }
   var menuHandwritingCheckGeneration by remember { mutableStateOf(0) }
   var menuPendingDeleteHandwritingLang by remember { mutableStateOf<HandwritingLanguage?>(null) }
   var menuLastDeleteHandwritingLang by remember { mutableStateOf(HandwritingLanguage.ENGLISH) }
@@ -970,6 +972,7 @@ fun ScreenCanvasScreen(
       onToggleStrokeEraser,
       onToggleShapeAutoCorrection,
       onToggleAlignToEightAxis,
+      onToggleOverlayMathFunctionsDetection,
       onSetSyncSettingsEnabled,
     ) {
       MenuSettingsCallbacks(
@@ -994,6 +997,58 @@ fun ScreenCanvasScreen(
         onToggleOverlayStrokeEraser = onToggleStrokeEraser,
         onToggleOverlayShapeAutoCorrection = onToggleShapeAutoCorrection,
         onToggleOverlayAlignToEightAxis = onToggleAlignToEightAxis,
+        onToggleOverlayMathFunctionsDetection = { enabled ->
+          if (!enabled) {
+            pendingEnableOverlayMathAfterMenuDownload = false
+            onToggleOverlayMathFunctionsDetection(false)
+          } else if (HandwritingModelStatusStore.hasChecked.value) {
+            if (HandwritingModelStatusStore.shouldPromptEnglishModelForMathDetection(true)) {
+              pendingEnableOverlayMathAfterMenuDownload = true
+              menuHandwritingModelDownloadState =
+                HandwritingModelDownloadState.ConfirmRequired(
+                  availableLanguages = listOf(HandwritingLanguage.ENGLISH),
+                  selectedLanguages = setOf(HandwritingLanguage.ENGLISH),
+                )
+            } else {
+              pendingEnableOverlayMathAfterMenuDownload = false
+              onToggleOverlayMathFunctionsDetection(true)
+            }
+          } else {
+            val gen = ++menuHandwritingCheckGeneration
+            pendingEnableOverlayMathAfterMenuDownload = true
+            menuHandwritingModelDownloadState = HandwritingModelDownloadState.Checking
+            HandwritingModelStatusStore.refresh(context) { result ->
+              if (gen != menuHandwritingCheckGeneration) return@refresh
+              result
+                .onSuccess { statusMap ->
+                  val downloaded = statusMap.filterValues { it }.keys.toSet()
+                  if (HandwritingModelStatusStore.shouldPromptEnglishModelForMathDetection(true, downloaded)) {
+                    menuHandwritingModelDownloadState =
+                      HandwritingModelDownloadState.ConfirmRequired(
+                        availableLanguages = listOf(HandwritingLanguage.ENGLISH),
+                        selectedLanguages = setOf(HandwritingLanguage.ENGLISH),
+                      )
+                  } else {
+                    pendingEnableOverlayMathAfterMenuDownload = false
+                    menuHandwritingModelDownloadState = HandwritingModelDownloadState.Idle
+                    onToggleOverlayMathFunctionsDetection(true)
+                  }
+                }
+                .onFailure { error ->
+                  menuHandwritingModelDownloadState =
+                    HandwritingModelDownloadState.Failed(
+                      reason = error.localizedMessage,
+                      kind =
+                        HandwritingModelDownloadController.classifyFailure(
+                          error,
+                          error.localizedMessage,
+                        ),
+                      retryLanguages = listOf(HandwritingLanguage.ENGLISH),
+                    )
+                }
+            }
+          }
+        },
         onOpenOverlayGestures = { gestureConfiguratorScope = MenuSettingsScope.OVERLAY },
         onSelectFreeCanvasBg = { color ->
           effectiveFreeCanvasRepo.selectPresetBackgroundColor(color)
@@ -2869,9 +2924,15 @@ fun ScreenCanvasScreen(
                 HandwritingModelDownloadController.downloadModels(context, queue) { next ->
                   if (next is HandwritingModelDownloadState.Complete) {
                     HandwritingModelStatusStore.markDownloaded(next.downloadedLanguages)
-                    if (pendingEnableMathAfterMenuDownload && HandwritingLanguage.ENGLISH in next.downloadedLanguages) {
-                      effectiveFreeCanvasRepo.setMathFunctionsDetection(true)
-                      pendingEnableMathAfterMenuDownload = false
+                    if (HandwritingLanguage.ENGLISH in next.downloadedLanguages) {
+                      if (pendingEnableMathAfterMenuDownload) {
+                        effectiveFreeCanvasRepo.setMathFunctionsDetection(true)
+                        pendingEnableMathAfterMenuDownload = false
+                      }
+                      if (pendingEnableOverlayMathAfterMenuDownload) {
+                        onToggleOverlayMathFunctionsDetection(true)
+                        pendingEnableOverlayMathAfterMenuDownload = false
+                      }
                     }
                   }
                   menuHandwritingModelDownloadState = next
@@ -2906,6 +2967,7 @@ fun ScreenCanvasScreen(
             menuHandwritingCheckGeneration++
             menuHandwritingDownloadJob = null
             pendingEnableMathAfterMenuDownload = false
+            pendingEnableOverlayMathAfterMenuDownload = false
             menuHandwritingModelDownloadState = HandwritingModelDownloadState.Idle
           },
           onCancel = {
@@ -2913,6 +2975,7 @@ fun ScreenCanvasScreen(
             menuHandwritingDownloadJob?.cancel()
             menuHandwritingDownloadJob = null
             pendingEnableMathAfterMenuDownload = false
+            pendingEnableOverlayMathAfterMenuDownload = false
             menuHandwritingModelDownloadState = HandwritingModelDownloadState.Idle
           },
         )
