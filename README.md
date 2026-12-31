@@ -2,8 +2,8 @@
 
 Draw, annotate, highlight, check off tasks, and take notes anywhere on Android — right on top of any app with the floating **Overlay**, or inside **Free Canvas**, an expansive workspace with multi-page PDF annotation, images, rich text boxes with per-line checkboxes, custom fonts, and portable `.dcf` packages.
 
-> **[⬇️ Download Screen Canvas v2.7.1 (Releases Page)](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.7.1)**  
-> **Latest version:** `2.7.1` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
+> **[⬇️ Download Screen Canvas v2.7.2 (Releases Page)](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.7.2)**  
+> **Latest version:** `2.7.2` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
 > **Developers:** Looking for architecture details, module maps, DataStore keys, build workflow, or full technical history? See **[`README_Technical.md`](./README_Technical.md)**.
 
 ### 📑 Navigation
@@ -38,7 +38,7 @@ Draw, annotate, highlight, check off tasks, and take notes anywhere on Android �
 
 ## 🚀 Getting Started
 
-1. **Install the APK** — Click [here to open the releases page of version 2.7.1](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.7.1) to download and install the APK on Android 7.0 (API 24) or newer.
+1. **Install the APK** — Click [here to open the releases page of version 2.7.2](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.7.2) to download and install the APK on Android 7.0 (API 24) or newer.
 2. **Allow Overlay Permission (for Overlay mode)** — Tap **Show Overlay** (or the permission prompt) on the Main Menu and grant *Display over other apps*. After granting permission, Screen Canvas simply stops asking — tap **Show Overlay** whenever you want to launch it. Free Canvas works right away without extra permissions.
 3. **Quick Ways to Launch**
    - **Quick Settings Tile:** Add the *Screen Canvas* tile to your notification shade to toggle the floating overlay from anywhere.
@@ -196,7 +196,11 @@ Every setting in Screen Canvas is listed below. You can also find any option ins
 
 ## 🗒️ Changelog
 
-### 2.7.1 (Latest)
+### 2.7.2 (Latest)
+- 🧽 **Erased Drawings Forgotten Immediately:** Brush math detection in both **Free Canvas** and the **Overlay** now immediately forgets strokes removed by the **stroke eraser**, covered by the **area eraser**, cleared with **Clear Canvas**, or changed via **Undo/Redo** and canvas resets — no more stale erased ink breaking new expressions.
+- ➗ **Fixed Powers Inside Fractions (e.g., `2²` in Denominators):** Improved fraction and superscript grouping so exponents drawn inside denominators or numerators (even when close to the base digit, brushing near the fraction bar, slightly overhanging the bar, or written small) stay separated and detected as powers instead of collapsing to the base digit. Also merges consecutive superscript digits (like `2¹⁰`).
+
+### 2.7.1
 - 🖌️ **Fixed 2D Brush Math Detection (Canvas, PDF & Overlay):** Fixed a bug where the brush math analyzer cancelled itself immediately before finishing recognition; made detection scale-invariant across zoomed infinite canvases, paged canvases, and PDFs (removing hardcoded size limits); fixed stroke timestamp tracking and ML Kit math-symbol preservation (`×`, `÷`, `−`, `√`, `π`, superscripts); added `÷` dot-bar-dot recognition and crossed-bar guards so `+` isn't mistaken for a fraction; and stopped transient model-status check failures from falsely prompting a download.
 - 🪟 **Over-the-Screen Overlay Math & Toggle Placement:** Added 2D brush math detection directly to the floating **Overlay** with a dedicated non-focusable top result pill (tap to insert handwritten-style undoable strokes, swipe or wait 5 seconds to dismiss). The **Mathematical Functions Detection** toggle now appears in **Overlay → Tools**, **Free Canvas → Tools**, and merges into **General → Tools** when **Sync Settings** is on.
 - 🔤 **Any Single-Letter Equation Variable:** Equations in handwriting, keyboard text, and brush drawing now detect and solve for **any single English letter** (e.g., `n`, `a`, `y`, `t`, `r`, `m`), not just `x`, while keeping `π` and `e` as constants. Handwritten stroke output now includes vector glyphs for every English letter `a`–`z`.

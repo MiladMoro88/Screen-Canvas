@@ -1,6 +1,6 @@
 # 🛠️ Screen Canvas — Technical Reference (`README_Technical.md`)
 
-Comprehensive technical reference, architecture guide, module/function catalog, data schemas, signing certificate details, and release workflow for **Screen Canvas**. Looking for the user-facing feature overview and guide? See **[`README.md`](./README.md)** or download **[v2.7.1 Releases](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.7.1)**.
+Comprehensive technical reference, architecture guide, module/function catalog, data schemas, signing certificate details, and release workflow for **Screen Canvas**. Looking for the user-facing feature overview and guide? See **[`README.md`](./README.md)** or download **[v2.7.2 Releases](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.7.2)**.
 
 ### 📑 Table of Contents
 1. [🧭 Project Identity & Runtime Summary](#1--project-identity--runtime-summary)
@@ -10,7 +10,7 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 5. [🧩 Module & Function Reference](#5--module--function-reference)
 6. [🗄️ DataStore Preference Keys](#6-️-datastore-preference-keys)
 7. [🧪 Automated Test Suite (`app/src/test/java/com/sc/`)](#7--automated-test-suite-appsrctestjavacomsc)
-8. [🗂️ Version History Summary (2.7.1 → 2.0.0-beta6)](#8-️-version-history-summary-271--200-beta6)
+8. [🗂️ Version History Summary (2.7.2 → 2.0.0-beta6)](#8-️-version-history-summary-272--200-beta6)
 
 ---
 
@@ -20,13 +20,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.7.1` |
-| **Version Code** | `108` |
+| **Version Name** | `2.7.2` |
+| **Version Code** | `109` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Release Output** | Automated via GitHub Actions (`.github/workflows/release.yml`) → [GitHub Releases (`v2.7.1`)](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.7.1) (no local `apk/` folder) |
+| **Release Output** | Automated via GitHub Actions (`.github/workflows/release.yml`) → [GitHub Releases (`v2.7.2`)](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.7.2) (no local `apk/` folder) |
 
 ### High-Level Architecture
 
@@ -495,8 +495,12 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 
 ---
 
-## 8. 🗂️ Version History Summary (2.7.1 → 2.0.0-beta6)
+## 8. 🗂️ Version History Summary (2.7.2 → 2.0.0-beta6)
 
+- **2.7.2** (`versionCode = 109`):
+  - Fixed erased strokes lingering in brush math detection (`FreeCanvasMathStrokeBuffer`, `FreeCanvasRepository`, `DrawingRepository`): added `retainStrokeIds()`, `removeTouchedByEraserStroke()`, and `syncWithLiveStrokes(liveStrokes, restoreMissing, renderScale)` (reusing `StrokeEraseHelper.eraseTouchedStrokesBatch` for area-eraser occlusion), invoked on stroke erase, area erase, brush math candidate emission, `cancelActiveStroke()`, `undo()` (with `restoreMissing = true` so undoing an erase restores the stroke), and `redo()` (re-syncing redone brush strokes while clearing stale `_brushMathCandidate`), and cleared `mathStrokeBuffer` / `_brushMathCandidate` on `FreeCanvasRepository.clearCanvas()`, `resetCanvasSession()`, and `resetToEmptyCanvas()`.
+  - Fixed superscript detection inside fraction denominators/numerators (`FreeCanvasMath2DAnalyzer`): computed `localRefHeight` per recursive region, required meaningful vertical penetration on both sides of `barY` before marking a horizontal bar as crossed (so exponents grazing the bar don't disable the fraction), relaxed fraction `above`/`below` classification with an upper-right exponent pull-in pass, added `isUpperRightSuperscriptCandidate()` to stop `intersectPad` and cluster merging from swallowing exponents like `²` into `2`, refined Pass 4 superscript thresholds with multi-digit exponent merging (e.g., `2¹⁰`), and widened the ML Kit upscale threshold (`maxDim < 44f`) so small exponents remain crisp.
+  - Added `ReleaseV272RobolectricTest.kt`.
 - **2.7.1** (`versionCode = 108`):
   - Fixed self-cancelling brush math collector in `FreeCanvasMathDetectionHost` (`FreeCanvasHost.kt`): switched from `LaunchedEffect(candidate?.first, mathDetectionEnabled)` calling `consumeBrushMathCandidate` before suspension to `LaunchedEffect(repository, mathDetectionEnabled)` with `repository.brushMathCandidate.collectLatest { ... }` and `finally { repository.consumeBrushMathCandidate(token) }`, and added `.setPreContext("")` in `MlKitHandwritingEngine.recognizeMathCandidates()`.
   - Added 2D brush math detection to the floating screen overlay (`DrawingModels.kt`, `DrawingRepository.kt`, `OverlayDrawingService.kt`): persisted `math_functions_detection_enabled`, added rolling `mathStrokeBuffer` / `brushMathCandidate` / `insertMathResultStrokes()` / `showHudMessage()`, wired bidirectional sync through `SharedCanvasSettings` + `SettingsSyncCoordinator`, and hosted `FreeCanvasMathResultPopup` in a dedicated non-focusable `WRAP_CONTENT` top `WindowManager` window so tap/swipe work reliably over `OverlayCanvasContainer`.

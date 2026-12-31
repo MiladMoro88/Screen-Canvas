@@ -929,6 +929,10 @@ class DrawingRepository private constructor(private val appContext: Context?) {
           eraserCursorPosition = null,
         )
       }
+      mathStrokeBuffer.syncWithLiveStrokes(_state.value.strokes)
+      if (preSnapshot != null && _state.value.strokes.size < preSnapshot.size) {
+        _brushMathCandidate.value = null
+      }
       return
     }
 
@@ -965,10 +969,14 @@ class DrawingRepository private constructor(private val appContext: Context?) {
       )
     }
     val recordedStroke = committedStroke
-    if (recordedStroke != null && recordedStroke.tool == DrawingTool.BRUSH) {
+    if (recordedStroke != null && recordedStroke.tool == DrawingTool.ERASER) {
+      mathStrokeBuffer.removeTouchedByEraserStroke(recordedStroke)
+      _brushMathCandidate.value = null
+    } else if (recordedStroke != null && recordedStroke.tool == DrawingTool.BRUSH) {
       val safeStartMs =
         if (startedAtMs in 1L..nowMs && (nowMs - startedAtMs) <= 60_000L) startedAtMs
         else nowMs - 80L
+      mathStrokeBuffer.syncWithLiveStrokes(_state.value.strokes)
       mathStrokeBuffer.recordStroke(
         stroke = recordedStroke,
         startTimeMs = safeStartMs,
@@ -1083,6 +1091,13 @@ class DrawingRepository private constructor(private val appContext: Context?) {
         eraserCursorPosition = null,
       )
     }
+    if (rollbackStrokes != null) {
+      mathStrokeBuffer.syncWithLiveStrokes(
+        liveStrokes = _state.value.strokes,
+        restoreMissing = true,
+        renderScale = 1f,
+      )
+    }
   }
 
   fun undo() {
@@ -1098,6 +1113,12 @@ class DrawingRepository private constructor(private val appContext: Context?) {
         eraserCursorPosition = null,
       )
     }
+    mathStrokeBuffer.syncWithLiveStrokes(
+      liveStrokes = _state.value.strokes,
+      restoreMissing = true,
+      renderScale = 1f,
+    )
+    _brushMathCandidate.value = null
   }
 
   fun redo() {
@@ -1113,6 +1134,12 @@ class DrawingRepository private constructor(private val appContext: Context?) {
         eraserCursorPosition = null,
       )
     }
+    mathStrokeBuffer.syncWithLiveStrokes(
+      liveStrokes = _state.value.strokes,
+      restoreMissing = true,
+      renderScale = 1f,
+    )
+    _brushMathCandidate.value = null
   }
 
   fun clearCanvas() {

@@ -4406,6 +4406,10 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         withRecomputedUnsavedChanges(nextState)
       }
       updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
+      mathStrokeBuffer.syncWithLiveStrokes(_state.value.strokes)
+      if (preSnapshot != null && _state.value.strokes.size < preSnapshot.size) {
+        _brushMathCandidate.value = null
+      }
       return
     }
 
@@ -4510,10 +4514,14 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     }
     val recordedStroke = committedStroke
     updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
-    if (recordedStroke != null && recordedStroke.tool == DrawingTool.BRUSH) {
+    if (recordedStroke != null && recordedStroke.tool == DrawingTool.ERASER) {
+      mathStrokeBuffer.removeTouchedByEraserStroke(recordedStroke)
+      _brushMathCandidate.value = null
+    } else if (recordedStroke != null && recordedStroke.tool == DrawingTool.BRUSH) {
       val safeStartMs =
         if (startedAtMs in 1L..nowMs && (nowMs - startedAtMs) <= 60_000L) startedAtMs
         else nowMs - 80L
+      mathStrokeBuffer.syncWithLiveStrokes(_state.value.strokes)
       mathStrokeBuffer.recordStroke(
         stroke = recordedStroke,
         startTimeMs = safeStartMs,
@@ -4661,6 +4669,13 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         eraserCursorCanvasPosition = null,
       )
     }
+    if (rollbackStrokes != null) {
+      mathStrokeBuffer.syncWithLiveStrokes(
+        liveStrokes = _state.value.strokes,
+        restoreMissing = true,
+        renderScale = _state.value.renderScale,
+      )
+    }
   }
 
   fun undo() {
@@ -4698,6 +4713,12 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       withRecomputedUnsavedChanges(normalized)
     }
     updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
+    mathStrokeBuffer.syncWithLiveStrokes(
+      liveStrokes = _state.value.strokes,
+      restoreMissing = true,
+      renderScale = _state.value.renderScale,
+    )
+    _brushMathCandidate.value = null
   }
 
   fun redo() {
@@ -4735,10 +4756,18 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       withRecomputedUnsavedChanges(normalized)
     }
     updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
+    mathStrokeBuffer.syncWithLiveStrokes(
+      liveStrokes = _state.value.strokes,
+      restoreMissing = true,
+      renderScale = _state.value.renderScale,
+    )
+    _brushMathCandidate.value = null
   }
 
   fun clearCanvas() {
     clearEraseTracking()
+    mathStrokeBuffer.clear()
+    _brushMathCandidate.value = null
     preEditTextSnapshot = null
     preTransformTextSnapshot = null
     preTransformImageSnapshot = null
@@ -4782,6 +4811,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
 
   fun resetCanvasSession() {
     clearEraseTracking()
+    mathStrokeBuffer.clear()
+    _brushMathCandidate.value = null
     preEditTextSnapshot = null
     preTransformTextSnapshot = null
     preTransformImageSnapshot = null
@@ -5131,6 +5162,8 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
   fun resetToEmptyCanvas() {
     commitOrClearTextFocus()
     clearEraseTracking()
+    mathStrokeBuffer.clear()
+    _brushMathCandidate.value = null
     preEditTextSnapshot = null
     preTransformTextSnapshot = null
     preTransformImageSnapshot = null
