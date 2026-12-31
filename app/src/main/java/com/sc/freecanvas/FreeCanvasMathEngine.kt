@@ -25,7 +25,7 @@ internal data class MathEvaluationResult(
 
 /**
  * Pure Kotlin math normalizer, recursive-descent expression parser, evaluator (degrees default),
- * and single-variable `x` equation solver. Zero external dependencies.
+ * and single-variable equation solver for any English letter variable (`a`–`z`). Zero external dependencies.
  */
 internal object FreeCanvasMathEngine {
   private const val EPS = 1e-9
@@ -68,9 +68,9 @@ internal object FreeCanvasMathEngine {
     }
     var out = sb.toString().replace("\\s+".toRegex(), "")
     // Common handwriting OCR fixups inside math context only.
-    out = out.replace("X", "x")
-    out = out.replace("(?<=[0-9)\\]])x(?=[0-9(\\[])".toRegex(), "*")
-    // Handle Persian/English trailing `sqrt` without parentheses? Left to parser implicit/postfix.
+    // Convert `x`/`X` used strictly between digits (e.g. `2x3` -> `2*3`) while preserving variables
+    // like `2x+4=10`, `2x(x+1)=0`, `2n+4=10`, `3A=9`.
+    out = out.replace("(?<=[0-9)\\]])[xX](?=[0-9])".toRegex(), "*")
     return out
   }
 
@@ -128,7 +128,7 @@ internal object FreeCanvasMathEngine {
     // Case 1: Evaluation (no RHS or empty RHS after `=`).
     if (rhsRaw.isBlank()) {
       val expr = parse(lhsRaw, allowNamedFunctions) ?: return null
-      if (expr.containsVariableX()) return null
+      if (expr.variables().isNotEmpty()) return null
       val value = expr.eval(0.0)
       if (!value.isFinite()) return null
       val formatted = formatNumber(value)
@@ -141,21 +141,23 @@ internal object FreeCanvasMathEngine {
       )
     }
 
-    // Case 2: Equation with RHS present -> solve for `x`.
+    // Case 2: Equation with RHS present -> solve for the single variable (any letter `a`–`z`).
     val lhsExpr = parse(lhsRaw, allowNamedFunctions) ?: return null
     val rhsExpr = parse(rhsRaw, allowNamedFunctions) ?: return null
     val diffExpr = Expr.Binary(Expr.Op.SUB, lhsExpr, rhsExpr)
-    if (!diffExpr.containsVariableX()) return null
+    val vars = diffExpr.variables()
+    if (vars.size != 1) return null
+    val varName = vars.single()
 
-    val roots = solveForX(diffExpr) ?: return null
+    val roots = solveForVariable(diffExpr) ?: return null
     if (roots.isEmpty()) return null
     val formattedRoots = formatRoots(roots)
     val lhsDisp = formatDisplayExpression(lhsRaw)
     val rhsDisp = formatDisplayExpression(rhsRaw)
     return MathEvaluationResult(
-      displayExpression = "$lhsDisp = $rhsDisp, x=$formattedRoots",
-      resultText = "x=$formattedRoots",
-      insertText = ", x=$formattedRoots",
+      displayExpression = "$lhsDisp = $rhsDisp, $varName=$formattedRoots",
+      resultText = "$varName=$formattedRoots",
+      insertText = ", $varName=$formattedRoots",
       isEquation = true,
     )
   }
@@ -210,8 +212,8 @@ internal object FreeCanvasMathEngine {
     return result
   }
 
-  private fun solveForX(fExpr: Expr): List<Double>? {
-    fun f(x: Double): Double = runCatching { fExpr.eval(x) }.getOrDefault(Double.NaN)
+  private fun solveForVariable(fExpr: Expr): List<Double>? {
+    fun f(v: Double): Double = runCatching { fExpr.eval(v) }.getOrDefault(Double.NaN)
 
     // 1. Try exact linear / quadratic polynomial probe first (fast & clean for school algebra).
     val f0 = f(0.0)
@@ -303,25 +305,29 @@ internal object FreeCanvasMathEngine {
   }
 
   private sealed interface Expr {
-    fun eval(x: Double): Double
-    fun containsVariableX(): Boolean
+    fun eval(varValue: Double): Double
+    fun collectVariables(out: MutableSet<String>)
+
+    fun variables(): Set<String> = mutableSetOf<String>().also(::collectVariables)
 
     data class NumberLit(val value: Double) : Expr {
-      override fun eval(x: Double): Double = value
-      override fun containsVariableX(): Boolean = false
+      override fun eval(varValue: Double): Double = value
+      override fun collectVariables(out: MutableSet<String>) = Unit
     }
 
-    data object VarX : Expr {
-      override fun eval(x: Double): Double = x
-      override fun containsVariableX(): Boolean = true
+    data class Var(val name: String) : Expr {
+      override fun eval(varValue: Double): Double = varValue
+      override fun collectVariables(out: MutableSet<String>) {
+        out.add(name)
+      }
     }
 
     enum class Op { ADD, SUB, MUL, DIV, POW }
 
     data class Binary(val op: Op, val left: Expr, val right: Expr) : Expr {
-      override fun eval(x: Double): Double {
-        val l = left.eval(x)
-        val r = right.eval(x)
+      override fun eval(varValue: Double): Double {
+        val l = left.eval(varValue)
+        val r = right.eval(varValue)
         return when (op) {
           Op.ADD -> l + r
           Op.SUB -> l - r
@@ -331,17 +337,22 @@ internal object FreeCanvasMathEngine {
         }
       }
 
-      override fun containsVariableX(): Boolean = left.containsVariableX() || right.containsVariableX()
+      override fun collectVariables(out: MutableSet<String>) {
+        left.collectVariables(out)
+        right.collectVariables(out)
+      }
     }
 
     data class UnaryMinus(val inner: Expr) : Expr {
-      override fun eval(x: Double): Double = -inner.eval(x)
-      override fun containsVariableX(): Boolean = inner.containsVariableX()
+      override fun eval(varValue: Double): Double = -inner.eval(varValue)
+      override fun collectVariables(out: MutableSet<String>) {
+        inner.collectVariables(out)
+      }
     }
 
     data class FuncCall(val name: String, val arg: Expr) : Expr {
-      override fun eval(x: Double): Double {
-        val v = arg.eval(x)
+      override fun eval(varValue: Double): Double {
+        val v = arg.eval(varValue)
         return when (name) {
           "sqrt" -> if (v < 0.0) Double.NaN else sqrt(v)
           "sin" -> sin(v * DEG_TO_RAD)
@@ -360,7 +371,9 @@ internal object FreeCanvasMathEngine {
         }
       }
 
-      override fun containsVariableX(): Boolean = arg.containsVariableX()
+      override fun collectVariables(out: MutableSet<String>) {
+        arg.collectVariables(out)
+      }
     }
   }
 
@@ -417,8 +430,8 @@ internal object FreeCanvasMathEngine {
                 tokens.add(Token.Num(Math.E))
                 pos += 1
               }
-              word[pos] == 'x' -> {
-                tokens.add(Token.Ident("x"))
+              word[pos] in 'a'..'z' -> {
+                tokens.add(Token.Ident(word[pos].toString()))
                 pos += 1
               }
               else -> return null
@@ -535,9 +548,7 @@ internal object FreeCanvasMathEngine {
         }
         is Token.Ident -> {
           consume()
-          if (t.text == "x") {
-            Expr.VarX
-          } else if (t.text in supportedFunctions) {
+          if (t.text in supportedFunctions) {
             val arg =
               if (matchSym('(')) {
                 val inside = parseAddSub() ?: return null
@@ -547,6 +558,8 @@ internal object FreeCanvasMathEngine {
                 parseUnary() ?: return null
               }
             Expr.FuncCall(t.text, arg)
+          } else if (t.text.length == 1 && t.text[0] in 'a'..'z') {
+            Expr.Var(t.text)
           } else {
             null
           }

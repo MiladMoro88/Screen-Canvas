@@ -4193,6 +4193,9 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         tool = activeTool,
         zOrder = assignedZOrder,
       )
+    if (!activeStrokeStartedFromEdge) {
+      activeStrokeStartTimeMs = System.currentTimeMillis()
+    }
     _state.update { stateNow ->
       stateNow.copy(
         activeStroke = stroke,
@@ -4412,10 +4415,13 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     val startedFromEdge = activeStrokeStartedFromEdge
     val startedAtMs = activeStrokeStartTimeMs
     activeStrokeStartedFromEdge = false
+    activeStrokeStartTimeMs = 0L
     lastCommittedEdgePreEraseStrokes = null
     val nowMs = System.currentTimeMillis()
     var updatedSlotsSnapshot: List<FreeCanvasSaveSlot>? = null
     var currentDarkTheme = false
+    var committedStroke: DrawingStroke? = null
+    var committedRenderScale = 1f
     _state.update { current ->
       val active = current.activeStroke
       if (active == null && !committedCrossPageSegments) return@update current
@@ -4423,7 +4429,11 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         lastCommittedEdgeStrokeId =
           if (startedFromEdge && (nowMs - startedAtMs) <= 1200L) active.id else null
         lastCommittedEdgeTimeMs = nowMs
+        committedStroke = active
+      } else if (committedCrossPageSegments) {
+        committedStroke = current.strokes.lastOrNull()
       }
+      committedRenderScale = current.renderScale
       val undoBaseStrokes =
         if (committedCrossPageSegments && preCrossPageSnapshot != null) {
           preCrossPageSnapshot
@@ -4493,13 +4503,17 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       }
       withRecomputedUnsavedChanges(nextState)
     }
-    val committedStroke = _state.value.strokes.lastOrNull()
+    val recordedStroke = committedStroke
     updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
-    if (committedStroke != null && committedStroke.tool == DrawingTool.BRUSH) {
+    if (recordedStroke != null && recordedStroke.tool == DrawingTool.BRUSH) {
+      val safeStartMs =
+        if (startedAtMs in 1L..nowMs && (nowMs - startedAtMs) <= 60_000L) startedAtMs
+        else nowMs - 80L
       mathStrokeBuffer.recordStroke(
-        stroke = committedStroke,
-        startTimeMs = if (startedAtMs > 0L) startedAtMs else nowMs - 80L,
+        stroke = recordedStroke,
+        startTimeMs = safeStartMs,
         endTimeMs = nowMs,
+        renderScale = committedRenderScale,
       )
       if (_state.value.mathFunctionsDetectionEnabled) {
         val snapshot = mathStrokeBuffer.snapshot()

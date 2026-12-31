@@ -859,6 +859,52 @@ internal object HandwritingTextFormatter {
   }
 
   /**
+   * Normalizes a raw ML Kit candidate for English math detection while preserving math operators,
+   * Unicode symbols (`×`, `÷`, `−`, `√`, `π`, superscript digits), letters, digits, and parens.
+   */
+  fun normalizeMathHandwritingText(raw: String): String {
+    if (raw.isBlank()) return ""
+    val filtered = buildString(raw.length + 4) {
+      for (ch in raw) {
+        when (ch) {
+          '\u2018', '\u2019', '\u200C', '\u200D', '\u200E', '\u200F', '\uFEFF' -> Unit
+          '×', '✕', '✖', '·', '⋅', '∗' -> append('*')
+          '÷', '∕', '⁄' -> append('/')
+          '−', '–', '—', '‐', '‑', '‒' -> append('-')
+          '√' -> append("sqrt")
+          'π', 'Π' -> append("pi")
+          '²' -> append("^2")
+          '³' -> append("^3")
+          '⁰' -> append("^0")
+          '¹' -> append("^1")
+          '⁴' -> append("^4")
+          '⁵' -> append("^5")
+          '⁶' -> append("^6")
+          '⁷' -> append("^7")
+          '⁸' -> append("^8")
+          '⁹' -> append("^9")
+          '（', '［', '｛', '[', '{' -> append('(')
+          '）', '］', '｝', ']', '}' -> append(')')
+          '＝' -> append('=')
+          else -> {
+            if (
+              ch in 'a'..'z' ||
+                ch in 'A'..'Z' ||
+                ch in '0'..'9' ||
+                ch in charArrayOf('+', '-', '*', '/', '^', '(', ')', '.', '=', ' ')
+            ) {
+              append(ch)
+            } else if (ch.isWhitespace()) {
+              append(' ')
+            }
+          }
+        }
+      }
+    }
+    return filtered.replace(Regex("\\s+"), "").trim()
+  }
+
+  /**
    * Filters a raw ML Kit Persian recognition candidate to Persian/Arabic script, ZWNJ, digits,
    * whitespace, and Persian/common punctuation.
    */
@@ -938,12 +984,13 @@ internal object HandwritingTextFormatter {
 
 internal object HandwritingCheckboxGestureDetector {
   /**
-   * Detects a single hand-drawn closed square or rounded square stroke (intended to be drawn on
-   * an empty textbox before the first character to enable checkbox-every-line mode).
+   * Detects a single hand-drawn closed (or slightly gapped/imperfect) square or rounded square
+   * stroke (intended to be drawn on an empty textbox before the first character to enable
+   * checkbox-every-line mode).
    */
   fun isSquareOrRoundedSquare(stroke: HandwritingInkStroke): Boolean {
     val pts = stroke.points
-    if (pts.size < 8) return false
+    if (pts.size < 5) return false
 
     var minX = Float.POSITIVE_INFINITY
     var maxX = Float.NEGATIVE_INFINITY
@@ -974,29 +1021,29 @@ internal object HandwritingCheckboxGestureDetector {
     val h = maxY - minY
     val minSide = min(w, h)
     val maxSide = max(w, h)
-    if (minSide < 24f || maxSide <= 0f) return false
+    if (minSide < 20f || maxSide <= 0f) return false
 
     val aspectRatio = minSide / maxSide
-    if (aspectRatio < 0.55f) return false
+    if (aspectRatio < 0.48f) return false
 
     val diag = hypot(w, h)
     if (diag <= 0f) return false
 
-    // Stroke must be reasonably closed.
+    // Allow small gaps or slight overshoot where the stroke finishes near its start.
     val endGap = hypot(last.x - first.x, last.y - first.y)
-    if (endGap > diag * 0.42f) return false
+    if (endGap > diag * 0.48f) return false
 
-    // Path length must be close to the bounding rectangle perimeter (filters lines & scribbles).
+    // Path length must be reasonably close to the bounding rectangle perimeter (filters lines & scribbles).
     val bboxPerimeter = 2f * (w + h)
     val perimeterRatio = pathLen / bboxPerimeter
-    if (perimeterRatio < 0.72f || perimeterRatio > 1.65f) return false
+    if (perimeterRatio < 0.62f || perimeterRatio > 1.85f) return false
 
-    // Distinguish squares / rounded squares from circles / ovals:
-    // A circle fills ~0.785 of its bounding box and its closest point to each corner is ~0.1464*diag.
-    // A square fills ~1.00 (corner dist ~0.00); a rounded square (r = 0.25*side) fills ~0.946 (corner dist ~0.073*diag).
+    // Distinguish squares / rounded squares (including slightly gapped or wobbly ones) from circles / ovals.
+    // A circle fills ~0.785 of its bbox with all 4 corners ~0.1464*diag away and mean edge dist ~0.095.
+    // An imperfect/gapped square still has 3 corners close to bbox corners and lower mean corner/edge distances.
     val bboxArea = (w.toDouble() * h.toDouble()).coerceAtLeast(1.0)
     val areaRatio = (abs(signedAreaSum) * 0.5) / bboxArea
-    if (areaRatio < 0.83) return false
+    if (areaRatio < 0.68) return false
 
     val corners =
       arrayOf(
@@ -1005,19 +1052,25 @@ internal object HandwritingCheckboxGestureDetector {
         maxX to maxY,
         minX to maxY,
       )
-    var maxCornerDistRatio = 0f
-    for ((cx, cy) in corners) {
-      var bestCornerDist = Float.POSITIVE_INFINITY
-      for (p in pts) {
-        val d = hypot(p.x - cx, p.y - cy)
-        if (d < bestCornerDist) bestCornerDist = d
-      }
-      val ratio = bestCornerDist / diag
-      if (ratio > maxCornerDistRatio) maxCornerDistRatio = ratio
-    }
-    if (maxCornerDistRatio > 0.125f) return false
+    val cornerDistRatios =
+      FloatArray(4) { idx ->
+        val (cx, cy) = corners[idx]
+        var bestCornerDist = Float.POSITIVE_INFINITY
+        for (p in pts) {
+          val d = hypot(p.x - cx, p.y - cy)
+          if (d < bestCornerDist) bestCornerDist = d
+        }
+        bestCornerDist / diag
+      }.sorted()
 
-    // Ensure points hug the four bounding-box edges on average (squares/rounded-squares stay very close to edges).
+    val thirdCornerDistRatio = cornerDistRatios[2]
+    val maxCornerDistRatio = cornerDistRatios[3]
+    val meanCornerDistRatio = cornerDistRatios.average().toFloat()
+    if (thirdCornerDistRatio > 0.122f) return false
+    if (maxCornerDistRatio > 0.24f) return false
+    if (meanCornerDistRatio > 0.118f) return false
+
+    // Ensure points hug the four bounding-box edges on average.
     var edgeDistSum = 0f
     for (p in pts) {
       val dLeft = p.x - minX
@@ -1027,7 +1080,11 @@ internal object HandwritingCheckboxGestureDetector {
       edgeDistSum += min(min(dLeft, dRight), min(dTop, dBottom))
     }
     val meanEdgeDistRatio = (edgeDistSum / pts.size) / sqrt(w * h)
-    return meanEdgeDistRatio <= 0.065f
+    if (meanEdgeDistRatio > 0.092f) return false
+    if (areaRatio < 0.80 && (meanCornerDistRatio > 0.105f || meanEdgeDistRatio > 0.080f)) {
+      return false
+    }
+    return true
   }
 }
 
@@ -1039,6 +1096,11 @@ internal interface HandwritingRecognizerEngine {
     writingAreaHeight: Float,
     preContext: String,
   ): String?
+  suspend fun recognizeMathCandidates(
+    strokes: List<HandwritingInkStroke>,
+    writingAreaWidth: Float,
+    writingAreaHeight: Float,
+  ): List<String> = listOfNotNull(recognize(strokes, writingAreaWidth, writingAreaHeight, ""))
   fun close()
 }
 
@@ -1160,6 +1222,56 @@ internal open class MlKitHandwritingEngine(
           }
       }.onFailure {
         if (cont.isActive) cont.resume(null)
+      }
+    }
+  }
+
+  override suspend fun recognizeMathCandidates(
+    strokes: List<HandwritingInkStroke>,
+    writingAreaWidth: Float,
+    writingAreaHeight: Float,
+  ): List<String> {
+    val targetModel = model ?: return emptyList()
+    val activeRecognizer = ensureRecognizerInstance(targetModel) ?: return emptyList()
+    val ink = buildInk(strokes) ?: return emptyList()
+    val context =
+      runCatching {
+        RecognitionContext.builder()
+          .setWritingArea(
+            WritingArea(
+              writingAreaWidth.coerceAtLeast(1f),
+              writingAreaHeight.coerceAtLeast(1f),
+            )
+          )
+          .build()
+      }.getOrNull()
+
+    return suspendCancellableCoroutine { cont ->
+      runCatching {
+        val task =
+          if (context != null) {
+            activeRecognizer.recognize(ink, context)
+          } else {
+            activeRecognizer.recognize(ink)
+          }
+        task
+          .addOnSuccessListener { result ->
+            if (!cont.isActive) return@addOnSuccessListener
+            val candidates =
+              result.candidates
+                .asSequence()
+                .map { HandwritingTextFormatter.normalizeMathHandwritingText(it.text) }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .take(5)
+                .toList()
+            cont.resume(candidates)
+          }
+          .addOnFailureListener {
+            if (cont.isActive) cont.resume(emptyList())
+          }
+      }.onFailure {
+        if (cont.isActive) cont.resume(emptyList())
       }
     }
   }

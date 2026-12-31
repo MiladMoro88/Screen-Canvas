@@ -1,6 +1,6 @@
 # 🛠️ Screen Canvas — Technical Reference (`README_Technical.md`)
 
-Comprehensive technical reference, architecture guide, module/function catalog, data schemas, signing certificate details, and release workflow for **Screen Canvas**. Looking for the user-facing feature overview and guide? See **[`README.md`](./README.md)** or download **[v2.7.0 Releases](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.7.0)**.
+Comprehensive technical reference, architecture guide, module/function catalog, data schemas, signing certificate details, and release workflow for **Screen Canvas**. Looking for the user-facing feature overview and guide? See **[`README.md`](./README.md)** or download **[v2.7.1 Releases](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.7.1)**.
 
 ### 📑 Table of Contents
 1. [🧭 Project Identity & Runtime Summary](#1--project-identity--runtime-summary)
@@ -10,7 +10,7 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 5. [🧩 Module & Function Reference](#5--module--function-reference)
 6. [🗄️ DataStore Preference Keys](#6-️-datastore-preference-keys)
 7. [🧪 Automated Test Suite (`app/src/test/java/com/sc/`)](#7--automated-test-suite-appsrctestjavacomsc)
-8. [🗂️ Version History Summary (2.7.0 → 2.0.0-beta6)](#8-️-version-history-summary-270--200-beta6)
+8. [🗂️ Version History Summary (2.7.1 → 2.0.0-beta6)](#8-️-version-history-summary-271--200-beta6)
 
 ---
 
@@ -20,13 +20,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.7.0` |
-| **Version Code** | `107` |
+| **Version Name** | `2.7.1` |
+| **Version Code** | `108` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Release Output** | Automated via GitHub Actions (`.github/workflows/release.yml`) → [GitHub Releases (`v2.7.0`)](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.7.0) (no local `apk/` folder) |
+| **Release Output** | Automated via GitHub Actions (`.github/workflows/release.yml`) → [GitHub Releases (`v2.7.1`)](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.7.1) (no local `apk/` folder) |
 
 ### High-Level Architecture
 
@@ -495,8 +495,13 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 
 ---
 
-## 8. 🗂️ Version History Summary (2.7.0 → 2.0.0-beta6)
+## 8. 🗂️ Version History Summary (2.7.1 → 2.0.0-beta6)
 
+- **2.7.1** (`versionCode = 108`):
+  - Fixed 2D brush math detection (`FreeCanvasMath2DAnalyzer`, `FreeCanvasRepository`, `FreeCanvasHandwritingRecognizer`, `FreeCanvasHost`): made `=` and spatial thresholds scale-invariant across zoom levels and paged/PDF canvases (carrying `renderScale` on `BrushMathStrokeRecord` and removing the hardcoded `260f` world-unit cap); tracked `activeStrokeStartTimeMs` on normal strokes and captured the exact committed stroke in `finishStroke()`; normalized ML Kit ink clusters to strictly monotonic 0-based relative timestamps and math-friendly dimensions; added `recognizeMathCandidates()` + `HandwritingTextFormatter.normalizeMathHandwritingText()` preserving `×`, `÷`, `−`, `√`, `π`, and superscripts; added `÷` dot-bar-dot recognition and crossed-bar guards against false fractions on `+`; and stopped transient model-status check failures from prompting download.
+  - Generalized `FreeCanvasMathEngine` from `Expr.VarX` to `Expr.Var(name)` so equations solve for any single English letter (`a`–`z`, preserving `pi`/`e` constants and `2x3` digit multiplication), extended `FreeCanvasMath2DAnalyzer` superscript checks to any letter, and added procedural vector glyphs for all letters `a`–`z` (with widened `8f..600f` cap-height bounds) in `FreeCanvasMathStrokeRenderer`.
+  - Relaxed `HandwritingCheckboxGestureDetector.isSquareOrRoundedSquare` (allowing small corner gaps via 3-of-4 corner scoring, `0.48f` end-gap/aspect tolerances, `0.62f..1.85f` perimeter ratio, `0.68` area ratio, and `>= 5` points while rejecting circles/ovals via mean corner & edge distances).
+  - Added `ReleaseV271RobolectricTest.kt`.
 - **2.7.0** (`versionCode = 107`):
   - Added pure Kotlin `FreeCanvasMathEngine` (degrees default, arithmetic, `sqrt`/`sin`/`cos`/`tan`/`asin`/`acos`/`atan`/`log`/`ln`/`abs`, `π`/`e`, Persian digit/operator normalization, linear/quadratic + numerical bisection `x` solver with `x=±r` formatting).
   - Added `FreeCanvasMath2DAnalyzer` + ephemeral 25-stroke `FreeCanvasMathStrokeBuffer` (geometric `=` trigger, fractions, radicals `√`, superscripts, ML Kit `en-US` symbol clustering with download prompt fallback when `en-US` is missing).

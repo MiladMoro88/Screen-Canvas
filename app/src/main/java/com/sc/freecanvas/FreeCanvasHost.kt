@@ -4964,21 +4964,24 @@ private fun FreeCanvasMathDetectionHost(
     }
     repository.consumeBrushMathCandidate(active.first)
     val downloadedNow = HandwritingModelStatusStore.downloaded.value
-    val englishReady =
+    val englishReadyResult: Result<Boolean> =
       if (HandwritingModelStatusStore.hasChecked.value) {
-        HandwritingLanguage.ENGLISH in downloadedNow
+        Result.success(HandwritingLanguage.ENGLISH in downloadedNow)
       } else {
         kotlinx.coroutines.suspendCancellableCoroutine { cont ->
           HandwritingModelDownloadController.checkAllModelStatuses(context) { result ->
-            val ok =
+            val mapped =
               result
                 .onSuccess { onApplyStatuses(it) }
-                .getOrNull()
-                ?.get(HandwritingLanguage.ENGLISH) == true
-            if (cont.isActive) cont.resumeWith(Result.success(ok))
+                .map { it[HandwritingLanguage.ENGLISH] == true }
+            if (cont.isActive) cont.resumeWith(Result.success(mapped))
           }
         }
       }
+    val englishReady = englishReadyResult.getOrNull()
+    if (englishReady == null) {
+      return@LaunchedEffect
+    }
     if (!englishReady) {
       onRequestEnglishModelDownload()
       return@LaunchedEffect

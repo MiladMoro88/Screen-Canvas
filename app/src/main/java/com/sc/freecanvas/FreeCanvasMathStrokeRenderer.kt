@@ -155,6 +155,206 @@ internal object FreeCanvasMathStrokeRenderer {
               listOf(0.10f to 0.82f, 0.56f to 0.81f),
             ),
         ),
+      'a' to
+        GlyphDef(
+          advance = 0.62f,
+          strokes =
+            listOf(
+              arcPts(0.28f, 0.66f, 0.21f, 0.26f, 0f, 360f, 12),
+              listOf(0.49f to 0.42f, 0.50f to 0.92f),
+            ),
+        ),
+      'b' to
+        GlyphDef(
+          advance = 0.62f,
+          strokes =
+            listOf(
+              listOf(0.12f to 0.08f, 0.12f to 0.92f),
+              arcPts(0.32f, 0.66f, 0.20f, 0.26f, 180f, -180f, 12),
+            ),
+        ),
+      'c' to
+        GlyphDef(
+          advance = 0.56f,
+          strokes = listOf(arcPts(0.32f, 0.66f, 0.21f, 0.26f, 35f, 325f, 12)),
+        ),
+      'd' to
+        GlyphDef(
+          advance = 0.62f,
+          strokes =
+            listOf(
+              arcPts(0.28f, 0.66f, 0.20f, 0.26f, 0f, 360f, 12),
+              listOf(0.48f to 0.08f, 0.49f to 0.92f),
+            ),
+        ),
+      'e' to
+        GlyphDef(
+          advance = 0.60f,
+          strokes =
+            listOf(
+              listOf(0.10f to 0.65f, 0.50f to 0.64f) +
+                arcPts(0.30f, 0.66f, 0.20f, 0.26f, 0f, -310f, 12)
+            ),
+        ),
+      'f' to
+        GlyphDef(
+          advance = 0.48f,
+          strokes =
+            listOf(
+              arcPts(0.36f, 0.22f, 0.13f, 0.14f, -30f, -180f, 8) +
+                listOf(0.23f to 0.22f, 0.23f to 0.92f),
+              listOf(0.08f to 0.44f, 0.38f to 0.43f),
+            ),
+        ),
+      'g' to
+        GlyphDef(
+          advance = 0.62f,
+          strokes =
+            listOf(
+              arcPts(0.28f, 0.62f, 0.20f, 0.22f, 0f, 360f, 12),
+              listOf(0.48f to 0.42f, 0.48f to 0.96f) +
+                arcPts(0.30f, 0.96f, 0.18f, 0.18f, 0f, 165f, 8),
+            ),
+        ),
+      'h' to
+        GlyphDef(
+          advance = 0.60f,
+          strokes =
+            listOf(
+              listOf(0.12f to 0.08f, 0.12f to 0.92f),
+              arcPts(0.31f, 0.58f, 0.19f, 0.18f, 180f, 360f, 8) +
+                listOf(0.50f to 0.58f, 0.50f to 0.92f),
+            ),
+        ),
+      'i' to
+        GlyphDef(
+          advance = 0.34f,
+          strokes =
+            listOf(
+              listOf(0.17f to 0.42f, 0.17f to 0.92f),
+              listOf(0.15f to 0.20f, 0.19f to 0.24f),
+            ),
+        ),
+      'j' to
+        GlyphDef(
+          advance = 0.40f,
+          strokes =
+            listOf(
+              listOf(0.26f to 0.42f, 0.26f to 0.96f) +
+                arcPts(0.14f, 0.96f, 0.12f, 0.16f, 0f, 155f, 8),
+              listOf(0.24f to 0.20f, 0.28f to 0.24f),
+            ),
+        ),
+      'k' to
+        GlyphDef(
+          advance = 0.58f,
+          strokes =
+            listOf(
+              listOf(0.12f to 0.08f, 0.12f to 0.92f),
+              listOf(0.46f to 0.40f, 0.13f to 0.66f, 0.48f to 0.92f),
+            ),
+        ),
+      'l' to
+        GlyphDef(
+          advance = 0.36f,
+          strokes = listOf(listOf(0.18f to 0.08f, 0.18f to 0.92f)),
+        ),
+      'm' to
+        GlyphDef(
+          advance = 0.80f,
+          strokes =
+            listOf(
+              listOf(0.10f to 0.40f, 0.10f to 0.92f),
+              arcPts(0.25f, 0.56f, 0.15f, 0.16f, 180f, 360f, 8) +
+                listOf(0.40f to 0.56f, 0.40f to 0.92f),
+              arcPts(0.55f, 0.56f, 0.15f, 0.16f, 180f, 360f, 8) +
+                listOf(0.70f to 0.56f, 0.70f to 0.92f),
+            ),
+        ),
+      'n' to
+        GlyphDef(
+          advance = 0.60f,
+          strokes =
+            listOf(
+              listOf(0.12f to 0.40f, 0.12f to 0.92f),
+              arcPts(0.31f, 0.58f, 0.19f, 0.18f, 180f, 360f, 8) +
+                listOf(0.50f to 0.58f, 0.50f to 0.92f),
+            ),
+        ),
+      'o' to
+        GlyphDef(
+          advance = 0.62f,
+          strokes = listOf(arcPts(0.30f, 0.66f, 0.21f, 0.26f, -90f, 270f, 14)),
+        ),
+      'p' to
+        GlyphDef(
+          advance = 0.62f,
+          strokes =
+            listOf(
+              listOf(0.12f to 0.40f, 0.12f to 1.14f),
+              arcPts(0.32f, 0.64f, 0.20f, 0.24f, 180f, -180f, 12),
+            ),
+        ),
+      'q' to
+        GlyphDef(
+          advance = 0.62f,
+          strokes =
+            listOf(
+              arcPts(0.28f, 0.64f, 0.20f, 0.24f, 0f, 360f, 12),
+              listOf(0.48f to 0.40f, 0.48f to 1.14f),
+            ),
+        ),
+      'r' to
+        GlyphDef(
+          advance = 0.48f,
+          strokes =
+            listOf(
+              listOf(0.12f to 0.40f, 0.12f to 0.92f),
+              arcPts(0.27f, 0.56f, 0.15f, 0.16f, 180f, 315f, 8),
+            ),
+        ),
+      's' to
+        GlyphDef(
+          advance = 0.56f,
+          strokes =
+            listOf(
+              arcPts(0.28f, 0.52f, 0.17f, 0.13f, -20f, -230f, 8) +
+                arcPts(0.28f, 0.78f, 0.18f, 0.14f, -110f, 155f, 8)
+            ),
+        ),
+      't' to
+        GlyphDef(
+          advance = 0.48f,
+          strokes =
+            listOf(
+              listOf(0.22f to 0.14f, 0.22f to 0.86f, 0.34f to 0.92f),
+              listOf(0.08f to 0.40f, 0.38f to 0.39f),
+            ),
+        ),
+      'u' to
+        GlyphDef(
+          advance = 0.60f,
+          strokes =
+            listOf(
+              listOf(0.12f to 0.40f, 0.12f to 0.74f) +
+                arcPts(0.31f, 0.74f, 0.19f, 0.18f, 180f, 0f, 8) +
+                listOf(0.50f to 0.74f, 0.50f to 0.40f),
+              listOf(0.50f to 0.74f, 0.51f to 0.92f),
+            ),
+        ),
+      'v' to
+        GlyphDef(
+          advance = 0.58f,
+          strokes = listOf(listOf(0.08f to 0.40f, 0.29f to 0.92f, 0.50f to 0.40f)),
+        ),
+      'w' to
+        GlyphDef(
+          advance = 0.78f,
+          strokes =
+            listOf(
+              listOf(0.08f to 0.40f, 0.22f to 0.92f, 0.39f to 0.52f, 0.56f to 0.92f, 0.70f to 0.40f)
+            ),
+        ),
       'x' to
         GlyphDef(
           advance = 0.62f,
@@ -164,20 +364,28 @@ internal object FreeCanvasMathStrokeRenderer {
               listOf(0.50f to 0.36f, 0.10f to 0.92f),
             ),
         ),
-      'X' to
+      'y' to
         GlyphDef(
-          advance = 0.62f,
+          advance = 0.58f,
           strokes =
             listOf(
-              listOf(0.08f to 0.36f, 0.52f to 0.92f),
-              listOf(0.50f to 0.36f, 0.10f to 0.92f),
+              listOf(0.10f to 0.40f, 0.30f to 0.88f),
+              listOf(0.50f to 0.40f, 0.18f to 1.14f),
+            ),
+        ),
+      'z' to
+        GlyphDef(
+          advance = 0.56f,
+          strokes =
+            listOf(
+              listOf(0.08f to 0.42f, 0.48f to 0.41f, 0.08f to 0.92f, 0.50f to 0.91f)
             ),
         ),
       ' ' to GlyphDef(advance = 0.34f, strokes = emptyList()),
     )
 
   /**
-   * Converts [text] (e.g. `"13"`, `"0.5"`, `", x=±3"`) into real [DrawingStroke]s aligned to
+   * Converts [text] (e.g. `"13"`, `"0.5"`, `", x=±3"`, `", n=4"`) into real [DrawingStroke]s aligned to
    * `[anchorLeftX, anchorCenterY]` at height `expressionHeight`.
    */
   fun renderResultStrokes(
@@ -191,13 +399,13 @@ internal object FreeCanvasMathStrokeRenderer {
     allocateZOrder: () -> Long,
   ): List<DrawingStroke> {
     if (text.isBlank()) return emptyList()
-    val capHeight = expressionHeight.coerceIn(28f, 180f)
+    val capHeight = expressionHeight.coerceIn(8f, 600f)
     val topY = anchorCenterY - capHeight * 0.5f
     var cursorX = anchorLeftX + capHeight * 0.28f
     val result = mutableListOf<DrawingStroke>()
 
     text.forEachIndexed { charIndex, ch ->
-      val glyph = glyphs[ch]
+      val glyph = glyphs[ch] ?: glyphs[ch.lowercaseChar()]
       if (glyph == null) {
         cursorX += capHeight * 0.38f
         return@forEachIndexed

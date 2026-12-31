@@ -2,8 +2,8 @@
 
 Draw, annotate, highlight, check off tasks, and take notes anywhere on Android — right on top of any app with the floating **Overlay**, or inside **Free Canvas**, an expansive workspace with multi-page PDF annotation, images, rich text boxes with per-line checkboxes, custom fonts, and portable `.dcf` packages.
 
-> **[⬇️ Download Screen Canvas v2.7.0 (Releases Page)](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.7.0)**  
-> **Latest version:** `2.7.0` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
+> **[⬇️ Download Screen Canvas v2.7.1 (Releases Page)](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.7.1)**  
+> **Latest version:** `2.7.1` · **Package:** `com.miladmoro88.screencanvas` · **Author:** MiladMoro88  
 > **Developers:** Looking for architecture details, module maps, DataStore keys, build workflow, or full technical history? See **[`README_Technical.md`](./README_Technical.md)**.
 
 ### 📑 Navigation
@@ -38,7 +38,7 @@ Draw, annotate, highlight, check off tasks, and take notes anywhere on Android �
 
 ## 🚀 Getting Started
 
-1. **Install the APK** — Click [here to open the releases page of version 2.7.0](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.7.0) to download and install the APK on Android 7.0 (API 24) or newer.
+1. **Install the APK** — Click [here to open the releases page of version 2.7.1](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.7.1) to download and install the APK on Android 7.0 (API 24) or newer.
 2. **Allow Overlay Permission (for Overlay mode)** — Tap **Show Overlay** (or the permission prompt) on the Main Menu and grant *Display over other apps*. After granting permission, Screen Canvas simply stops asking — tap **Show Overlay** whenever you want to launch it. Free Canvas works right away without extra permissions.
 3. **Quick Ways to Launch**
    - **Quick Settings Tile:** Add the *Screen Canvas* tile to your notification shade to toggle the floating overlay from anywhere.
@@ -196,7 +196,12 @@ Every setting in Screen Canvas is listed below. You can also find any option ins
 
 ## 🗒️ Changelog
 
-### 2.7.0 (Latest)
+### 2.7.1 (Latest)
+- 🖌️ **Fixed 2D Brush Math Detection:** Made brush math detection scale-invariant across zoomed infinite canvases, paged canvases, and PDFs (removing hardcoded size limits); fixed stroke timestamp tracking and ML Kit math-symbol preservation (`×`, `÷`, `−`, `√`, `π`, superscripts); added `÷` dot-bar-dot recognition and crossed-bar guards so `+` isn't mistaken for a fraction; and stopped transient model-status check failures from falsely prompting a download.
+- 🔤 **Any Single-Letter Equation Variable:** Equations in handwriting, keyboard text, and brush drawing now detect and solve for **any single English letter** (e.g., `n`, `a`, `y`, `t`, `r`, `m`), not just `x`, while keeping `π` and `e` as constants. Handwritten stroke output now includes vector glyphs for every English letter `a`–`z`.
+- ☑️ **Forgiving Checkbox Square Gesture:** Drawing a checkbox square on an empty textbox now tolerates small corner gaps, slight overshoot, wobbly edges, and fast strokes while still ignoring circles and ovals.
+
+### 2.7.0
 - 🧮 **Mathematical Functions Detection (Handwriting Pad):** Write arithmetic, `sqrt(...)`, `sin`/`cos`/`tan` (degrees default), `log`/`ln`, `π`, `e`, or single-variable `x` equations followed by `=` in English (or Persian digits with `+ - × ÷ / ^`) to pop up **Mathematical result: [expression = result]**. Tap to insert plain text, swipe away, or ignore for 3 seconds to dismiss.
 - ✍️ **2D Brush Math Detection (Free Canvas):** Draw math directly with the brush — including fractions, radicals (`√`), superscript exponents, `π`, trig/log functions, and `x` equations — ending with `=`. Uses an ephemeral rolling buffer of your last 25 strokes, prompts to download the English Digital Ink model if missing, solves equations (formatting symmetric roots as `x=±3`), and inserts the answer as **handwritten-style undoable strokes** right after `=`!
 - 🎛️ **New Toggle in Tools Settings:** Added **Mathematical Functions Detection** (OFF by default; enabling it prompts to download the English Digital Ink model if not yet installed) directly above **Relative Size Scaling** in both Free Canvas Settings and Main Menu Settings / Search (also included in XML settings backups).
