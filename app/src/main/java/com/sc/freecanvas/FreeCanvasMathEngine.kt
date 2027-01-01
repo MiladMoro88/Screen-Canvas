@@ -297,6 +297,8 @@ internal object FreeCanvasMathEngine {
     if (rhsRaw.isBlank()) {
       val expr = parse(lhsRaw, allowNamedFunctions) ?: return null
       if (expr.variables().isNotEmpty()) return null
+      // Never pop up trivial bare numbers like `49=` -> `49 = 49` (named constants like `pi`/`e` still evaluate).
+      if (expr.isPlainNumberLiteral()) return null
       val value = expr.eval(0.0)
       if (!value.isFinite()) return null
       val formatted = formatNumber(value)
@@ -334,6 +336,10 @@ internal object FreeCanvasMathEngine {
       latexExpression = latexExpr,
     )
   }
+
+  private fun Expr.isPlainNumberLiteral(): Boolean =
+    (this is Expr.NumberLit && displayLabel == null) ||
+      (this is Expr.UnaryMinus && inner is Expr.NumberLit && inner.displayLabel == null)
 
   private fun exprToLatex(expr: Expr): String =
     when (expr) {

@@ -543,7 +543,6 @@ internal fun FreeCanvasSettingsModal(
                     enabled = uiState.viewpointChangeMarkerEnabled,
                     onToggle = onToggleViewpointChangeMarker,
                   )
-                  SettingsDivider()
                   PagedCanvasSubsectionHeader(testTag = "free_canvas_settings_canvas_paged_header")
                   PagedCanvasSizeSection(
                     selectedPreset = uiState.pagePreset,
@@ -557,12 +556,10 @@ internal fun FreeCanvasSettingsModal(
                     canvasBackgroundColor = uiState.canvasBackgroundColor,
                     onSelectSeamless = onSelectSeamlessPages,
                   )
-                  SettingsDivider()
                   PagedCanvasAutoAddToggleSection(
                     enabled = uiState.autoAddPagesEnabled,
                     onToggle = onToggleAutoAddPages,
                   )
-                  SettingsDivider()
                   PagedCanvasAutoRemoveToggleSection(
                     enabled = uiState.autoRemoveEmptyPagesEnabled,
                     onToggle = onToggleAutoRemoveEmptyPages,
@@ -607,7 +604,6 @@ internal fun FreeCanvasSettingsModal(
                     cardTag = "fc_modal_double_click_collapse_card",
                     switchTag = "fc_modal_double_click_collapse_switch",
                   )
-                  SettingsDivider()
                   AutoCollapseOverlaySection(
                     enabled = uiState.autoCollapseOverlayEnabled,
                     onToggle = onToggleAutoCollapseOverlay,
@@ -740,7 +736,6 @@ internal fun FreeCanvasSettingsModal(
                     thicknessPx = uiState.eraserThicknessPx,
                     onThicknessChange = onEraserSizeChange,
                   )
-                  SettingsDivider()
                   StrokeEraserSection(
                     enabled = uiState.strokeEraserEnabled,
                     onToggle = onToggleStrokeEraser,
@@ -766,7 +761,6 @@ internal fun FreeCanvasSettingsModal(
                     manualSavesOnlyEnabled = uiState.autoSaveManualSavesOnly,
                     onToggleManualSavesOnly = onToggleAutoSaveManualSavesOnly,
                   )
-                  SettingsDivider()
                   SettingsToggleCard(
                     title = stringResource(R.string.save_viewpoint_location_title),
                     subtitle = stringResource(R.string.save_viewpoint_location_subtitle),
@@ -783,13 +777,11 @@ internal fun FreeCanvasSettingsModal(
                       )
                     },
                   )
-                  SettingsDivider()
                   PreserveCanvasBackgroundSection(
                     enabled = uiState.preserveCanvasBackground,
                     interactive = true,
                     onToggle = onTogglePreserveCanvasBackground,
                   )
-                  SettingsDivider()
                   SaveExportLocationSection(
                     exportLocationDisplay = uiState.exportLocationDisplay,
                     hasCustomLocation = uiState.exportTreeUri != null,
@@ -816,21 +808,18 @@ internal fun FreeCanvasSettingsModal(
                     subtitle = stringResource(R.string.free_canvas_gestures_subtitle),
                     onOpenConfigurator = onOpenGestureConfigurator,
                   )
-                  SettingsDivider()
                   ShapeAutoCorrectionSection(
                     enabled = uiState.shapeAutoCorrectionEnabled,
                     onToggle = onToggleShapeAutoCorrection,
                     alignToEightAxisEnabled = uiState.alignToEightAxisEnabled,
                     onToggleAlignToEightAxis = onToggleAlignToEightAxis,
                   )
-                  SettingsDivider()
                   MathematicalFunctionsDetectionSection(
                     enabled = uiState.mathFunctionsDetectionEnabled,
                     cardTag = "math_functions_detection_card",
                     switchTag = "math_functions_detection_switch",
                     onToggle = onToggleMathFunctionsDetection,
                   )
-                  SettingsDivider()
                   RelativeSizeScalingSection(
                     enabled = uiState.relativeSizeScaling,
                     cardTag = "relative_size_scaling_card",

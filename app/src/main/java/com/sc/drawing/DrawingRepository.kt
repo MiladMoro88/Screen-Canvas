@@ -985,7 +985,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
       )
       if (_state.value.mathFunctionsDetectionEnabled) {
         val snapshot = mathStrokeBuffer.snapshot()
-        if (FreeCanvasMath2DAnalyzer.detectTrailingEqualsSign(snapshot) != null) {
+        if (FreeCanvasMath2DAnalyzer.detectEqualsSign(snapshot) != null) {
           _brushMathCandidate.value = (nextBrushMathCandidateToken++ to snapshot)
         }
       }

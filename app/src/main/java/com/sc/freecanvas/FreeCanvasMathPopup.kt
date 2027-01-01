@@ -26,8 +26,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -41,8 +43,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -54,13 +60,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sc.R
+import com.sc.drawing.OverlayTransparency
+import com.sc.overlay.hudToastContainerAlpha
+import com.sc.overlay.hudToastShadowElevation
 import com.sc.ui.components.BackdropCaptureState
-import com.sc.ui.components.POPUP_BLUR_ACTIVE_ALPHA
 import com.sc.ui.components.liveBackdropBlur
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 internal const val MATH_RESULT_POPUP_AUTO_DISMISS_MS = 5_000L
+internal const val MATH_RESULT_POPUP_MAX_WIDTH_DP = 380
+internal const val MATH_RESULT_POPUP_SIDE_PADDING_DP = 16
+internal const val MATH_RESULT_POPUP_EXIT_ANIM_MS = 200
 
 internal data class MathSuggestionState(
   val id: Long,
@@ -70,13 +81,15 @@ internal data class MathSuggestionState(
 
 /**
  * Floating pill-shaped popup shown after detecting a mathematical expression ending with `=`
- * (or an equation in `x`). Tap to insert the result; swipe away or ignore for 5 seconds to dismiss.
+ * (or an equation in a variable). Tap to insert the result; tap `×`, swipe away, or ignore
+ * for 5 seconds to dismiss.
  */
 @Composable
 internal fun FreeCanvasMathResultPopup(
   suggestion: MathSuggestionState?,
   onAccept: (MathSuggestionState) -> Unit,
   onDismiss: () -> Unit,
+  overlayTransparency: OverlayTransparency = OverlayTransparency.TRANSPARENT,
   backdrop: BackdropCaptureState? = null,
   disableBlur: Boolean = true,
   modifier: Modifier = Modifier,
@@ -88,8 +101,30 @@ internal fun FreeCanvasMathResultPopup(
   var dragOffsetX by remember(suggestion?.id) { mutableFloatStateOf(0f) }
   var dragOffsetY by remember(suggestion?.id) { mutableFloatStateOf(0f) }
   val blurEnabled = !disableBlur && backdrop != null
-  val containerAlpha = if (blurEnabled) POPUP_BLUR_ACTIVE_ALPHA else 1f
+  // Background opacity always matches the configured toast opacity.
+  val containerAlpha = hudToastContainerAlpha(overlayTransparency)
   val pillShape = CircleShape
+
+  // Material You linear gradient matching the main menu welcome card gradient:
+  // dimmed accent (primary/primaryContainer) transitioning toward secondary/tertiary accent.
+  val baseColor = MaterialTheme.colorScheme.surfaceContainer
+  val primaryAccent = MaterialTheme.colorScheme.primaryContainer
+  val tertiaryAccent = MaterialTheme.colorScheme.tertiaryContainer
+  val primaryColor = MaterialTheme.colorScheme.primary
+  val isDark = baseColor.luminance() < 0.5f
+
+  val startStop =
+    remember(baseColor, primaryAccent, primaryColor, isDark, containerAlpha) {
+      lerp(primaryAccent, primaryColor, if (isDark) 0.24f else 0.16f).copy(alpha = containerAlpha)
+    }
+  val middleStop =
+    remember(baseColor, tertiaryAccent, isDark, containerAlpha) {
+      lerp(baseColor, tertiaryAccent, if (isDark) 0.42f else 0.48f).copy(alpha = containerAlpha)
+    }
+  val endStop =
+    remember(baseColor, primaryAccent, isDark, containerAlpha) {
+      lerp(baseColor, primaryAccent, if (isDark) 0.18f else 0.22f).copy(alpha = containerAlpha)
+    }
 
   LaunchedEffect(suggestion?.id) {
     if (suggestion != null) {
@@ -111,12 +146,17 @@ internal fun FreeCanvasMathResultPopup(
   AnimatedVisibility(
     visible = suggestion != null,
     enter =
-      fadeIn(tween(150)) +
+      fadeIn(tween(180)) +
         slideInVertically(
           initialOffsetY = { -it / 2 },
-          animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f),
+          animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 400f),
         ),
-    exit = fadeOut(tween(140)) + slideOutVertically(targetOffsetY = { -it / 2 }),
+    exit =
+      fadeOut(tween(MATH_RESULT_POPUP_EXIT_ANIM_MS)) +
+        slideOutVertically(
+          targetOffsetY = { -it / 2 },
+          animationSpec = tween(MATH_RESULT_POPUP_EXIT_ANIM_MS),
+        ),
     modifier = modifier,
   ) {
     val active = suggestion ?: return@AnimatedVisibility
@@ -128,11 +168,14 @@ internal fun FreeCanvasMathResultPopup(
       border =
         BorderStroke(
           1.dp,
-          MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (blurEnabled) 0.6f else 0.45f),
+          MaterialTheme.colorScheme.outlineVariant.copy(
+            alpha = (if (blurEnabled) 0.6f else 0.45f) * containerAlpha
+          ),
         ),
-      shadowElevation = if (blurEnabled) 2.dp else 8.dp,
+      shadowElevation = if (blurEnabled) 2.dp else hudToastShadowElevation(overlayTransparency),
       modifier =
-        Modifier.widthIn(min = 220.dp, max = 380.dp)
+        Modifier.fillMaxWidth()
+          .widthIn(min = 220.dp, max = MATH_RESULT_POPUP_MAX_WIDTH_DP.dp)
           .heightIn(min = 48.dp)
           .graphicsLayer {
             translationX = dragOffsetX
@@ -175,21 +218,30 @@ internal fun FreeCanvasMathResultPopup(
             alwaysLive = true,
           )
             .background(
-              MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = containerAlpha)
+              Brush.linearGradient(
+                colorStops =
+                  arrayOf(
+                    0.0f to startStop,
+                    0.50f to middleStop,
+                    1.0f to endStop,
+                  ),
+                start = Offset.Zero,
+                end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
+              )
             )
       ) {
         Column(modifier = Modifier.fillMaxWidth()) {
           Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 20.dp, top = 8.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
           ) {
             Box(
               contentAlignment = Alignment.Center,
               modifier =
                 Modifier.size(34.dp)
                   .clip(CircleShape)
-                  .background(MaterialTheme.colorScheme.primaryContainer),
+                  .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = containerAlpha)),
             ) {
               Icon(
                 imageVector = Icons.Rounded.Functions,
@@ -217,6 +269,17 @@ internal fun FreeCanvasMathResultPopup(
                     .padding(top = 1.dp, bottom = 1.dp)
                     .semantics { contentDescription = active.evaluation.displayExpression }
                     .testTag("math_result_popup_expression"),
+              )
+            }
+            IconButton(
+              onClick = { onDismiss() },
+              modifier = Modifier.testTag("math_result_popup_close"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = stringResource(R.string.cd_close_dialog),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
               )
             }
           }

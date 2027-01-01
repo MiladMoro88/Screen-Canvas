@@ -45,6 +45,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -89,6 +90,9 @@ import com.sc.freecanvas.FreeCanvasRepository
 import com.sc.freecanvas.HandwritingLanguage
 import com.sc.freecanvas.HandwritingModelDownloadController
 import com.sc.freecanvas.HandwritingModelStatusStore
+import com.sc.freecanvas.MATH_RESULT_POPUP_EXIT_ANIM_MS
+import com.sc.freecanvas.MATH_RESULT_POPUP_MAX_WIDTH_DP
+import com.sc.freecanvas.MATH_RESULT_POPUP_SIDE_PADDING_DP
 import com.sc.freecanvas.MathSuggestionState
 import com.sc.freecanvas.MlKitHandwritingEngine
 import com.sc.ui.components.AppHaptics
@@ -180,6 +184,8 @@ class OverlayDrawingService : Service() {
   private var overlayMathEngine: MlKitHandwritingEngine? = null
   private var overlayMathJob: Job? = null
   private var mathPopupView: ComposeView? = null
+  private var mathPopupWindowParams: WindowManager.LayoutParams? = null
+  private var mathPopupRemoveJob: Job? = null
   private val overlayMathSuggestionState = mutableStateOf<MathSuggestionState?>(null)
   private var nextOverlayMathSuggestionId = 1L
 
@@ -253,6 +259,7 @@ class OverlayDrawingService : Service() {
 
     usableScreenSizeState.value = newSize
     isPortraitState.value = newPortrait
+    updateOverlayMathPopupWindowWidth(newSize.first)
 
     if (portraitChanged) {
       pendingSessionPlacementRestore = true
@@ -1689,14 +1696,40 @@ class OverlayDrawingService : Service() {
       }
   }
 
+  private fun computeOverlayMathPopupWindowWidthPx(usableWidthPx: Int): Int {
+    val density = resources.displayMetrics.density
+    val safeScreenW = usableWidthPx.coerceAtLeast(1)
+    val sidePadPx = (MATH_RESULT_POPUP_SIDE_PADDING_DP * 2f * density).roundToInt()
+    val maxPopupPx = (MATH_RESULT_POPUP_MAX_WIDTH_DP * density).roundToInt()
+    val contentW = (safeScreenW - sidePadPx).coerceAtLeast(1).coerceAtMost(maxPopupPx)
+    return (contentW + sidePadPx).coerceAtMost(safeScreenW)
+  }
+
+  private fun updateOverlayMathPopupWindowWidth(usableWidthPx: Int) {
+    val view = mathPopupView ?: return
+    val params = mathPopupWindowParams ?: return
+    val nextWidth = computeOverlayMathPopupWindowWidthPx(usableWidthPx)
+    if (params.width != nextWidth) {
+      params.width = nextWidth
+      runCatching { windowManager.updateViewLayout(view, params) }
+    }
+  }
+
   private fun showOverlayMathPopup(owner: OverlayLifecycleOwner, suggestion: MathSuggestionState) {
-    overlayMathSuggestionState.value = suggestion
-    if (mathPopupView != null) return
+    mathPopupRemoveJob?.cancel()
+    mathPopupRemoveJob = null
+    if (mathPopupView != null) {
+      updateOverlayMathPopupWindowWidth(usableScreenSizeState.value.first)
+      overlayMathSuggestionState.value = suggestion
+      return
+    }
+    // Mount with null first so AnimatedVisibility runs its smooth enter transition after attach.
+    overlayMathSuggestionState.value = null
     val topMarginPx =
       getOverlayStatusBarTopInsetPx() + (12f * resources.displayMetrics.density).roundToInt()
     val mParams =
       WindowManager.LayoutParams(
-          WindowManager.LayoutParams.WRAP_CONTENT,
+          computeOverlayMathPopupWindowWidthPx(usableScreenSizeState.value.first),
           WindowManager.LayoutParams.WRAP_CONTENT,
           overlayWindowType(),
           WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -1718,37 +1751,70 @@ class OverlayDrawingService : Service() {
             remember(repository) {
               repository.state.map { it.appLanguage }.distinctUntilChanged()
             }.collectAsStateWithLifecycle(initialValue = repository.state.value.appLanguage)
+          val overlayTransparency by
+            remember(repository) {
+              repository.state.map { it.overlayTransparency }.distinctUntilChanged()
+            }.collectAsStateWithLifecycle(initialValue = repository.state.value.overlayTransparency)
           val activeSuggestion by overlayMathSuggestionState
           ScreenCanvasTheme(appLanguage = appLanguage) {
-            FreeCanvasMathResultPopup(
-              suggestion = activeSuggestion,
-              onAccept = { accepted ->
-                val brushRes = accepted.brushResult
-                if (brushRes != null && repository.insertMathResultStrokes(brushRes)) {
-                  repository.showHudMessage(getString(R.string.math_result_inserted_toast))
-                }
-                hideOverlayMathPopup()
-              },
-              onDismiss = { hideOverlayMathPopup() },
-              backdrop = null,
-              disableBlur = true,
-              modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
+            Box(
+              contentAlignment = Alignment.TopCenter,
+              modifier = Modifier.fillMaxWidth().padding(horizontal = MATH_RESULT_POPUP_SIDE_PADDING_DP.dp, vertical = 4.dp),
+            ) {
+              FreeCanvasMathResultPopup(
+                suggestion = activeSuggestion,
+                onAccept = { accepted ->
+                  val brushRes = accepted.brushResult
+                  if (brushRes != null && repository.insertMathResultStrokes(brushRes)) {
+                    repository.showHudMessage(getString(R.string.math_result_inserted_toast))
+                  }
+                  hideOverlayMathPopup()
+                },
+                onDismiss = { hideOverlayMathPopup() },
+                overlayTransparency = overlayTransparency,
+                backdrop = null,
+                disableBlur = true,
+                modifier = Modifier.fillMaxWidth(),
+              )
+            }
           }
         }
       }
     mathPopupView = popupCompose
+    mathPopupWindowParams = mParams
     val added = runCatching { windowManager.addView(popupCompose, mParams) }.isSuccess
     if (!added) {
       mathPopupView = null
+      mathPopupWindowParams = null
+      return
+    }
+    popupCompose.post {
+      if (mathPopupView === popupCompose && !isStopping) {
+        overlayMathSuggestionState.value = suggestion
+      }
     }
   }
 
-  private fun hideOverlayMathPopup() {
+  private fun hideOverlayMathPopup(immediate: Boolean = false) {
     overlayMathSuggestionState.value = null
-    val view = mathPopupView
-    mathPopupView = null
-    removeViewSafely(view)
+    mathPopupRemoveJob?.cancel()
+    mathPopupRemoveJob = null
+    val view = mathPopupView ?: return
+    if (immediate) {
+      mathPopupView = null
+      mathPopupWindowParams = null
+      removeViewSafely(view)
+      return
+    }
+    mathPopupRemoveJob =
+      serviceScope.launch {
+        delay(MATH_RESULT_POPUP_EXIT_ANIM_MS.toLong() + 40L)
+        if (mathPopupView === view && overlayMathSuggestionState.value == null) {
+          mathPopupView = null
+          mathPopupWindowParams = null
+          removeViewSafely(view)
+        }
+      }
   }
 
   private fun stopOverlayGracefully(fromGesture: Boolean = false) {
@@ -1758,7 +1824,7 @@ class OverlayDrawingService : Service() {
     popoverCloseJob?.cancel()
     overlayMathJob?.cancel()
     overlayMathJob = null
-    hideOverlayMathPopup()
+    hideOverlayMathPopup(immediate = true)
     openPopoverState.value = OverlayPopover.NONE
     popoverVisibleState.value = false
     pillVisibleState.value = false
@@ -1796,7 +1862,7 @@ class OverlayDrawingService : Service() {
     edgeSnapAnimator?.cancel()
     overlayMathJob?.cancel()
     overlayMathJob = null
-    hideOverlayMathPopup()
+    hideOverlayMathPopup(immediate = true)
     overlayMathEngine?.close()
     overlayMathEngine = null
     sessionPositionMemory.clear()
@@ -1806,11 +1872,14 @@ class OverlayDrawingService : Service() {
       ScreenCanvasTileService.requestTileSync(appCtx)
     }
     serviceScope.cancel()
+    mathPopupRemoveJob?.cancel()
+    mathPopupRemoveJob = null
     removeViewSafely(mathPopupView)
     removeViewSafely(popoverView)
     removeViewSafely(pillView)
     removeViewSafely(canvasContainer)
     mathPopupView = null
+    mathPopupWindowParams = null
     popoverView = null
     pillView = null
     canvasContainer = null

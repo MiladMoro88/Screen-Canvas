@@ -263,6 +263,18 @@ internal object FreeCanvasMath2DAnalyzer {
     val roofBar: BrushMathStrokeRecord,
   )
 
+  private data class AxisBarInfo(
+    val angleRad: Float,
+    val length: Float,
+    val midX: Float,
+    val midY: Float,
+  )
+
+  private data class CandidateToken(
+    val bounds: StrokePointBounds,
+    val options: List<String>,
+  )
+
   private fun StrokePointBounds.width(): Float = (maxX - minX).coerceAtLeast(0f)
   private fun StrokePointBounds.height(): Float = (maxY - minY).coerceAtLeast(0f)
   private fun StrokePointBounds.centerX(): Float = (minX + maxX) * 0.5f
@@ -283,10 +295,53 @@ internal object FreeCanvasMath2DAnalyzer {
 
   private fun dist(a: Offset, b: Offset): Float = hypot(b.x - a.x, b.y - a.y)
 
+  private fun normalizeBarAngle(angleRad: Float): Float {
+    var a = angleRad
+    while (a > Math.PI * 0.5) a -= Math.PI.toFloat()
+    while (a <= -Math.PI * 0.5) a += Math.PI.toFloat()
+    return a
+  }
+
+  private fun angleDiffModPi(a: Float, b: Float): Float {
+    var d = abs(a - b) % Math.PI.toFloat()
+    if (d > Math.PI * 0.5) d = Math.PI.toFloat() - d
+    return d
+  }
+
+  private fun extractStraightBar(
+    record: BrushMathStrokeRecord,
+    scale: Float = record.renderScale,
+    maxPerpSpreadRatio: Float = 0.24f,
+  ): AxisBarInfo? {
+    val pts = record.points
+    if (pts.size < 2) return null
+    val s = if (scale.isFinite() && scale > 0.001f) scale else 1f
+    val first = pts.first()
+    val last = pts.last()
+    val chord = dist(first, last)
+    val minLen = max(2f, min(10f / s, record.strokeWidthPx * 1.15f).coerceAtLeast(1.5f))
+    if (chord < minLen) return null
+    if (pathLength(pts) > chord * 1.38f) return null
+    val angle = normalizeBarAngle(kotlin.math.atan2((last.y - first.y).toDouble(), (last.x - first.x).toDouble()).toFloat())
+    val ux = kotlin.math.cos(angle.toDouble()).toFloat()
+    val uy = kotlin.math.sin(angle.toDouble()).toFloat()
+    val nx = -uy
+    val ny = ux
+    val midX = (first.x + last.x) * 0.5f
+    val midY = (first.y + last.y) * 0.5f
+    var maxPerp = 0f
+    for (pt in pts) {
+      val perp = abs((pt.x - midX) * nx + (pt.y - midY) * ny)
+      if (perp > maxPerp) maxPerp = perp
+    }
+    if (maxPerp > max(record.strokeWidthPx * 1.8f, chord * maxPerpSpreadRatio)) return null
+    return AxisBarInfo(angleRad = angle, length = chord, midX = midX, midY = midY)
+  }
+
   private fun isHorizontalBar(
     record: BrushMathStrokeRecord,
     scale: Float = record.renderScale,
-    maxSlopeRatio: Float = 0.30f,
+    maxSlopeRatio: Float = 0.34f,
   ): Boolean {
     val pts = record.points
     if (pts.size < 2) return false
@@ -297,7 +352,6 @@ internal object FreeCanvasMath2DAnalyzer {
     if (w < minW) return false
     val maxH = max(record.strokeWidthPx * 2.2f, w * maxSlopeRatio)
     if (h > maxH) return false
-    // Reject diagonal or curved strokes.
     val endDx = abs(pts.last().x - pts.first().x)
     val endDy = abs(pts.last().y - pts.first().y)
     if (endDx < w * 0.72f) return false
@@ -307,13 +361,45 @@ internal object FreeCanvasMath2DAnalyzer {
     return true
   }
 
+  private fun isVerticalBar(
+    record: BrushMathStrokeRecord,
+    scale: Float = record.renderScale,
+    maxSlopeRatio: Float = 0.38f,
+  ): Boolean {
+    val pts = record.points
+    if (pts.size < 2) return false
+    val s = if (scale.isFinite() && scale > 0.001f) scale else 1f
+    val w = record.bounds.width()
+    val h = record.bounds.height()
+    val minH = max(8f / s, record.strokeWidthPx * 1.8f)
+    if (h < minH) return false
+    val maxW = max(record.strokeWidthPx * 2.2f, h * maxSlopeRatio)
+    if (w > maxW) return false
+    val endDy = abs(pts.last().y - pts.first().y)
+    if (endDy < h * 0.70f) return false
+    val chord = dist(pts.first(), pts.last()).coerceAtLeast(1e-3f)
+    if (pathLength(pts) > chord * 1.38f) return false
+    return true
+  }
+
+  private fun isClosedOvalLoop(record: BrushMathStrokeRecord, refHeight: Float): Boolean {
+    val pts = record.points
+    if (pts.size < 5) return false
+    val w = record.bounds.width()
+    val h = record.bounds.height()
+    val s = if (record.renderScale.isFinite() && record.renderScale > 0.001f) record.renderScale else 1f
+    if (h < max(10f / s, refHeight * 0.35f) || w < max(6f / s, h * 0.28f)) return false
+    if (w > h * 1.35f) return false
+    val endDist = dist(pts.first(), pts.last())
+    return endDist <= max(w, h) * 0.42f && pathLength(pts) >= (w + h) * 1.35f
+  }
+
   private fun isDot(record: BrushMathStrokeRecord, refHeight: Float): Boolean {
     val w = record.bounds.width()
     val h = record.bounds.height()
     val s = if (record.renderScale.isFinite() && record.renderScale > 0.001f) record.renderScale else 1f
     val limit = max(min(10f / s, record.strokeWidthPx * 1.85f), refHeight * 0.20f)
     if (w > limit || h > limit) return false
-    // Avoid swallowing a small oval digit like `0` as a decimal point.
     if (w > 4f / s && h > w * 1.25f && h > refHeight * 0.14f) return false
     return true
   }
@@ -328,10 +414,6 @@ internal object FreeCanvasMath2DAnalyzer {
       a.minY - pad <= b.maxY &&
       a.maxY + pad >= b.minY
 
-  /**
-   * Returns `'('` or `')'` only for clearly open, tall, narrow curved arcs.
-   * Rejects closed loops (like `0`) and compact curves belonging to letters/digits.
-   */
   private fun parenCurveDirection(record: BrushMathStrokeRecord, refHeight: Float): Char? {
     val pts = record.points
     if (pts.size < 4) return null
@@ -342,19 +424,22 @@ internal object FreeCanvasMath2DAnalyzer {
     if (h < minH || w > h * 0.58f || w < h * 0.08f) return null
     val startEndDist = dist(pts.first(), pts.last())
     val endDy = abs(pts.last().y - pts.first().y)
-    // Must be open vertically from top to bottom (rejects closed `0`, loops, `6`, `9`).
     if (startEndDist < h * 0.58f || endDy < h * 0.58f) return null
-    // Find the point farthest horizontally from the chord connecting start and end.
     val endAvgX = (pts.first().x + pts.last().x) * 0.5f
     var maxAbsBulge = 0f
     var bestBulge = 0f
+    var bestBulgeY = record.bounds.centerY()
     for (i in 1 until pts.size - 1) {
       val b = pts[i].x - endAvgX
       if (abs(b) > maxAbsBulge) {
         maxAbsBulge = abs(b)
         bestBulge = b
+        bestBulgeY = pts[i].y
       }
     }
+    // Reject digits like `9` or `6` whose horizontal bulge sits in the top/bottom loop instead of center.
+    val bulgeYFrac = (bestBulgeY - record.bounds.minY) / h.coerceAtLeast(1f)
+    if (bulgeYFrac !in 0.28f..0.72f) return null
     return when {
       bestBulge < -w * 0.28f -> '('
       bestBulge > w * 0.28f -> ')'
@@ -383,10 +468,74 @@ internal object FreeCanvasMath2DAnalyzer {
     return left.bounds.centerX() < right.bounds.centerX()
   }
 
-  /**
-   * Detects a 2-stroke cursive `y`: a left upward-open `u`-cup followed immediately by a right
-   * descender stroke dropping significantly below the cup's bottom.
-   */
+  private fun segmentsIntersect(a1: Offset, a2: Offset, b1: Offset, b2: Offset): Boolean {
+    val d1x = a2.x - a1.x
+    val d1y = a2.y - a1.y
+    val d2x = b2.x - b1.x
+    val d2y = b2.y - b1.y
+    val denom = d1x * d2y - d1y * d2x
+    if (abs(denom) < 1e-4f) return false
+    val t = ((b1.x - a1.x) * d2y - (b1.y - a1.y) * d2x) / denom
+    val u = ((b1.x - a1.x) * d1y - (b1.y - a1.y) * d1x) / denom
+    return t in 0.15f..0.85f && u in 0.15f..0.85f
+  }
+
+  private fun isDiagonalXPair(
+    a: BrushMathStrokeRecord,
+    b: BrushMathStrokeRecord,
+    scale: Float,
+    refHeight: Float,
+  ): Boolean {
+    val barA = extractStraightBar(a, scale) ?: return false
+    val barB = extractStraightBar(b, scale) ?: return false
+    val minLen = max(12f / scale, refHeight * 0.42f)
+    if (barA.length < minLen || barB.length < minLen) return false
+    val lenRatio = min(barA.length, barB.length) / max(barA.length, barB.length).coerceAtLeast(1e-3f)
+    if (lenRatio < 0.50f) return false
+    val degA = abs(Math.toDegrees(barA.angleRad.toDouble()))
+    val degB = abs(Math.toDegrees(barB.angleRad.toDouble()))
+    // Both strokes must be distinctly diagonal (rejects `+` and `t`).
+    if (degA !in 22.0..72.0 || degB !in 22.0..72.0) return false
+    if (barA.angleRad * barB.angleRad >= 0f) return false
+    val midDist = hypot(barA.midX - barB.midX, barA.midY - barB.midY)
+    if (midDist > max(barA.length, barB.length) * 0.34f) return false
+    return segmentsIntersect(a.points.first(), a.points.last(), b.points.first(), b.points.last())
+  }
+
+  private fun isPlusPair(
+    a: BrushMathStrokeRecord,
+    b: BrushMathStrokeRecord,
+    scale: Float,
+    refHeight: Float,
+  ): Boolean {
+    val hBar: BrushMathStrokeRecord
+    val vBar: BrushMathStrokeRecord
+    when {
+      isHorizontalBar(a, scale, maxSlopeRatio = 0.30f) && isVerticalBar(b, scale, maxSlopeRatio = 0.36f) -> {
+        hBar = a
+        vBar = b
+      }
+      isHorizontalBar(b, scale, maxSlopeRatio = 0.30f) && isVerticalBar(a, scale, maxSlopeRatio = 0.36f) -> {
+        hBar = b
+        vBar = a
+      }
+      else -> return false
+    }
+    val hw = hBar.bounds.width()
+    val vh = vBar.bounds.height()
+    val minDim = max(10f / scale, refHeight * 0.30f)
+    if (hw < minDim || vh < minDim) return false
+    val ratio = min(hw, vh) / max(hw, vh).coerceAtLeast(1e-3f)
+    if (ratio < 0.40f) return false
+    val hMidY = hBar.bounds.centerY()
+    val vMidX = vBar.bounds.centerX()
+    val vCrosses = vBar.bounds.minY < hMidY - vh * 0.18f && vBar.bounds.maxY > hMidY + vh * 0.18f
+    val hCrosses = hBar.bounds.minX < vMidX - hw * 0.18f && hBar.bounds.maxX > vMidX + hw * 0.18f
+    if (!vCrosses || !hCrosses) return false
+    val centerDist = hypot(hBar.bounds.centerX() - vMidX, hMidY - vBar.bounds.centerY())
+    return centerDist <= max(hw, vh) * 0.30f
+  }
+
   private fun isCursiveYPair(
     left: BrushMathStrokeRecord,
     right: BrushMathStrokeRecord,
@@ -404,12 +553,10 @@ internal object FreeCanvasMath2DAnalyzer {
     val s = if (left.renderScale.isFinite() && left.renderScale > 0.001f) left.renderScale else 1f
     if (lh < max(10f / s, refHeight * 0.28f) || lw < max(8f / s, lh * 0.40f)) return false
     if (rh < lh * 1.15f || rw > rh * 0.85f) return false
-    // Left stroke must be a cup open at the top (start & end high, middle low).
     val midPt = lPts[lPts.size / 2]
     val endsHigh = lPts.first().y <= lb.minY + lh * 0.42f && lPts.last().y <= lb.minY + lh * 0.42f
     val middleLow = midPt.y >= lb.maxY - lh * 0.30f
     if (!endsHigh || !middleLow) return false
-    // Right stroke must descend noticeably below the cup's bottom and attach near its right side.
     val descendsBelow = rb.maxY >= lb.maxY + lh * 0.42f
     val startsNearCupTop = rb.minY <= lb.maxY - lh * 0.15f
     val gapX = rb.minX - lb.maxX
@@ -432,6 +579,178 @@ internal object FreeCanvasMath2DAnalyzer {
     }
   }
 
+  private fun rotatePoint(pt: Offset, cx: Float, cy: Float, cosA: Float, sinA: Float): Offset {
+    val dx = pt.x - cx
+    val dy = pt.y - cy
+    return Offset(cx + dx * cosA - dy * sinA, cy + dx * sinA + dy * cosA)
+  }
+
+  private fun rotateRecord(
+    rec: BrushMathStrokeRecord,
+    cx: Float,
+    cy: Float,
+    angleRad: Float,
+  ): BrushMathStrokeRecord {
+    val cosA = kotlin.math.cos(angleRad.toDouble()).toFloat()
+    val sinA = kotlin.math.sin(angleRad.toDouble()).toFloat()
+    val rotPts = rec.points.map { rotatePoint(it, cx, cy, cosA, sinA) }
+    var minX = Float.POSITIVE_INFINITY
+    var maxX = Float.NEGATIVE_INFINITY
+    var minY = Float.POSITIVE_INFINITY
+    var maxY = Float.NEGATIVE_INFINITY
+    for (p in rotPts) {
+      if (p.x < minX) minX = p.x
+      if (p.x > maxX) maxX = p.x
+      if (p.y < minY) minY = p.y
+      if (p.y > maxY) maxY = p.y
+    }
+    return rec.copy(
+      points = rotPts,
+      bounds = StrokePointBounds(minX, maxX, minY, maxY),
+    )
+  }
+
+  private fun buildEqualsTriggerIfValid(
+    s1: BrushMathStrokeRecord,
+    s2: BrushMathStrokeRecord,
+    scale: Float,
+    allRecords: List<BrushMathStrokeRecord>,
+    allowTilted: Boolean,
+  ): MathEqualsTrigger? {
+    val b1 = extractStraightBar(s1, scale, maxPerpSpreadRatio = 0.26f) ?: return null
+    val b2 = extractStraightBar(s2, scale, maxPerpSpreadRatio = 0.26f) ?: return null
+    if (angleDiffModPi(b1.angleRad, b2.angleRad) > Math.toRadians(22.0).toFloat()) return null
+    val avgAngle =
+      if (angleDiffModPi(b1.angleRad, b2.angleRad) < 1e-3f) {
+        b1.angleRad
+      } else {
+        val sx = kotlin.math.cos(b1.angleRad * 2.0) + kotlin.math.cos(b2.angleRad * 2.0)
+        val sy = kotlin.math.sin(b1.angleRad * 2.0) + kotlin.math.sin(b2.angleRad * 2.0)
+        normalizeBarAngle((0.5 * kotlin.math.atan2(sy, sx)).toFloat())
+      }
+    val absDeg = abs(Math.toDegrees(avgAngle.toDouble()))
+    val isTilted = absDeg > 20.0
+    if (isTilted && !allowTilted) return null
+
+    // Measure overlap & perpendicular gap along the pair's own axis.
+    val ux = kotlin.math.cos(avgAngle.toDouble()).toFloat()
+    val uy = kotlin.math.sin(avgAngle.toDouble()).toFloat()
+    val nx = -uy
+    val ny = ux
+    val minL = min(b1.length, b2.length)
+    val maxL = max(b1.length, b2.length)
+    if (minL / maxL.coerceAtLeast(1e-3f) < 0.34f) return null
+
+    val proj1 = s1.points.map { it.x * ux + it.y * uy }
+    val proj2 = s2.points.map { it.x * ux + it.y * uy }
+    val overlap = min(proj1.max(), proj2.max()) - max(proj1.min(), proj2.min())
+    if (overlap < minL * 0.28f) return null
+
+    val perp1 = b1.midX * nx + b1.midY * ny
+    val perp2 = b2.midX * nx + b2.midY * ny
+    val gap = abs(perp1 - perp2)
+    val avgStrokeW = (s1.strokeWidthPx + s2.strokeWidthPx) * 0.5f
+    val minGap = max(min(4f / scale, avgStrokeW * 0.4f), minL * 0.08f)
+    val maxGap = max(max(92f / scale, avgStrokeW * 8f), maxL * 1.75f)
+    if (gap !in minGap..maxGap) return null
+
+    val midX = (b1.midX + b2.midX) * 0.5f
+    val midY = (b1.midY + b2.midY) * 0.5f
+    // Reject if a third stroke cleanly cuts across both bars (e.g. `H`, `#`, box).
+    val crossedByOther =
+      allRecords.any { other ->
+        if (other.strokeId == s1.strokeId || other.strokeId == s2.strokeId) return@any false
+        val op = other.points.map { (it.x - midX) * nx + (it.y - midY) * ny }
+        val ou = other.points.map { (it.x - midX) * ux + (it.y - midY) * uy }
+        val nearMid = ou.min() <= maxL * 0.48f && ou.max() >= -maxL * 0.48f
+        val crossesBoth = op.min() < -gap * 0.65f && op.max() > gap * 0.65f
+        nearMid && crossesBoth
+      }
+    if (crossedByOther) return null
+
+    // For tilted/vertical `=` candidates, require at least 2 nearby strokes aligned with its axis.
+    if (isTilted) {
+      val alignedCount =
+        allRecords.count { other ->
+          if (other.strokeId == s1.strokeId || other.strokeId == s2.strokeId) return@count false
+          val cx = other.bounds.centerX() - midX
+          val cy = other.bounds.centerY() - midY
+          val along = abs(cx * ux + cy * uy)
+          val perp = abs(cx * nx + cy * ny)
+          along in (maxL * 0.4f)..max(maxL * 16f, 1100f / scale) && perp <= max(gap * 2.6f, maxL * 1.8f)
+        }
+      if (alignedCount < 2) return null
+    }
+
+    val merged =
+      StrokePointBounds(
+        minX = min(s1.bounds.minX, s2.bounds.minX),
+        maxX = max(s1.bounds.maxX, s2.bounds.maxX),
+        minY = min(s1.bounds.minY, s2.bounds.minY),
+        maxY = max(s1.bounds.maxY, s2.bounds.maxY),
+      )
+    return MathEqualsTrigger(
+      stroke1 = s1,
+      stroke2 = s2,
+      bounds = merged,
+      centerY = merged.centerY(),
+      height = max(gap * 2.1f, maxL * 1.15f),
+    )
+  }
+
+  private fun equalsTriggerAngleRad(trigger: MathEqualsTrigger): Float {
+    val p1a = trigger.stroke1.points.first()
+    val p1b = trigger.stroke1.points.last()
+    val p2a = trigger.stroke2.points.first()
+    val p2b = trigger.stroke2.points.last()
+    val a1 = normalizeBarAngle(kotlin.math.atan2((p1b.y - p1a.y).toDouble(), (p1b.x - p1a.x).toDouble()).toFloat())
+    val a2 = normalizeBarAngle(kotlin.math.atan2((p2b.y - p2a.y).toDouble(), (p2b.x - p2a.x).toDouble()).toFloat())
+    val sx = kotlin.math.cos(a1 * 2.0) + kotlin.math.cos(a2 * 2.0)
+    val sy = kotlin.math.sin(a1 * 2.0) + kotlin.math.sin(a2 * 2.0)
+    return normalizeBarAngle((0.5 * kotlin.math.atan2(sy, sx)).toFloat())
+  }
+
+  /**
+   * Non-directional `=` detector: searches the last [MAX_MATH_RECENT_STROKES] strokes for the
+   * most recent valid `=` pair regardless of whether `=` was drawn last, first, or in the middle
+   * (e.g., `x²-2x+1=0`, `= 4/9`, `0 = x²-1`, or tilted equations).
+   */
+  fun detectEqualsSign(records: List<BrushMathStrokeRecord>): MathEqualsTrigger? {
+    if (records.size < 3) return null
+    val scale = safeScale(records)
+    val pool =
+      if (records.size > MAX_MATH_RECENT_STROKES) {
+        records.subList(records.size - MAX_MATH_RECENT_STROKES, records.size)
+      } else {
+        records
+      }
+    // Pass 1: Horizontal / gently sloped `=` (most recent pair first).
+    for (j in pool.size - 1 downTo 1) {
+      val s2 = pool[j]
+      if (!isHorizontalBar(s2, scale, maxSlopeRatio = 0.36f)) continue
+      val lookbackStart = (j - 6).coerceAtLeast(0)
+      for (i in j - 1 downTo lookbackStart) {
+        val s1 = pool[i]
+        if (!isHorizontalBar(s1, scale, maxSlopeRatio = 0.36f)) continue
+        val trigger = buildEqualsTriggerIfValid(s1, s2, scale, pool, allowTilted = false)
+        if (trigger != null) return trigger
+      }
+    }
+    // Pass 2: Tilted / vertical `=` (only when surrounding strokes align with its axis).
+    for (j in pool.size - 1 downTo 1) {
+      val s2 = pool[j]
+      if (extractStraightBar(s2, scale) == null) continue
+      val lookbackStart = (j - 6).coerceAtLeast(0)
+      for (i in j - 1 downTo lookbackStart) {
+        val s1 = pool[i]
+        if (extractStraightBar(s1, scale) == null) continue
+        val trigger = buildEqualsTriggerIfValid(s1, s2, scale, pool, allowTilted = true)
+        if (trigger != null) return trigger
+      }
+    }
+    return null
+  }
+
   /**
    * Returns a [MathEqualsTrigger] if the latest stroke pairs with an adjacent earlier horizontal
    * stroke to form a drawn `=` sign. Scale-invariant across zoom levels and paged/PDF canvases.
@@ -441,41 +760,12 @@ internal object FreeCanvasMath2DAnalyzer {
     val scale = safeScale(records)
     val latest = records.last()
     if (!isHorizontalBar(latest, scale, maxSlopeRatio = 0.36f)) return null
-    val latestW = latest.bounds.width()
-    if (latestW <= 0f) return null
-
     val lookbackStart = (records.size - 5).coerceAtLeast(0)
     for (i in records.size - 2 downTo lookbackStart) {
       val prev = records[i]
       if (!isHorizontalBar(prev, scale, maxSlopeRatio = 0.36f)) continue
-      val prevW = prev.bounds.width()
-      if (prevW <= 0f) continue
-      val minW = min(latestW, prevW)
-      val maxW = max(latestW, prevW)
-      val ratio = minW / maxW.coerceAtLeast(1e-3f)
-      if (ratio < 0.34f) continue
-      val overlapX = min(latest.bounds.maxX, prev.bounds.maxX) - max(latest.bounds.minX, prev.bounds.minX)
-      if (overlapX < minW * 0.28f) continue
-      val dy = abs(latest.bounds.centerY() - prev.bounds.centerY())
-      val avgStrokeW = (latest.strokeWidthPx + prev.strokeWidthPx) * 0.5f
-      val minGap = max(min(4f / scale, avgStrokeW * 0.4f), minW * 0.08f)
-      val maxGap = max(max(92f / scale, avgStrokeW * 8f), maxW * 1.75f)
-      if (dy !in minGap..maxGap) continue
-
-      val merged =
-        StrokePointBounds(
-          minX = min(latest.bounds.minX, prev.bounds.minX),
-          maxX = max(latest.bounds.maxX, prev.bounds.maxX),
-          minY = min(latest.bounds.minY, prev.bounds.minY),
-          maxY = max(latest.bounds.maxY, prev.bounds.maxY),
-        )
-      return MathEqualsTrigger(
-        stroke1 = prev,
-        stroke2 = latest,
-        bounds = merged,
-        centerY = merged.centerY(),
-        height = max(merged.height() * 2.1f, merged.width() * 1.15f),
-      )
+      val trigger = buildEqualsTriggerIfValid(prev, latest, scale, records, allowTilted = false)
+      if (trigger != null) return trigger
     }
     return null
   }
@@ -499,16 +789,11 @@ internal object FreeCanvasMath2DAnalyzer {
     val bottomInLeftHalf = bottomPt.x <= b.minX + w * 0.56f && bottomPt.y >= b.maxY - h * 0.24f
     val endAtTopRight = endPt.x >= b.maxX - w * 0.18f && endPt.y <= b.minY + h * 0.44f
     val hasRoof = (endPt.x - b.minX) > w * 0.55f && maxYIdx < pts.size - 1
-    // Start point must be noticeably higher than the bottom vertex and lower than the right peak
-    // (rejects flat lines and `u`-cups like cursive `y`, `u`, `v`, `w`).
     val dropsToVertex = bottomPt.y - pts.first().y >= h * 0.24f
     val risesHigherThanStart = pts.first().y >= endPt.y + h * 0.18f
     return bottomInLeftHalf && endAtTopRight && hasRoof && dropsToVertex && risesHigherThanStart
   }
 
-  /**
-   * Detects the V-checkmark portion of a 2-stroke radical (`√` check + separate horizontal roof bar).
-   */
   private fun findRadicalCheckPeak(record: BrushMathStrokeRecord, refHeight: Float): Offset? {
     val pts = record.points
     if (pts.size < 3) return null
@@ -565,11 +850,39 @@ internal object FreeCanvasMath2DAnalyzer {
     return matches
   }
 
+  private fun hasFractionBarStructure(
+    strokes: List<BrushMathStrokeRecord>,
+    refHeight: Float,
+    scale: Float,
+  ): Boolean {
+    val radicalRoofIds = findTwoStrokeRadicals(strokes, refHeight, scale).mapTo(HashSet()) { it.roofBar.strokeId }
+    return strokes.any { bar ->
+      if (bar.strokeId in radicalRoofIds || !isHorizontalBar(bar, scale, maxSlopeRatio = 0.36f)) return@any false
+      val barW = bar.bounds.width()
+      val barY = bar.bounds.centerY()
+      val horizMin = bar.bounds.minX - barW * 0.45f
+      val horizMax = bar.bounds.maxX + barW * 0.45f
+      val hasAbove =
+        strokes.any { o ->
+          o.strokeId != bar.strokeId &&
+            o.bounds.centerX() in horizMin..horizMax &&
+            o.bounds.centerY() < barY - max(bar.bounds.height() * 0.5f, o.bounds.height() * 0.12f)
+        }
+      val hasBelow =
+        strokes.any { o ->
+          o.strokeId != bar.strokeId &&
+            o.bounds.centerX() in horizMin..horizMax &&
+            o.bounds.centerY() > barY + max(bar.bounds.height() * 0.5f, o.bounds.height() * 0.12f)
+        }
+      hasAbove && hasBelow
+    }
+  }
+
   suspend fun analyze2DExpression(
     allRecords: List<BrushMathStrokeRecord>,
     engine: HandwritingRecognizerEngine,
   ): Math2DAnalysisResult? {
-    val trigger = detectTrailingEqualsSign(allRecords) ?: return null
+    val trigger = detectEqualsSign(allRecords) ?: return null
     val scale = safeScale(allRecords)
     val eqIds = setOf(trigger.stroke1.strokeId, trigger.stroke2.strokeId)
     val recentPool =
@@ -578,42 +891,85 @@ internal object FreeCanvasMath2DAnalyzer {
       } else {
         allRecords
       }
+    val eqAngle = equalsTriggerAngleRad(trigger)
+    val shouldRotate = abs(Math.toDegrees(eqAngle.toDouble())) > 15.0
+    val pivotX = trigger.bounds.centerX()
+    val pivotY = trigger.bounds.centerY()
+    val workingTrigger =
+      if (shouldRotate) {
+        val rs1 = rotateRecord(trigger.stroke1, pivotX, pivotY, -eqAngle)
+        val rs2 = rotateRecord(trigger.stroke2, pivotX, pivotY, -eqAngle)
+        val merged =
+          StrokePointBounds(
+            minX = min(rs1.bounds.minX, rs2.bounds.minX),
+            maxX = max(rs1.bounds.maxX, rs2.bounds.maxX),
+            minY = min(rs1.bounds.minY, rs2.bounds.minY),
+            maxY = max(rs1.bounds.maxY, rs2.bounds.maxY),
+          )
+        MathEqualsTrigger(rs1, rs2, merged, merged.centerY(), trigger.height)
+      } else {
+        trigger
+      }
+    val workingPool =
+      if (shouldRotate) {
+        recentPool.map { rotateRecord(it, pivotX, pivotY, -eqAngle) }
+      } else {
+        recentPool
+      }
+
     val candidates =
-      recentPool
+      workingPool
         .filter { it.strokeId !in eqIds }
         .filter { rec ->
-          val verticalReach = max(trigger.height * 5.6f, 320f / scale)
-          val horizontalReach = max(trigger.height * 20f, 1400f / scale)
-          abs(rec.bounds.centerY() - trigger.centerY) <= verticalReach &&
-            abs(rec.bounds.centerX() - trigger.bounds.centerX()) <= horizontalReach
+          val verticalReach = max(workingTrigger.height * 5.8f, 340f / scale)
+          val horizontalReach = max(workingTrigger.height * 22f, 1500f / scale)
+          abs(rec.bounds.centerY() - workingTrigger.centerY) <= verticalReach &&
+            abs(rec.bounds.centerX() - workingTrigger.bounds.centerX()) <= horizontalReach
         }
     if (candidates.isEmpty()) return null
 
-    val lhsRaw = candidates.filter { it.bounds.centerX() < trigger.bounds.minX + trigger.bounds.width() * 0.15f }
-    val rhsRaw = candidates.filter { it.bounds.centerX() > trigger.bounds.maxX - trigger.bounds.width() * 0.15f }
-    val lhsStrokes = filterContiguousLine(lhsRaw, trigger.bounds.minX, trigger.centerY, trigger.height, scale, isLeft = true)
-    val rhsStrokes = filterContiguousLine(rhsRaw, trigger.bounds.maxX, trigger.centerY, trigger.height, scale, isLeft = false)
+    val lhsRaw = candidates.filter { it.bounds.centerX() < workingTrigger.bounds.minX + workingTrigger.bounds.width() * 0.15f }
+    val rhsRaw = candidates.filter { it.bounds.centerX() > workingTrigger.bounds.maxX - workingTrigger.bounds.width() * 0.15f }
+    var lhsStrokes = filterContiguousLine(lhsRaw, workingTrigger.bounds.minX, workingTrigger.centerY, workingTrigger.height, scale, isLeft = true)
+    var rhsStrokes = filterContiguousLine(rhsRaw, workingTrigger.bounds.maxX, workingTrigger.centerY, workingTrigger.height, scale, isLeft = false)
+    // Support reversed `= expr` (when nothing was written to the left of `=`, evaluate RHS as `expr=`).
+    if (lhsStrokes.isEmpty() && rhsStrokes.isNotEmpty()) {
+      lhsStrokes = rhsStrokes
+      rhsStrokes = emptyList()
+    }
     if (lhsStrokes.isEmpty()) return null
 
-    val lineMetrics = computeLineMetrics(lhsStrokes + rhsStrokes, trigger, scale)
+    val lineMetrics = computeLineMetrics(lhsStrokes + rhsStrokes, workingTrigger, scale)
     val refHeight = lineMetrics.refHeight
+    val lhsHasFraction = hasFractionBarStructure(lhsStrokes, refHeight, scale)
+    val rhsHasFraction = rhsStrokes.isNotEmpty() && hasFractionBarStructure(rhsStrokes, refHeight, scale)
 
     var evaluated: MathEvaluationResult? = null
-    val lhsExpr = parseRegionToExpression(lhsStrokes, engine, refHeight, lineMetrics)
-    val rhsExpr =
+    val lhsExprCands = parseRegionToExpressionCandidates(lhsStrokes, engine, refHeight, lineMetrics)
+    val rhsExprCands =
       if (rhsStrokes.isNotEmpty()) {
-        parseRegionToExpression(rhsStrokes, engine, refHeight, lineMetrics)
+        parseRegionToExpressionCandidates(rhsStrokes, engine, refHeight, lineMetrics)
       } else {
-        ""
+        listOf("")
       }
-    if (lhsExpr != null && rhsExpr != null && (rhsStrokes.isEmpty() || rhsExpr.isNotBlank())) {
-      val combined = if (rhsExpr.isNotBlank()) "$lhsExpr=$rhsExpr" else "$lhsExpr="
-      evaluated = FreeCanvasMathEngine.evaluateExpression(combined, allowNamedFunctions = true)
+    if (lhsExprCands.isNotEmpty() && rhsExprCands.isNotEmpty()) {
+      outer@ for (lCand in lhsExprCands) {
+        if (lCand.isBlank()) continue
+        for (rCand in rhsExprCands) {
+          if (rhsStrokes.isNotEmpty() && rCand.isBlank()) continue
+          val combined = if (rCand.isNotBlank()) "$lCand=$rCand" else "$lCand="
+          val attempt = FreeCanvasMathEngine.evaluateExpression(combined, allowNamedFunctions = true)
+          if (attempt != null) {
+            evaluated = attempt
+            break@outer
+          }
+        }
+      }
     }
 
-    // Fallback: ask ML Kit directly for ranked candidates of whole LHS (and RHS) stroke groups.
-    // Never drop a non-empty RHS (prevents equations like `p²=1` from collapsing to `e=2.718282`).
-    if (evaluated == null) {
+    // Whole-region ML Kit fallback ONLY when a side does NOT contain a vertical fraction bar
+    // (prevents `4/9=` from ever collapsing to `49`!).
+    if (evaluated == null && !lhsHasFraction && !rhsHasFraction) {
       val lhsBounds = mergeBounds(lhsStrokes.map { it.bounds })
       val lhsCandidates = lhsBounds?.let { recognizeCandidatesWithMlKit(lhsStrokes, it, engine) }.orEmpty()
       val rhsCandidates =
@@ -628,7 +984,7 @@ internal object FreeCanvasMath2DAnalyzer {
           val cleanL = lCand.trimEnd('=')
           if (cleanL.isBlank()) continue
           for (rCand in rhsCandidates) {
-            val cleanR = rCand.trimStart('=')
+            val cleanR = normalizeSingleZeroCandidate(rCand.trimStart('='), rhsStrokes, refHeight)
             if (rhsStrokes.isNotEmpty() && cleanR.isBlank()) continue
             val combined = if (cleanR.isNotBlank()) "$cleanL=$cleanR" else "$cleanL="
             val attempt =
@@ -648,27 +1004,46 @@ internal object FreeCanvasMath2DAnalyzer {
     }
     val finalEvaluation = evaluated ?: return null
 
-    val anchorRightX =
-      if (rhsStrokes.isNotEmpty()) {
-        rhsStrokes.maxOf { it.bounds.maxX }
+    val anchorRightXRot =
+      if (rhsStrokes.isNotEmpty() || lhsRaw.isNotEmpty()) {
+        max(workingTrigger.bounds.maxX, (lhsStrokes + rhsStrokes).maxOf { it.bounds.maxX })
       } else {
-        trigger.bounds.maxX
+        workingTrigger.bounds.maxX
+      }
+    val finalAnchor =
+      if (shouldRotate) {
+        val cosA = kotlin.math.cos(eqAngle.toDouble()).toFloat()
+        val sinA = kotlin.math.sin(eqAngle.toDouble()).toFloat()
+        rotatePoint(Offset(anchorRightXRot, workingTrigger.centerY), pivotX, pivotY, cosA, sinA)
+      } else {
+        Offset(anchorRightXRot, workingTrigger.centerY)
       }
     val allExprStrokes = lhsStrokes + rhsStrokes
     val exprHeight =
       max(
-        trigger.height,
+        workingTrigger.height,
         allExprStrokes.map { it.bounds.height() }.sorted().let { hs -> hs[hs.size / 2] * 1.1f },
       ).coerceAtLeast(10f / scale)
 
     return Math2DAnalysisResult(
       evaluation = finalEvaluation,
-      anchorLeftX = anchorRightX,
-      anchorCenterY = trigger.centerY,
+      anchorLeftX = finalAnchor.x,
+      anchorCenterY = finalAnchor.y,
       expressionHeight = exprHeight,
       color = trigger.stroke2.color,
       strokeWidthPx = trigger.stroke2.strokeWidthPx,
     )
+  }
+
+  private fun normalizeSingleZeroCandidate(
+    raw: String,
+    strokes: List<BrushMathStrokeRecord>,
+    refHeight: Float,
+  ): String {
+    if ((raw == "O" || raw == "o" || raw == "D") && strokes.size == 1 && isClosedOvalLoop(strokes.first(), refHeight)) {
+      return "0"
+    }
+    return raw
   }
 
   private fun computeLineMetrics(
@@ -724,7 +1099,7 @@ internal object FreeCanvasMath2DAnalyzer {
       val dist =
         if (isLeft) (frontierX - s.bounds.maxX)
         else (s.bounds.minX - frontierX)
-      val yOk = abs(s.bounds.centerY() - lineCenterY) <= max(eqHeight * 5.4f, 320f / scale)
+      val yOk = abs(s.bounds.centerY() - lineCenterY) <= max(eqHeight * 5.6f, 340f / scale)
       if (yOk && dist <= maxGap) {
         kept.add(s)
         frontierX = if (isLeft) min(frontierX, s.bounds.minX) else max(frontierX, s.bounds.maxX)
@@ -774,37 +1149,49 @@ internal object FreeCanvasMath2DAnalyzer {
     return local.coerceIn(min(outerRefHeight, max(6f / scale, local)), max(outerRefHeight, local))
   }
 
+  private suspend fun recognizeSideWithFallback(
+    strokes: List<BrushMathStrokeRecord>,
+    engine: HandwritingRecognizerEngine,
+    refHeight: Float,
+  ): String? {
+    val parsed = parseRegionToExpression(strokes, engine, refHeight)
+    if (!parsed.isNullOrBlank()) return parsed
+    if (hasFractionBarStructure(strokes, refHeight, safeScale(strokes))) return null
+    val bounds = mergeBounds(strokes.map { it.bounds }) ?: return null
+    val cands = recognizeCandidatesWithMlKit(strokes, bounds, engine)
+    return cands.firstOrNull()?.let { normalizeSingleZeroCandidate(it, strokes, refHeight) }
+  }
+
   private suspend fun parseRegionToExpression(
     strokes: List<BrushMathStrokeRecord>,
     engine: HandwritingRecognizerEngine,
     refHeight: Float,
     lineMetrics: LineMetrics? = null,
-  ): String? {
-    if (strokes.isEmpty()) return null
+  ): String? = parseRegionToExpressionCandidates(strokes, engine, refHeight, lineMetrics).firstOrNull()
+
+  private suspend fun parseRegionToExpressionCandidates(
+    strokes: List<BrushMathStrokeRecord>,
+    engine: HandwritingRecognizerEngine,
+    refHeight: Float,
+    lineMetrics: LineMetrics? = null,
+  ): List<String> {
+    if (strokes.isEmpty()) return emptyList()
     val scale = safeScale(strokes)
     val localRefHeight = computeLocalRefHeight(strokes, refHeight, scale)
     val consumed = mutableSetOf<Long>()
+    val tokens = mutableListOf<CandidateToken>()
 
-    data class SpatialToken(
-      val bounds: StrokePointBounds,
-      val text: String,
-    )
-
-    val tokens = mutableListOf<SpatialToken>()
-
-    // Identify 2-stroke radical roof bars BEFORE fraction detection so a radical roof bar over
-    // e.g. `169` in `sqrt(169)/4` is never mistaken for a fraction bar.
+    // Pre-identify 2-stroke radical roof bars so they are never treated as fraction bars.
     val twoStrokeRadicals = findTwoStrokeRadicals(strokes, localRefHeight, scale)
     val radicalRoofBarIds = twoStrokeRadicals.mapTo(HashSet()) { it.roofBar.strokeId }
 
-    // Pass 1: Horizontal fraction bars (and `÷` signs) FIRST so compound numerators/denominators
-    // like `sqrt(169) / 4` remain intact inside the numerator when Pass 2 parses radicals!
+    // Pass 1: Horizontal fraction bars (and `÷` signs) FIRST.
     val fractionBars =
       strokes
         .filter {
           it.strokeId !in consumed &&
             it.strokeId !in radicalRoofBarIds &&
-            isHorizontalBar(it, scale, maxSlopeRatio = 0.28f)
+            isHorizontalBar(it, scale, maxSlopeRatio = 0.36f)
         }
         .sortedByDescending { it.bounds.width() }
     for (bar in fractionBars) {
@@ -817,7 +1204,7 @@ internal object FreeCanvasMath2DAnalyzer {
         strokes.any { other ->
           if (other.strokeId in consumed || other.strokeId == bar.strokeId) return@any false
           val otherH = other.bounds.height()
-          val minSideExtent = max(crossTol, otherH * 0.22f)
+          val minSideExtent = max(crossTol, otherH * 0.28f)
           other.bounds.maxX >= bar.bounds.minX - crossTol &&
             other.bounds.minX <= bar.bounds.maxX + crossTol &&
             other.bounds.minY < barY - minSideExtent &&
@@ -826,9 +1213,9 @@ internal object FreeCanvasMath2DAnalyzer {
       if (isCrossed) continue
 
       val vertTol = max(barH, max(12f / scale, bar.strokeWidthPx * 1.4f))
-      val maxReachY = max(barW * 1.9f, 280f / scale)
-      val horizMin = bar.bounds.minX - barW * 0.28f
-      val horizMax = bar.bounds.maxX + barW * 0.34f
+      val maxReachY = max(max(barW * 2.2f, localRefHeight * 2.8f), 280f / scale)
+      val horizMin = bar.bounds.minX - barW * 0.45f
+      val horizMax = bar.bounds.maxX + barW * 0.45f
       val above =
         strokes
           .filter { other ->
@@ -836,7 +1223,7 @@ internal object FreeCanvasMath2DAnalyzer {
               other.strokeId != bar.strokeId &&
               other.bounds.centerX() in horizMin..horizMax &&
               other.bounds.centerY() < barY &&
-              other.bounds.maxY <= barY + max(vertTol, other.bounds.height() * 0.35f) &&
+              other.bounds.maxY <= barY + max(vertTol, other.bounds.height() * 0.38f) &&
               (barY - other.bounds.centerY()) <= maxReachY
           }
           .toMutableList()
@@ -847,7 +1234,7 @@ internal object FreeCanvasMath2DAnalyzer {
               other.strokeId != bar.strokeId &&
               other.bounds.centerX() in horizMin..horizMax &&
               other.bounds.centerY() > barY &&
-              other.bounds.minY >= barY - max(vertTol, other.bounds.height() * 0.35f) &&
+              other.bounds.minY >= barY - max(vertTol, other.bounds.height() * 0.38f) &&
               (other.bounds.centerY() - barY) <= maxReachY
           }
           .toMutableList()
@@ -874,12 +1261,13 @@ internal object FreeCanvasMath2DAnalyzer {
         below.forEach { consumed.add(it.strokeId) }
         if (above.size == 1 && below.size == 1 && isDot(above.first(), localRefHeight) && isDot(below.first(), localRefHeight)) {
           val union = mergeBounds(listOf(bar.bounds, above.first().bounds, below.first().bounds)) ?: bar.bounds
-          tokens.add(SpatialToken(union, "/"))
+          tokens.add(CandidateToken(union, listOf("/")))
         } else {
-          val num = parseRegionToExpression(above, engine, localRefHeight) ?: return null
-          val den = parseRegionToExpression(below, engine, localRefHeight) ?: return null
+          // Never drop the fraction bar: fall back per-side (above / below) separately!
+          val num = recognizeSideWithFallback(above, engine, localRefHeight) ?: return emptyList()
+          val den = recognizeSideWithFallback(below, engine, localRefHeight) ?: return emptyList()
           val union = mergeBounds((above + below + bar).map { it.bounds }) ?: bar.bounds
-          tokens.add(SpatialToken(union, "(($num)/($den))"))
+          tokens.add(CandidateToken(union, listOf("(($num)/($den))")))
         }
       }
     }
@@ -903,13 +1291,13 @@ internal object FreeCanvasMath2DAnalyzer {
         consumed.add(check.strokeId)
         consumed.add(roof.strokeId)
         radicand.forEach { consumed.add(it.strokeId) }
-        val inner = parseRegionToExpression(radicand, engine, localRefHeight) ?: return null
+        val inner = recognizeSideWithFallback(radicand, engine, localRefHeight) ?: return emptyList()
         val union = mergeBounds((radicand + check + roof).map { it.bounds }) ?: roof.bounds
-        tokens.add(SpatialToken(union, "sqrt($inner)"))
+        tokens.add(CandidateToken(union, listOf("sqrt($inner)")))
       }
     }
 
-    // Pass 2b: Single-stroke radicals (`√`) covering radicand strokes inside their horizontal roof span.
+    // Pass 2b: Single-stroke radicals (`√`).
     for (rec in strokes.sortedByDescending { it.bounds.width() }) {
       if (rec.strokeId in consumed) continue
       if (!isRadicalStroke(rec, localRefHeight)) continue
@@ -925,32 +1313,49 @@ internal object FreeCanvasMath2DAnalyzer {
       if (radicand.isNotEmpty()) {
         consumed.add(rec.strokeId)
         radicand.forEach { consumed.add(it.strokeId) }
-        val inner = parseRegionToExpression(radicand, engine, localRefHeight) ?: return null
+        val inner = recognizeSideWithFallback(radicand, engine, localRefHeight) ?: return emptyList()
         val union = mergeBounds((radicand + rec).map { it.bounds }) ?: rec.bounds
-        tokens.add(SpatialToken(union, "sqrt($inner)"))
+        tokens.add(CandidateToken(union, listOf("sqrt($inner)")))
       }
     }
 
-    // Pass 2c: Cursive `x` pairs (`)` on left + `(` on right) and cursive `y` pairs (`u`-cup + descender)
-    // before paren/cluster classification can split them.
-    val remainingForX = strokes.filter { it.strokeId !in consumed }.sortedBy { it.bounds.minX }
-    for (i in 0 until remainingForX.size - 1) {
-      val left = remainingForX[i]
-      if (left.strokeId in consumed) continue
-      val right = remainingForX[i + 1]
-      if (right.strokeId in consumed) continue
-      when {
-        isCursiveXPair(left, right, localRefHeight) -> {
-          consumed.add(left.strokeId)
-          consumed.add(right.strokeId)
-          val union = mergeBounds(listOf(left.bounds, right.bounds)) ?: left.bounds
-          tokens.add(SpatialToken(union, "x"))
-        }
-        isCursiveYPair(left, right, localRefHeight) -> {
-          consumed.add(left.strokeId)
-          consumed.add(right.strokeId)
-          val union = mergeBounds(listOf(left.bounds, right.bounds)) ?: left.bounds
-          tokens.add(SpatialToken(union, "y"))
+    // Pass 2c: Cursive `x` (`)` + `(`), cursive `y` (`u`-cup + descender), geometric `+`, and diagonal `x`.
+    val remPairList = strokes.filter { it.strokeId !in consumed }.sortedBy { it.bounds.minX }
+    for (i in 0 until remPairList.size) {
+      val first = remPairList[i]
+      if (first.strokeId in consumed) continue
+      for (j in i + 1 until min(remPairList.size, i + 4)) {
+        val second = remPairList[j]
+        if (second.strokeId in consumed) continue
+        when {
+          isCursiveXPair(first, second, localRefHeight) -> {
+            consumed.add(first.strokeId)
+            consumed.add(second.strokeId)
+            val union = mergeBounds(listOf(first.bounds, second.bounds)) ?: first.bounds
+            tokens.add(CandidateToken(union, listOf("x")))
+            break
+          }
+          isCursiveYPair(first, second, localRefHeight) -> {
+            consumed.add(first.strokeId)
+            consumed.add(second.strokeId)
+            val union = mergeBounds(listOf(first.bounds, second.bounds)) ?: first.bounds
+            tokens.add(CandidateToken(union, listOf("y")))
+            break
+          }
+          isPlusPair(first, second, scale, localRefHeight) -> {
+            consumed.add(first.strokeId)
+            consumed.add(second.strokeId)
+            val union = mergeBounds(listOf(first.bounds, second.bounds)) ?: first.bounds
+            tokens.add(CandidateToken(union, listOf("+")))
+            break
+          }
+          isDiagonalXPair(first, second, scale, localRefHeight) -> {
+            consumed.add(first.strokeId)
+            consumed.add(second.strokeId)
+            val union = mergeBounds(listOf(first.bounds, second.bounds)) ?: first.bounds
+            tokens.add(CandidateToken(union, listOf("x", "*")))
+            break
+          }
         }
       }
     }
@@ -960,56 +1365,82 @@ internal object FreeCanvasMath2DAnalyzer {
     val clusters = groupIntoSymbolClusters(remaining, localRefHeight, lineMetrics)
     for (cluster in clusters) {
       val bounds = mergeBounds(cluster.map { it.bounds }) ?: continue
-      val recognized =
+      val options: List<String> =
         if (cluster.size == 1) {
           val single = cluster.first()
           val parenDir = parenCurveDirection(single, localRefHeight)
           when {
-            isDot(single, localRefHeight) -> "."
-            isHorizontalBar(single, scale, maxSlopeRatio = 0.28f) -> "-"
-            parenDir != null && !hasVerticalStemNeighbor(single, remaining, scale) -> parenDir.toString()
-            else -> recognizeClusterWithMlKit(cluster, bounds, engine)
+            isDot(single, localRefHeight) -> listOf(".")
+            isHorizontalBar(single, scale, maxSlopeRatio = 0.30f) -> listOf("-")
+            parenDir != null && !hasVerticalStemNeighbor(single, remaining, scale) -> listOf(parenDir.toString())
+            else -> rankClusterCandidates(cluster, bounds, engine, localRefHeight, lineMetrics)
           }
         } else {
-          recognizeClusterWithMlKit(cluster, bounds, engine)
+          rankClusterCandidates(cluster, bounds, engine, localRefHeight, lineMetrics)
         }
-      if (!recognized.isNullOrBlank()) {
-        tokens.add(SpatialToken(bounds, recognized))
+      if (options.isNotEmpty()) {
+        tokens.add(CandidateToken(bounds, options))
       }
     }
 
-    if (tokens.isEmpty()) return null
+    if (tokens.isEmpty()) return emptyList()
     val sortedTokens = tokens.sortedBy { it.bounds.minX }
-    // Pass 4: Convert superscript tokens (smaller & positioned upper-right of previous base token).
-    val assembled = StringBuilder()
-    var prevBounds: StrokePointBounds? = null
-    var lastWasSuperscript = false
-    for (tok in sortedTokens) {
-      val pb = prevBounds
-      val isSuperscript =
-        pb != null &&
-          tok.text.all { it.isDigit() || it == '-' || it == '.' || it.lowercaseChar() in 'a'..'z' } &&
-          tok.bounds.height() < pb.height() * 0.86f &&
-          tok.bounds.centerY() < pb.minY + pb.height() * 0.46f &&
-          tok.bounds.maxY < pb.maxY - pb.height() * 0.14f &&
-          tok.bounds.minX >= pb.centerX() - pb.width() * 0.12f &&
-          (tok.bounds.minX - pb.maxX) <= pb.height() * 1.45f
-      if (isSuperscript) {
-        if (lastWasSuperscript && assembled.endsWith(")")) {
-          assembled.deleteCharAt(assembled.length - 1)
-          assembled.append(tok.text).append(")")
+
+    // Pass 4: Assemble tokens with superscript detection.
+    fun assemble(choices: List<String>): String {
+      val assembled = StringBuilder()
+      var prevBounds: StrokePointBounds? = null
+      var lastWasSuperscript = false
+      for (idx in sortedTokens.indices) {
+        val tokBounds = sortedTokens[idx].bounds
+        val text = choices[idx]
+        val pb = prevBounds
+        val isSuperscript =
+          pb != null &&
+            text.isNotEmpty() &&
+            text.all { it.isDigit() || it == '-' || it == '.' || it.lowercaseChar() in 'a'..'z' } &&
+            tokBounds.height() < pb.height() * 0.86f &&
+            tokBounds.centerY() < pb.minY + pb.height() * 0.46f &&
+            tokBounds.maxY < pb.maxY - pb.height() * 0.14f &&
+            tokBounds.minX >= pb.centerX() - pb.width() * 0.12f &&
+            (tokBounds.minX - pb.maxX) <= pb.height() * 1.45f
+        if (isSuperscript) {
+          if (lastWasSuperscript && assembled.endsWith(")")) {
+            assembled.deleteCharAt(assembled.length - 1)
+            assembled.append(text).append(")")
+          } else {
+            assembled.append("^(").append(text).append(")")
+          }
+          lastWasSuperscript = true
         } else {
-          assembled.append("^(").append(tok.text).append(")")
+          assembled.append(text)
+          prevBounds = tokBounds
+          lastWasSuperscript = false
         }
-        lastWasSuperscript = true
-      } else {
-        assembled.append(tok.text)
-        prevBounds = tok.bounds
-        lastWasSuperscript = false
       }
+      return assembled.toString()
     }
-    return assembled.toString().ifBlank { null }
+
+    val baseChoices = sortedTokens.map { it.options.first() }
+    val results = LinkedHashSet<String>()
+    assemble(baseChoices).takeIf { it.isNotBlank() }?.let { results.add(it) }
+    // Add bounded single-token alternative swaps (handles ambiguous cursive variables / digits like `x` vs `*` vs `t`).
+    for (idx in sortedTokens.indices) {
+      val opts = sortedTokens[idx].options
+      if (opts.size <= 1) continue
+      for (altIdx in 1 until min(opts.size, 4)) {
+        val mutated = baseChoices.toMutableList()
+        mutated[idx] = opts[altIdx]
+        assemble(mutated).takeIf { it.isNotBlank() }?.let { results.add(it) }
+        if (results.size >= 16) break
+      }
+      if (results.size >= 16) break
+    }
+    return results.toList()
   }
+
+  private fun isSingleHorizontalBarCluster(cluster: List<BrushMathStrokeRecord>, scale: Float): Boolean =
+    cluster.size == 1 && isHorizontalBar(cluster.first(), scale, maxSlopeRatio = 0.30f)
 
   private fun groupIntoSymbolClusters(
     strokes: List<BrushMathStrokeRecord>,
@@ -1018,11 +1449,19 @@ internal object FreeCanvasMath2DAnalyzer {
   ): List<List<BrushMathStrokeRecord>> {
     if (strokes.isEmpty()) return emptyList()
     val scale = safeScale(strokes)
+    val horizontalBars = strokes.filter { isHorizontalBar(it, scale, maxSlopeRatio = 0.34f) }
     val clusters = mutableListOf<MutableList<BrushMathStrokeRecord>>()
     for (s in strokes) {
+      val sIsBar = isHorizontalBar(s, scale, maxSlopeRatio = 0.34f)
       val intersectPad = max(4f / scale, min(refHeight * 0.08f, s.strokeWidthPx * 1.0f))
       val intersecting =
         clusters.lastOrNull { cluster ->
+          if (isSingleHorizontalBarCluster(cluster, scale) && !sIsBar) {
+            // Only merge with a minus bar if the stroke clearly intersects it (like `+` or `t`).
+            if (!boundsIntersectOrNear(cluster.first().bounds, s.bounds, pad = intersectPad * 0.5f)) {
+              return@lastOrNull false
+            }
+          }
           val clusterBounds = mergeBounds(cluster.map { it.bounds }) ?: return@lastOrNull false
           if (isUpperRightSuperscriptCandidate(s, clusterBounds, refHeight, scale)) {
             return@lastOrNull false
@@ -1038,19 +1477,40 @@ internal object FreeCanvasMath2DAnalyzer {
         clusters.add(mutableListOf(s))
         continue
       }
-      val clusterBounds = mergeBounds(lastCluster.map { it.bounds }) ?: s.bounds
-      val isExponent = isUpperRightSuperscriptCandidate(s, clusterBounds, refHeight, scale)
-      if (isExponent) {
+      // Never glue a digit/letter right onto an isolated minus bar `-`!
+      if (isSingleHorizontalBarCluster(lastCluster, scale) || sIsBar) {
         clusters.add(mutableListOf(s))
         continue
       }
-      val overlapX =
-        min(s.bounds.maxX, clusterBounds.maxX) - max(s.bounds.minX, clusterBounds.minX)
+      val clusterBounds = mergeBounds(lastCluster.map { it.bounds }) ?: s.bounds
+      if (isUpperRightSuperscriptCandidate(s, clusterBounds, refHeight, scale)) {
+        clusters.add(mutableListOf(s))
+        continue
+      }
+      // Never merge two strokes separated vertically by a horizontal bar (protects `4/9`).
+      val separatedByBar =
+        horizontalBars.any { bar ->
+          if (bar.strokeId == s.strokeId || lastCluster.any { it.strokeId == bar.strokeId }) return@any false
+          val barY = bar.bounds.centerY()
+          val sAbove = s.bounds.centerY() < barY
+          val cBelow = clusterBounds.centerY() > barY
+          val sBelow = s.bounds.centerY() > barY
+          val cAbove = clusterBounds.centerY() < barY
+          val barOverlapsX =
+            bar.bounds.maxX >= min(s.bounds.minX, clusterBounds.minX) - bar.bounds.width() * 0.25f &&
+              bar.bounds.minX <= max(s.bounds.maxX, clusterBounds.maxX) + bar.bounds.width() * 0.25f
+          barOverlapsX && ((sAbove && cBelow) || (sBelow && cAbove))
+        }
+      if (separatedByBar) {
+        clusters.add(mutableListOf(s))
+        continue
+      }
+      val overlapX = min(s.bounds.maxX, clusterBounds.maxX) - max(s.bounds.minX, clusterBounds.minX)
+      val overlapY = min(s.bounds.maxY, clusterBounds.maxY) - max(s.bounds.minY, clusterBounds.minY)
       val maxH = max(s.bounds.height(), clusterBounds.height()).coerceAtLeast(refHeight * 0.25f)
       val gapX = s.bounds.minX - clusterBounds.maxX
-      val sameRow = abs(s.bounds.centerY() - clusterBounds.centerY()) <= maxH * 0.90f
-      // Keep consecutive raised superscript strokes (e.g., `1` and `0` in `2¹⁰`) in the SAME cluster
-      // so ML Kit reads `"10"` together in one pass!
+      // Strict vertical overlap requirement so stacked numbers (`4` above `9`) never merge.
+      val sameRow = overlapY > -maxH * 0.04f && abs(s.bounds.centerY() - clusterBounds.centerY()) <= maxH * 0.60f
       val bothRaisedAboveBaseline =
         lineMetrics != null &&
           s.bounds.maxY < lineMetrics.baselineBottomY - lineMetrics.refHeight * 0.22f &&
@@ -1058,7 +1518,7 @@ internal object FreeCanvasMath2DAnalyzer {
       val mergesMultiStrokeSymbol = overlapX > -maxH * 0.14f && sameRow
       if (mergesMultiStrokeSymbol) {
         lastCluster.add(s)
-      } else if (gapX <= maxH * (if (bothRaisedAboveBaseline) 0.72f else 0.62f) && sameRow && !isHorizontalBar(s, scale)) {
+      } else if (gapX <= maxH * (if (bothRaisedAboveBaseline) 0.72f else 0.62f) && sameRow) {
         lastCluster.add(s)
       } else {
         clusters.add(mutableListOf(s))
@@ -1074,7 +1534,6 @@ internal object FreeCanvasMath2DAnalyzer {
     val rawW = bounds.width().coerceAtLeast(1f)
     val rawH = bounds.height().coerceAtLeast(1f)
     val maxDim = max(rawW, rawH)
-    // Scale small characters/exponents into ML Kit's sweet spot (~140px) and clamp huge clusters.
     val coordScale =
       when {
         maxDim < 80f -> 140f / maxDim
@@ -1110,14 +1569,41 @@ internal object FreeCanvasMath2DAnalyzer {
     return Triple(inkStrokes, areaW, areaH)
   }
 
-  private suspend fun recognizeClusterWithMlKit(
+  private suspend fun rankClusterCandidates(
     cluster: List<BrushMathStrokeRecord>,
     bounds: StrokePointBounds,
     engine: HandwritingRecognizerEngine,
-  ): String? {
-    val candidates = recognizeCandidatesWithMlKit(cluster, bounds, engine)
-    val first = candidates.firstOrNull() ?: return null
-    return normalizeRecognizedMathCluster(first)
+    refHeight: Float,
+    lineMetrics: LineMetrics?,
+  ): List<String> {
+    val rawCandidates = recognizeCandidatesWithMlKit(cluster, bounds, engine)
+    val isSingleClosedLoop = cluster.size == 1 && isClosedOvalLoop(cluster.first(), refHeight)
+    val hasDescender =
+      lineMetrics != null &&
+        bounds.maxY > lineMetrics.baselineBottomY + lineMetrics.refHeight * 0.20f &&
+        bounds.minY < lineMetrics.baselineBottomY - lineMetrics.refHeight * 0.15f
+    val normalized =
+      rawCandidates
+        .map { normalizeRecognizedMathCluster(it) }
+        .map { cand ->
+          if (isSingleClosedLoop && (cand == "O" || cand == "o" || cand == "D" || cand == "Q")) "0"
+          else cand
+        }
+        .filter { it.isNotEmpty() }
+        .distinct()
+        .toMutableList()
+    if (isSingleClosedLoop && normalized.firstOrNull() != "0") {
+      normalized.remove("0")
+      normalized.add(0, "0")
+    }
+    if (hasDescender) {
+      val descIdx = normalized.indexOfFirst { it.length == 1 && it[0].lowercaseChar() in charArrayOf('y', 'p', 'q', 'g', 'j') }
+      if (descIdx > 0) {
+        val promoted = normalized.removeAt(descIdx)
+        normalized.add(0, promoted)
+      }
+    }
+    return normalized
   }
 
   private suspend fun recognizeCandidatesWithMlKit(

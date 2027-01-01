@@ -207,17 +207,14 @@ internal fun MainMenuSettingsCard(
                 onToggleEnableBlur = { enabled -> callbacks.onToggleDisableBlur(!enabled) },
                 onToggleEnhancedBlur = callbacks.onToggleEnhancedBlur,
               )
-              SettingsDivider()
               ScreenAlwaysOnSection(
                 enabled = uiState.screenAlwaysOn,
                 onToggle = callbacks.onToggleScreenAlwaysOn,
               )
-              SettingsDivider()
               AutoHideTopBarSection(
                 enabled = uiState.autoHideTopBarInFreeCanvas,
                 onToggle = callbacks.onToggleAutoHideTopBarInFreeCanvas,
               )
-              SettingsDivider()
               RotateScreenIndependentlySection(
                 enabled = uiState.rotateScreenIndependently,
                 onToggle = callbacks.onToggleRotateScreenIndependently,
@@ -227,14 +224,12 @@ internal fun MainMenuSettingsCard(
                 slideUpFraction = 0.14f,
               ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                  SettingsDivider()
                   ToggleEasterEggSection(
                     enabled = uiState.easterEggEnabled,
                     onToggle = callbacks.onToggleEasterEgg,
                   )
                 }
               }
-              SettingsDivider()
               SettingsToggleCard(
                 title = stringResource(R.string.fast_startup_title),
                 subtitle = stringResource(R.string.fast_startup_subtitle),
@@ -251,7 +246,6 @@ internal fun MainMenuSettingsCard(
                   )
                 },
               )
-              SettingsDivider()
               AppLanguageSection(
                 selectedLanguage = uiState.appLanguage,
                 onSelectLanguage = callbacks.onSelectAppLanguage,
@@ -522,14 +516,12 @@ private fun UnsyncedCanvasCategories(
           subtitle = stringResource(R.string.gestures_subtitle),
           onOpenConfigurator = callbacks.onOpenOverlayGestures,
         )
-        SettingsDivider()
         ShapeAutoCorrectionSection(
           enabled = uiState.shapeAutoCorrectionEnabled,
           onToggle = callbacks.onToggleOverlayShapeAutoCorrection,
           alignToEightAxisEnabled = uiState.alignToEightAxisEnabled,
           onToggleAlignToEightAxis = callbacks.onToggleOverlayAlignToEightAxis,
         )
-        SettingsDivider()
         MathematicalFunctionsDetectionSection(
           enabled = uiState.mathFunctionsDetectionEnabled,
           cardTag = "overlay_math_functions_detection_card",
@@ -645,21 +637,18 @@ private fun UnsyncedCanvasCategories(
           subtitle = stringResource(R.string.free_canvas_gestures_subtitle),
           onOpenConfigurator = callbacks.onOpenFreeCanvasGestures,
         )
-        SettingsDivider()
         ShapeAutoCorrectionSection(
           enabled = freeCanvasState.shapeAutoCorrectionEnabled,
           onToggle = callbacks.onToggleFreeCanvasShapeAutoCorrection,
           alignToEightAxisEnabled = freeCanvasState.alignToEightAxisEnabled,
           onToggleAlignToEightAxis = callbacks.onToggleFreeCanvasAlignToEightAxis,
         )
-        SettingsDivider()
         MathematicalFunctionsDetectionSection(
           enabled = freeCanvasState.mathFunctionsDetectionEnabled,
           cardTag = "math_functions_detection_card",
           switchTag = "math_functions_detection_switch",
           onToggle = callbacks.onToggleMathFunctionsDetection,
         )
-        SettingsDivider()
         RelativeSizeScalingSection(
           enabled = freeCanvasState.relativeSizeScaling,
           cardTag = "relative_size_scaling_card",
@@ -773,7 +762,6 @@ private fun SyncedGeneralSettingsCategory(
         alignToEightAxisEnabled = uiState.alignToEightAxisEnabled,
         onToggleAlignToEightAxis = callbacks.onToggleOverlayAlignToEightAxis,
       )
-      SettingsDivider()
       MathematicalFunctionsDetectionSection(
         enabled = uiState.mathFunctionsDetectionEnabled,
         cardTag = "math_functions_detection_card",
@@ -851,7 +839,6 @@ private fun SyncedGeneralSettingsCategory(
         subtitle = stringResource(R.string.free_canvas_gestures_subtitle),
         onOpenConfigurator = callbacks.onOpenFreeCanvasGestures,
       )
-      SettingsDivider()
       RelativeSizeScalingSection(
         enabled = freeCanvasState.relativeSizeScaling,
         cardTag = "relative_size_scaling_card",
@@ -950,7 +937,6 @@ private fun SharedOverlaySubgroup(
       cardTag = "${testTag}_double_click_collapse_card",
       switchTag = "${testTag}_double_click_collapse_switch",
     )
-    SettingsDivider()
     AutoCollapseOverlaySection(
       enabled = autoCollapseOverlayEnabled,
       onToggle = onToggleAutoCollapseOverlay,
@@ -1067,7 +1053,6 @@ private fun SharedEraserSubgroup(
     },
   ) {
     EraserSizeSection(thicknessPx = thicknessPx, onThicknessChange = onThicknessChange)
-    SettingsDivider()
     StrokeEraserSection(enabled = strokeEraserEnabled, onToggle = onToggleStrokeEraser)
   }
 }
@@ -1112,7 +1097,6 @@ private fun FreeCanvasCanvasSubgroup(
       enabled = freeCanvasState.viewpointChangeMarkerEnabled,
       onToggle = callbacks.onToggleFreeCanvasViewpointChangeMarker,
     )
-    SettingsDivider()
     PagedCanvasSubsectionHeader(testTag = "${testTag}_paged_header")
     PagedCanvasSizeSection(
       selectedPreset = freeCanvasState.pagePreset,
@@ -1126,12 +1110,10 @@ private fun FreeCanvasCanvasSubgroup(
       canvasBackgroundColor = freeCanvasState.canvasBackgroundColor,
       onSelectSeamless = callbacks.onSelectFreeCanvasSeamlessPages,
     )
-    SettingsDivider()
     PagedCanvasAutoAddToggleSection(
       enabled = freeCanvasState.autoAddPagesEnabled,
       onToggle = callbacks.onToggleFreeCanvasAutoAddPages,
     )
-    SettingsDivider()
     PagedCanvasAutoRemoveToggleSection(
       enabled = freeCanvasState.autoRemoveEmptyPagesEnabled,
       onToggle = callbacks.onToggleFreeCanvasAutoRemoveEmptyPages,
@@ -1233,7 +1215,6 @@ private fun FreeCanvasSavesSubgroup(
       manualSavesOnlyEnabled = freeCanvasState.autoSaveManualSavesOnly,
       onToggleManualSavesOnly = callbacks.onToggleAutoSaveManualOnly,
     )
-    SettingsDivider()
     SettingsToggleCard(
       title = stringResource(R.string.save_viewpoint_location_title),
       subtitle = stringResource(R.string.save_viewpoint_location_subtitle),
@@ -1250,13 +1231,11 @@ private fun FreeCanvasSavesSubgroup(
         )
       },
     )
-    SettingsDivider()
     PreserveCanvasBackgroundSection(
       enabled = freeCanvasState.preserveCanvasBackground,
       interactive = true,
       onToggle = callbacks.onTogglePreserveCanvasBg,
     )
-    SettingsDivider()
     SaveExportLocationSection(
       exportLocationDisplay = freeCanvasState.exportLocationDisplay,
       hasCustomLocation = freeCanvasState.exportTreeUri != null,

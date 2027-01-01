@@ -304,8 +304,7 @@ class ReleaseV273RobolectricTest {
     zeroBuf.recordStroke(strokeOf(3, listOf(Offset(130f, 124f), Offset(185f, 124f))), 120L, 150L)
     val zeroRes = FreeCanvasMath2DAnalyzer.analyze2DExpression(zeroBuf.snapshot(), zeroEngine)
     assertTrue("Closed oval `0` must be recognized by ML Kit, not swallowed as paren", zeroSentToMlKit)
-    assertNotNull("0= must evaluate", zeroRes)
-    assertEquals("0", zeroRes!!.evaluation.resultText)
+    assertNull("Bare 0= must not evaluate to 0=0", zeroRes)
 
     // Silence unused-variable warning
     assertNotNull(engineForX)

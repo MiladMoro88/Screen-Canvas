@@ -4077,10 +4077,12 @@ private fun FreeCanvasWorkspace(
           )
       },
       onApplyStatuses = applyHandwritingModelStatuses,
+      overlayTransparency = uiState.overlayTransparency,
       backdrop = canvasBackdrop,
       disableBlur = disableBlur,
       modifier =
         Modifier.align(Alignment.TopCenter)
+          .fillMaxWidth()
           .statusBarsPadding()
           .padding(top = 76.dp, start = 16.dp, end = 16.dp),
     )
@@ -4957,6 +4959,7 @@ private fun FreeCanvasMathDetectionHost(
   suggestionTextId: Long?,
   onRequestEnglishModelDownload: () -> Unit,
   onApplyStatuses: (Map<HandwritingLanguage, Boolean>) -> Unit,
+  overlayTransparency: com.sc.drawing.OverlayTransparency,
   backdrop: BackdropCaptureState? = null,
   disableBlur: Boolean = true,
   modifier: Modifier = Modifier,
@@ -5014,29 +5017,35 @@ private fun FreeCanvasMathDetectionHost(
     }
   }
 
-  FreeCanvasMathResultPopup(
-    suggestion = suggestion,
-    onAccept = { accepted ->
-      val brushRes = accepted.brushResult
-      if (brushRes != null) {
-        val inserted = repository.insertMathResultStrokes(brushRes)
-        if (inserted) {
-          repository.showHudMessage(context.getString(R.string.math_result_inserted_toast))
-        }
-      } else if (suggestionTextId != null) {
-        repository.appendMathResultToText(suggestionTextId, accepted.evaluation.insertText)
-      }
-      onClearSuggestionTextId()
-      onUpdateSuggestion(null)
-    },
-    onDismiss = {
-      onClearSuggestionTextId()
-      onUpdateSuggestion(null)
-    },
-    backdrop = backdrop,
-    disableBlur = disableBlur,
+  Box(
+    contentAlignment = Alignment.TopCenter,
     modifier = modifier,
-  )
+  ) {
+    FreeCanvasMathResultPopup(
+      suggestion = suggestion,
+      onAccept = { accepted ->
+        val brushRes = accepted.brushResult
+        if (brushRes != null) {
+          val inserted = repository.insertMathResultStrokes(brushRes)
+          if (inserted) {
+            repository.showHudMessage(context.getString(R.string.math_result_inserted_toast))
+          }
+        } else if (suggestionTextId != null) {
+          repository.appendMathResultToText(suggestionTextId, accepted.evaluation.insertText)
+        }
+        onClearSuggestionTextId()
+        onUpdateSuggestion(null)
+      },
+      onDismiss = {
+        onClearSuggestionTextId()
+        onUpdateSuggestion(null)
+      },
+      overlayTransparency = overlayTransparency,
+      backdrop = backdrop,
+      disableBlur = disableBlur,
+      modifier = Modifier.fillMaxWidth(),
+    )
+  }
 }
 
 @Composable
