@@ -47,9 +47,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.sc.R
 import com.sc.ui.components.BackdropCaptureState
 import com.sc.ui.components.POPUP_BLUR_ACTIVE_ALPHA
@@ -204,14 +207,16 @@ internal fun FreeCanvasMathResultPopup(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
-              Text(
-                text = active.evaluation.displayExpression,
-                style = MaterialTheme.typography.bodyMedium,
+              FreeCanvasMathLatexText(
+                latex = active.evaluation.latexExpression,
                 color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag("math_result_popup_expression"),
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .padding(top = 1.dp, bottom = 1.dp)
+                    .semantics { contentDescription = active.evaluation.displayExpression }
+                    .testTag("math_result_popup_expression"),
               )
             }
           }

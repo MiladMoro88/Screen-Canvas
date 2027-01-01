@@ -829,8 +829,9 @@ internal object HandwritingTextFormatter {
    */
   fun normalizeEnglishHandwritingText(raw: String): String {
     if (raw.isBlank()) return ""
-    val filtered = buildString(raw.length) {
-      for (ch in raw) {
+    val cursiveNormalized = FreeCanvasMathEngine.normalizeCursiveMathLetters(raw)
+    val filtered = buildString(cursiveNormalized.length) {
+      for (ch in cursiveNormalized) {
         val mapped =
           when (ch) {
             '\u2018', '\u2019' -> '\''
@@ -864,25 +865,18 @@ internal object HandwritingTextFormatter {
    */
   fun normalizeMathHandwritingText(raw: String): String {
     if (raw.isBlank()) return ""
-    val filtered = buildString(raw.length + 4) {
-      for (ch in raw) {
+    val preCleaned = FreeCanvasMathEngine.normalizeCursiveMathLetters(raw)
+    val withSuperscripts = FreeCanvasMathEngine.collapseUnicodeSuperscriptRuns(preCleaned)
+    val filtered = buildString(withSuperscripts.length + 4) {
+      for (ch in withSuperscripts) {
         when (ch) {
           '\u2018', '\u2019', '\u200C', '\u200D', '\u200E', '\u200F', '\uFEFF' -> Unit
-          '×', '✕', '✖', '·', '⋅', '∗' -> append('*')
+          '×' -> append('×')
+          '✕', '✖', '·', '⋅', '∗' -> append('*')
           '÷', '∕', '⁄' -> append('/')
           '−', '–', '—', '‐', '‑', '‒' -> append('-')
           '√' -> append("sqrt")
           'π', 'Π' -> append("pi")
-          '²' -> append("^2")
-          '³' -> append("^3")
-          '⁰' -> append("^0")
-          '¹' -> append("^1")
-          '⁴' -> append("^4")
-          '⁵' -> append("^5")
-          '⁶' -> append("^6")
-          '⁷' -> append("^7")
-          '⁸' -> append("^8")
-          '⁹' -> append("^9")
           '（', '［', '｛', '[', '{' -> append('(')
           '）', '］', '｝', ']', '}' -> append(')')
           '＝' -> append('=')
@@ -901,7 +895,8 @@ internal object HandwritingTextFormatter {
         }
       }
     }
-    return filtered.replace(Regex("\\s+"), "").trim()
+    val compacted = filtered.replace(Regex("\\s+"), "").trim()
+    return FreeCanvasMathEngine.normalizeMathInput(compacted, allowNamedFunctions = true)
   }
 
   /**
@@ -1264,7 +1259,7 @@ internal open class MlKitHandwritingEngine(
                 .map { HandwritingTextFormatter.normalizeMathHandwritingText(it.text) }
                 .filter { it.isNotEmpty() }
                 .distinct()
-                .take(5)
+                .take(8)
                 .toList()
             cont.resume(candidates)
           }

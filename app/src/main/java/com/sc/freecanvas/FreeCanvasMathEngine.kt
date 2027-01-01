@@ -21,6 +21,7 @@ internal data class MathEvaluationResult(
   val resultText: String,
   val insertText: String,
   val isEquation: Boolean,
+  val latexExpression: String = displayExpression,
 )
 
 /**
@@ -33,31 +34,196 @@ internal object FreeCanvasMathEngine {
   private const val DEG_TO_RAD = PI / 180.0
   private const val RAD_TO_DEG = 180.0 / PI
 
+  private fun superscriptCharToAscii(ch: Char): Char? =
+    when (ch) {
+      '⁰' -> '0'
+      '¹' -> '1'
+      '²' -> '2'
+      '³' -> '3'
+      '⁴' -> '4'
+      '⁵' -> '5'
+      '⁶' -> '6'
+      '⁷' -> '7'
+      '⁸' -> '8'
+      '⁹' -> '9'
+      '⁺' -> '+'
+      '⁻' -> '-'
+      '⁽' -> '('
+      '⁾' -> ')'
+      'ⁿ' -> 'n'
+      'ˣ' -> 'x'
+      'ʸ' -> 'y'
+      else -> null
+    }
+
+  internal fun collapseUnicodeSuperscriptRuns(raw: String): String {
+    if (raw.isEmpty()) return raw
+    val sb = StringBuilder(raw.length + 8)
+    var i = 0
+    while (i < raw.length) {
+      val mapped = superscriptCharToAscii(raw[i])
+      if (mapped != null) {
+        val run = StringBuilder()
+        while (i < raw.length) {
+          val next = superscriptCharToAscii(raw[i]) ?: break
+          run.append(next)
+          i++
+        }
+        if (run.length == 1) {
+          sb.append('^').append(run)
+        } else {
+          sb.append("^(").append(run).append(')')
+        }
+      } else {
+        sb.append(raw[i])
+        i++
+      }
+    }
+    return sb.toString()
+  }
+
+  private fun replaceUnbalancedBackToBackParensWithX(input: String): String {
+    if (!input.contains(")(")) return input
+    val sb = StringBuilder(input.length)
+    var depth = 0
+    var i = 0
+    while (i < input.length) {
+      if (i + 1 < input.length && input[i] == ')' && input[i + 1] == '(' && depth <= 0) {
+        sb.append('x')
+        i += 2
+        continue
+      }
+      val ch = input[i]
+      if (ch == '(') depth++
+      else if (ch == ')' && depth > 0) depth--
+      sb.append(ch)
+      i++
+    }
+    return sb.toString()
+  }
+
+  private fun normalizeMultiplyVsCursiveX(input: String, allowNamedFunctions: Boolean): String {
+    if (!input.contains('×')) return input
+    val sb = StringBuilder(input.length)
+    for (i in input.indices) {
+      val ch = input[i]
+      if (ch != '×') {
+        sb.append(ch)
+        continue
+      }
+      val prev = input.getOrNull(i - 1)
+      val next = input.getOrNull(i + 1)
+      val prevIsValue = prev != null && (prev.isDigit() || prev == ')')
+      val nextIsValue = next != null && (next.isDigit() || next == '(' || next == '.')
+      val looksLikeVariableX =
+        allowNamedFunctions &&
+          (next == '^' ||
+            next == '+' ||
+            next == '-' ||
+            next == '=' ||
+            next == '/' ||
+            next == '*' ||
+            next == ')' ||
+            next == null ||
+            prev == null ||
+            prev in charArrayOf('+', '-', '*', '/', '=', '(', '^'))
+      if (looksLikeVariableX && !(prevIsValue && nextIsValue)) {
+        sb.append('x')
+      } else {
+        sb.append('*')
+      }
+    }
+    return sb.toString()
+  }
+
+  /**
+   * Decodes Unicode Mathematical Italic / Script / Bold Italic / Sans-Serif Italic code points,
+   * BMP cursive exceptions, and common Greek/script OCR lookalikes (`χ`->`x`, `γ`/`υ`->`y`, etc.)
+   * into plain ASCII English letters while preserving `π`/`Π`.
+   */
+  internal fun normalizeCursiveMathLetters(raw: String): String {
+    if (raw.isEmpty()) return raw
+    val sb = StringBuilder(raw.length)
+    var i = 0
+    while (i < raw.length) {
+      val cp = raw.codePointAt(i)
+      i += Character.charCount(cp)
+      val mapped: Char? =
+        when (cp) {
+          // Mathematical Bold Italic, Italic, Script, Bold Script, Sans-Serif Italic (supplementary plane)
+          in 0x1D434..0x1D44D -> ('A'.code + (cp - 0x1D434)).toChar()
+          in 0x1D44E..0x1D467 -> ('a'.code + (cp - 0x1D44E)).toChar()
+          in 0x1D468..0x1D481 -> ('A'.code + (cp - 0x1D468)).toChar()
+          in 0x1D482..0x1D49B -> ('a'.code + (cp - 0x1D482)).toChar()
+          in 0x1D49C..0x1D4B5 -> ('A'.code + (cp - 0x1D49C)).toChar()
+          in 0x1D4B6..0x1D4CF -> ('a'.code + (cp - 0x1D4B6)).toChar()
+          in 0x1D4D0..0x1D4E9 -> ('A'.code + (cp - 0x1D4D0)).toChar()
+          in 0x1D4EA..0x1D503 -> ('a'.code + (cp - 0x1D4EA)).toChar()
+          in 0x1D608..0x1D621 -> ('A'.code + (cp - 0x1D608)).toChar()
+          in 0x1D622..0x1D63B -> ('a'.code + (cp - 0x1D622)).toChar()
+          // BMP script/italic exceptions (Unicode leaves holes in the supplementary script block)
+          0x210E -> 'h' // ℎ
+          0x2113 -> 'l' // ℓ
+          0x212C -> 'B' // ℬ
+          0x212F -> 'e' // ℯ
+          0x2130 -> 'E' // ℰ
+          0x2131 -> 'F' // ℱ
+          0x210A -> 'g' // ℊ
+          0x210B -> 'H' // ℋ
+          0x2110 -> 'I' // ℐ
+          0x2112 -> 'L' // ℒ
+          0x2133 -> 'M' // ℳ
+          0x2134 -> 'o' // ℴ
+          0x211B -> 'R' // ℛ
+          // Common Greek / symbol OCR lookalikes for cursive letters (keep π/Π untouched)
+          'α'.code, 'Α'.code -> if (cp == 'α'.code) 'a' else 'A'
+          'β'.code, 'Β'.code -> if (cp == 'β'.code) 'b' else 'B'
+          'ε'.code, 'ϵ'.code -> 'e'
+          'η'.code -> 'n'
+          'ι'.code -> 'i'
+          'κ'.code -> 'k'
+          'λ'.code -> 'l'
+          'μ'.code -> 'u'
+          'ν'.code -> 'v'
+          'ο'.code -> 'o'
+          'ρ'.code -> 'p'
+          'τ'.code -> 't'
+          'γ'.code, 'υ'.code, 'ɣ'.code, 'ʎ'.code, 'ý'.code, 'ÿ'.code -> 'y'
+          'Υ'.code -> 'Y'
+          'χ'.code -> 'x'
+          'Χ'.code -> 'X'
+          'ζ'.code -> 'z'
+          'ω'.code -> 'w'
+          'ƒ'.code -> 'f'
+          else -> null
+        }
+      if (mapped != null) {
+        sb.append(mapped)
+      } else {
+        sb.appendCodePoint(cp)
+      }
+    }
+    return sb.toString()
+  }
+
   fun normalizeMathInput(raw: String, allowNamedFunctions: Boolean): String {
     if (raw.isEmpty()) return ""
-    val sb = StringBuilder(raw.length + 8)
-    for (ch in raw) {
+    val preCleaned = normalizeCursiveMathLetters(raw)
+    val withSuperscripts = collapseUnicodeSuperscriptRuns(preCleaned)
+    val sb = StringBuilder(withSuperscripts.length + 8)
+    for (ch in withSuperscripts) {
       when (ch) {
         '\u200C', '\u200D', '\u200E', '\u200F', '\uFEFF' -> Unit
         in '۰'..'۹' -> sb.append(('0'.code + (ch.code - '۰'.code)).toChar())
         in '٠'..'٩' -> sb.append(('0'.code + (ch.code - '٠'.code)).toChar())
-        '×', '·', '⋅', '✕', '✖', '∗' -> sb.append('*')
+        '×' -> sb.append('×') // disambiguated below once whitespace is stripped
+        '·', '⋅', '✕', '✖', '∗' -> sb.append('*')
         '÷', '∕', '⁄' -> sb.append('/')
         '−', '–', '—', '‐', '‑', '‒' -> sb.append('-')
         '،' -> sb.append(',')
         '٫' -> sb.append('.')
         '√' -> if (allowNamedFunctions) sb.append("sqrt") else sb.append(ch)
         'π', 'Π' -> if (allowNamedFunctions) sb.append("pi") else sb.append(ch)
-        '²' -> sb.append("^2")
-        '³' -> sb.append("^3")
-        '⁰' -> sb.append("^0")
-        '¹' -> sb.append("^1")
-        '⁴' -> sb.append("^4")
-        '⁵' -> sb.append("^5")
-        '⁶' -> sb.append("^6")
-        '⁷' -> sb.append("^7")
-        '⁸' -> sb.append("^8")
-        '⁹' -> sb.append("^9")
         '（', '［', '｛' -> sb.append('(')
         '）', '］', '｝' -> sb.append(')')
         '[', '{' -> sb.append('(')
@@ -67,6 +233,8 @@ internal object FreeCanvasMathEngine {
       }
     }
     var out = sb.toString().replace("\\s+".toRegex(), "")
+    out = replaceUnbalancedBackToBackParensWithX(out)
+    out = normalizeMultiplyVsCursiveX(out, allowNamedFunctions)
     // Common handwriting OCR fixups inside math context only.
     // Convert `x`/`X` used strictly between digits (e.g. `2x3` -> `2*3`) while preserving variables
     // like `2x+4=10`, `2x(x+1)=0`, `2n+4=10`, `3A=9`.
@@ -133,11 +301,13 @@ internal object FreeCanvasMathEngine {
       if (!value.isFinite()) return null
       val formatted = formatNumber(value)
       val displayExpr = formatDisplayExpression(lhsRaw)
+      val latexExpr = "${exprToLatex(expr)} = $formatted"
       return MathEvaluationResult(
         displayExpression = "$displayExpr = $formatted",
         resultText = formatted,
         insertText = formatted,
         isEquation = false,
+        latexExpression = latexExpr,
       )
     }
 
@@ -154,16 +324,156 @@ internal object FreeCanvasMathEngine {
     val formattedRoots = formatRoots(roots)
     val lhsDisp = formatDisplayExpression(lhsRaw)
     val rhsDisp = formatDisplayExpression(rhsRaw)
+    val latexRoots = formattedRoots.replace("±", "\\pm ")
+    val latexExpr = "${exprToLatex(lhsExpr)} = ${exprToLatex(rhsExpr)},\\; $varName = $latexRoots"
     return MathEvaluationResult(
       displayExpression = "$lhsDisp = $rhsDisp, $varName=$formattedRoots",
       resultText = "$varName=$formattedRoots",
       insertText = ", $varName=$formattedRoots",
       isEquation = true,
+      latexExpression = latexExpr,
     )
   }
 
+  private fun exprToLatex(expr: Expr): String =
+    when (expr) {
+      is Expr.NumberLit -> expr.displayLabel ?: formatNumber(expr.value)
+      is Expr.Var -> expr.name
+      is Expr.UnaryMinus -> {
+        val inner = expr.inner
+        val innerLatex = exprToLatex(inner)
+        if (inner is Expr.Binary && (inner.op == Expr.Op.ADD || inner.op == Expr.Op.SUB)) {
+          "-($innerLatex)"
+        } else {
+          "-$innerLatex"
+        }
+      }
+      is Expr.FuncCall -> {
+        val argLatex = exprToLatex(expr.arg)
+        when (expr.name) {
+          "sqrt" -> "\\sqrt{$argLatex}"
+          "abs" -> "\\left|$argLatex\\right|"
+          "asin" -> "\\arcsin($argLatex)"
+          "acos" -> "\\arccos($argLatex)"
+          "atan" -> "\\arctan($argLatex)"
+          "sin", "cos", "tan", "log", "ln" -> "\\${expr.name}($argLatex)"
+          else -> "${expr.name}($argLatex)"
+        }
+      }
+      is Expr.Binary -> {
+        val l = expr.left
+        val r = expr.right
+        when (expr.op) {
+          Expr.Op.ADD -> "${exprToLatex(l)} + ${exprToLatex(r)}"
+          Expr.Op.SUB -> {
+            val rStr = exprToLatex(r)
+            if (r is Expr.Binary && (r.op == Expr.Op.ADD || r.op == Expr.Op.SUB)) {
+              "${exprToLatex(l)} - ($rStr)"
+            } else {
+              "${exprToLatex(l)} - $rStr"
+            }
+          }
+          Expr.Op.DIV -> "\\frac{${exprToLatex(l)}}{${exprToLatex(r)}}"
+          Expr.Op.POW -> {
+            val baseStr = exprToLatex(l)
+            val wrappedBase =
+              when (l) {
+                is Expr.Binary, is Expr.UnaryMinus -> "($baseStr)"
+                else -> baseStr
+              }
+            "$wrappedBase^{${exprToLatex(r)}}"
+          }
+          Expr.Op.MUL -> {
+            val lStr =
+              if (l is Expr.Binary && (l.op == Expr.Op.ADD || l.op == Expr.Op.SUB)) "(${exprToLatex(l)})"
+              else exprToLatex(l)
+            val rStr =
+              if (r is Expr.Binary && (r.op == Expr.Op.ADD || r.op == Expr.Op.SUB)) "(${exprToLatex(r)})"
+              else exprToLatex(r)
+            val canJuxtapose =
+              l is Expr.NumberLit &&
+                (r is Expr.Var || r is Expr.FuncCall || (r is Expr.NumberLit && r.displayLabel != null) ||
+                  (r is Expr.Binary && r.op == Expr.Op.POW && r.left is Expr.Var))
+            if (canJuxtapose) "$lStr$rStr" else "$lStr \\times $rStr"
+          }
+        }
+      }
+    }
+
+  private fun stripOuterBalancedParens(expr: String): String {
+    var s = expr
+    while (s.length >= 2 && s.first() == '(' && s.last() == ')') {
+      var depth = 0
+      var wrapsAll = true
+      for (i in 0 until s.length - 1) {
+        when (s[i]) {
+          '(' -> depth++
+          ')' -> depth--
+        }
+        if (depth == 0) {
+          wrapsAll = false
+          break
+        }
+      }
+      if (!wrapsAll) break
+      s = s.substring(1, s.length - 1)
+    }
+    return s
+  }
+
+  private fun hasTopLevelAddSub(expr: String): Boolean {
+    var depth = 0
+    for (i in expr.indices) {
+      when (expr[i]) {
+        '(' -> depth++
+        ')' -> depth--
+        '+', '-' -> if (depth == 0 && i > 0) return true
+      }
+    }
+    return false
+  }
+
+  private fun simplifyDisplayFractions(expr: String): String {
+    var s = stripOuterBalancedParens(expr)
+    // Simplify `((num)/(den))` -> `num/den` (keeping parens around num/den only if needed).
+    val idx = s.indexOf(")/(")
+    if (idx > 0) {
+      var leftStart = idx - 1
+      var depth = 1
+      while (leftStart >= 0 && depth > 0) {
+        when (s[leftStart]) {
+          ')' -> depth++
+          '(' -> depth--
+        }
+        leftStart--
+      }
+      val numOpen = leftStart + 1
+      var rightEnd = idx + 3
+      depth = 1
+      while (rightEnd < s.length && depth > 0) {
+        when (s[rightEnd]) {
+          '(' -> depth++
+          ')' -> depth--
+        }
+        rightEnd++
+      }
+      val denClose = rightEnd - 1
+      if (numOpen >= 0 && denClose < s.length && s[numOpen] == '(' && s[denClose] == ')') {
+        val rawNum = s.substring(numOpen + 1, idx)
+        val rawDen = s.substring(idx + 3, denClose)
+        val cleanNum = stripOuterBalancedParens(rawNum)
+        val cleanDen = stripOuterBalancedParens(rawDen)
+        val dispNum = if (hasTopLevelAddSub(cleanNum)) "($cleanNum)" else cleanNum
+        val dispDen = if (hasTopLevelAddSub(cleanDen)) "($cleanDen)" else cleanDen
+        val rebuilt = s.substring(0, numOpen) + "$dispNum/$dispDen" + s.substring(denClose + 1)
+        s = stripOuterBalancedParens(rebuilt)
+      }
+    }
+    return s
+  }
+
   private fun formatDisplayExpression(normalized: String): String =
-    normalized
+    simplifyDisplayFractions(normalized)
       .replace("pi", "π")
       .replace("sqrt", "√")
       .replace("*", "×")
@@ -310,7 +620,7 @@ internal object FreeCanvasMathEngine {
 
     fun variables(): Set<String> = mutableSetOf<String>().also(::collectVariables)
 
-    data class NumberLit(val value: Double) : Expr {
+    data class NumberLit(val value: Double, val displayLabel: String? = null) : Expr {
       override fun eval(varValue: Double): Double = value
       override fun collectVariables(out: MutableSet<String>) = Unit
     }
@@ -378,7 +688,7 @@ internal object FreeCanvasMathEngine {
   }
 
   private sealed interface Token {
-    data class Num(val value: Double) : Token
+    data class Num(val value: Double, val displayLabel: String? = null) : Token
     data class Ident(val text: String) : Token
     data class Sym(val ch: Char) : Token
   }
@@ -423,11 +733,11 @@ internal object FreeCanvasMathEngine {
                 pos += matchedFunc.length
               }
               allowNamedFunctions && word.startsWith("pi", startIndex = pos) -> {
-                tokens.add(Token.Num(PI))
+                tokens.add(Token.Num(PI, "\\pi"))
                 pos += 2
               }
               allowNamedFunctions && word[pos] == 'e' -> {
-                tokens.add(Token.Num(Math.E))
+                tokens.add(Token.Num(Math.E, "e"))
                 pos += 1
               }
               word[pos] in 'a'..'z' -> {
@@ -544,7 +854,7 @@ internal object FreeCanvasMathEngine {
       return when (t) {
         is Token.Num -> {
           consume()
-          Expr.NumberLit(t.value)
+          Expr.NumberLit(t.value, t.displayLabel)
         }
         is Token.Ident -> {
           consume()

@@ -1,6 +1,6 @@
 # 🛠️ Screen Canvas — Technical Reference (`README_Technical.md`)
 
-Comprehensive technical reference, architecture guide, module/function catalog, data schemas, signing certificate details, and release workflow for **Screen Canvas**. Looking for the user-facing feature overview and guide? See **[`README.md`](./README.md)** or download **[v2.7.2 Releases](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.7.2)**.
+Comprehensive technical reference, architecture guide, module/function catalog, data schemas, signing certificate details, and release workflow for **Screen Canvas**. Looking for the user-facing feature overview and guide? See **[`README.md`](./README.md)** or download **[v2.7.3 Releases](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.7.3)**.
 
 ### 📑 Table of Contents
 1. [🧭 Project Identity & Runtime Summary](#1--project-identity--runtime-summary)
@@ -10,7 +10,7 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 5. [🧩 Module & Function Reference](#5--module--function-reference)
 6. [🗄️ DataStore Preference Keys](#6-️-datastore-preference-keys)
 7. [🧪 Automated Test Suite (`app/src/test/java/com/sc/`)](#7--automated-test-suite-appsrctestjavacomsc)
-8. [🗂️ Version History Summary (2.7.2 → 2.0.0-beta6)](#8-️-version-history-summary-272--200-beta6)
+8. [🗂️ Version History Summary (2.7.3 → 2.0.0-beta6)](#8-️-version-history-summary-273--200-beta6)
 
 ---
 
@@ -20,13 +20,13 @@ Comprehensive technical reference, architecture guide, module/function catalog, 
 | :--- | :--- |
 | **App Name** | `Screen Canvas` |
 | **Author** | `MiladMoro88` |
-| **Version Name** | `2.7.2` |
-| **Version Code** | `109` |
+| **Version Name** | `2.7.3` |
+| **Version Code** | `110` |
 | **Application ID** | `com.miladmoro88.screencanvas` |
 | **Package / Namespace** | `com.sc` |
 | **Min / Target / Compile SDK** | `24` / `36` / `36` (`minorApiLevel = 1`) |
 | **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, Jetpack Compose BOM `2024.09.00`, Material 3, KSP `2.3.5` |
-| **Release Output** | Automated via GitHub Actions (`.github/workflows/release.yml`) → [GitHub Releases (`v2.7.2`)](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.7.2) (no local `apk/` folder) |
+| **Release Output** | Automated via GitHub Actions (`.github/workflows/release.yml`) → [GitHub Releases (`v2.7.3`)](https://github.com/MiladMoro88/Screen-Canvas/releases/tag/v2.7.3) (`isDebuggable = false`, no local `apk/` folder) |
 
 ### High-Level Architecture
 
@@ -89,21 +89,22 @@ Starting with **2.5.4**, release APKs are compiled, signed with GitHub Secrets, 
 ### Permissions (`app/src/main/AndroidManifest.xml`)
 - `android.permission.SYSTEM_ALERT_WINDOW`: Required for `OverlayDrawingService` to draw full-screen annotations and the floating tool pill over other applications.
 - `android.permission.VIBRATE`: Used by `vibrateWithFallback()` when haptic clicks/long-presses fall back to `Vibrator` / `VibratorManager`.
+- `android.permission.INTERNET` & `android.permission.ACCESS_NETWORK_STATE`: Used solely for one-time user-confirmed ML Kit Digital Ink (`en-US` / `fa`) offline model downloads; all handwriting and math recognition runs locally on device.
 
 ### Components & Intent Filters
-1. **`ScreenCanvasApplication`** (`android:name=".ScreenCanvasApplication"`): Minimal `Application` subclass for fast cold launch (singleton repositories initialize lazily on demand).
-2. **`MainActivity`** (`android:launchMode="singleTop"`, `android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"`, `exported="true"`):
+1. **`ScreenCanvasApplication`** (`android:name=".ScreenCanvasApplication"`): Minimal `Application` subclass for fast cold launch (singleton repositories initialize lazily on demand; `MlKitInitProvider` is removed via `tools:node="remove"` so ML Kit initializes lazily on demand).
+2. **`MainActivity`** (`android:launchMode="singleTop"`, `android:windowSoftInputMode="adjustResize"`, `android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|locale|layoutDirection"`, `exported="true"`):
    - Standard `MAIN` / `LAUNCHER` entry point.
    - `android.service.quicksettings.action.QS_TILE_PREFERENCES`: Long-pressing the Quick Settings tile opens Settings/Main UI.
    - Custom action `com.sc.ACTION_OPEN_FREE_CANVAS_SHORTCUT`: Launches directly into Free Canvas (`shortcuts.xml` id `open_free_canvas`).
    - Custom action `com.sc.ACTION_OPEN_WATER_CANVAS_SHORTCUT`: Dynamic system launcher shortcut (`open_water_canvas`, droplet icon `ic_shortcut_water_canvas.xml`) published and enabled via `ShortcutManagerCompat` strictly when `easterEggDiscovered && easterEggEnabled`, and removed/disabled whenever locked or toggled off.
-   - `.dcf` & `.pdf` File Open / View / Share handling:
-     - `ACTION_VIEW` for `file` and `content` URIs (`application/vnd.screencanvas.dcf`, `application/pdf`, `application/zip`, `application/octet-stream`, etc., plus `*/*` with `pathPattern=".*\\.dcf"`, `".*\\..*\\.dcf"`, `".*\\.pdf"`, `".*\\..*\\.pdf"`).
-     - `ACTION_SEND` and `ACTION_SEND_MULTIPLE` scoped specifically to `application/vnd.screencanvas.dcf`, `application/x-dcf`, `application/pdf`, archive/stream, and XML/JSON MIME types (explicitly excluding `*/*` and unrelated video/audio shares).
+   - Scoped File Open / View / Share handling (explicitly excluding `*/*` shares and unrelated media):
+     - `ACTION_VIEW` for `file` and `content` URIs (`application/vnd.screencanvas.dcf`, `application/x-dcf`, `application/zip`, `application/x-zip-compressed`, `application/x-zip`, `text/xml`, `application/xml`, `application/pdf`, `image/*`, plus `*/*` with `pathPattern`s for `.dcf`, `.zip`, `.xml`, and `.pdf`).
+     - `ACTION_SEND` and `ACTION_SEND_MULTIPLE` for those same `.dcf`, `.zip`, `.xml`, `.pdf`, and `image/*` MIME types.
 3. **`QuickTileLaunchActivity`** (`exported="true"`, `launchMode="singleInstance"`, `excludeFromRecents="true"`, `noHistory="true"`, `Theme.Translucent.NoTitleBar`):
    - Triggered by the `launch_overlay` launcher shortcut (`com.sc.ACTION_LAUNCH_OVERLAY_SHORTCUT`).
    - Immediately starts/toggles `OverlayDrawingService` if `Settings.canDrawOverlays(this)` is granted, or opens `ACTION_MANAGE_OVERLAY_PERMISSION`, then `finish()`.
-4. **`OverlayDrawingService`** (`exported="false"`): Foreground-less `TYPE_APPLICATION_OVERLAY` dual-window service (`overlayView` + `pillView` + optional gesture popup window).
+4. **`OverlayDrawingService`** (`exported="false"`): Foreground-less `TYPE_APPLICATION_OVERLAY` multi-window service (`overlayView` + `pillView` + optional gesture popup window + dedicated non-focusable `WRAP_CONTENT` top math-result popup window for `FreeCanvasMathResultPopup`). Over-the-screen overlay sub-popups use `enableEdgeFadeout = true`, while Free Canvas's in-app overlay sub-popups (`FreeCanvasToolOverlay`) disable the bottom-edge wipe and slide down generously (`1.45×`) while fading out.
 5. **`FastStartupService`** (`exported="false"`): Lightweight `START_STICKY` keep-alive `Service` controlled by `fast_startup_enabled` (default `true`, zero FGS/notification permissions) that warms `DrawingRepository` and `FreeCanvasRepository.expediteInitialLoad()`.
 6. **`ScreenCanvasTileService`** (`exported="true"`, `BIND_QUICK_SETTINGS_TILE`):
    - Marked `TOGGLEABLE_TILE = true` (`meta-data`). Syncs active/inactive tile state (`isOverlayActive` + overlay permission).
@@ -151,7 +152,7 @@ Starting with **2.5.4**, release APKs are compiled, signed with GitHub Secrets, 
 - **Palettes & Stroke Data**:
   - `CanvasPalette` (10 default swatches), `CanvasHighlightPalette` (4 fluorescent swatches).
   - `DrawingStroke(id, points, color, strokeWidthPx, tool, useSharpSegments, highlightGroupId, zOrder, isFilled)`: Core immutable vector stroke (with chronological `zOrder` for Free Canvas stroke-vs-text layering and `isFilled` for solid shape auto-correction fills). Helper properties `isHighlighter`, `isEraser`, `effectiveAlpha`.
-- `ShapeCorrectionSparkle` & `DrawingUiState`: State model for the system overlay (`overlayTransparency` defaults to `OverlayTransparency.SEMI_TRANSPARENT`).
+- `ShapeCorrectionSparkle` & `DrawingUiState`: State model for the system overlay (`overlayTransparency` defaults to `OverlayTransparency.SEMI_TRANSPARENT`; includes `mathFunctionsDetectionEnabled` defaulting to `false`, synced bidirectionally with Free Canvas via `SharedCanvasSettings` + `SettingsSyncCoordinator`).
 
 #### `DrawingRepository.kt`
 - Singleton repository backed by `screen_canvas_prefs` DataStore (`Context.drawingDataStore`).
@@ -162,8 +163,9 @@ Starting with **2.5.4**, release APKs are compiled, signed with GitHub Secrets, 
   - `setAppHighlightThickness` / `setOverlayHighlightThickness` (`5f..120f`, default `50f`), `setAppHighlightOpacity` (`10..100%`)
   - `setAppEraserThickness` (`5f..160f`)
   - `setPaletteColor` / `resetPaletteColor`, `setHighlightPaletteColor` / `resetHighlightPaletteColor`
-  - `setOverlayDirection`, `setHorizontalLeftToRight`, `setOverlaySize`, `setOverlayTransparency`, `setStrokeEraserEnabled`, `setShapeAutoCorrectionEnabled`, `setDisableBlur`, `setGestureBindings`, `resetAllSettings`.
-- **Stroke Lifecycle**:
+  - `setOverlayDirection`, `setHorizontalLeftToRight`, `setOverlaySize`, `setOverlayTransparency`, `setStrokeEraserEnabled`, `setShapeAutoCorrectionEnabled`, `setMathFunctionsDetection`, `setDisableBlur`, `setGestureBindings`, `resetAllSettings`.
+- **Brush Math & Stroke Lifecycle**:
+  - Holds rolling `mathStrokeBuffer` (`FreeCanvasMathStrokeBuffer`, max `20` strokes) and `brushMathCandidate`, syncing on stroke erase, area erase, undo/redo (`restoreMissing = true`), and cancel/clear; exposes `insertMathResultStrokes()` and `showHudMessage()`.
   - `startStroke(point)`: Starts either stroke eraser tracking (`StrokeEraseHelper`), area eraser (`DrawingTool.ERASER` mask stroke), or brush/highlighter stroke (contiguous highlighter strokes within a gesture can share `highlightGroupId`).
   - `appendPoints(newPoints)`: Filters sub-threshold jitter (< 2px squared), applies stroke eraser on segment transitions or appends to `activeStroke`.
   - `refineActiveStroke()`: Calls `ShapeCorrector.refineWithContext(rawPoints, existingStrokes, activeTool, activeColor)` when `shapeAutoCorrectionEnabled` is true, snapping shapes, supporting single-stroke and multi-stroke interior fill recognition (replacing same-material hollow outlines or inserting cross-material fills immediately behind the preserved outline with undo snapshot restoration), and triggering `ShapeCorrectionSparkle`.
@@ -435,7 +437,7 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - `brush_thickness_px` (`Float`), `highlight_thickness_px` (`Float`), `highlight_opacity_percent` (`Int`), `eraser_thickness_px` (`Float`)
 - `selected_color_argb` (`Int`), `selected_highlight_color_argb` (`Int`)
 - `overlay_direction` (`String`), `horizontal_ltr` (`Boolean`), `overlay_size` (`String`), `overlay_transparency` (`String`)
-- `stroke_eraser_enabled` (`Boolean`), `shape_auto_correction_enabled` (`Boolean`), `align_to_eight_axis_enabled` (`Boolean`), `screen_always_on` (`Boolean`, default `true`), `auto_hide_topbar_in_free_canvas` (`Boolean`, default `true`), `rotate_screen_independently` (`Boolean`, default `false`), `disable_blur` (`Boolean`), `easter_egg_discovered` (`Boolean`), `easter_egg_enabled` (`Boolean`), `pre1_easter_egg_reset_migrated` (`Boolean`)
+- `stroke_eraser_enabled` (`Boolean`), `shape_auto_correction_enabled` (`Boolean`), `align_to_eight_axis_enabled` (`Boolean`), `math_functions_detection_enabled` (`Boolean`, default `false`), `screen_always_on` (`Boolean`, default `true`), `auto_hide_topbar_in_free_canvas` (`Boolean`, default `true`), `rotate_screen_independently` (`Boolean`, default `false`), `disable_blur` (`Boolean`), `easter_egg_discovered` (`Boolean`), `easter_egg_enabled` (`Boolean`), `pre1_easter_egg_reset_migrated` (`Boolean`)
 - `gesture_bindings_v1` (`String`, `"TRIGGER=ACTION;..."`)
 - `palette_colors_argb` (`String`, comma-separated ARGB ints), `highlight_palette_colors_argb` (`String`)
 
@@ -457,7 +459,10 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - `free_canvas_save_slots_v1` (`String` JSON array), `free_canvas_last_theme_is_dark` (`Boolean`)
 - `free_canvas_export_tree_uri` (`String`), `free_canvas_export_location_display` (`String`), `free_canvas_preserve_canvas_background` (`Boolean`)
 - `free_canvas_text_font_size_world` (`Float`), `free_canvas_text_color_index` (`Int`), `free_canvas_text_font_option` (`String`), `free_canvas_text_custom_font_id` (`String`), `free_canvas_imported_fonts_v1` (`String`)
-- `free_canvas_auto_save_enabled` (`Boolean`, default `true`), `free_canvas_save_viewpoint_location_enabled` (`Boolean`, default `true`), `free_canvas_double_click_to_collapse_enabled` (`Boolean`, default `true`), `free_canvas_auto_collapse_overlay_enabled` (`Boolean`, default `true`), `free_canvas_checkbox_checked_line_style` (`String`, default `SQUIGGLY`)
+- `free_canvas_auto_save_enabled` (`Boolean`, default `true`), `free_canvas_save_viewpoint_location_enabled` (`Boolean`, default `true`), `free_canvas_double_click_to_collapse_enabled` (`Boolean`, default `true`), `free_canvas_auto_collapse_overlay_enabled` (`Boolean`, default `true`), `free_canvas_checkbox_checked_line_style` (`String`, default `SQUIGGLY`), `free_canvas_math_functions_detection` (`Boolean`, default `false`)
+
+### Handwriting Language Store (`sc_handwriting_prefs` SharedPreferences)
+- Independent of app locale after initial launch (`HandwritingLanguagePreference` switching between `en-US` and `fa`).
 
 ---
 
@@ -478,7 +483,10 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 - **`ReleaseV236RobolectricTest.kt`**: Covers `2.3.6`: title-free `AppLanguageSection`, `FreeCanvasFontOption.RUBIK` light-as-normal / regular-as-bold mapping, `detectTextLayoutDirection` / `wrapWithStrongBidiIsolate` first-strong-character bidi rules, `detectSystemDefaultLanguage` Persian detection, localized gesture finger groups/triggers/actions, and Persian Quick Settings tile / shortcut strings.
 - **`ReleaseV237RobolectricTest.kt`**: Covers `2.3.7`: localized `gestures_active_count` badge rendering in Persian (`GesturesSection`) and `MainActivity` handling `CONFIG_LOCALE` / `CONFIG_LAYOUT_DIRECTION` to avoid recreation flash on language switch.
 - **`ReleaseV238RobolectricTest.kt`**: Covers `2.3.8`: collision-free dynamic shortcuts localization (`dyn_launch_overlay`, `dyn_open_free_canvas`, `open_water_canvas`), `resolveOrientationFromDisplay` & `classifySensorOrientation` angle hysteresis, `AppLanguageSection` localized `"App Language"` / `"زبان برنامه"` header, `FREE_CANVAS_MIN_ZOOM = 0.125f`, `unit_px_value` formatting (`px` / `پیکسل`), and vertical `FreeCanvasToolOverlay` remaining on-screen in Persian RTL.
-- **`ReleaseV270RobolectricTest.kt`**: Covers `2.7.0`: pure Kotlin `FreeCanvasMathEngine` (degrees default, `sqrt`/`sin`/`cos`/`tan`/`log`/`π`, Persian digits/ops, linear/quadratic/trig `x` solver with `x=±3` formatting), `mathFunctionsDetectionEnabled` default `false` + English model download prompt gating (`shouldPromptEnglishModelForMathDetection`), `FreeCanvasMathStrokeBuffer` (25-stroke cap) + `FreeCanvasMath2DAnalyzer` (`=` trigger & 2D fraction recognition), `FreeCanvasMathStrokeRenderer` undoable stroke insertion, per-line RTL/LTR checkbox placement (`isLineFirstStrongRtl` & `buildCheckboxTextLayout`), `HandwritingModelStatusStore` shared sync, and `FreeCanvasMathResultPopup` tap-to-accept & 3s auto-dismiss UI.
+- **`ReleaseV270RobolectricTest.kt`**: Covers `2.7.0` (updated for `2.7.3` constants): pure Kotlin `FreeCanvasMathEngine` (degrees default, `sqrt`/`sin`/`cos`/`tan`/`log`/`π`, Persian digits/ops, linear/quadratic/trig variable solver with `±` formatting), `mathFunctionsDetectionEnabled` default `false` + English model download prompt gating (`shouldPromptEnglishModelForMathDetection`), `FreeCanvasMathStrokeBuffer` (20-stroke cap in `2.7.3`) + `FreeCanvasMath2DAnalyzer` (`=` trigger & 2D fraction recognition), `FreeCanvasMathStrokeRenderer` undoable stroke insertion, per-line RTL/LTR checkbox placement (`isLineFirstStrongRtl` & `buildCheckboxTextLayout`), `HandwritingModelStatusStore` shared sync, and `FreeCanvasMathResultPopup` tap-to-accept & 5s auto-dismiss UI.
+- **`ReleaseV271RobolectricTest.kt`**: Covers `2.7.1`: scale-invariant 2D brush math detection across zoomed infinite/paged/PDF canvases, `OverlayDrawingService` / `DrawingRepository` math emission & stroke insertion, bidirectional `SettingsSyncCoordinator` sync for `mathFunctionsDetectionEnabled`, non-cancelling `collectLatest` host pattern, arbitrary single-letter equation solving (`a`–`z`), and forgiving gapped checkbox square gesture detection.
+- **`ReleaseV272RobolectricTest.kt`**: Covers `2.7.2`: immediate removal of stroke-erased, area-erased, undone, cleared, and reset strokes from `FreeCanvasMathStrokeBuffer` across `FreeCanvasRepository` and `DrawingRepository` (with `restoreMissing = true` on undo/redo), denominator/numerator power detection inside snug & overhanging fractions, and consecutive superscript digit merging.
+- **`ReleaseV273RobolectricTest.kt`**: Covers `2.7.3`: `MAX_MATH_RECENT_STROKES == 20`, repeated Unicode keyboard superscript runs (`2¹²=` → `4096`, `2¹⁰=` → `1024`, `2⁻³=` → `0.125`), cursive `x`, `y`, and mathematical-italic/script/Greek-lookalike letter normalization across text & brush math, geometric 2-stroke cursive `x` (`)(`) & `y` (`u`-cup + descender) detection, 1-stroke and 2-stroke `√(169)/4 = 3.25` fractions preserving `/`, diagonal bar rejection, non-empty RHS equation fallback safety (`p²=1` never collapsing to `e = 2.718282`), and `0` preserved from false paren/dot filtering.
 - **`ReleaseV263RobolectricTest.kt`**: Covers `2.6.3`: ML Kit `fa` model identifier, Persian text normalization and newline-safe spacing, `HandwritingLanguagePreference` resolution rules, RTL/LTR `computeHandwritingSlideShiftPx` directions, `HandwritingCheckboxGestureDetector` (squares/rounded-squares vs circles/lines), handwriting pad newline + conditional language switcher (`En`/`فا` hidden when 1 model downloaded) + removed `READY` overlay, multi-select download dialog toggling & dynamic size, drag-handle + model-specific `FreeCanvasHandwritingModelDeleteDialog`, and `HandwritingDetectionModelsSection` Download vs Trash actions.
 - **`ReleaseV262RobolectricTest.kt`**: Covers `2.6.2`: `HandwritingModelDownloadController.classifyFailure` (HTTP 403/region block vs network vs other), `FreeCanvasHandwritingModelDownloadDialog` `Checking` loading state and differentiated error UI, `FreeCanvasHandwritingPadOverlay` ready-overlay removal (updated for v2.6.3), `WaterCanvasUiState().pageDecoration == BIG_GRID`, and `ExternalXmlRestoreModal`, `ExternalDcfImportModal`, and `ExternalImageChoiceModal` callbacks.
 - **`ReleaseV261RobolectricTest.kt`**: Covers `2.6.1`: `FreeCanvasPlacedTextModal` pinned bottom actions (`placed_text_pinned_actions` containing **Handwrite** and **Delete** outside the scrollable region) and `onLongPressHandwrite` callback; `FreeCanvasHandwritingModelDownloadDialog` hiding the removed remaining-bytes node while displaying speed and suppressing raw Java exception codenames in `Failed`; and `FreeCanvasHandwritingModelDeleteDialog` rendering and Cancel/Delete callbacks.
@@ -495,8 +503,16 @@ Singleton repository backed by `free_canvas_prefs` DataStore (`Context.freeCanva
 
 ---
 
-## 8. 🗂️ Version History Summary (2.7.2 → 2.0.0-beta6)
+## 8. 🗂️ Version History Summary (2.7.3 → 2.0.0-beta6)
 
+- **2.7.3** (`versionCode = 110`):
+  - Overhauled `FreeCanvasMath2DAnalyzer` with `MAX_MATH_RECENT_STROKES = 20`, `=` line-of-sight `LineMetrics`, fraction-first ordering with 2-stroke radical roof-bar pre-detection (fixing `sqrt(169)/4` so the numerator isn't consumed before fraction matching), 1-stroke & 2-stroke `√` detection, stricter horizontal slope (`<= 0.28–0.36`) & straightness guards rejecting accidental diagonals, stricter `isDot` & open-arc `parenCurveDirection` guards (so `0`, `p`, `x`, `y` aren't stolen), raised-baseline consecutive superscript cluster grouping (`2¹⁰`), scaled ML Kit ink normalization (`target ~140px`, `pad = 24f`), and a non-empty RHS fallback guard preventing equations like `p²=1` from collapsing to `e = 2.718282`.
+  - Added cursive `x`, `y`, and general cursive letter recognition: `FreeCanvasMathEngine.normalizeCursiveMathLetters()` decodes full Unicode Mathematical Italic/Bold Italic/Script/Bold Script/Sans-Serif Italic ranges, BMP cursive exceptions, and Greek lookalikes (`χ`→`x`, `γ`/`υ`→`y`, `α`→`a`, `β`→`b`, `ρ`→`p`, etc., preserving `π`/`Π`), reused in `HandwritingTextFormatter.normalizeEnglishHandwritingText()` and `normalizeMathHandwritingText()`, plus `replaceUnbalancedBackToBackParensWithX()`, context-aware `normalizeMultiplyVsCursiveX()`, and geometric `isCursiveXPair()` / `isCursiveYPair()` detection. Bumped `MlKitHandwritingEngine.recognizeMathCandidates` limit from `5` to `8`.
+  - Fixed consecutive Unicode superscripts in `FreeCanvasMathEngine.collapseUnicodeSuperscriptRuns()` so repeated superscripts like `2¹²` collapse into `2^(12)` (`4096`) instead of `2^1^2`, enhanced `formatDisplayExpression()` to unwrap redundant fraction outer parens while preserving `/`, and updated `handleKeyboardMathUpdate()` (`FreeCanvasHost.kt`) to detect newly typed `=` on any line of a multiline textbox.
+  - Restored pre-2.7.0 closing animation for Free Canvas's overlay sub-popups (`FreeCanvasToolOverlay.kt`): disabled `enableEdgeFadeout` (`false`) on the four anchored sub-popups (keeping `enableEdgeFadeout = true` strictly on `OverlayDrawingService`), restored generous slide-down + fade-out exit (`targetOffsetY = { (it * 1.45f).roundToInt() }`, `220ms`/`200ms`), and prevented `popoverBackProgress` from snapping back to `0f` mid-dismiss.
+  - Added AST-exact LaTeX output (`MathEvaluationResult.latexExpression` via `exprToLatex()` with symbolic `NumberLit.displayLabel` for `\pi`/`e`) and a zero-dependency native Jetpack Compose LaTeX renderer (`FreeCanvasMathLatexView.kt` / `FreeCanvasLatexParser` / `FreeCanvasMathLatexText`) inside `FreeCanvasMathResultPopup` (rendering stacked `\frac{}{}`, scaling vector `\sqrt{}`, raised `^{}`, `_{}`, `\left|...\right|`, `\pi`, `\pm`, `\times`, and italic variables cleanly offline inside both Free Canvas and system overlay windows).
+  - Set `isDebuggable = false` in `buildTypes.release` (`app/build.gradle.kts`, keeping `debug` debuggable).
+  - Updated `README.md`, `README_Technical.md` (fixing stale versions, permissions, `MainActivity` flags, `DataStore` math keys, and test docs), `ReleaseV270RobolectricTest.kt` (20-stroke cap), and added `ReleaseV273RobolectricTest.kt`.
 - **2.7.2** (`versionCode = 109`):
   - Fixed erased strokes lingering in brush math detection (`FreeCanvasMathStrokeBuffer`, `FreeCanvasRepository`, `DrawingRepository`): added `retainStrokeIds()`, `removeTouchedByEraserStroke()`, and `syncWithLiveStrokes(liveStrokes, restoreMissing, renderScale)` (reusing `StrokeEraseHelper.eraseTouchedStrokesBatch` for area-eraser occlusion), invoked on stroke erase, area erase, brush math candidate emission, `cancelActiveStroke()`, `undo()` (with `restoreMissing = true` so undoing an erase restores the stroke), and `redo()` (re-syncing redone brush strokes while clearing stale `_brushMathCandidate`), and cleared `mathStrokeBuffer` / `_brushMathCandidate` on `FreeCanvasRepository.clearCanvas()`, `resetCanvasSession()`, and `resetToEmptyCanvas()`.
   - Fixed superscript detection inside fraction denominators/numerators (`FreeCanvasMath2DAnalyzer`): computed `localRefHeight` per recursive region, required meaningful vertical penetration on both sides of `barY` before marking a horizontal bar as crossed (so exponents grazing the bar don't disable the fraction), relaxed fraction `above`/`below` classification with an upper-right exponent pull-in pass, added `isUpperRightSuperscriptCandidate()` to stop `intersectPad` and cluster merging from swallowing exponents like `²` into `2`, refined Pass 4 superscript thresholds with multi-digit exponent merging (e.g., `2¹⁰`), and widened the ML Kit upscale threshold (`maxDim < 44f`) so small exponents remain crisp.

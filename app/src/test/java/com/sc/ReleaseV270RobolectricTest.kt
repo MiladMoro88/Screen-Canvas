@@ -137,7 +137,7 @@ class ReleaseV270RobolectricTest {
     fun strokeOf(id: Long, pts: List<Offset>): DrawingStroke =
       DrawingStroke(id = id, points = pts, color = Color.Black, strokeWidthPx = 8f, tool = DrawingTool.BRUSH)
 
-    // Verify rolling buffer capacity (25)
+    // Verify rolling buffer capacity (20)
     for (i in 1L..30L) {
       buffer.recordStroke(
         strokeOf(i, listOf(Offset(i * 5f, 100f), Offset(i * 5f + 2f, 120f))),
@@ -145,8 +145,8 @@ class ReleaseV270RobolectricTest {
         endTimeMs = i * 100L + 50L,
       )
     }
-    assertEquals(25, buffer.snapshot().size)
-    assertEquals(6L, buffer.snapshot().first().strokeId)
+    assertEquals(20, buffer.snapshot().size)
+    assertEquals(11L, buffer.snapshot().first().strokeId)
 
     // Build a 2D fraction: (10 / 2) =
     buffer.clear()
@@ -175,9 +175,8 @@ class ReleaseV270RobolectricTest {
           writingAreaHeight: Float,
           preContext: String,
         ): String? {
-          val avgStrokeIdWidth = writingAreaWidth
-          // Numerator cluster (10) is slightly wider (50+32=82) than denominator (35+32=67)
-          return if (avgStrokeIdWidth > 75f) "10" else "2"
+          // Numerator cluster (10: 50x45) is wider than tall; denominator (2: 35x45) is taller than wide
+          return if (writingAreaWidth > writingAreaHeight) "10" else "2"
         }
 
         override fun close() {}

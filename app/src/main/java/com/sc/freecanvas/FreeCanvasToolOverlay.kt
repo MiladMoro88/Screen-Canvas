@@ -740,8 +740,8 @@ internal fun FreeCanvasToolOverlay(
           else -> 0
         }
       val popoverBackProgress = remember { Animatable(0f) }
-      LaunchedEffect(openPopover) {
-        if (openPopover == OverlayPopover.NONE) {
+      LaunchedEffect(anchoredShowing, displayedAnchoredPopover) {
+        if (!anchoredShowing) {
           popoverBackProgress.snapTo(0f)
         }
       }
@@ -794,10 +794,10 @@ internal fun FreeCanvasToolOverlay(
                   ),
               ),
           exit =
-            fadeOut(tween(160, easing = FreePopoverExitEasing)) +
+            fadeOut(tween(200, easing = FreePopoverExitEasing)) +
               slideOutVertically(
-                targetOffsetY = { (it * 0.85f).roundToInt() },
-                animationSpec = tween(190, easing = FreePopoverExitEasing),
+                targetOffsetY = { (it * 1.45f).roundToInt() },
+                animationSpec = tween(220, easing = FreePopoverExitEasing),
               ),
         ) {
           AnimatedContent(
@@ -818,7 +818,7 @@ internal fun FreeCanvasToolOverlay(
                   transparency = uiState.overlayTransparency,
                   backdrop = backdrop,
                   blurEnabled = blurEnabled,
-                  enableEdgeFadeout = true,
+                  enableEdgeFadeout = false,
                   onThicknessChange = onBrushThicknessChange,
                   onSelectColor = { color ->
                     onSelectColor(color)
@@ -835,7 +835,7 @@ internal fun FreeCanvasToolOverlay(
                   transparency = uiState.overlayTransparency,
                   backdrop = backdrop,
                   blurEnabled = blurEnabled,
-                  enableEdgeFadeout = true,
+                  enableEdgeFadeout = false,
                   onThicknessChange = onHighlightThicknessChange,
                   onSelectColor = { color ->
                     onSelectHighlightColor(color)
@@ -852,7 +852,7 @@ internal fun FreeCanvasToolOverlay(
                   transparency = uiState.overlayTransparency,
                   backdrop = backdrop,
                   blurEnabled = blurEnabled,
-                  enableEdgeFadeout = true,
+                  enableEdgeFadeout = false,
                   onFontSizeChange = onTextFontSizeChange,
                   onSelectColorIndex = { colorIndex ->
                     onSelectTextColorIndex(colorIndex)
@@ -866,7 +866,7 @@ internal fun FreeCanvasToolOverlay(
                   transparency = uiState.overlayTransparency,
                   backdrop = backdrop,
                   blurEnabled = blurEnabled,
-                  enableEdgeFadeout = true,
+                  enableEdgeFadeout = false,
                   onConfirmClear = {
                     onClearCanvas()
                     onDismissPopover()

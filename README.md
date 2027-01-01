@@ -196,7 +196,14 @@ Every setting in Screen Canvas is listed below. You can also find any option ins
 
 ## 🗒️ Changelog
 
-### 2.7.2 (Latest)
+### 2.7.3 (Latest)
+- 🧮 **Upgraded 2D Brush Math Detection:** Rebuilt the brush math analyzer around the last **20 strokes** anchored on the drawn `=` line of sight, fixing **1-stroke and 2-stroke radicals (`√`)**, **fractions containing radicals** (e.g., `√(169)/4 = 3.25` with `/` always shown), **multi-digit superscripts** (e.g., `2¹⁰`), stricter diagonal/dot/paren rejection so `0`, `x`, and `p` are never misclassified, and a safeguard preventing equations like `p²=1` from collapsing to `e = 2.718282`.
+- 📐 **Native LaTeX Math Rendering in Popups:** The math detection pill (in both **Free Canvas** and the **Overlay**) now renders formulas with a crisp offline **LaTeX renderer** — showing stacked fractions, properly drawn radical roofs, raised exponents, absolute-value bars, `π`, `±`, and italic variables instead of plain text like `√(169)/4`.
+- ✍️ **Cursive `x`, `y` & Other Letters:** Both handwriting/text and 2D brush recognition now detect **cursive `x`** (`)(`, `χ`, `×` in equations, `𝑥`), **cursive `y`** (`u`-cup + descender, `γ`, `υ`, `𝑦`), and Unicode script/italic/Greek-lookalike English letters (`a`–`z`, `A`–`Z`).
+- ⌨️ **Keyboard Repeated Superscripts & Multiline Detection:** Typing Unicode superscripts (`¹ ² ³ ⁴ ⁵ ...`) in a textbox now works as power shorthand — including consecutive multi-digit exponents like `2¹²=` → `4096` — on any line in a multiline textbox.
+- 🪟 **Free Canvas Sub-Popup Closing Animation:** Restored the generous slide-down + fade-out closing animation (without the bottom-edge fade wipe) for Free Canvas's overlay sub-popups while keeping the edge-fade wipe strictly on the over-the-screen overlay.
+
+### 2.7.2
 - 🧽 **Erased Drawings Forgotten Immediately:** Brush math detection in both **Free Canvas** and the **Overlay** now immediately forgets strokes removed by the **stroke eraser**, covered by the **area eraser**, cleared with **Clear Canvas**, or changed via **Undo/Redo** and canvas resets — no more stale erased ink breaking new expressions.
 - ➗ **Fixed Powers Inside Fractions (e.g., `2²` in Denominators):** Improved fraction and superscript grouping so exponents drawn inside denominators or numerators (even when close to the base digit, brushing near the fraction bar, slightly overhanging the bar, or written small) stay separated and detected as powers instead of collapsing to the base digit. Also merges consecutive superscript digits (like `2¹⁰`).
 

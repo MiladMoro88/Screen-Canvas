@@ -186,7 +186,7 @@ class ReleaseV271RobolectricTest {
           writingAreaWidth: Float,
           writingAreaHeight: Float,
           preContext: String,
-        ): String? = if (writingAreaWidth > 76f) "10" else "2"
+        ): String? = if (writingAreaWidth / writingAreaHeight > 0.82f) "10" else "2"
 
         override fun close() {}
       }

@@ -4299,15 +4299,27 @@ private fun handleKeyboardMathUpdate(
 ) {
   if (!mathEnabled || editId == null) return
   if (updatedText.length <= previousText.length) return
-  val prevLine = previousText.substringAfterLast('\n')
-  val currLine = updatedText.substringAfterLast('\n')
-  if (!currLine.contains('=')) return
-  if (currLine.count { it == '=' } <= prevLine.count { it == '=' }) return
-  val isRtlLine = isLineFirstStrongRtl(currLine)
+  if (!updatedText.contains('=')) return
+  val prevLines = previousText.split('\n')
+  val currLines = updatedText.split('\n')
+  val targetLine =
+    if (prevLines.size == currLines.size) {
+      currLines.indices
+        .firstOrNull { idx ->
+          currLines[idx].count { it == '=' } > prevLines[idx].count { it == '=' }
+        }
+        ?.let { currLines[it] }
+    } else {
+      val prevEq = previousText.count { it == '=' }
+      val currEq = updatedText.count { it == '=' }
+      if (currEq <= prevEq) null else currLines.lastOrNull { it.contains('=') }
+    }
+      ?: return
+  val isRtlLine = isLineFirstStrongRtl(targetLine)
   val lang = if (isRtlLine) HandwritingLanguage.PERSIAN else HandwritingLanguage.ENGLISH
   val evaluated =
-    FreeCanvasMathEngine.evaluateFromHandwritingLine(currLine, lang)
-      ?: if (isRtlLine) FreeCanvasMathEngine.evaluateFromHandwritingLine(currLine, HandwritingLanguage.ENGLISH) else null
+    FreeCanvasMathEngine.evaluateFromHandwritingLine(targetLine, lang)
+      ?: if (isRtlLine) FreeCanvasMathEngine.evaluateFromHandwritingLine(targetLine, HandwritingLanguage.ENGLISH) else null
   if (evaluated != null) {
     onMatched(editId, evaluated)
   }
