@@ -103,25 +103,19 @@ class ReleaseV273RobolectricTest {
   }
 
   @Test
-  fun cursiveXAndYAndOtherCursiveLettersNormalizeInTextAndMath() {
-    // Cursive x forms
-    assertEquals("x=±1", FreeCanvasMathEngine.evaluateFromHandwritingLine(")(²=1", HandwritingLanguage.ENGLISH)?.resultText)
-    assertEquals("x=±1", FreeCanvasMathEngine.evaluateFromHandwritingLine("χ²=1", HandwritingLanguage.ENGLISH)?.resultText)
-    assertEquals("x=±1", FreeCanvasMathEngine.evaluateFromHandwritingLine("×²=1", HandwritingLanguage.ENGLISH)?.resultText)
-    assertEquals("x=±1", FreeCanvasMathEngine.evaluateFromHandwritingLine("𝑥²=1", HandwritingLanguage.ENGLISH)?.resultText)
-    assertEquals("x=±1", FreeCanvasMathEngine.evaluateFromHandwritingLine("𝓍²=1", HandwritingLanguage.ENGLISH)?.resultText)
-    // Regular multiplication between digits must still multiply
+  fun regularMathOperatorsAndVariablesWorkWithoutCursiveMappings() {
+    // Regular multiplication between digits and standard ASCII variables still work
     assertEquals("6", FreeCanvasMathEngine.evaluateFromHandwritingLine("2×3=", HandwritingLanguage.ENGLISH)?.resultText)
-
-    // Cursive y and other cursive/script/Greek lookalike letters
-    assertEquals("y=±2", FreeCanvasMathEngine.evaluateFromHandwritingLine("γ²=4", HandwritingLanguage.ENGLISH)?.resultText)
-    assertEquals("y=±2", FreeCanvasMathEngine.evaluateFromHandwritingLine("υ²=4", HandwritingLanguage.ENGLISH)?.resultText)
-    assertEquals("y=±2", FreeCanvasMathEngine.evaluateFromHandwritingLine("𝑦²=4", HandwritingLanguage.ENGLISH)?.resultText)
-    assertEquals("y=±2", FreeCanvasMathEngine.evaluateFromHandwritingLine("𝓎²=4", HandwritingLanguage.ENGLISH)?.resultText)
-    assertEquals("a=3", FreeCanvasMathEngine.evaluateFromHandwritingLine("𝑎+2=5", HandwritingLanguage.ENGLISH)?.resultText)
-    assertEquals("p=±1", FreeCanvasMathEngine.evaluateFromHandwritingLine("ρ²=1", HandwritingLanguage.ENGLISH)?.resultText)
-    assertEquals("y", HandwritingTextFormatter.normalizeEnglishHandwritingText("𝓎"))
-    assertEquals("xy", HandwritingTextFormatter.normalizeMathHandwritingText("𝓍𝓎"))
+    assertEquals("x=±1", FreeCanvasMathEngine.evaluateFromHandwritingLine("x²=1", HandwritingLanguage.ENGLISH)?.resultText)
+    assertEquals("y=±2", FreeCanvasMathEngine.evaluateFromHandwritingLine("y²=4", HandwritingLanguage.ENGLISH)?.resultText)
+    assertEquals("a=3", FreeCanvasMathEngine.evaluateFromHandwritingLine("a+2=5", HandwritingLanguage.ENGLISH)?.resultText)
+    assertEquals("p=±1", FreeCanvasMathEngine.evaluateFromHandwritingLine("p²=1", HandwritingLanguage.ENGLISH)?.resultText)
+    // Cursive / Greek / back-to-back-paren mappings are intentionally removed in v2.7.5
+    assertNull(FreeCanvasMathEngine.evaluateFromHandwritingLine(")(²=1", HandwritingLanguage.ENGLISH))
+    assertNull(FreeCanvasMathEngine.evaluateFromHandwritingLine("×²=1", HandwritingLanguage.ENGLISH))
+    assertNull(FreeCanvasMathEngine.evaluateFromHandwritingLine("𝓍²=1", HandwritingLanguage.ENGLISH))
+    assertEquals("", HandwritingTextFormatter.normalizeEnglishHandwritingText("𝓎"))
+    assertEquals("", HandwritingTextFormatter.normalizeMathHandwritingText("𝓍𝓎"))
   }
 
   @Test
@@ -184,53 +178,8 @@ class ReleaseV273RobolectricTest {
   }
 
   @Test
-  fun brushCursiveXAndYPairsAndClosedZeroAreHandledProperly() = runBlocking {
-    // 1. Cursive `x` (`)` + `(`) squared = 1 -> x=±1
-    val engineForX = simpleEngine { _, _, _ -> listOf("2") }
-    val xBuf = FreeCanvasMathStrokeBuffer()
-    // Left arc `)` bulging right
-    xBuf.recordStroke(
-      strokeOf(1, listOf(Offset(60f, 90f), Offset(78f, 108f), Offset(82f, 126f), Offset(78f, 144f), Offset(60f, 162f))),
-      0L,
-      40L,
-    )
-    // Right arc `(` bulging left
-    xBuf.recordStroke(
-      strokeOf(2, listOf(Offset(106f, 90f), Offset(88f, 108f), Offset(84f, 126f), Offset(88f, 144f), Offset(106f, 162f))),
-      60L,
-      100L,
-    )
-    // Superscript `2`
-    xBuf.recordStroke(
-      strokeOf(3, listOf(Offset(116f, 70f), Offset(142f, 70f), Offset(116f, 102f), Offset(144f, 102f))),
-      120L,
-      150L,
-    )
-    // `=`
-    xBuf.recordStroke(strokeOf(4, listOf(Offset(168f, 118f), Offset(222f, 118f))), 170L, 200L)
-    xBuf.recordStroke(strokeOf(5, listOf(Offset(168f, 140f), Offset(222f, 140f))), 220L, 250L)
-
-    // Note: without RHS `x^2=` should not solve; add RHS `1`
-    val xEqBuf = FreeCanvasMathStrokeBuffer()
-    xBuf.snapshot().take(3).forEachIndexed { idx, r ->
-      xEqBuf.recordStroke(strokeOf(idx + 1L, r.points), idx * 50L, idx * 50L + 30L)
-    }
-    xEqBuf.recordStroke(strokeOf(4, listOf(Offset(246f, 94f), Offset(246f, 158f))), 180L, 210L) // RHS `1`
-    xEqBuf.recordStroke(strokeOf(5, listOf(Offset(168f, 118f), Offset(222f, 118f))), 230L, 260L) // `=`
-    xEqBuf.recordStroke(strokeOf(6, listOf(Offset(168f, 140f), Offset(222f, 140f))), 280L, 310L)
-    val xEngine =
-      simpleEngine { strokes, w, h ->
-        if (w < h * 0.55f && strokes.size == 1) listOf("1") else listOf("2")
-      }
-    val xRes = FreeCanvasMath2DAnalyzer.analyze2DExpression(xEqBuf.snapshot(), xEngine)
-    assertNotNull("Cursive x²=1 must solve", xRes)
-    assertEquals("x=±1", xRes!!.evaluation.resultText)
-
-    // 2. Non-empty RHS safeguard: if RHS recognition returns empty, p²=1 must NEVER collapse to e=2.718282
-    val badEngine =
-      simpleEngine { _, _, _ ->
-        listOf("e") // simulate catastrophic LHS misread as Euler's constant
-      }
+  fun brushNonEmptyRhsSafeguardAndClosedZeroAreHandledProperly() = runBlocking {
+    // 1. Non-empty RHS safeguard: if RHS recognition returns empty, p²=1 must NEVER collapse to e=2.718282
     val pBuf = FreeCanvasMathStrokeBuffer()
     pBuf.recordStroke(strokeOf(1, listOf(Offset(60f, 90f), Offset(60f, 175f))), 0L, 40L) // stem
     pBuf.recordStroke(strokeOf(2, listOf(Offset(62f, 92f), Offset(98f, 108f), Offset(62f, 134f))), 50L, 80L) // loop
@@ -244,41 +193,7 @@ class ReleaseV273RobolectricTest {
     val pRes = FreeCanvasMath2DAnalyzer.analyze2DExpression(pBuf.snapshot(), emptyRhsEngine)
     assertNull("Non-empty RHS must never collapse to e=2.718282", pRes)
 
-    // 3. Cursive `y` (u-cup + descender) squared = 4 -> y=±2
-    val yBuf = FreeCanvasMathStrokeBuffer()
-    yBuf.recordStroke(
-      strokeOf(1, listOf(Offset(60f, 96f), Offset(68f, 132f), Offset(86f, 132f), Offset(96f, 96f))),
-      0L,
-      40L,
-    ) // u-cup
-    yBuf.recordStroke(
-      strokeOf(2, listOf(Offset(96f, 96f), Offset(96f, 184f))),
-      50L,
-      80L,
-    ) // descender tail
-    yBuf.recordStroke(
-      strokeOf(3, listOf(Offset(110f, 70f), Offset(138f, 70f), Offset(110f, 102f), Offset(140f, 102f))),
-      90L,
-      120L,
-    ) // `²`
-    yBuf.recordStroke(
-      strokeOf(4, listOf(Offset(244f, 96f), Offset(232f, 134f), Offset(276f, 134f))),
-      140L,
-      170L,
-    ) // RHS `4`
-    yBuf.recordStroke(strokeOf(5, listOf(Offset(166f, 114f), Offset(216f, 114f))), 190L, 220L) // `=`
-    yBuf.recordStroke(strokeOf(6, listOf(Offset(166f, 136f), Offset(216f, 136f))), 240L, 270L)
-    val yEngine =
-      simpleEngine { strokes, w, h ->
-        // Superscript `2` is roughly square; RHS `4` is taller or we check first-stroke shape via pt count
-        val ptsCount = strokes.firstOrNull()?.points?.size ?: 0
-        if (ptsCount == 4) listOf("2") else listOf("4")
-      }
-    val yRes = FreeCanvasMath2DAnalyzer.analyze2DExpression(yBuf.snapshot(), yEngine)
-    assertNotNull("Cursive y²=4 must solve", yRes)
-    assertEquals("y=±2", yRes!!.evaluation.resultText)
-
-    // 4. Closed oval `0` must be sent to ML Kit (NOT stolen as `(` or `)`)
+    // 2. Closed oval `0` must be sent to ML Kit (NOT stolen as `(` or `)`)
     var zeroSentToMlKit = false
     val zeroEngine =
       simpleEngine { _, _, _ ->
@@ -305,10 +220,6 @@ class ReleaseV273RobolectricTest {
     val zeroRes = FreeCanvasMath2DAnalyzer.analyze2DExpression(zeroBuf.snapshot(), zeroEngine)
     assertTrue("Closed oval `0` must be recognized by ML Kit, not swallowed as paren", zeroSentToMlKit)
     assertNull("Bare 0= must not evaluate to 0=0", zeroRes)
-
-    // Silence unused-variable warning
-    assertNotNull(engineForX)
-    assertNotNull(badEngine)
   }
 
   @Test

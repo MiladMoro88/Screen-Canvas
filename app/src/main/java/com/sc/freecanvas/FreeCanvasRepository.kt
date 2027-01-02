@@ -106,7 +106,16 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     MutableStateFlow<Pair<Long, List<BrushMathStrokeRecord>>?>(null)
   internal val brushMathCandidate: StateFlow<Pair<Long, List<BrushMathStrokeRecord>>?> =
     _brushMathCandidate.asStateFlow()
+  private val _mathLiveStrokeIdsEvent = MutableStateFlow<Pair<Long, Set<Long>>?>(null)
+  internal val mathLiveStrokeIdsEvent: StateFlow<Pair<Long, Set<Long>>?> =
+    _mathLiveStrokeIdsEvent.asStateFlow()
   private var nextBrushMathCandidateToken = 1L
+  private var nextMathLiveIdsToken = 1L
+
+  private fun publishMathLiveStrokeIds() {
+    val ids = mathStrokeBuffer.snapshot().mapTo(HashSet()) { it.strokeId }
+    _mathLiveStrokeIdsEvent.value = nextMathLiveIdsToken++ to ids
+  }
 
   init {
     val ctx = appContext
@@ -928,12 +937,19 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
         val safeAfter = afterPageIndex.coerceIn(0, (pdfDoc.pages.size - 1).coerceAtLeast(0))
         val newIdx = safeAfter + 1
         insertedPageIndex = newIdx
-        val (presetW, presetH) = current.pagePreset.resolvedSize(current.pageRotated)
+        val refPage = pdfDoc.pages.getOrNull(safeAfter) ?: pdfDoc.pages.firstOrNull()
+        val (blankW, blankH) =
+          if (refPage != null && refPage.width.isFinite() && refPage.height.isFinite() && refPage.width >= 32f && refPage.height >= 32f) {
+            refPage.width to refPage.height
+          } else {
+            val (presetW, presetH) = current.pagePreset.resolvedSize(current.pageRotated)
+            (presetW * 0.5f) to (presetH * 0.5f)
+          }
         val blankPage =
           FreeCanvasPdfPage(
             pageIndex = newIdx,
-            width = presetW,
-            height = presetH,
+            width = blankW,
+            height = blankH,
             left = 0f,
             top = 0f,
             isBlankAppended = true,
@@ -4409,6 +4425,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       mathStrokeBuffer.syncWithLiveStrokes(_state.value.strokes)
       if (preSnapshot != null && _state.value.strokes.size < preSnapshot.size) {
         _brushMathCandidate.value = null
+        publishMathLiveStrokeIds()
       }
       return
     }
@@ -4515,8 +4532,11 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     val recordedStroke = committedStroke
     updatedSlotsSnapshot?.let { persistSaveSlots(it, currentDarkTheme) }
     if (recordedStroke != null && recordedStroke.tool == DrawingTool.ERASER) {
-      mathStrokeBuffer.removeTouchedByEraserStroke(recordedStroke)
+      val erasedAny = mathStrokeBuffer.removeTouchedByEraserStroke(recordedStroke)
       _brushMathCandidate.value = null
+      if (erasedAny) {
+        publishMathLiveStrokeIds()
+      }
     } else if (recordedStroke != null && recordedStroke.tool == DrawingTool.BRUSH) {
       val safeStartMs =
         if (startedAtMs in 1L..nowMs && (nowMs - startedAtMs) <= 60_000L) startedAtMs
@@ -4530,7 +4550,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       )
       if (_state.value.mathFunctionsDetectionEnabled) {
         val snapshot = mathStrokeBuffer.snapshot()
-        if (FreeCanvasMath2DAnalyzer.detectEqualsSign(snapshot) != null) {
+        if (FreeCanvasMath2DAnalyzer.detectEqualsSign(snapshot, recordedStroke.id) != null) {
           _brushMathCandidate.value = (nextBrushMathCandidateToken++ to snapshot)
         }
       }
@@ -4719,6 +4739,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       renderScale = _state.value.renderScale,
     )
     _brushMathCandidate.value = null
+    publishMathLiveStrokeIds()
   }
 
   fun redo() {
@@ -4762,12 +4783,14 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
       renderScale = _state.value.renderScale,
     )
     _brushMathCandidate.value = null
+    publishMathLiveStrokeIds()
   }
 
   fun clearCanvas() {
     clearEraseTracking()
     mathStrokeBuffer.clear()
     _brushMathCandidate.value = null
+    publishMathLiveStrokeIds()
     preEditTextSnapshot = null
     preTransformTextSnapshot = null
     preTransformImageSnapshot = null
@@ -4813,6 +4836,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     clearEraseTracking()
     mathStrokeBuffer.clear()
     _brushMathCandidate.value = null
+    publishMathLiveStrokeIds()
     preEditTextSnapshot = null
     preTransformTextSnapshot = null
     preTransformImageSnapshot = null
@@ -5164,6 +5188,7 @@ class FreeCanvasRepository private constructor(private val appContext: Context?)
     clearEraseTracking()
     mathStrokeBuffer.clear()
     _brushMathCandidate.value = null
+    publishMathLiveStrokeIds()
     preEditTextSnapshot = null
     preTransformTextSnapshot = null
     preTransformImageSnapshot = null

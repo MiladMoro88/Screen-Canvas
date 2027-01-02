@@ -1631,6 +1631,15 @@ class OverlayDrawingService : Service() {
     overlayMathJob?.cancel()
     overlayMathJob =
       serviceScope.launch {
+        launch {
+          repository.mathLiveStrokeIdsEvent.collect { event ->
+            val liveIds = event?.second ?: return@collect
+            val activeBrush = overlayMathSuggestionState.value?.brushResult ?: return@collect
+            if (activeBrush.sourceStrokeIds.isNotEmpty() && !activeBrush.sourceStrokeIds.all { it in liveIds }) {
+              hideOverlayMathPopup()
+            }
+          }
+        }
         repository.state
           .map { it.mathFunctionsDetectionEnabled }
           .distinctUntilChanged()
@@ -1675,7 +1684,11 @@ class OverlayDrawingService : Service() {
                 }
                 val analyzed =
                   withContext(Dispatchers.Default) {
-                    FreeCanvasMath2DAnalyzer.analyze2DExpression(strokes, engine)
+                    FreeCanvasMath2DAnalyzer.analyze2DExpression(
+                      strokes,
+                      engine,
+                      preferredNearStrokeId = strokes.lastOrNull()?.strokeId,
+                    )
                   }
                 if (analyzed != null && !isStopping) {
                   showOverlayMathPopup(

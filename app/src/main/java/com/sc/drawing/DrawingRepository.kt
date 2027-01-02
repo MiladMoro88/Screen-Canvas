@@ -58,7 +58,16 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     MutableStateFlow<Pair<Long, List<BrushMathStrokeRecord>>?>(null)
   internal val brushMathCandidate: StateFlow<Pair<Long, List<BrushMathStrokeRecord>>?> =
     _brushMathCandidate.asStateFlow()
+  private val _mathLiveStrokeIdsEvent = MutableStateFlow<Pair<Long, Set<Long>>?>(null)
+  internal val mathLiveStrokeIdsEvent: StateFlow<Pair<Long, Set<Long>>?> =
+    _mathLiveStrokeIdsEvent.asStateFlow()
   private var nextBrushMathCandidateToken = 1L
+  private var nextMathLiveIdsToken = 1L
+
+  private fun publishMathLiveStrokeIds() {
+    val ids = mathStrokeBuffer.snapshot().mapTo(HashSet()) { it.strokeId }
+    _mathLiveStrokeIdsEvent.value = nextMathLiveIdsToken++ to ids
+  }
   @Volatile internal var onSharedSettingsChanged: ((SharedCanvasSettings) -> Unit)? = null
   @Volatile private var isApplyingSyncedSettings = false
 
@@ -932,6 +941,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
       mathStrokeBuffer.syncWithLiveStrokes(_state.value.strokes)
       if (preSnapshot != null && _state.value.strokes.size < preSnapshot.size) {
         _brushMathCandidate.value = null
+        publishMathLiveStrokeIds()
       }
       return
     }
@@ -970,8 +980,11 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     }
     val recordedStroke = committedStroke
     if (recordedStroke != null && recordedStroke.tool == DrawingTool.ERASER) {
-      mathStrokeBuffer.removeTouchedByEraserStroke(recordedStroke)
+      val erasedAny = mathStrokeBuffer.removeTouchedByEraserStroke(recordedStroke)
       _brushMathCandidate.value = null
+      if (erasedAny) {
+        publishMathLiveStrokeIds()
+      }
     } else if (recordedStroke != null && recordedStroke.tool == DrawingTool.BRUSH) {
       val safeStartMs =
         if (startedAtMs in 1L..nowMs && (nowMs - startedAtMs) <= 60_000L) startedAtMs
@@ -985,7 +998,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
       )
       if (_state.value.mathFunctionsDetectionEnabled) {
         val snapshot = mathStrokeBuffer.snapshot()
-        if (FreeCanvasMath2DAnalyzer.detectEqualsSign(snapshot) != null) {
+        if (FreeCanvasMath2DAnalyzer.detectEqualsSign(snapshot, recordedStroke.id) != null) {
           _brushMathCandidate.value = (nextBrushMathCandidateToken++ to snapshot)
         }
       }
@@ -1119,6 +1132,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
       renderScale = 1f,
     )
     _brushMathCandidate.value = null
+    publishMathLiveStrokeIds()
   }
 
   fun redo() {
@@ -1140,12 +1154,14 @@ class DrawingRepository private constructor(private val appContext: Context?) {
       renderScale = 1f,
     )
     _brushMathCandidate.value = null
+    publishMathLiveStrokeIds()
   }
 
   fun clearCanvas() {
     clearEraseTracking()
     mathStrokeBuffer.clear()
     _brushMathCandidate.value = null
+    publishMathLiveStrokeIds()
     _state.update {
       it.copy(
         strokes = emptyList(),
@@ -1163,6 +1179,7 @@ class DrawingRepository private constructor(private val appContext: Context?) {
     clearEraseTracking()
     mathStrokeBuffer.clear()
     _brushMathCandidate.value = null
+    publishMathLiveStrokeIds()
     _state.update {
       it.copy(
         strokes = emptyList(),

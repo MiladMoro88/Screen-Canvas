@@ -4971,6 +4971,18 @@ private fun FreeCanvasMathDetectionHost(
     onDispose { englishEngine.close() }
   }
 
+  val latestSuggestion by rememberUpdatedState(suggestion)
+  LaunchedEffect(repository) {
+    repository.mathLiveStrokeIdsEvent.collect { event ->
+      val liveIds = event?.second ?: return@collect
+      val activeBrush = latestSuggestion?.brushResult ?: return@collect
+      if (activeBrush.sourceStrokeIds.isNotEmpty() && !activeBrush.sourceStrokeIds.all { it in liveIds }) {
+        onClearSuggestionTextId()
+        onUpdateSuggestion(null)
+      }
+    }
+  }
+
   LaunchedEffect(repository, mathDetectionEnabled) {
     if (!mathDetectionEnabled) return@LaunchedEffect
     repository.brushMathCandidate.collectLatest { active ->
@@ -4999,7 +5011,11 @@ private fun FreeCanvasMathDetectionHost(
         }
         val analyzed =
           kotlinx.coroutines.withContext(Dispatchers.Default) {
-            FreeCanvasMath2DAnalyzer.analyze2DExpression(strokes, englishEngine)
+            FreeCanvasMath2DAnalyzer.analyze2DExpression(
+              strokes,
+              englishEngine,
+              preferredNearStrokeId = strokes.lastOrNull()?.strokeId,
+            )
           }
         if (analyzed != null) {
           onClearSuggestionTextId()

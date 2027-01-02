@@ -82,142 +82,16 @@ internal object FreeCanvasMathEngine {
     return sb.toString()
   }
 
-  private fun replaceUnbalancedBackToBackParensWithX(input: String): String {
-    if (!input.contains(")(")) return input
-    val sb = StringBuilder(input.length)
-    var depth = 0
-    var i = 0
-    while (i < input.length) {
-      if (i + 1 < input.length && input[i] == ')' && input[i + 1] == '(' && depth <= 0) {
-        sb.append('x')
-        i += 2
-        continue
-      }
-      val ch = input[i]
-      if (ch == '(') depth++
-      else if (ch == ')' && depth > 0) depth--
-      sb.append(ch)
-      i++
-    }
-    return sb.toString()
-  }
-
-  private fun normalizeMultiplyVsCursiveX(input: String, allowNamedFunctions: Boolean): String {
-    if (!input.contains('×')) return input
-    val sb = StringBuilder(input.length)
-    for (i in input.indices) {
-      val ch = input[i]
-      if (ch != '×') {
-        sb.append(ch)
-        continue
-      }
-      val prev = input.getOrNull(i - 1)
-      val next = input.getOrNull(i + 1)
-      val prevIsValue = prev != null && (prev.isDigit() || prev == ')')
-      val nextIsValue = next != null && (next.isDigit() || next == '(' || next == '.')
-      val looksLikeVariableX =
-        allowNamedFunctions &&
-          (next == '^' ||
-            next == '+' ||
-            next == '-' ||
-            next == '=' ||
-            next == '/' ||
-            next == '*' ||
-            next == ')' ||
-            next == null ||
-            prev == null ||
-            prev in charArrayOf('+', '-', '*', '/', '=', '(', '^'))
-      if (looksLikeVariableX && !(prevIsValue && nextIsValue)) {
-        sb.append('x')
-      } else {
-        sb.append('*')
-      }
-    }
-    return sb.toString()
-  }
-
-  /**
-   * Decodes Unicode Mathematical Italic / Script / Bold Italic / Sans-Serif Italic code points,
-   * BMP cursive exceptions, and common Greek/script OCR lookalikes (`χ`->`x`, `γ`/`υ`->`y`, etc.)
-   * into plain ASCII English letters while preserving `π`/`Π`.
-   */
-  internal fun normalizeCursiveMathLetters(raw: String): String {
-    if (raw.isEmpty()) return raw
-    val sb = StringBuilder(raw.length)
-    var i = 0
-    while (i < raw.length) {
-      val cp = raw.codePointAt(i)
-      i += Character.charCount(cp)
-      val mapped: Char? =
-        when (cp) {
-          // Mathematical Bold Italic, Italic, Script, Bold Script, Sans-Serif Italic (supplementary plane)
-          in 0x1D434..0x1D44D -> ('A'.code + (cp - 0x1D434)).toChar()
-          in 0x1D44E..0x1D467 -> ('a'.code + (cp - 0x1D44E)).toChar()
-          in 0x1D468..0x1D481 -> ('A'.code + (cp - 0x1D468)).toChar()
-          in 0x1D482..0x1D49B -> ('a'.code + (cp - 0x1D482)).toChar()
-          in 0x1D49C..0x1D4B5 -> ('A'.code + (cp - 0x1D49C)).toChar()
-          in 0x1D4B6..0x1D4CF -> ('a'.code + (cp - 0x1D4B6)).toChar()
-          in 0x1D4D0..0x1D4E9 -> ('A'.code + (cp - 0x1D4D0)).toChar()
-          in 0x1D4EA..0x1D503 -> ('a'.code + (cp - 0x1D4EA)).toChar()
-          in 0x1D608..0x1D621 -> ('A'.code + (cp - 0x1D608)).toChar()
-          in 0x1D622..0x1D63B -> ('a'.code + (cp - 0x1D622)).toChar()
-          // BMP script/italic exceptions (Unicode leaves holes in the supplementary script block)
-          0x210E -> 'h' // ℎ
-          0x2113 -> 'l' // ℓ
-          0x212C -> 'B' // ℬ
-          0x212F -> 'e' // ℯ
-          0x2130 -> 'E' // ℰ
-          0x2131 -> 'F' // ℱ
-          0x210A -> 'g' // ℊ
-          0x210B -> 'H' // ℋ
-          0x2110 -> 'I' // ℐ
-          0x2112 -> 'L' // ℒ
-          0x2133 -> 'M' // ℳ
-          0x2134 -> 'o' // ℴ
-          0x211B -> 'R' // ℛ
-          // Common Greek / symbol OCR lookalikes for cursive letters (keep π/Π untouched)
-          'α'.code, 'Α'.code -> if (cp == 'α'.code) 'a' else 'A'
-          'β'.code, 'Β'.code -> if (cp == 'β'.code) 'b' else 'B'
-          'ε'.code, 'ϵ'.code -> 'e'
-          'η'.code -> 'n'
-          'ι'.code -> 'i'
-          'κ'.code -> 'k'
-          'λ'.code -> 'l'
-          'μ'.code -> 'u'
-          'ν'.code -> 'v'
-          'ο'.code -> 'o'
-          'ρ'.code -> 'p'
-          'τ'.code -> 't'
-          'γ'.code, 'υ'.code, 'ɣ'.code, 'ʎ'.code, 'ý'.code, 'ÿ'.code -> 'y'
-          'Υ'.code -> 'Y'
-          'χ'.code -> 'x'
-          'Χ'.code -> 'X'
-          'ζ'.code -> 'z'
-          'ω'.code -> 'w'
-          'ƒ'.code -> 'f'
-          else -> null
-        }
-      if (mapped != null) {
-        sb.append(mapped)
-      } else {
-        sb.appendCodePoint(cp)
-      }
-    }
-    return sb.toString()
-  }
-
   fun normalizeMathInput(raw: String, allowNamedFunctions: Boolean): String {
     if (raw.isEmpty()) return ""
-    val preCleaned = normalizeCursiveMathLetters(raw)
-    val withSuperscripts = collapseUnicodeSuperscriptRuns(preCleaned)
+    val withSuperscripts = collapseUnicodeSuperscriptRuns(raw)
     val sb = StringBuilder(withSuperscripts.length + 8)
     for (ch in withSuperscripts) {
       when (ch) {
         '\u200C', '\u200D', '\u200E', '\u200F', '\uFEFF' -> Unit
         in '۰'..'۹' -> sb.append(('0'.code + (ch.code - '۰'.code)).toChar())
         in '٠'..'٩' -> sb.append(('0'.code + (ch.code - '٠'.code)).toChar())
-        '×' -> sb.append('×') // disambiguated below once whitespace is stripped
-        '·', '⋅', '✕', '✖', '∗' -> sb.append('*')
+        '×', '·', '⋅', '✕', '✖', '∗' -> sb.append('*')
         '÷', '∕', '⁄' -> sb.append('/')
         '−', '–', '—', '‐', '‑', '‒' -> sb.append('-')
         '،' -> sb.append(',')
@@ -233,8 +107,6 @@ internal object FreeCanvasMathEngine {
       }
     }
     var out = sb.toString().replace("\\s+".toRegex(), "")
-    out = replaceUnbalancedBackToBackParensWithX(out)
-    out = normalizeMultiplyVsCursiveX(out, allowNamedFunctions)
     // Common handwriting OCR fixups inside math context only.
     // Convert `x`/`X` used strictly between digits (e.g. `2x3` -> `2*3`) while preserving variables
     // like `2x+4=10`, `2x(x+1)=0`, `2n+4=10`, `3A=9`.
@@ -280,6 +152,7 @@ internal object FreeCanvasMathEngine {
   fun evaluateExpression(
     rawExpression: String,
     allowNamedFunctions: Boolean = true,
+    allowBareConstants: Boolean = true,
   ): MathEvaluationResult? {
     val normalized = normalizeMathInput(rawExpression, allowNamedFunctions)
     if (normalized.isEmpty()) return null
@@ -297,8 +170,10 @@ internal object FreeCanvasMathEngine {
     if (rhsRaw.isBlank()) {
       val expr = parse(lhsRaw, allowNamedFunctions) ?: return null
       if (expr.variables().isNotEmpty()) return null
-      // Never pop up trivial bare numbers like `49=` -> `49 = 49` (named constants like `pi`/`e` still evaluate).
+      // Never pop up trivial bare numbers like `49=` -> `49 = 49`.
       if (expr.isPlainNumberLiteral()) return null
+      // Brush detection disables bare single constants (`e=`, `pi=`) to prevent random overdetection.
+      if (!allowBareConstants && expr.isBareConstantLiteral()) return null
       val value = expr.eval(0.0)
       if (!value.isFinite()) return null
       val formatted = formatNumber(value)
@@ -340,6 +215,10 @@ internal object FreeCanvasMathEngine {
   private fun Expr.isPlainNumberLiteral(): Boolean =
     (this is Expr.NumberLit && displayLabel == null) ||
       (this is Expr.UnaryMinus && inner is Expr.NumberLit && inner.displayLabel == null)
+
+  private fun Expr.isBareConstantLiteral(): Boolean =
+    (this is Expr.NumberLit && displayLabel != null) ||
+      (this is Expr.UnaryMinus && inner is Expr.NumberLit && inner.displayLabel != null)
 
   private fun exprToLatex(expr: Expr): String =
     when (expr) {
